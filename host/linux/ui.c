@@ -1845,7 +1845,7 @@ static void config_main(void *arg)
 
 void mime_ui_window_config(const MimeWinConfig *cfg)
 {
-    mime_launcher_window_seen(cfg->window_id, cfg->process_id);
+    mime_launcher_window_seen(cfg->window_id, cfg->process_id, cfg->image_path, cfg->image_chars);
     mime_presence_window(cfg->window_id, cfg->process_id, cfg->image_path, cfg->image_chars);
     bool queue = false;
     pthread_mutex_lock(&g_windows_lock);
