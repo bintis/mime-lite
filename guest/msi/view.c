@@ -1175,7 +1175,7 @@ static void finish_change(MIME_MSI_DATABASE *database, MIME_MSI_TABLE *table, MI
     } else {
         MimeMsiFree(table->Data);
         *table = *staged;
-        database->Changes++;
+        database->Revision++;
     }
 }
 
@@ -1184,6 +1184,8 @@ static void finish_change(MIME_MSI_DATABASE *database, MIME_MSI_TABLE *table, MI
 static UINT execute_mutation(MSI_VIEW *view, const MIME_MSI_RECORD *parameters)
 {
     MIME_MSI_DATABASE *database = view->Database;
+    if (database->ReadOnly)
+        return ERROR_FUNCTION_FAILED;
     /* Persistent handles must not silently serialize temporary rows. */
     if (view->Temporary && database->Writable)
         return ERROR_CALL_NOT_IMPLEMENTED;
@@ -1236,7 +1238,7 @@ static UINT execute_mutation(MSI_VIEW *view, const MIME_MSI_RECORD *parameters)
 static UINT modify_atomic(MSI_VIEW *view, int mode, const MIME_MSI_RECORD *record)
 {
     if (view->Operation != SQL_SELECT || view->TableCount != 1 || !view->Executed ||
-        view->Revision != view->Database->Revision)
+        view->Revision != view->Database->Revision || view->Database->ReadOnly)
         return ERROR_FUNCTION_FAILED;
     if (mode == MODIFY_INSERT_TEMPORARY && view->Database->Writable)
         return ERROR_CALL_NOT_IMPLEMENTED;

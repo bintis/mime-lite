@@ -1,3 +1,4 @@
+/* NUL is a file object, so access, duplication, closing and inheritance use the ordinary handle table. */
 #include "../ntos.h"
 
 static NTSTATUS NTAPI null_request(PDEVICE_OBJECT device, PIRP irp)

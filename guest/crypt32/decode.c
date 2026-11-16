@@ -6,6 +6,7 @@
  * passes make exactly the same allocations.
  */
 #include "crypt32_private.h"
+#include <mime/win32/bcrypt.h>
 
 /* ------------------------------------------------------------------ arena */
 
@@ -1332,34 +1333,6 @@ static DWORD rsa_public_values(der_reader *r, der_item *modulus, der_item *expon
     return 0;
 }
 
-static DWORD d_cng_rsa_public_key(cr_arena *a, const der_item *item, DWORD flags)
-{
-    if (item->tag != ASN_SEQUENCE)
-        return CRYPT_E_ASN1_BADTAG;
-    der_reader r;
-    der_item modulus, exponent;
-    DerOpen(&r, item);
-    DWORD error = rsa_public_values(&r, &modulus, &exponent);
-    if (error)
-        return error;
-    if (r.n)
-        return CRYPT_E_ASN1_CORRUPT;
-    DWORD mn = modulus.length, en = exponent.length;
-    /* A BCRYPT_RSAKEY_BLOB: six DWORDs, then the exponent and the modulus, both big endian. */
-    DWORD *blob = ArenaAlloc(a, 6 * sizeof(DWORD) + en + mn);
-    if (blob) {
-        blob[0] = 0x31415352;
-        blob[1] = mn * 8;
-        blob[2] = en;
-        blob[3] = mn;
-        blob[4] = 0;
-        blob[5] = 0;
-        memcpy(blob + 6, exponent.content, en);
-        memcpy((BYTE *)(blob + 6) + en, modulus.content, mn);
-    }
-    return 0;
-}
-
 /* CAPI numbers occupy fixed width little endian slots, including zero padding. */
 static void rsa_copy_le(BYTE *out, DWORD width, const der_item *value)
 {
@@ -1422,6 +1395,34 @@ static DWORD d_rsa_private_key(cr_arena *a, const der_item *item, DWORD flags)
         for (DWORD i = 0; i < RTL_NUMBER_OF(crt); i++, out += half)
             rsa_copy_le(out, half, &crt[i]);
         rsa_copy_le(out, n, &private_exponent);
+    }
+    return 0;
+}
+
+static DWORD d_cng_rsa_public_key(cr_arena *a, const der_item *item, DWORD flags)
+{
+    if (item->tag != ASN_SEQUENCE)
+        return CRYPT_E_ASN1_BADTAG;
+    if (!rsa_der_length(item))
+        return CRYPT_E_ASN1_CORRUPT;
+    der_reader r;
+    der_item modulus, exponent;
+    DerOpen(&r, item);
+    DWORD error = rsa_public_values(&r, &modulus, &exponent);
+    if (error)
+        return error;
+    if (r.n)
+        return CRYPT_E_ASN1_CORRUPT;
+    ULONGLONG size = sizeof(BCRYPT_RSAKEY_BLOB) + (ULONGLONG)exponent.length + modulus.length;
+    if (size > MAXDWORD)
+        return CRYPT_E_ASN1_LARGE;
+    BYTE *blob = ArenaAlloc(a, (SIZE_T)size);
+    if (blob) {
+        BCRYPT_RSAKEY_BLOB header = {BCRYPT_RSAPUBLIC_MAGIC, modulus.length * 8, exponent.length, modulus.length, 0, 0};
+        memcpy(blob, &header, sizeof(header));
+        /* CNG, unlike CAPI, stores the exponent and modulus in big endian order. */
+        memcpy(blob + sizeof(header), exponent.content, exponent.length);
+        memcpy(blob + sizeof(header) + exponent.length, modulus.content, modulus.length);
     }
     return 0;
 }

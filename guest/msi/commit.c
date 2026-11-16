@@ -6,7 +6,7 @@ UINT MimeMsiCommitDatabase(MIME_MSI_DATABASE *database)
 {
     if (!database->Writable)
         return ERROR_FUNCTION_FAILED;
-    if (!database->OutputPending && database->SavedChanges == database->Changes)
+    if (!database->OutputPending && database->SavedRevision == database->Revision)
         return ERROR_SUCCESS;
     BYTE *image = nullptr;
     SIZE_T size = 0;
@@ -69,7 +69,7 @@ UINT MimeMsiCommitDatabase(MIME_MSI_DATABASE *database)
             CloseHandle(database->WriteLock);
         database->WriteLock = file;
         file = INVALID_HANDLE_VALUE;
-        database->SavedChanges = database->Changes;
+        database->SavedRevision = database->Revision;
         database->OutputPending = FALSE;
     }
     if (file != INVALID_HANDLE_VALUE)

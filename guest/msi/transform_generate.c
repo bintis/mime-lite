@@ -1,3 +1,4 @@
+/* A transform is a row-oriented delta, not a serialized MSI database. */
 #include "msi_private.h"
 
 static const BYTE transform_class[16] = {0x82, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46};

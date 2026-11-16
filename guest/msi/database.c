@@ -207,6 +207,7 @@ UINT WINAPI MsiOpenDatabaseW(LPCWSTR path, LPCWSTR persist, MSIHANDLE *out)
         MimeMsiFree(output_path);
         return error;
     }
+    database->ReadOnly = mode == 0;
     database->Writable = mode == 1;
     database->OutputPending = output;
     database->OutputPath = output_path;

@@ -96,19 +96,57 @@ WINTRUSTAPI CRYPT_PROVIDER_CERT *WINAPI WTHelperGetProvCertFromChain(CRYPT_PROVI
     return signer && index < signer->csCertChain ? &signer->pasCertChain[index] : nullptr;
 }
 
-/* the verdict the policy step reached is kept per signer, so the check reads it back. */
+static HRESULT signer_signature_result(const CRYPT_PROVIDER_SGNR *signer, ULONG depth)
+{
+    if (depth > 16 || !signer || signer->cbStruct < sizeof(*signer))
+        return E_INVALIDARG;
+    if (signer->dwError)
+        return (HRESULT)signer->dwError;
+    if (!signer->csCertChain || !signer->pasCertChain)
+        return TRUST_E_NOSIGNATURE;
+    for (DWORD i = 0; i < signer->csCertChain; i++) {
+        const CRYPT_PROVIDER_CERT *cert = &signer->pasCertChain[i];
+        if (cert->cbStruct < sizeof(*cert) || !cert->pCert)
+            return E_INVALIDARG;
+        if (cert->dwError)
+            return (HRESULT)cert->dwError;
+        if (cert->pChainElement &&
+            (cert->pChainElement->TrustStatus.dwErrorStatus & CERT_TRUST_IS_NOT_SIGNATURE_VALID))
+            return TRUST_E_CERT_SIGNATURE;
+    }
+    if (signer->csCounterSigners && !signer->pasCounterSigners)
+        return E_INVALIDARG;
+    for (DWORD i = 0; i < signer->csCounterSigners; i++) {
+        HRESULT result = signer_signature_result(&signer->pasCounterSigners[i], depth + 1);
+        if (result != S_OK)
+            return result > 0 ? (HRESULT)((WORD)result | 0x80070000) : result;
+    }
+    return S_OK;
+}
+
+/* WinVerifyTrust has already checked the subject digest, signed data and certificate chain. Preserve those errors
+ * when a caller asks for the provider state's initial signature assessment. */
 WINTRUSTAPI HRESULT WINAPI WTHelperCertCheckValidSignature(CRYPT_PROVIDER_DATA *data)
 {
-    if (!data)
+    if (!data || data->cbStruct < sizeof(*data))
         return E_INVALIDARG;
-    LONG result = (LONG)data->dwFinalError;
-    for (DWORD i = 0; !result && i < data->cdwTrustStepErrors && data->padwTrustStepErrors; i++)
-        result = (LONG)data->padwTrustStepErrors[i];
-    if (!result && !data->csSigners)
-        result = TRUST_E_NOSIGNATURE;
-    for (DWORD i = 0; !result && i < data->csSigners; i++)
-        result = (LONG)data->pasSigners[i].dwError;
-    return result > 0 ? (HRESULT)((WORD)result | 0x80070000) : result;
+    if (data->dwError)
+        return (LONG)data->dwError > 0 ? (HRESULT)((WORD)data->dwError | 0x80070000) : (HRESULT)data->dwError;
+    if (data->dwFinalError)
+        return (LONG)data->dwFinalError > 0 ? (HRESULT)((WORD)data->dwFinalError | 0x80070000) : (HRESULT)data->dwFinalError;
+    for (DWORD i = 0; i < data->cdwTrustStepErrors && data->padwTrustStepErrors; i++) {
+        LONG error = (LONG)data->padwTrustStepErrors[i];
+        if (error)
+            return error > 0 ? (HRESULT)((WORD)error | 0x80070000) : error;
+    }
+    if (!data->csSigners || !data->pasSigners)
+        return TRUST_E_NOSIGNATURE;
+    for (DWORD i = 0; i < data->csSigners; i++) {
+        HRESULT result = signer_signature_result(&data->pasSigners[i], 0);
+        if (result != S_OK)
+            return result > 0 ? (HRESULT)((WORD)result | 0x80070000) : result;
+    }
+    return S_OK;
 }
 
 /* the signature file of an app package: its subject is named by this identifier. */

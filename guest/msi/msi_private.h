@@ -93,9 +93,9 @@ typedef struct MIME_MSI_DATABASE {
     PWSTR Path;
     PWSTR *Strings;
     ULONG StringCount, StringWidth, CodePage, Revision;
-    /* row changes since the open, and how many of them the file has. only a writable handle commits. */
-    ULONG Changes, SavedChanges;
-    BOOL Writable, OutputPending;
+    ULONG SavedRevision, TransformCount;
+    /* Only explicit writable database handles may commit. Package sessions remain memory-only. */
+    BOOL Writable, ReadOnly, OutputPending;
     PWSTR OutputPath;
     HANDLE WriteLock;
     MIME_MSI_TABLE *Tables;
