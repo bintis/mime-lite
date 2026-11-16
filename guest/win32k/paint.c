@@ -216,13 +216,15 @@ void HostConfigure(WND *w, BOOLEAN activate)
     if ((w->ExStyle & WS_EX_APPWINDOW) || (!w->Owner && !(w->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))))
         c->flags |= MIME_WIN_APPWINDOW;
     /*
-     * a thin border, as on Godot fullscreen windows, does not imply a title bar. a window with a maximize box is one
-     * its user maximizes and restores, whatever it covers: FL Studio draws its own frame and fills the work area, which
-     * is the monitor on a host that tells of no bar.
+     * a thin border, as on Godot fullscreen windows, does not imply a title bar. Chromium/Electron fullscreen windows
+     * strip WS_CAPTION and WS_THICKFRAME while keeping WS_MAXIMIZEBOX on an overlapped window; custom-frame windows
+     * such as FL Studio use WS_POPUP with WS_MAXIMIZEBOX (and/or WS_MAXIMIZE) and fill the work area, which is the
+     * monitor on a host that tells of no bar.
      */
+    BOOLEAN custom_chrome = (w->Style & (WS_POPUP | WS_MAXIMIZEBOX)) == (WS_POPUP | WS_MAXIMIZEBOX);
     BOOLEAN fullscreen = (w->Flags & WNDF_FULLSCREEN) ||
-                         ((w->Style & WS_CAPTION) != WS_CAPTION &&
-                          !(w->Style & (WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZEBOX)) && WndCoversMonitor(w));
+                         ((w->Style & WS_CAPTION) != WS_CAPTION && !custom_chrome &&
+                          !(w->Style & (WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZE)) && WndCoversMonitor(w));
     if (fullscreen)
         c->flags |= MIME_WIN_FULLSCREEN;
     if (visible && (w->Flags & WNDF_ACTIVATE_PENDING)) {
