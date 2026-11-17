@@ -78,6 +78,7 @@ typedef struct CM_VALUE {
     ULONG Type;
     ULONG DataLength;
     PUCHAR Data;
+    ULONG NameHash;
     BOOLEAN Written; /* set since boot or by the journal, not read from the hive */
     USHORT NameLength; /* in characters */
     WCHAR Name[];
@@ -93,12 +94,21 @@ typedef struct CM_VALUE {
 
 typedef struct CM_NODE {
     struct CM_NODE *Parent;
-    struct CM_NODE *Child; /* first child, children sorted by name */
-    struct CM_NODE *Next;
+    struct CM_NODE *ChildTree; /* AVL root of children sorted by name */
+    struct CM_NODE *TreeLeft;
+    struct CM_NODE *TreeRight;
+    ULONG TreeCount;
+    USHORT TreeMaxNameLen;
+    UCHAR TreeHeight;
     CM_HIVE *Hive; /* NULL for keys created since boot */
     ULONG Cell;
     ULONG Flags;
     CM_VALUE *Values;
+    CM_VALUE *ValueTail;
+    CM_VALUE **ValueBuckets;
+    ULONG ValueCount;
+    ULONG ValueMask;
+    ULONG ValueTombstones;
     SD_BLOB *Sd; /* set by a program, or the hive's own once read */
     LARGE_INTEGER LastWrite;
     USHORT NameLength;

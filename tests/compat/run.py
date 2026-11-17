@@ -35,6 +35,13 @@ CASES = {
     "dpi-process-default": ["kernel32", "user32"],
     "setupapi-driver-ansi": ["kernel32", "setupapi"],
     "smbios-layout": ["kernel32"],
+    "msi-readonly-commit": ["kernel32", "ole32", "msi"],
+    "msi-view-revision": ["kernel32", "ole32", "msi"],
+    "msi-cab-overlap": ["kernel32", "ole32", "msi"],
+    "orpc-class-acl": ["kernel32", "ole32", "oleaut32"],
+    "odbc-sql-fallback": ["kernel32", "advapi32"],
+    "msi-transform-codepage": ["kernel32", "ole32", "msi"],
+    "registry-scale": ["kernel32", "advapi32"],
 }
 
 
