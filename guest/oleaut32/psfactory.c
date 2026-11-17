@@ -203,6 +203,7 @@ static BOOL is_proxy_class(REFCLSID clsid)
 }
 
 HRESULT AutUniversalFactory(REFIID iid, void **object);
+HRESULT AutTypeInfoFactory(REFIID iid, void **object);
 HRESULT AutStandardFactory(REFCLSID clsid, REFIID iid, void **object);
 
 WINOLEAUTAPI HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **object)
@@ -212,6 +213,8 @@ WINOLEAUTAPI HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void *
     *object = nullptr;
     if (!is_proxy_class(clsid))
         return AutStandardFactory(clsid, iid, object);
+    if (clsid->Data1 == 0x00020422 || clsid->Data1 == 0x00020423 || clsid->Data1 == 0x00020425)
+        return AutTypeInfoFactory(iid, object);
     if (clsid->Data1 == 0x00020424)
         return AutUniversalFactory(iid, object);
     return NdrDllGetClassObject(clsid, iid, object, oaproxy_ProxyFileList, clsid, &oaproxy_PSFactory);

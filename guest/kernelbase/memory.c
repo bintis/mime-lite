@@ -722,7 +722,7 @@ static HGLOBAL global_free(HGLOBAL h)
         RtlFreeHeap(heap, 0, m);
         return nullptr;
     }
-    if (!RtlFreeHeap(heap, 0, h)) {
+    if (((ULONG_PTR)h & 0xF) != 0 || !RtlFreeHeap(heap, 0, h)) {
         KbSetError(ERROR_INVALID_HANDLE);
         return h;
     }

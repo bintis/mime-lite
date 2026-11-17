@@ -160,7 +160,7 @@ struct TL_LIB {
     ULONG TypeCount, TypeCapacity;
     TL_TYPE **Types;
     /* imported types, and the libraries they were found in. */
-    ULONG ImportCount;
+    ULONG ImportCount, ImportedCap;
     TL_IMPORT *Imports;
     ITypeLib **ImportedLibs;
     /* reference to IDispatch. */
@@ -227,6 +227,7 @@ BOOL TlGuidAt(TL_LIB *lib, ULONG offset, GUID *guid);
 HREFTYPE TlHrefOfIndex(ULONG index);
 BOOL TlIndexOfHref(HREFTYPE ref, ULONG *index);
 HRESULT TlResolveHref(TL_TYPE *from, HREFTYPE ref, ITypeInfo **info);
+HRESULT TlEnsureImportedLibs(TL_LIB *lib, ULONG need);
 
 /* objects. */
 HRESULT TlGetTypeInfo(TL_LIB *lib, ULONG index, BOOL vtable_view, ITypeInfo **info);

@@ -840,15 +840,21 @@ static HRESULT WINAPI ci_add_ref_type_info(ICreateTypeInfo2 *self, ITypeInfo *in
     ULONG found = lib->ImportCount;
     for (ULONG i = 0; i < lib->ImportCount; i++) {
         TL_IMPORT *imp = &lib->Imports[i];
-        if (IsEqualGUID(&imp->Lib, &la->guid) && imp->Major == la->wMajorVerNum && imp->Minor == la->wMinorVerNum &&
-            imp->ByGuid == by_guid && (by_guid ? IsEqualGUID(&imp->Type, &ta->guid) : imp->Index == index)) {
+        BOOL same_lib = (i < lib->ImportedCap && lib->ImportedLibs && lib->ImportedLibs[i] == other) ||
+                        (!IsEqualGUID(&la->guid, &GUID_NULL) && IsEqualGUID(&imp->Lib, &la->guid) &&
+                         imp->Major == la->wMajorVerNum && imp->Minor == la->wMinorVerNum);
+        if (same_lib && imp->ByGuid == by_guid && (by_guid ? IsEqualGUID(&imp->Type, &ta->guid) : imp->Index == index)) {
             found = i;
+            if (SUCCEEDED(TlEnsureImportedLibs(lib, found + 1)) && !lib->ImportedLibs[found]) {
+                lib->ImportedLibs[found] = other;
+                other->lpVtbl->AddRef(other);
+            }
             break;
         }
     }
     if (found == lib->ImportCount) {
         TL_IMPORT *list = TlAlloc(lib, (SIZE_T)(lib->ImportCount + 1) * sizeof(TL_IMPORT));
-        if (!list) {
+        if (!list || FAILED(TlEnsureImportedLibs(lib, lib->ImportCount + 1))) {
             hr = E_OUTOFMEMORY;
         } else {
             if (lib->ImportCount)
@@ -873,6 +879,8 @@ static HRESULT WINAPI ci_add_ref_type_info(ICreateTypeInfo2 *self, ITypeInfo *in
                 imp->File = TlStrDup(lib, slash ? slash + 1 : path);
             }
             SysFreeString(path);
+            lib->ImportedLibs[lib->ImportCount] = other;
+            other->lpVtbl->AddRef(other);
             lib->Imports = list;
             found = lib->ImportCount++;
         }
@@ -2185,9 +2193,9 @@ const ICreateTypeLib2Vtbl g_createlib_vtbl = {
     cl_set_help_file_name, cl_set_help_context, cl_set_lcid, cl_set_lib_flags, cl_save_all_changes, cl_delete_type_info,
     cl_set_cust_data, cl_set_help_string_context, cl_set_help_string_dll};
 
-WINOLEAUTAPI HRESULT WINAPI CreateTypeLib2(SYSKIND kind, LPCOLESTR file, ICreateTypeLib2 **out)
+static HRESULT create_typelib2_impl(SYSKIND kind, LPCOLESTR file, BOOL allow_null_file, ICreateTypeLib2 **out)
 {
-    if (!file || !out)
+    if ((!file && !allow_null_file) || !out)
         return E_INVALIDARG;
     *out = nullptr;
     if (kind != SYS_WIN32 && kind != SYS_WIN64 && (int)kind != -1)
@@ -2203,20 +2211,33 @@ WINOLEAUTAPI HRESULT WINAPI CreateTypeLib2(SYSKIND kind, LPCOLESTR file, ICreate
     if (!lib->Lcid)
         lib->Lcid = 0x409;
     lib->CodePage = CP_ACP;
-    WCHAR full[MAX_PATH];
-    DWORD n = GetFullPathNameW(file, MAX_PATH, full, nullptr);
-    lib->Path = TlStrDup(lib, n && n < MAX_PATH ? full : file);
-    if (!lib->Path) {
-        TlLibDestroy(lib);
-        return E_OUTOFMEMORY;
+    if (file && file[0]) {
+        WCHAR full[MAX_PATH];
+        DWORD n = GetFullPathNameW(file, MAX_PATH, full, nullptr);
+        lib->Path = TlStrDup(lib, n && n < MAX_PATH ? full : file);
+        if (!lib->Path) {
+            TlLibDestroy(lib);
+            return E_OUTOFMEMORY;
+        }
+    } else if (file) {
+        lib->Path = TlStrDup(lib, L"");
+        if (!lib->Path) {
+            TlLibDestroy(lib);
+            return E_OUTOFMEMORY;
+        }
     }
     *out = (ICreateTypeLib2 *)&lib->lpCreateVtbl;
     return S_OK;
 }
 
+WINOLEAUTAPI HRESULT WINAPI CreateTypeLib2(SYSKIND kind, LPCOLESTR file, ICreateTypeLib2 **out)
+{
+    return create_typelib2_impl(kind, file, FALSE, out);
+}
+
 WINOLEAUTAPI HRESULT WINAPI OACreateTypeLib2(SYSKIND kind, LPCOLESTR file, ICreateTypeLib2 **out)
 {
-    return CreateTypeLib2(kind, file, out);
+    return create_typelib2_impl(kind, file, TRUE, out);
 }
 
 WINOLEAUTAPI HRESULT WINAPI CreateTypeLib(SYSKIND kind, LPCOLESTR file, ICreateTypeLib **out)

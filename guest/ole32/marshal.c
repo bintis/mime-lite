@@ -30,6 +30,7 @@ struct IMarshal {
 static const IID IID_IMarshal = {0x00000003, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
 static const IID IID_IAgileObject = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 static const IID IID_IAgileReference = {0xc03f6a43, 0x65a4, 0x9818, {0x98, 0x7e, 0xe0, 0xb8, 0x10, 0xd2, 0xa6, 0xf2}};
+static const CLSID CLSID_StdMarshal = {0x00000017, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
 static const CLSID CLSID_InProcFreeMarshaler = {0x0000033A, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
 
 /* the standard part: where windows names an exporter, this names the object and how it was marshaled. */
@@ -145,8 +146,8 @@ static HRESULT STDMETHODCALLTYPE ftm_get_unmarshal_class(IMarshal *self, REFIID 
 {
     if (!clsid)
         return E_POINTER;
-    *clsid = CLSID_InProcFreeMarshaler;
-    return context == MSHCTX_INPROC ? S_OK : CO_E_NOT_SUPPORTED;
+    *clsid = context == MSHCTX_INPROC ? CLSID_InProcFreeMarshaler : CLSID_StdMarshal;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE ftm_get_marshal_size_max(IMarshal *self, REFIID iid, void *object, DWORD context,
@@ -154,17 +155,22 @@ static HRESULT STDMETHODCALLTYPE ftm_get_marshal_size_max(IMarshal *self, REFIID
 {
     if (!size)
         return E_POINTER;
+    if (context != MSHCTX_INPROC) {
+        IUnknown *unknown = object ? object : ftm_from_marshal(self)->Outer;
+        return OrpcMarshalSizeMax(size, iid, unknown, context, flags);
+    }
     *size = sizeof(FTM_DATA);
-    return context == MSHCTX_INPROC ? S_OK : CO_E_NOT_SUPPORTED;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE ftm_marshal_interface(IMarshal *self, IStream *stream, REFIID iid, void *object,
                                                        DWORD context, void *reserved, DWORD flags)
 {
+    IUnknown *target = object ? object : ftm_from_marshal(self)->Outer;
     if (context != MSHCTX_INPROC)
-        return CO_E_NOT_SUPPORTED;
+        return marshal_standard(stream, iid, target, context, flags);
     IUnknown *unknown;
-    HRESULT hr = ((IUnknown *)object)->lpVtbl->QueryInterface(object, iid, (void **)&unknown);
+    HRESULT hr = target->lpVtbl->QueryInterface(target, iid, (void **)&unknown);
     if (FAILED(hr))
         return hr;
     FTM_DATA data = {flags, 0, (ULONG64)(ULONG_PTR)unknown, g_ftm_check};
@@ -245,7 +251,9 @@ WINOLEAPI HRESULT WINAPI CoCreateFreeThreadedMarshaler(IUnknown *outer, IUnknown
     return f ? S_OK : E_OUTOFMEMORY;
 }
 
-/* the free threaded unmarshaler is built in. */
+/* the free threaded and standard unmarshalers are built in. */
+WINOLEAPI HRESULT WINAPI CoGetStandardMarshal(REFIID iid, IUnknown *object, DWORD destination, void *context,
+                                              DWORD flags, IMarshal **marshal);
 static HRESULT unmarshaler(REFCLSID clsid, IMarshal **out)
 {
     if (IsEqualGUID(clsid, &CLSID_InProcFreeMarshaler)) {
@@ -255,6 +263,8 @@ static HRESULT unmarshaler(REFCLSID clsid, IMarshal **out)
         *out = &f->Marshal;
         return S_OK;
     }
+    if (IsEqualGUID(clsid, &CLSID_StdMarshal))
+        return CoGetStandardMarshal(&IID_IUnknown, nullptr, MSHCTX_LOCAL, nullptr, MSHLFLAGS_NORMAL, out);
     return CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, &IID_IMarshal, (void **)out);
 }
 
@@ -305,8 +315,6 @@ typedef struct STDMARSHAL {
     LONG Refs;
     IUnknown *Object;
 } STDMARSHAL;
-
-static const CLSID CLSID_StdMarshal = {0x00000017, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
 
 static HRESULT STDMETHODCALLTYPE std_qi(IMarshal *self, REFIID iid, void **out)
 {
@@ -425,12 +433,19 @@ WINOLEAPI HRESULT WINAPI CoGetMarshalSizeMax(ULONG *size, REFIID iid, IUnknown *
         return E_INVALIDARG;
     IMarshal *marshal = custom_marshal(object);
     if (marshal) {
+        CLSID clsid;
         DWORD custom = 0;
-        HRESULT hr = marshal->lpVtbl->GetMarshalSizeMax(marshal, iid, object, destination, context, flags, &custom);
-        marshal->lpVtbl->Release(marshal);
-        if (SUCCEEDED(hr)) {
-            *size = sizeof(OBJREF_HEAD) + sizeof(OBJREF_CUSTOM_HEAD) + custom;
-            return S_OK;
+        HRESULT hr = marshal->lpVtbl->GetUnmarshalClass(marshal, iid, object, destination, context, flags, &clsid);
+        if (SUCCEEDED(hr) && IsEqualGUID(&clsid, &CLSID_StdMarshal)) {
+            marshal->lpVtbl->Release(marshal);
+        } else {
+            if (SUCCEEDED(hr))
+                hr = marshal->lpVtbl->GetMarshalSizeMax(marshal, iid, object, destination, context, flags, &custom);
+            marshal->lpVtbl->Release(marshal);
+            if (SUCCEEDED(hr)) {
+                *size = sizeof(OBJREF_HEAD) + sizeof(OBJREF_CUSTOM_HEAD) + custom;
+                return S_OK;
+            }
         }
     }
     *size = sizeof(OBJREF_HEAD) + sizeof(OBJREF_DIRECT);
@@ -455,6 +470,10 @@ WINOLEAPI HRESULT WINAPI CoMarshalInterface(IStream *stream, REFIID iid, IUnknow
         CLSID clsid;
         DWORD size = 0;
         hr = marshal->lpVtbl->GetUnmarshalClass(marshal, iid, object, destination, context, flags, &clsid);
+        if (SUCCEEDED(hr) && IsEqualGUID(&clsid, &CLSID_StdMarshal)) {
+            marshal->lpVtbl->Release(marshal);
+            return marshal_standard(stream, iid, object, destination, flags);
+        }
         if (SUCCEEDED(hr))
             hr = marshal->lpVtbl->GetMarshalSizeMax(marshal, iid, object, destination, context, flags, &size);
         if (SUCCEEDED(hr)) {

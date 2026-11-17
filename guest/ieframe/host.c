@@ -4,6 +4,7 @@
  * SolidWorks eDrawings ship their own pages with does the work. A machine with no runtime shows a blank page.
  */
 #include "ieframe_private.h"
+#include <mime/win32/oleauto.h>
 
 typedef LONG64 WV_TOKEN;
 
@@ -33,6 +34,7 @@ static void *slot(void *object, int index)
 
 typedef HRESULT(STDMETHODCALLTYPE *WV_FN_PTR)(void *, void *);
 typedef HRESULT(STDMETHODCALLTYPE *WV_FN_STR)(void *, LPCWSTR);
+typedef HRESULT(STDMETHODCALLTYPE *WV_FN_STR_PTR)(void *, LPCWSTR, void *);
 typedef HRESULT(STDMETHODCALLTYPE *WV_FN_OUTSTR)(void *, LPWSTR *);
 typedef HRESULT(STDMETHODCALLTYPE *WV_FN_OUTBOOL)(void *, BOOL *);
 typedef HRESULT(STDMETHODCALLTYPE *WV_FN_BOOL)(void *, BOOL);
@@ -55,6 +57,7 @@ enum {
     VIEW_NAVIGATE_TO_STRING = 6,
     VIEW_ADD_NAVIGATION_STARTING = 7,
     VIEW_ADD_NAVIGATION_COMPLETED = 15,
+    VIEW_ADD_SCRIPT_ON_CREATED = 27,
     VIEW_RELOAD = 31,
     VIEW_GO_BACK = 40,
     VIEW_GO_FORWARD = 41,
@@ -62,6 +65,7 @@ enum {
     VIEW_ADD_NEW_WINDOW = 44,
     VIEW_ADD_TITLE_CHANGED = 46,
     VIEW_GET_TITLE = 48,
+    VIEW_ADD_HOST_OBJECT = 49,
 };
 
 IF_GUID(IID_EnvironmentHandler, 0x4e8a3389, 0xc9d8, 0x4bd2, 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d);
@@ -70,6 +74,7 @@ IF_GUID(IID_CompletedHandler, 0xd33a35bf, 0x1c49, 0x4f98, 0x93, 0xab, 0x00, 0x6e
 IF_GUID(IID_StartingHandler, 0x9adbe429, 0xf36d, 0x432b, 0x9d, 0xdc, 0xf8, 0x88, 0x1f, 0xbd, 0x76, 0xe3);
 IF_GUID(IID_TitleHandler, 0xf5f2b923, 0x953e, 0x4042, 0x9f, 0x95, 0xf3, 0xa1, 0x18, 0xaf, 0x1f, 0xd4);
 IF_GUID(IID_NewWindowHandler, 0xd4c185fe, 0xc81c, 0x4989, 0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51);
+IF_GUID(IID_ScriptHandler, 0xb99369f3, 0x9b11, 0x47b5, 0xbc, 0x6f, 0x8e, 0x78, 0x95, 0xfc, 0xea, 0x17);
 IF_GUID(IID_EnvironmentOptions, 0x2fde08a8, 0x1e9a, 0x4766, 0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5);
 
 /* ------------------------------------------------------------------ the host's life */
@@ -100,6 +105,198 @@ static void apply_bounds(HOST *host)
     }
 }
 
+/* ------------------------------------------------------------------ ActiveX bridge for legacy IE pages */
+
+typedef struct ACTIVEX_OBJ ACTIVEX_OBJ;
+typedef struct ACTIVEX_VTBL {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(ACTIVEX_OBJ *This, REFIID iid, void **object);
+    ULONG(STDMETHODCALLTYPE *AddRef)(ACTIVEX_OBJ *This);
+    ULONG(STDMETHODCALLTYPE *Release)(ACTIVEX_OBJ *This);
+    HRESULT(STDMETHODCALLTYPE *GetTypeInfoCount)(ACTIVEX_OBJ *This, UINT *count);
+    HRESULT(STDMETHODCALLTYPE *GetTypeInfo)(ACTIVEX_OBJ *This, UINT index, LCID lcid, ITypeInfo **info);
+    HRESULT(STDMETHODCALLTYPE *GetIDsOfNames)(ACTIVEX_OBJ *This, REFIID iid, LPOLESTR *names, UINT count, LCID lcid,
+                                              DISPID *ids);
+    HRESULT(STDMETHODCALLTYPE *Invoke)(ACTIVEX_OBJ *This, DISPID id, REFIID iid, LCID lcid, WORD flags,
+                                       DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep, UINT *arg_err);
+    IDispatch *(STDMETHODCALLTYPE *Create)(ACTIVEX_OBJ *This, BSTR prog_id);
+} ACTIVEX_VTBL;
+
+struct ACTIVEX_OBJ {
+    const ACTIVEX_VTBL *Vtbl;
+};
+
+static ITypeInfo *g_activex_ti;
+
+static ITypeInfo *activex_typeinfo(void)
+{
+    if (g_activex_ti)
+        return g_activex_ti;
+    static WCHAR param_name[] = L"progId";
+    static WCHAR method_name[] = L"Create";
+    static PARAMDATA params[] = {{param_name, VT_BSTR}};
+    static METHODDATA methods[] = {{method_name, params, 1, 7, CC_STDCALL, 1, DISPATCH_METHOD, VT_DISPATCH}};
+    static INTERFACEDATA iface_data = {methods, 1};
+    ITypeInfo *coclass = nullptr, *iface = nullptr;
+    HREFTYPE href = 0;
+    if (SUCCEEDED(CreateDispTypeInfo(&iface_data, LOCALE_SYSTEM_DEFAULT, &coclass)) && coclass) {
+        if (SUCCEEDED(coclass->lpVtbl->GetRefTypeOfImplType(coclass, 0, &href)))
+            coclass->lpVtbl->GetRefTypeInfo(coclass, href, &iface);
+        coclass->lpVtbl->Release(coclass);
+    }
+    if (iface && InterlockedCompareExchangePointer((PVOID *)&g_activex_ti, iface, nullptr) != nullptr)
+        iface->lpVtbl->Release(iface);
+    return g_activex_ti;
+}
+
+static IDispatch *create_from_progid(LPCWSTR prog_id)
+{
+    if (!prog_id || !*prog_id)
+        return nullptr;
+    CLSID clsid;
+    if (FAILED(CLSIDFromProgID(prog_id, &clsid)))
+        return nullptr;
+    IDispatch *disp = nullptr;
+    if (FAILED(CoCreateInstance(&clsid, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, &IID_IDispatch,
+                                (void **)&disp)))
+        return nullptr;
+    return disp;
+}
+
+static HRESULT STDMETHODCALLTYPE activex_query(ACTIVEX_OBJ *self, REFIID iid, void **object)
+{
+    if (!object)
+        return E_POINTER;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDispatch)) {
+        *object = self;
+        return S_OK;
+    }
+    *object = nullptr;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE activex_add_ref(ACTIVEX_OBJ *self)
+{
+    (void)self;
+    return 2;
+}
+
+static ULONG STDMETHODCALLTYPE activex_release(ACTIVEX_OBJ *self)
+{
+    (void)self;
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE activex_typeinfo_count(ACTIVEX_OBJ *self, UINT *count)
+{
+    (void)self;
+    if (!count)
+        return E_POINTER;
+    *count = activex_typeinfo() ? 1 : 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE activex_get_typeinfo(ACTIVEX_OBJ *self, UINT index, LCID lcid, ITypeInfo **info)
+{
+    (void)self;
+    (void)lcid;
+    if (!info)
+        return E_POINTER;
+    *info = nullptr;
+    if (index != 0)
+        return DISP_E_BADINDEX;
+    ITypeInfo *ti = activex_typeinfo();
+    if (!ti)
+        return E_FAIL;
+    ti->lpVtbl->AddRef(ti);
+    *info = ti;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE activex_get_ids(ACTIVEX_OBJ *self, REFIID iid, LPOLESTR *names, UINT count, LCID lcid,
+                                                 DISPID *ids)
+{
+    (void)self;
+    (void)iid;
+    (void)lcid;
+    if (!names || !ids)
+        return E_POINTER;
+    HRESULT hr = S_OK;
+    for (UINT i = 0; i < count; i++) {
+        if (i == 0 && names[0] && CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE, names[0], -1, L"Create", -1) == CSTR_EQUAL) {
+            ids[0] = 1;
+        } else {
+            ids[i] = DISPID_UNKNOWN;
+            hr = DISP_E_UNKNOWNNAME;
+        }
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE activex_invoke(ACTIVEX_OBJ *self, DISPID id, REFIID iid, LCID lcid, WORD flags,
+                                                DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep, UINT *arg_err)
+{
+    (void)self;
+    (void)iid;
+    (void)lcid;
+    (void)excep;
+    if (id != 1 || !(flags & (DISPATCH_METHOD | DISPATCH_PROPERTYGET)))
+        return DISP_E_MEMBERNOTFOUND;
+    if (!params || params->cArgs != 1)
+        return DISP_E_BADPARAMCOUNT;
+    VARIANT str_arg;
+    VariantInit(&str_arg);
+    HRESULT hr = VariantChangeType(&str_arg, &params->rgvarg[0], 0, VT_BSTR);
+    if (FAILED(hr)) {
+        if (arg_err)
+            *arg_err = 0;
+        return hr;
+    }
+    IDispatch *created = create_from_progid(str_arg.bstrVal);
+    VariantClear(&str_arg);
+    if (result) {
+        VariantInit(result);
+        if (created) {
+            result->vt = VT_DISPATCH;
+            result->pdispVal = created;
+        } else {
+            result->vt = VT_NULL;
+        }
+    } else if (created) {
+        created->lpVtbl->Release(created);
+    }
+    return S_OK;
+}
+
+static IDispatch *STDMETHODCALLTYPE activex_create(ACTIVEX_OBJ *self, BSTR prog_id)
+{
+    (void)self;
+    return create_from_progid(prog_id);
+}
+
+static const ACTIVEX_VTBL g_activex_vtbl = {activex_query,   activex_add_ref, activex_release, activex_typeinfo_count,
+                                            activex_get_typeinfo, activex_get_ids, activex_invoke,  activex_create};
+static ACTIVEX_OBJ g_activex_obj = {&g_activex_vtbl};
+
+static const WCHAR g_ie_compat_script[] =
+    L"(function(){"
+    L"if(typeof window.ClearInterval==='undefined')window.ClearInterval=window.clearInterval;"
+    L"if(typeof window.ClearTimeout==='undefined')window.ClearTimeout=window.clearTimeout;"
+    L"if(typeof window.ActiveXObject==='undefined'&&window.chrome&&window.chrome.webview&&window.chrome.webview.hostObjects){"
+    L"window.ActiveXObject=function(progId){"
+    L"var h=window.chrome.webview.hostObjects.sync.__mimeActiveX;"
+    L"var o=typeof h.Create==='function'?h.Create(String(progId)):h.applyHostFunction('Create',[String(progId)]);"
+    L"if(!o)throw new Error('Automation server can\\'t create object: '+progId);"
+    L"return o;};}"
+    L"document.addEventListener('DOMContentLoaded',function(){"
+    L"var s=document.querySelectorAll('script[for][event]');"
+    L"for(var i=0;i<s.length;i++){(function(el){"
+    L"var t=(el.getAttribute('for')||'').toLowerCase();"
+    L"var ev=(el.getAttribute('event')||'').toLowerCase().replace(/^on/,'').replace(/\\(\\)$/,'');"
+    L"if((t==='window'||t==='document')&&ev){"
+    L"(t==='window'?window:document).addEventListener(ev,function(){(0,eval)(el.textContent);});}"
+    L"})(s[i]);}});"
+    L"})();";
+
 /* ------------------------------------------------------------------ the handlers the runtime calls */
 
 typedef struct HANDLER HANDLER;
@@ -115,6 +312,12 @@ typedef struct HANDLER_VTBL_EVENT {
     ULONG(STDMETHODCALLTYPE *Release)(HANDLER *This);
     HRESULT(STDMETHODCALLTYPE *Invoke)(HANDLER *This, void *sender, void *args);
 } HANDLER_VTBL_EVENT;
+typedef struct HANDLER_VTBL_SCRIPT {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(HANDLER *This, REFIID iid, void **object);
+    ULONG(STDMETHODCALLTYPE *AddRef)(HANDLER *This);
+    ULONG(STDMETHODCALLTYPE *Release)(HANDLER *This);
+    HRESULT(STDMETHODCALLTYPE *Invoke)(HANDLER *This, HRESULT error, LPCWSTR id);
+} HANDLER_VTBL_SCRIPT;
 
 struct HANDLER {
     const void *Vtbl;
@@ -164,6 +367,37 @@ static HANDLER *handler_new(HOST *host, const void *vtbl, const GUID *iid)
 
 static void register_events(HOST *host);
 
+static void finish_ready(HOST *host)
+{
+    if (host->Dead || host->State == HOST_READY)
+        return;
+    host->State = HOST_READY;
+    WV_CALL(WV_FN_BOOL, host->Controller, CTL_PUT_IS_VISIBLE, TRUE);
+    apply_bounds(host);
+    BrowserHostReady(host->Browser);
+    if (host->PendingHtml) {
+        LPWSTR html = host->PendingHtml;
+        host->PendingHtml = nullptr;
+        WV_CALL(WV_FN_STR, host->View, VIEW_NAVIGATE_TO_STRING, html);
+        HeapFree(GetProcessHeap(), 0, html);
+    } else if (host->PendingUrl) {
+        LPWSTR url = host->PendingUrl;
+        host->PendingUrl = nullptr;
+        WV_CALL(WV_FN_STR, host->View, VIEW_NAVIGATE, url);
+        HeapFree(GetProcessHeap(), 0, url);
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE script_done(HANDLER *self, HRESULT error, LPCWSTR id)
+{
+    (void)error;
+    (void)id;
+    finish_ready(self->Host);
+    return S_OK;
+}
+
+static const HANDLER_VTBL_SCRIPT g_script_vtbl = {handler_query, handler_add_ref, handler_release, script_done};
+
 static HRESULT STDMETHODCALLTYPE controller_done(HANDLER *self, HRESULT result, void *controller)
 {
     HOST *host = self->Host;
@@ -183,22 +417,22 @@ static HRESULT STDMETHODCALLTYPE controller_done(HANDLER *self, HRESULT result, 
     }
     WV_CALL(WV_FN_REF, view, 1);
     host->View = view;
-    host->State = HOST_READY;
-    WV_CALL(WV_FN_BOOL, controller, CTL_PUT_IS_VISIBLE, TRUE);
-    apply_bounds(host);
     register_events(host);
-    BrowserHostReady(host->Browser);
-    if (host->PendingHtml) {
-        LPWSTR html = host->PendingHtml;
-        host->PendingHtml = nullptr;
-        WV_CALL(WV_FN_STR, view, VIEW_NAVIGATE_TO_STRING, html);
-        HeapFree(GetProcessHeap(), 0, html);
-    } else if (host->PendingUrl) {
-        LPWSTR url = host->PendingUrl;
-        host->PendingUrl = nullptr;
-        WV_CALL(WV_FN_STR, view, VIEW_NAVIGATE, url);
-        HeapFree(GetProcessHeap(), 0, url);
+
+    VARIANT host_var;
+    VariantInit(&host_var);
+    host_var.vt = VT_DISPATCH;
+    host_var.pdispVal = (IDispatch *)&g_activex_obj;
+    WV_CALL(WV_FN_STR_PTR, view, VIEW_ADD_HOST_OBJECT, L"__mimeActiveX", &host_var);
+
+    HANDLER *script_handler = handler_new(host, &g_script_vtbl, &IID_ScriptHandler);
+    if (script_handler) {
+        HRESULT hr = WV_CALL(WV_FN_STR_PTR, view, VIEW_ADD_SCRIPT_ON_CREATED, g_ie_compat_script, script_handler);
+        handler_release(script_handler);
+        if (SUCCEEDED(hr))
+            return S_OK;
     }
+    finish_ready(host);
     return S_OK;
 }
 

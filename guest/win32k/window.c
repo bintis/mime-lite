@@ -330,11 +330,46 @@ void WndSetText(WND *w, PCWSTR text, ULONG chars)
 
 /* visible regions. */
 
+/* what a window occupies in screen coordinates: its window rectangle cut by its SetWindowRgn shape. */
+static void shaped_window_region(const WND *w, REGION *out)
+{
+    RgnInit(out);
+    if (!w->Shape) {
+        RgnSetRect(out, &w->WindowRect);
+        return;
+    }
+    RgnCopy(out, w->Shape);
+    RgnOffset(out, w->WindowRect.left, w->WindowRect.top);
+    RgnCombineRect(out, out, &w->WindowRect, RGN_AND);
+}
+
+static void cut_shaped_window(REGION *rgn, const WND *w)
+{
+    if (!w->Shape) {
+        RgnCombineRect(rgn, rgn, &w->WindowRect, RGN_DIFF);
+        return;
+    }
+    REGION s;
+    shaped_window_region(w, &s);
+    RgnCombine(rgn, rgn, &s, RGN_DIFF);
+    RgnFree(&s);
+}
+
+static void keep_shaped_window(REGION *rgn, const WND *w)
+{
+    if (!w->Shape)
+        return;
+    REGION s;
+    shaped_window_region(w, &s);
+    RgnCombine(rgn, rgn, &s, RGN_AND);
+    RgnFree(&s);
+}
+
 static void subtract_siblings_above(WND *w, REGION *rgn)
 {
     for (WND *s = w->Prev; s; s = s->Prev)
         if ((s->Style & WS_VISIBLE) && !(s->ExStyle & WS_EX_TRANSPARENT))
-            RgnCombineRect(rgn, rgn, &s->WindowRect, RGN_DIFF);
+            cut_shaped_window(rgn, s);
 }
 
 static void vis_rgn(WND *w, BOOLEAN client, BOOLEAN clip_siblings, BOOLEAN clip_children, REGION *out)
@@ -344,17 +379,22 @@ static void vis_rgn(WND *w, BOOLEAN client, BOOLEAN clip_siblings, BOOLEAN clip_
         return;
     WND *top = WndTopLevel(w);
     RgnSetRect(out, client ? &w->ClientRect : &w->WindowRect);
+    keep_shaped_window(out, w);
     for (WND *c = w; c != top; c = c->Parent) {
         WND *p = c->Parent;
         RgnCombineRect(out, out, &p->ClientRect, RGN_AND);
+        if (p != top)
+            keep_shaped_window(out, p);
         if (c == w ? clip_siblings : (c->Style & WS_CLIPSIBLINGS) != 0)
             subtract_siblings_above(c, out);
     }
     RgnCombineRect(out, out, &top->WindowRect, RGN_AND);
+    if (w != top)
+        keep_shaped_window(out, top);
     if (clip_children)
         for (WND *c = w->FirstChild; c; c = c->Next)
             if ((c->Style & WS_VISIBLE) && !(c->ExStyle & WS_EX_TRANSPARENT))
-                RgnCombineRect(out, out, &c->WindowRect, RGN_DIFF);
+                cut_shaped_window(out, c);
     RgnOffset(out, -top->WindowRect.left, -top->WindowRect.top);
     /* the surface may lag behind the window when it could not grow; never draw past it. */
     RECT surface = {0, 0, top->Surface ? top->Surface->Width : 0, top->Surface ? top->Surface->Height : 0};
@@ -844,7 +884,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             REGION left;
             RgnInit(&left);
             RgnSetRect(&left, &old_screen);
-            RgnCombineRect(&left, &left, &w->WindowRect, RGN_DIFF);
+            cut_shaped_window(&left, w);
             if (!RgnIsEmpty(&left))
                 WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
             RgnFree(&left);
@@ -2202,7 +2242,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
         WndShow(w, SW_MAXIMIZE);
     } else if (style & WS_VISIBLE) {
         if (style & WS_CHILD)
-            WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            WndShow(w, SW_SHOWNA);
         else
             WndShow(w, SW_SHOW);
     }

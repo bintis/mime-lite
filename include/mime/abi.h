@@ -1291,7 +1291,7 @@ typedef struct MimeWinReadback {
     uint64_t serial; /* counts the images the window presented, so a capture can tell whether it changed. */
 } MimeWinReadback;
 
-#define MIME_LAYER_HIDDEN_MAX 16
+#define MIME_LAYER_HIDDEN_MAX 128
 
 /* where a window that presents lies in its top level window, window relative pixels of its own. */
 typedef struct MimeWinLayer {

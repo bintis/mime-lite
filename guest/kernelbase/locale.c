@@ -1055,6 +1055,22 @@ BOOL WINAPI EnumUILanguagesW(UILANGUAGE_ENUMPROCW proc, DWORD flags, LONG_PTR pa
         KbSetError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    LCID lcid = user_lcid();
+    LANGID lang = LANGIDFROMLCID(lcid);
+    if (lang && lang != 0x0409) {
+        WCHAR id_buf[16];
+        PCWSTR first = nullptr;
+        if (flags & MUI_LANGUAGE_NAME) {
+            UINT loc = KbLocaleFromLcid(lcid, FALSE);
+            if (loc != NO_LOCALE)
+                first = KbLocaleName(loc);
+        } else {
+            KbFormat(id_buf, RTL_NUMBER_OF(id_buf), L"%04x", (UINT)lang);
+            first = id_buf;
+        }
+        if (first && !proc((LPWSTR)first, param))
+            return TRUE;
+    }
     proc((flags & MUI_LANGUAGE_NAME) ? L"en-US" : L"0409", param);
     return TRUE;
 }
@@ -1065,9 +1081,25 @@ static BOOL ui_language_list(DWORD flags, PULONG count, PZZWSTR buffer, PULONG s
         KbSetError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    PCWSTR value = (flags & MUI_LANGUAGE_ID) ? L"0409" : L"en-US";
-    ULONG need = (ULONG)wcslen(value) + 2;
-    *count = 1;
+    LCID lcid = user_lcid();
+    LANGID lang = LANGIDFROMLCID(lcid);
+    WCHAR first_id[16];
+    PCWSTR first = nullptr;
+    if (lang && lang != 0x0409) {
+        if (flags & MUI_LANGUAGE_ID) {
+            KbFormat(first_id, RTL_NUMBER_OF(first_id), L"%04x", (UINT)lang);
+            first = first_id;
+        } else {
+            UINT loc = KbLocaleFromLcid(lcid, FALSE);
+            if (loc != NO_LOCALE)
+                first = KbLocaleName(loc);
+        }
+    }
+    PCWSTR fallback = (flags & MUI_LANGUAGE_ID) ? L"0409" : L"en-US";
+    ULONG len1 = first ? (ULONG)wcslen(first) + 1 : 0;
+    ULONG len2 = (ULONG)wcslen(fallback) + 1;
+    ULONG need = len1 + len2 + 1;
+    *count = first ? 2 : 1;
     if (!buffer) {
         *size = need;
         return TRUE;
@@ -1077,7 +1109,9 @@ static BOOL ui_language_list(DWORD flags, PULONG count, PZZWSTR buffer, PULONG s
         KbSetError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
-    memcpy(buffer, value, (need - 1) * sizeof(WCHAR));
+    if (first)
+        memcpy(buffer, first, len1 * sizeof(WCHAR));
+    memcpy(buffer + len1, fallback, len2 * sizeof(WCHAR));
     buffer[need - 1] = 0;
     *size = need;
     return TRUE;

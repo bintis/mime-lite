@@ -479,6 +479,7 @@ static void locale(PCWSTR sid)
     widen(name, RTL_NUMBER_OF(name), HalBootInfo->locale_name[0] ? HalBootInfo->locale_name : "en-US");
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%04x", lcid & 0xFFFF);
     set_sz(CONTROL L"\\Nls\\Language", L"Default", REG_SZ, text);
+    set_sz(CONTROL L"\\Nls\\Language", L"InstallLanguage", REG_SZ, text);
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%u", HalBootInfo->ansi_code_page ? HalBootInfo->ansi_code_page : 1252);
     set_sz(CONTROL L"\\Nls\\CodePage", L"ACP", REG_SZ, text);
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%u", HalBootInfo->oem_code_page ? HalBootInfo->oem_code_page : 437);

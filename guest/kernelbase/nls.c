@@ -92,8 +92,12 @@ static UINT resolve_code_page(UINT cp)
         return g_oemcp;
     case CP_MACCP:
         return KbLocaleCodePage(LOCALE_SYSTEM_DEFAULT, 2);
-    case CP_THREAD_ACP:
-        return KbLocaleCodePage(NtCurrentTeb()->CurrentLocale, 0);
+    case CP_THREAD_ACP: {
+        LCID lcid = NtCurrentTeb()->CurrentLocale;
+        if (!lcid || LANGIDFROMLCID(lcid) == LANG_INVARIANT)
+            return g_acp;
+        return KbLocaleCodePage(lcid, 0);
+    }
     default:
         return cp;
     }

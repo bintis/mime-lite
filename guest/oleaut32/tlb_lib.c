@@ -23,6 +23,7 @@ static void copy_wide(WCHAR *to, const WCHAR *from, size_t capacity)
 typedef struct CACHE_ENTRY {
     struct CACHE_ENTRY *Next;
     WCHAR *Path;
+    int ResourceId;
     SYSKIND Syskind;
     TL_LIB *Lib;
 } CACHE_ENTRY;
@@ -56,12 +57,14 @@ static BOOL try_addref(TL_LIB *lib)
     }
 }
 
-static TL_LIB *cache_find(const WCHAR *path, SYSKIND syskind)
+static TL_LIB *cache_find(const WCHAR *path, int resource_id, SYSKIND syskind)
 {
+    int eff_id = resource_id < 0 ? 1 : resource_id;
     TL_LIB *found = nullptr;
     cache_lock();
     for (CACHE_ENTRY *e = g_cache; e; e = e->Next)
-        if (!_wcsicmp(e->Path, path) && (syskind == (SYSKIND)-1 || e->Syskind == syskind) && try_addref(e->Lib)) {
+        if (!_wcsicmp(e->Path, path) && e->ResourceId == eff_id && (syskind == (SYSKIND)-1 || e->Syskind == syskind) &&
+            try_addref(e->Lib)) {
             found = e->Lib;
             break;
         }
@@ -69,13 +72,14 @@ static TL_LIB *cache_find(const WCHAR *path, SYSKIND syskind)
     return found;
 }
 
-static void cache_add(TL_LIB *lib, const WCHAR *path, SYSKIND syskind)
+static void cache_add(TL_LIB *lib, const WCHAR *path, int resource_id, SYSKIND syskind)
 {
     CACHE_ENTRY *e = AutAllocZero(sizeof(*e) + (wcslen(path) + 1) * sizeof(WCHAR));
     if (!e)
         return;
     e->Path = (WCHAR *)(e + 1);
     wcscpy(e->Path, path);
+    e->ResourceId = resource_id < 0 ? 1 : resource_id;
     e->Syskind = syskind;
     e->Lib = lib;
     cache_lock();
@@ -123,7 +127,7 @@ TL_LIB *TlLibCreate(void)
 void TlLibDestroy(TL_LIB *lib)
 {
     cache_remove(lib);
-    for (ULONG i = 0; i < lib->ImportCount && lib->ImportedLibs; i++)
+    for (ULONG i = 0; i < lib->ImportedCap && lib->ImportedLibs; i++)
         AutRelease(lib->ImportedLibs[i]);
     if (lib->ReleaseImage)
         lib->ReleaseImage(lib->ImageContext, lib->Image);
@@ -607,15 +611,31 @@ const ITypeCompVtbl g_typelib_comp_vtbl = {lc_query, lc_addref, lc_release, lc_b
 
 /* ------------------------------------------------------------------ imported libraries */
 
+HRESULT TlEnsureImportedLibs(TL_LIB *lib, ULONG need)
+{
+    if (need <= lib->ImportedCap)
+        return S_OK;
+    ULONG cap = lib->ImportedCap ? lib->ImportedCap * 2 : 8;
+    while (cap < need)
+        cap *= 2;
+    ITypeLib **grown = TlAlloc(lib, (SIZE_T)cap * sizeof(ITypeLib *));
+    if (!grown)
+        return E_OUTOFMEMORY;
+    memset(grown, 0, (SIZE_T)cap * sizeof(ITypeLib *));
+    if (lib->ImportedCap && lib->ImportedLibs)
+        memcpy(grown, lib->ImportedLibs, (SIZE_T)lib->ImportedCap * sizeof(ITypeLib *));
+    lib->ImportedLibs = grown;
+    lib->ImportedCap = cap;
+    return S_OK;
+}
+
 static HRESULT import_lib(TL_LIB *lib, ULONG index, ITypeLib **out)
 {
     EnterCriticalSection(&lib->Lock);
-    if (!lib->ImportedLibs) {
-        lib->ImportedLibs = TlAlloc(lib, (SIZE_T)lib->ImportCount * sizeof(ITypeLib *));
-        if (!lib->ImportedLibs) {
-            LeaveCriticalSection(&lib->Lock);
-            return E_OUTOFMEMORY;
-        }
+    ULONG need = lib->ImportCount > index + 1 ? lib->ImportCount : index + 1;
+    if (FAILED(TlEnsureImportedLibs(lib, need))) {
+        LeaveCriticalSection(&lib->Lock);
+        return E_OUTOFMEMORY;
     }
     ITypeLib *loaded = lib->ImportedLibs[index];
     LeaveCriticalSection(&lib->Lock);
@@ -648,6 +668,11 @@ static HRESULT import_lib(TL_LIB *lib, ULONG index, ITypeLib **out)
     if (FAILED(hr))
         return hr;
     EnterCriticalSection(&lib->Lock);
+    if (FAILED(TlEnsureImportedLibs(lib, index + 1))) {
+        LeaveCriticalSection(&lib->Lock);
+        loaded->lpVtbl->Release(loaded);
+        return E_OUTOFMEMORY;
+    }
     if (lib->ImportedLibs[index]) {
         loaded->lpVtbl->Release(loaded);
         loaded = lib->ImportedLibs[index];
@@ -826,6 +851,13 @@ static HRESULT map_file(const WCHAR *path, IMAGE_HOLD **hold, const BYTE **image
     return S_OK;
 }
 
+static BOOL CALLBACK first_typelib_res(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR param)
+{
+    HRSRC *out = (HRSRC *)param;
+    *out = FindResourceW(module, name, type);
+    return *out == nullptr;
+}
+
 /* the TYPELIB resource numbered id, or the first one. */
 static HRESULT load_resource(const WCHAR *path, int id, IMAGE_HOLD **hold, const BYTE **image, SIZE_T *size)
 {
@@ -835,10 +867,8 @@ static HRESULT load_resource(const WCHAR *path, int id, IMAGE_HOLD **hold, const
     if (!module)
         return TYPE_E_CANTLOADLIBRARY;
     HRSRC found = FindResourceW(module, MAKEINTRESOURCEW(id < 0 ? 1 : id), L"TYPELIB");
-    if (!found && id < 0) {
-        /* any number will do. */
-        found = nullptr;
-    }
+    if (!found && id < 0)
+        EnumResourceNamesW(module, L"TYPELIB", first_typelib_res, (LONG_PTR)&found);
     if (!found) {
         FreeLibrary(module);
         return TYPE_E_CANTLOADLIBRARY;
@@ -862,14 +892,18 @@ static HRESULT load_resource(const WCHAR *path, int id, IMAGE_HOLD **hold, const
     return S_OK;
 }
 
-HRESULT TlLoadFile(LPCOLESTR file, SYSKIND kind, TL_LIB **result)
+static HRESULT load_file_ex(LPCOLESTR file, SYSKIND kind, TL_LIB **result, int *res_id_out)
 {
     WCHAR full[MAX_PATH];
     int resource_id;
     *result = nullptr;
+    if (res_id_out)
+        *res_id_out = -1;
     HRESULT hr = resolve_path(file, full, &resource_id);
     if (FAILED(hr))
         return hr;
+    if (res_id_out)
+        *res_id_out = resource_id;
     /* 64-bit windows only ships stdole32.tlb's contents as stdole2.tlb. */
     const WCHAR *name = wcsrchr(full, L'\\');
     WCHAR stdole[MAX_PATH];
@@ -880,7 +914,7 @@ HRESULT TlLoadFile(LPCOLESTR file, SYSKIND kind, TL_LIB **result)
             wcscpy(full, stdole);
     }
     SYSKIND key = kind;
-    TL_LIB *cached = cache_find(full, key);
+    TL_LIB *cached = cache_find(full, resource_id, key);
     if (cached) {
         *result = cached;
         return S_OK;
@@ -909,9 +943,14 @@ HRESULT TlLoadFile(LPCOLESTR file, SYSKIND kind, TL_LIB **result)
         return hr;
     }
     lib->Path = TlStrDup(lib, full);
-    cache_add(lib, full, key);
+    cache_add(lib, full, resource_id, key);
     *result = lib;
     return S_OK;
+}
+
+HRESULT TlLoadFile(LPCOLESTR file, SYSKIND kind, TL_LIB **result)
+{
+    return load_file_ex(file, kind, result, nullptr);
 }
 
 static SYSKIND syskind_of_flags(REGKIND kind)
@@ -938,11 +977,19 @@ WINOLEAUTAPI HRESULT WINAPI LoadTypeLibEx(LPCOLESTR file, REGKIND regkind, IType
     if (!*file)
         return STG_E_FILENOTFOUND;
     TL_LIB *lib;
-    HRESULT hr = TlLoadFile(file, syskind_of_flags((REGKIND)flags), &lib);
+    int resource_id = -1;
+    HRESULT hr = load_file_ex(file, syskind_of_flags((REGKIND)flags), &lib, &resource_id);
     if (FAILED(hr))
         return hr;
-    if (mode == REGKIND_REGISTER || (mode == REGKIND_DEFAULT && !looks_like_path(file)))
-        RegisterTypeLib((ITypeLib *)lib, lib->Path, nullptr);
+    if (mode == REGKIND_REGISTER || (mode == REGKIND_DEFAULT && !looks_like_path(file))) {
+        WCHAR reg_path[MAX_PATH + 16];
+        if (resource_id > 1 && lib->Path) {
+            wsprintfW(reg_path, L"%ls\\%d", lib->Path, resource_id);
+            RegisterTypeLib((ITypeLib *)lib, reg_path, nullptr);
+        } else {
+            RegisterTypeLib((ITypeLib *)lib, lib->Path, nullptr);
+        }
+    }
     *out = (ITypeLib *)lib;
     return S_OK;
 }
@@ -1214,18 +1261,18 @@ WINOLEAUTAPI HRESULT WINAPI UnRegisterTypeLibForUser(REFGUID guid, WORD major, W
     return hr;
 }
 
-/* same major version and the highest minor not below the one asked for. */
+/* same major version and the highest minor not below the one asked for; 0xFFFF.0xFFFF picks the highest registered version. */
 static BOOL find_version(HKEY libkey, WORD major, WORD minor, WORD *found_major, WORD *found_minor)
 {
     WCHAR name[40];
     BOOL found = FALSE;
-    WORD best_minor = 0;
+    WORD best_major = 0, best_minor = 0;
     for (DWORD i = 0;; i++) {
         DWORD size = 40;
         if (RegEnumKeyExW(libkey, i, name, &size, nullptr, nullptr, nullptr, nullptr))
             break;
         WCHAR *dot = wcschr(name, L'.');
-        if (!dot)
+        if (!dot || dot == name || !dot[1])
             continue;
         *dot = 0;
         WCHAR *end;
@@ -1236,7 +1283,7 @@ static BOOL find_version(HKEY libkey, WORD major, WORD minor, WORD *found_major,
                 break;
             vm = vm * 16 + d;
         }
-        if (*end || vm != major)
+        if (*end || vm > 0xFFFF)
             continue;
         for (end = dot + 1; *end; end++) {
             int d = *end >= L'0' && *end <= L'9' ? *end - L'0' : (*end | 0x20) >= L'a' && (*end | 0x20) <= L'f' ? (*end | 0x20) - L'a' + 10 : -1;
@@ -1244,7 +1291,30 @@ static BOOL find_version(HKEY libkey, WORD major, WORD minor, WORD *found_major,
                 break;
             vn = vn * 16 + d;
         }
-        if (*end || vn < minor)
+        if (*end || vn > 0xFFFF)
+            continue;
+        if (major == 0xFFFF && minor == 0xFFFF) {
+            if (!found || vm > best_major || (vm == best_major && vn > best_minor)) {
+                found = TRUE;
+                best_major = (WORD)vm;
+                best_minor = (WORD)vn;
+                *found_major = (WORD)vm;
+                *found_minor = (WORD)vn;
+            }
+            continue;
+        }
+        if (vm != major)
+            continue;
+        if (minor == 0xFFFF) {
+            if (!found || vn > best_minor) {
+                found = TRUE;
+                best_minor = (WORD)vn;
+                *found_major = (WORD)vm;
+                *found_minor = (WORD)vn;
+            }
+            continue;
+        }
+        if (vn < minor)
             continue;
         if (!found || vn > best_minor || vn == minor) {
             if (vn == minor) {
@@ -1261,7 +1331,19 @@ static BOOL find_version(HKEY libkey, WORD major, WORD minor, WORD *found_major,
     return found;
 }
 
-/* tries the exact language, then the primary language, then neutral. */
+static BOOL is_hex_subkey(const WCHAR *s)
+{
+    if (!*s)
+        return FALSE;
+    for (; *s; s++) {
+        WCHAR c = *s;
+        if (!((c >= L'0' && c <= L'9') || ((c | 0x20) >= L'a' && (c | 0x20) <= L'f')))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* tries the exact language, then the primary language, then neutral, then any registered LCID subkey. */
 static HRESULT registered_path(HKEY classes, REFGUID guid, WORD major, WORD minor, LCID lcid, SYSKIND syskind,
                                BSTR *path)
 {
@@ -1279,7 +1361,12 @@ static HRESULT registered_path(HKEY classes, REFGUID guid, WORD major, WORD mino
     RegCloseKey(libkey);
     WCHAR version[16];
     format_version(vm, vn, version);
-    LCID tries[3] = {lcid, lcid & 0x3FF, 0};
+    LCID resolved = lcid;
+    if (resolved == LOCALE_USER_DEFAULT)
+        resolved = GetUserDefaultLCID();
+    else if (resolved == LOCALE_SYSTEM_DEFAULT)
+        resolved = GetSystemDefaultLCID();
+    LCID tries[3] = {resolved, resolved & 0x3FF, 0};
     const WCHAR *platform = syskind_name(syskind);
     for (int i = 0; i < 3; i++) {
         if (i && tries[i] == tries[i - 1])
@@ -1293,6 +1380,27 @@ static HRESULT registered_path(HKEY classes, REFGUID guid, WORD major, WORD mino
             return *path ? S_OK : E_OUTOFMEMORY;
         }
     }
+    WCHAR verpath[240];
+    wsprintfW(verpath, L"TypeLib\\%ls\\%ls", g, version);
+    HKEY verkey;
+    if (!RegOpenKeyExW(classes, verpath, 0, KEY_READ, &verkey)) {
+        for (DWORD i = 0;; i++) {
+            WCHAR l[40], sub[300], value[MAX_PATH];
+            DWORD lsize = ARRAYSIZE(l);
+            if (RegEnumKeyExW(verkey, i, l, &lsize, nullptr, nullptr, nullptr, nullptr))
+                break;
+            if (!is_hex_subkey(l))
+                continue;
+            DWORD size = sizeof(value);
+            wsprintfW(sub, L"TypeLib\\%ls\\%ls\\%ls\\%ls", g, version, l, platform);
+            if (!RegGetValueW(classes, sub, nullptr, RRF_RT_REG_SZ, nullptr, value, &size) && value[0]) {
+                RegCloseKey(verkey);
+                *path = SysAllocString(value);
+                return *path ? S_OK : E_OUTOFMEMORY;
+            }
+        }
+        RegCloseKey(verkey);
+    }
     return TYPE_E_LIBNOTREGISTERED;
 }
 
@@ -1302,7 +1410,17 @@ WINOLEAUTAPI HRESULT WINAPI QueryPathOfRegTypeLib(REFGUID guid, USHORT major, US
         return E_INVALIDARG;
     *path = nullptr;
     SYSKIND native = sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32;
-    HRESULT hr = registered_path(HKEY_CLASSES_ROOT, guid, major, minor, lcid, native, path);
+    HKEY user_classes = nullptr;
+    HRESULT hr = TYPE_E_LIBNOTREGISTERED;
+    if (!RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, KEY_READ, &user_classes)) {
+        hr = registered_path(user_classes, guid, major, minor, lcid, native, path);
+        if (FAILED(hr) && native == SYS_WIN64)
+            hr = registered_path(user_classes, guid, major, minor, lcid, SYS_WIN32, path);
+        RegCloseKey(user_classes);
+        if (SUCCEEDED(hr))
+            return hr;
+    }
+    hr = registered_path(HKEY_CLASSES_ROOT, guid, major, minor, lcid, native, path);
     if (FAILED(hr) && native == SYS_WIN64)
         hr = registered_path(HKEY_CLASSES_ROOT, guid, major, minor, lcid, SYS_WIN32, path);
     return hr;

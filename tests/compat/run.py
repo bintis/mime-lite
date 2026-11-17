@@ -61,7 +61,11 @@ CASES = {
     "wgl-accum-format": ["kernel32", "user32", "gdi32"],
     "tab-hittest": ["kernel32", "user32", "comctl32"],
     "window-maximize-workarea": ["kernel32", "user32"],
+    "window-shape-clip": ["kernel32", "user32", "gdi32"],
     "windowscodecsext-proxy": ["kernel32"],
+    "ole-typeinfo-marshal": ["kernel32", "user32", "ole32", "oleaut32"],
+    "typelib-wildcard-import": ["kernel32", "advapi32", "ole32", "oleaut32"],
+    "ui-pane-controls": ["kernel32", "user32", "comctl32", "ole32", "oleaut32"],
 }
 
 

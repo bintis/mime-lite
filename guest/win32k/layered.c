@@ -346,8 +346,15 @@ int NTAPI NtUserSetWindowRgn(HWND hwnd, HRGN region, BOOL redraw)
                 if (redraw)
                     WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN);
                 redraw_all(w);
-            } else if (redraw && w->Parent) {
-                WndInvalidateRegion(w->Parent, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            } else if (redraw) {
+                WND *top = WndTopLevel(w);
+                if (top) {
+                    REGION box;
+                    RgnInit(&box);
+                    RgnSetRect(&box, &w->WindowRect);
+                    WndInvalidateRegion(top, &box, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN);
+                    RgnFree(&box);
+                }
             }
             ok = 1;
         }

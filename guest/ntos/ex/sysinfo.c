@@ -1159,7 +1159,7 @@ NTSTATUS NTAPI NtQueryDefaultLocale(BOOLEAN user, LCID *locale)
 
 NTSTATUS NTAPI NtQueryDefaultUILanguage(LANGID *lang)
 {
-    LANGID l = 0x0409;
+    LANGID l = (LANGID)((HalBootInfo->locale_lcid ? HalBootInfo->locale_lcid : 0x0409) & 0xFFFF);
     return KiCopyToUser(lang, &l, sizeof(l));
 }
 
