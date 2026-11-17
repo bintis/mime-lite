@@ -603,8 +603,22 @@ WINOLEAPI HRESULT WINAPI CoRegisterClassObject(REFCLSID clsid, IUnknown *object,
     BOOL publish = local && !(flags & REGCLS_SUSPENDED);
     entry->Published = publish;
     ReleaseSRWLockExclusive(&g_class_lock);
-    if (publish)
-        OrpcClassPublish(clsid, object, flags, entry->Cookie);
+    if (publish) {
+        hr = OrpcClassPublish(clsid, object, flags, entry->Cookie);
+        if (FAILED(hr)) {
+            AcquireSRWLockExclusive(&g_class_lock);
+            CLASS_ENTRY **link = &g_classes;
+            while (*link && *link != entry)
+                link = &(*link)->Next;
+            if (*link == entry)
+                *link = entry->Next;
+            ReleaseSRWLockExclusive(&g_class_lock);
+            *cookie = 0;
+            object->lpVtbl->Release(object);
+            OleFree(entry);
+            return hr;
+        }
+    }
     return S_OK;
 }
 
@@ -943,6 +957,7 @@ PSECURITY_DESCRIPTOR OleUserDescriptor(ULONG mask)
 {
     static const BYTE system_sid[12] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
     static const BYTE admins_sid[16] = {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0};
+    static const BYTE users_sid[16] = {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x21, 0x02, 0, 0};
     BYTE *sd = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 512);
     if (!sd)
         return nullptr;
@@ -961,9 +976,14 @@ PSECURITY_DESCRIPTOR OleUserDescriptor(ULONG mask)
             user_sid = *(BYTE **)user;
         NtClose(token);
     }
-    const BYTE *sids[3] = {user_sid, system_sid, admins_sid};
+    /*
+     * A SYSTEM service may open the table first at boot, leaving SYSTEM as the creator user_sid. Grant BUILTIN\Users as
+     * well so unelevated interactive user servers (e.g. RunAs="Interactive User") can still open the table while
+     * restricted sandbox tokens remain denied on their second-pass RestrictedSids check.
+     */
+    const BYTE *sids[4] = {user_sid, system_sid, admins_sid, users_sid};
     USHORT count = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (!sids[i])
             continue;
         USHORT length = (USHORT)(8 + 8 + sids[i][1] * 4);

@@ -47,8 +47,10 @@ typedef struct LOCAL_CLASS {
 static LOCAL_CLASS *g_local;
 static SRWLOCK g_local_lock = SRWLOCK_INIT;
 
-static ULONG64 creation_time(DWORD pid)
+static ULONG64 creation_time(DWORD pid, BOOL *denied)
 {
+    if (denied)
+        *denied = FALSE;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     FILETIME created, exited, kernel, user;
     ULONG64 value = 0;
@@ -56,6 +58,8 @@ static ULONG64 creation_time(DWORD pid)
         if (GetProcessTimes(process, &created, &exited, &kernel, &user))
             value = ((ULONG64)created.dwHighDateTime << 32) | created.dwLowDateTime;
         CloseHandle(process);
+    } else if (denied && GetLastError() == ERROR_ACCESS_DENIED) {
+        *denied = TRUE;
     }
     return value;
 }
@@ -63,7 +67,12 @@ static ULONG64 creation_time(DWORD pid)
 /* registrations of processes that are gone do not count. */
 static BOOL alive(const CLASS_ENTRY_SHARED *e)
 {
-    return e->Pid == GetCurrentProcessId() || (e->Created && creation_time(e->Pid) == e->Created);
+    if (e->Pid == GetCurrentProcessId())
+        return TRUE;
+    if (!e->Created)
+        return FALSE;
+    BOOL denied = FALSE;
+    return creation_time(e->Pid, &denied) == e->Created || denied;
 }
 
 static HRESULT table_open(void)
@@ -156,7 +165,7 @@ HRESULT OrpcClassPublish(REFCLSID clsid, IUnknown *factory, DWORD flags, DWORD c
         slot->Used = 1;
         slot->Clsid = *clsid;
         slot->Pid = GetCurrentProcessId();
-        slot->Created = creation_time(slot->Pid);
+        slot->Created = creation_time(slot->Pid, nullptr);
         slot->Cookie = cookie;
         slot->Flags = flags;
         slot->ObjrefSize = size;
