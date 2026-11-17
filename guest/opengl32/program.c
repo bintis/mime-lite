@@ -552,14 +552,13 @@ static void link_stages(GlProgram *p, const char *vs, const char *fs, const char
     }
     if (!gl_program_stages_ok(p, control, evaluation, geometry))
         return;
-    /* a separable program of one stage is built with stand-ins for the others. */
+    /* OpenGL allows graphics programs without a fragment shader (transform feedback or rasterizer discard),
+       and a separable program of one stage is built with stand-ins for the others. */
     char *standin = nullptr;
-    if (p->separable) {
-        if (!vs)
-            vs = fs ? (standin = gl_standin_vertex(fs)) : "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }\n";
-        if (!fs)
-            fs = "#version 330 core\nvoid main() { }\n";
-    }
+    if (p->separable && !vs)
+        vs = fs ? (standin = gl_standin_vertex(fs)) : "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }\n";
+    if (!fs && (p->separable || vs))
+        fs = "#version 330 core\nvoid main() { }\n";
     link_program(p, vs, fs, FALSE);
     gl_free(standin);
 }
@@ -766,6 +765,7 @@ static void take_reflection(GlProgram *p)
         block->name = gl_strdup((const char *)base + blocks[i].name_offset);
         block->bytes = blocks[i].bytes;
         block->stages = blocks[i].stages;
+        block->binding = blocks[i].binding >= 0 ? (GLuint)blocks[i].binding : 0;
     }
     p->ublock = gl_alloc(p->ublock_size + 16);
     p->ublock_dirty = TRUE;

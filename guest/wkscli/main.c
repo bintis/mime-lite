@@ -198,12 +198,13 @@ NET_API_STATUS WINAPI NetWkstaGetInfo(LPWSTR server, DWORD level, LPBYTE *buffer
         return NERR_InternalError;
     const SIZE_T offsets[3] = {offsetof(WKSTA_INFO_102, wki102_computername), offsetof(WKSTA_INFO_102, wki102_langroup),
                                offsetof(WKSTA_INFO_102, wki102_lanroot)};
-    const unsigned short *strings[3] = {in->wki102_computername, in->wki102_langroup, in->wki102_lanroot};
+    const unsigned short *strings[3] = {in->wki102_computername, in->wki102_langroup, level == 100 ? nullptr : in->wki102_lanroot};
     SIZE_T size = level == 100 ? sizeof(WKSTA_INFO_100) : level == 101 ? sizeof(WKSTA_INFO_101) : sizeof(WKSTA_INFO_102);
     *buffer = flatten(in, size, offsets, strings, level == 100 ? 2 : 3);
     MIDL_user_free(in->wki102_computername);
     MIDL_user_free(in->wki102_langroup);
-    MIDL_user_free(in->wki102_lanroot);
+    if (level != 100)
+        MIDL_user_free(in->wki102_lanroot);
     MIDL_user_free(in);
     return *buffer ? NO_ERROR : ERROR_NOT_ENOUGH_MEMORY;
 }
@@ -232,6 +233,8 @@ NET_API_STATUS WINAPI NetWkstaUserGetInfo(LPWSTR reserved, DWORD level, LPBYTE *
         return status;
     if (level == 0) {
         WKSTA_USER_INFO_0 *in = info.UserInfo0;
+        if (!in)
+            return NERR_InternalError;
         const SIZE_T offsets[1] = {0};
         const unsigned short *strings[1] = {in->wkui0_username};
         *buffer = flatten(in, sizeof(*in), offsets, strings, 1);
@@ -239,6 +242,8 @@ NET_API_STATUS WINAPI NetWkstaUserGetInfo(LPWSTR reserved, DWORD level, LPBYTE *
         MIDL_user_free(in);
     } else if (level == 1101) {
         WKSTA_USER_INFO_1101 *in = info.UserInfo1101;
+        if (!in)
+            return NERR_InternalError;
         const SIZE_T offsets[1] = {0};
         const unsigned short *strings[1] = {in->wkui1101_oth_domains};
         *buffer = flatten(in, sizeof(*in), offsets, strings, 1);
@@ -246,6 +251,8 @@ NET_API_STATUS WINAPI NetWkstaUserGetInfo(LPWSTR reserved, DWORD level, LPBYTE *
         MIDL_user_free(in);
     } else {
         WKSTA_USER_INFO_1 *in = info.UserInfo1;
+        if (!in)
+            return NERR_InternalError;
         const SIZE_T offsets[4] = {offsetof(WKSTA_USER_INFO_1, wkui1_username),
                                    offsetof(WKSTA_USER_INFO_1, wkui1_logon_domain),
                                    offsetof(WKSTA_USER_INFO_1, wkui1_oth_domains),

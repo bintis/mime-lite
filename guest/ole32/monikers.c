@@ -155,12 +155,12 @@ WINOLEAPI HRESULT WINAPI CreateItemMoniker(LPCOLESTR delimiter, LPCOLESTR item, 
     if (!moniker)
         return E_INVALIDARG;
     *moniker = nullptr;
-    if (!delimiter || !item)
+    if (!item)
         return E_INVALIDARG;
     MK *mk = mk_new(KIND_ITEM);
     if (!mk)
         return E_OUTOFMEMORY;
-    mk->Delimiter = duplicate(delimiter);
+    mk->Delimiter = duplicate(delimiter ? delimiter : L"");
     mk->Name = duplicate(item);
     if (!mk->Delimiter || !mk->Name) {
         mk_release(&mk->Interface);

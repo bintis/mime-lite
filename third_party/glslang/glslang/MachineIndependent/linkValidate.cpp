@@ -165,6 +165,10 @@ void TIntermediate::checkStageIO(TInfoSink& infoSink, TIntermediate& unit) {
     if (spvVersion.vulkan > 0) {
         for (auto& nextStageInterm : unitLinkerObjects) {
             auto* nextStageSymbol = nextStageInterm->getAsSymbolNode();
+            // Built-ins such as gl_SampleMaskIn are supplied by rasterization.
+            // Match the upstream checkStageIO rule that excludes gl_ inputs.
+            if (nextStageSymbol->getName().compare(0, 3, "gl_") == 0)
+                continue;
             bool found = false;
             for (auto& curStageInterm : linkerObjects) {
                 if (isSameSymbol(curStageInterm->getAsSymbolNode(), getStage(), nextStageSymbol, unit.getStage())) {

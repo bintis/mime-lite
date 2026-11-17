@@ -583,6 +583,16 @@ typedef struct GlStages {
     GLuint active_program;     /* glActiveShaderProgram of the default pipeline. */
 } GlStages;
 
+typedef struct GlProxyLevel {
+    BOOL defined;
+    GLenum internal_format;
+    uint32_t width, height, depth;
+    uint32_t samples;
+    BOOL compressed;
+} GlProxyLevel;
+
+enum { PROXY_SLOTS = 9, PROXY_LEVELS = 16 };
+
 typedef struct GlContext {
     GlShared *shared;
     int pixel_format;
@@ -623,6 +633,7 @@ typedef struct GlContext {
     GLuint active_texture;
     GLuint units[32][12]; /* see texture.c: unit slots by target. */
     GLuint sampler_units[32]; /* the sampler object bound to each unit, 0 for none. */
+    GlProxyLevel proxy[PROXY_SLOTS][PROXY_LEVELS]; /* proxy texture capability metadata per target and level. */
     GLenum draw_buffer, read_buffer; /* default framebuffer. */
 
     /* fixed state. */
@@ -759,6 +770,7 @@ GlBuffer *gl_bound_buffer(GlContext *ctx, GLenum target);
 GlTexture *gl_texture(GlContext *ctx, GLuint name);
 GlTexture *gl_texture_create(GlContext *ctx, GLuint name, GLenum target);
 GLuint *gl_texture_slot(GlContext *ctx, GLenum target);
+BOOL gl_is_proxy_target(GLenum target);
 void gl_texture_copy_sub(GlContext *ctx, GlTexture *t, GLint level, uint32_t slice, GLint dx, GLint dy, GLint x, GLint y,
                          GLsizei w, GLsizei h);
 BOOL gl_texture_read_compressed(GlContext *ctx, GlTexture *t, GLint level, uint32_t slice, GLint x, GLint y, GLsizei w,

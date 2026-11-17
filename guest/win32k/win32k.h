@@ -803,6 +803,7 @@ typedef struct WND {
     ULONG TouchFlags;
     ULONG DisplayAffinity; /* WDA_*, how captures show the window. */
     int PixelFormat;
+    DC *OwnDC; /* CS_OWNDC client DC, retained until the window is destroyed. */
     WND_PROP *Props;
     ULONG PropCount;
     ULONG PropCapacity;
@@ -1093,6 +1094,7 @@ void PaintPresent(WND *top);
 HDC PaintGetDC(WND *w, HRGN clip, ULONG flags);
 HDC PaintGetMonitorDC(ULONG index);
 void PaintReleaseDC(DC *dc);
+void PaintRefreshDC(DC *dc);
 HDC PaintBegin(WND *w, PAINTSTRUCT *ps);
 void PaintEnd(WND *w, const PAINTSTRUCT *ps);
 void PaintRetireSurface(SURFACE *s);

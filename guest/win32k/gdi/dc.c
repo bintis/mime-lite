@@ -8,7 +8,10 @@ GDI_OBJECT *GdiStockObject(int index);
 
 DC *DcLookup(HDC hdc)
 {
-    return (DC *)GdiLookup(hdc, GDI_TYPE_DC);
+    DC *dc = (DC *)GdiLookup(hdc, GDI_TYPE_DC);
+    if (dc)
+        PaintRefreshDC(dc);
+    return dc;
 }
 
 static void select_ref(GDI_OBJECT *o)
@@ -128,6 +131,8 @@ static void free_saved(DC *dc)
 
 void DcFree(DC *dc)
 {
+    if (dc->Window && dc->Window->OwnDC == dc)
+        dc->Window->OwnDC = nullptr;
     free_saved(dc);
     select_unref(&dc->State.Brush->Header);
     select_unref(&dc->State.Pen->Header);

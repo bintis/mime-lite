@@ -47,6 +47,37 @@ static int slot_of(GLenum target)
     }
 }
 
+static int proxy_slot(GLenum target)
+{
+    switch (target) {
+    case GL_PROXY_TEXTURE_1D:
+        return 0;
+    case GL_PROXY_TEXTURE_2D:
+        return 1;
+    case GL_PROXY_TEXTURE_3D:
+        return 2;
+    case GL_PROXY_TEXTURE_CUBE_MAP:
+        return 3;
+    case GL_PROXY_TEXTURE_1D_ARRAY:
+        return 4;
+    case GL_PROXY_TEXTURE_2D_ARRAY:
+        return 5;
+    case GL_PROXY_TEXTURE_RECTANGLE:
+        return 6;
+    case GL_PROXY_TEXTURE_CUBE_MAP_ARRAY:
+        return gl_host_has(MIME_GPU_FEATURE_CUBE_ARRAY) ? 7 : -1;
+    case GL_PROXY_TEXTURE_2D_MULTISAMPLE:
+        return 8;
+    default:
+        return -1;
+    }
+}
+
+BOOL gl_is_proxy_target(GLenum target)
+{
+    return proxy_slot(target) >= 0;
+}
+
 static uint32_t mtl_type_of(GLenum target)
 {
     switch (target) {
@@ -527,6 +558,97 @@ static BOOL define(GlContext *ctx, GlTexture *t, GLint level, GLenum internal, G
     return TRUE;
 }
 
+static void proxy_limits(GLenum target, uint32_t *max_w, uint32_t *max_h, uint32_t *max_d, uint32_t *max_levels,
+                         BOOL *shift_h, BOOL *shift_d)
+{
+    *max_w = 16384;
+    *max_h = 16384;
+    *max_d = 1;
+    *max_levels = 15;
+    *shift_h = TRUE;
+    *shift_d = FALSE;
+    switch (target) {
+    case GL_PROXY_TEXTURE_1D:
+        *max_h = 1;
+        *shift_h = FALSE;
+        break;
+    case GL_PROXY_TEXTURE_1D_ARRAY:
+        *max_h = 2048;
+        *shift_h = FALSE;
+        break;
+    case GL_PROXY_TEXTURE_2D_ARRAY:
+    case GL_PROXY_TEXTURE_CUBE_MAP_ARRAY:
+        *max_d = 2048;
+        break;
+    case GL_PROXY_TEXTURE_3D:
+        *max_w = *max_h = *max_d = 2048;
+        *max_levels = 12;
+        *shift_d = TRUE;
+        break;
+    case GL_PROXY_TEXTURE_RECTANGLE:
+    case GL_PROXY_TEXTURE_2D_MULTISAMPLE:
+        *max_levels = 1;
+        *shift_h = FALSE;
+        break;
+    }
+}
+
+/* records capability metadata for proxy targets without reading pixels or allocating host storage. */
+static void define_proxy(GlContext *ctx, GLenum target, GLint level, GLenum internal, GLenum format, GLenum type,
+                         GLsizei w, GLsizei h, GLsizei d, GLsizei samples, GLint border, BOOL compressed_call)
+{
+    int slot = proxy_slot(target);
+    if (slot < 0) {
+        gl_error(ctx, GL_INVALID_ENUM);
+        return;
+    }
+    if (level < 0 || level >= PROXY_LEVELS || w < 0 || h < 0 || d < 0 || samples < 1 || border < 0 || border > 1) {
+        gl_error(ctx, GL_INVALID_VALUE);
+        return;
+    }
+    if ((target == GL_PROXY_TEXTURE_RECTANGLE || target == GL_PROXY_TEXTURE_2D_MULTISAMPLE) && level != 0) {
+        gl_error(ctx, GL_INVALID_VALUE);
+        return;
+    }
+    uint32_t swizzle;
+    BOOL compressed = FALSE;
+    uint32_t mtl = gl_mtl_format(internal, format, type, &swizzle, &compressed);
+    if (format && gl_pixel_transfer_error(mtl, format, type)) {
+        gl_error(ctx, gl_pixel_transfer_error(mtl, format, type));
+        return;
+    }
+    if (compressed_call && !compressed) {
+        gl_error(ctx, GL_INVALID_ENUM);
+        return;
+    }
+    uint32_t max_w, max_h, max_d, max_levels;
+    BOOL shift_h, shift_d;
+    proxy_limits(target, &max_w, &max_h, &max_d, &max_levels, &shift_h, &shift_d);
+
+    GlProxyLevel *p = &ctx->proxy[slot][level];
+    BOOL ok = border == 0 && internal != 0 && w > 0 && h > 0 && d > 0 && (uint32_t)level < max_levels;
+    if (ok && (((uint64_t)w << level) > max_w || ((uint64_t)h << (shift_h ? level : 0)) > max_h ||
+               ((uint64_t)d << (shift_d ? level : 0)) > max_d))
+        ok = FALSE;
+    if (ok && (target == GL_PROXY_TEXTURE_CUBE_MAP || target == GL_PROXY_TEXTURE_CUBE_MAP_ARRAY) && w != h)
+        ok = FALSE;
+    if (ok && target == GL_PROXY_TEXTURE_CUBE_MAP_ARRAY && (d % 6) != 0)
+        ok = FALSE;
+    if (ok && target == GL_PROXY_TEXTURE_2D_MULTISAMPLE && samples > 4)
+        ok = FALSE;
+    if (!ok) {
+        memset(p, 0, sizeof(*p));
+        return;
+    }
+    p->defined = TRUE;
+    p->internal_format = internal;
+    p->width = (uint32_t)w;
+    p->height = (uint32_t)h;
+    p->depth = (uint32_t)d;
+    p->samples = (uint32_t)samples;
+    p->compressed = compressed;
+}
+
 /* ---------------------------------------------------------------- uploads */
 
 static const uint8_t *unpack_source(GlContext *ctx, const void *pixels)
@@ -662,6 +784,11 @@ GLAPI void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internal, GLs
                                  GLenum format, GLenum type, const void *pixels)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_2D || target == GL_PROXY_TEXTURE_1D_ARRAY ||
+        target == GL_PROXY_TEXTURE_RECTANGLE || target == GL_PROXY_TEXTURE_CUBE_MAP) {
+        define_proxy(ctx, target, level, (GLenum)internal, format, type, w, h, 1, 1, border, FALSE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t || w < 0 || h < 0) {
         gl_error(ctx, t ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
@@ -669,8 +796,6 @@ GLAPI void APIENTRY glTexImage2D(GLenum target, GLint level, GLint internal, GLs
     }
     uint32_t slice;
     face_of(target, &slice);
-    if (target == GL_PROXY_TEXTURE_2D)
-        return;
     if (!define(ctx, t, level, (GLenum)internal, format, type, (uint32_t)w, (uint32_t)h, 1)) {
         gl_error(ctx, GL_INVALID_VALUE);
         return;
@@ -685,6 +810,10 @@ GLAPI void APIENTRY glTexImage1D(GLenum target, GLint level, GLint internal, GLs
                                  GLenum type, const void *pixels)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_1D) {
+        define_proxy(ctx, target, level, (GLenum)internal, format, type, w, 1, 1, 1, border, FALSE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t || !define(ctx, t, level, (GLenum)internal, format, type, (uint32_t)w, 1, 1))
         return;
@@ -696,6 +825,11 @@ GLAPI void APIENTRY glTexImage3D(GLenum target, GLint level, GLint internal, GLs
                                  GLint border, GLenum format, GLenum type, const void *pixels)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_3D || target == GL_PROXY_TEXTURE_2D_ARRAY ||
+        target == GL_PROXY_TEXTURE_CUBE_MAP_ARRAY) {
+        define_proxy(ctx, target, level, (GLenum)internal, format, type, w, h, d, 1, border, FALSE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (t && t->target == GL_TEXTURE_CUBE_MAP_ARRAY && (d % 6 || w != h)) {
         gl_error(ctx, GL_INVALID_VALUE);
@@ -764,6 +898,11 @@ GLAPI void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum in
                                            GLint border, GLsizei size, const void *data)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_2D || target == GL_PROXY_TEXTURE_1D_ARRAY ||
+        target == GL_PROXY_TEXTURE_RECTANGLE || target == GL_PROXY_TEXTURE_CUBE_MAP) {
+        define_proxy(ctx, target, level, internal, 0, 0, w, h, 1, 1, border, TRUE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t || !define(ctx, t, level, internal, 0, 0, (uint32_t)w, (uint32_t)h, 1)) {
         gl_error(ctx, GL_INVALID_OPERATION);
@@ -883,6 +1022,10 @@ GLAPI void APIENTRY glTexImage2DMultisample(GLenum target, GLsizei samples, GLen
                                             GLboolean fixed)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_2D_MULTISAMPLE) {
+        define_proxy(ctx, target, 0, internal, 0, 0, w, h, 1, samples, 0, FALSE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t)
         return;
@@ -1165,18 +1308,152 @@ GLAPI void APIENTRY glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *pa
         params[i] = (GLfloat)v[i];
 }
 
-GLAPI void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLint *params)
+static GLint component_bits(GLenum internal, GLenum pname)
 {
-    GL_CONTEXT_OR_RETURN();
-    GlTexture *t = bound(ctx, target);
-    if (!t || level < 0 || level > 15) {
-        *params = 0;
-        return;
+    int r = 0, g = 0, b = 0, a = 0, l = 0, i = 0, d = 0, s = 0;
+    switch (internal) {
+    case GL_DEPTH_COMPONENT16:
+        d = 16;
+        break;
+    case GL_DEPTH_COMPONENT:
+    case GL_DEPTH_COMPONENT24:
+        d = 24;
+        break;
+    case GL_DEPTH_COMPONENT32:
+    case GL_DEPTH_COMPONENT32F:
+        d = 32;
+        break;
+    case GL_DEPTH_STENCIL:
+    case GL_DEPTH24_STENCIL8:
+        d = 24;
+        s = 8;
+        break;
+    case GL_DEPTH32F_STENCIL8:
+        d = 32;
+        s = 8;
+        break;
+    case GL_STENCIL_INDEX8:
+        s = 8;
+        break;
+    case 1:
+    case GL_LUMINANCE:
+    case GL_LUMINANCE8:
+        l = 8;
+        break;
+    case GL_ALPHA:
+    case GL_ALPHA8:
+        a = 8;
+        break;
+    case 2:
+    case GL_LUMINANCE_ALPHA:
+    case GL_LUMINANCE8_ALPHA8:
+        l = a = 8;
+        break;
+    case GL_INTENSITY:
+    case GL_INTENSITY8:
+        i = 8;
+        break;
+    case GL_RED:
+    case GL_R8:
+        r = 8;
+        break;
+    case GL_R16:
+    case GL_R16F:
+        r = 16;
+        break;
+    case GL_R32F:
+    case GL_R32UI:
+        r = 32;
+        break;
+    case GL_RG:
+    case GL_RG8:
+        r = g = 8;
+        break;
+    case GL_RG16:
+    case GL_RG16F:
+        r = g = 16;
+        break;
+    case GL_RG32F:
+        r = g = 32;
+        break;
+    case 3:
+    case GL_RGB:
+    case GL_RGB8:
+    case GL_SRGB:
+    case GL_SRGB8:
+    case GL_COMPRESSED_RGB:
+    case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        r = g = b = 8;
+        break;
+    case GL_RGB16:
+    case GL_RGB16F:
+        r = g = b = 16;
+        break;
+    case GL_RGB32F:
+        r = g = b = 32;
+        break;
+    case GL_RGBA16:
+    case GL_RGBA16F:
+        r = g = b = a = 16;
+        break;
+    case GL_RGBA32F:
+        r = g = b = a = 32;
+        break;
+    case GL_RGB10_A2:
+        r = g = b = 10;
+        a = 2;
+        break;
+    case GL_RGB10:
+        r = g = b = 10;
+        break;
+    case GL_R11F_G11F_B10F:
+        r = g = 11;
+        b = 10;
+        break;
+    case GL_RGBA4:
+        r = g = b = a = 4;
+        break;
+    case GL_RGB5_A1:
+        r = g = b = 5;
+        a = 1;
+        break;
+    case GL_RGB565:
+        r = b = 5;
+        g = 6;
+        break;
+    case GL_RGB5:
+        r = g = b = 5;
+        break;
+    case GL_RGB4:
+        r = g = b = 4;
+        break;
+    case GL_RGBA2:
+        r = g = b = a = 2;
+        break;
+    case GL_R3_G3_B2:
+        r = g = 3;
+        b = 2;
+        break;
+    default:
+        r = g = b = a = 8;
+        break;
     }
-    BOOL defined = (t->defined_levels >> level) & 1;
-    uint32_t w = t->width >> level ? t->width >> level : 1, h = t->height >> level ? t->height >> level : 1;
-    if (t->target == GL_TEXTURE_BUFFER && gl_texbuffer_param(ctx, t, pname, params))
-        return;
+    switch (pname) {
+    case GL_TEXTURE_RED_SIZE: return r;
+    case GL_TEXTURE_GREEN_SIZE: return g;
+    case GL_TEXTURE_BLUE_SIZE: return b;
+    case GL_TEXTURE_ALPHA_SIZE: return a;
+    case GL_TEXTURE_LUMINANCE_SIZE: return l;
+    case GL_TEXTURE_INTENSITY_SIZE: return i;
+    case GL_TEXTURE_DEPTH_SIZE: return d;
+    case GL_TEXTURE_STENCIL_SIZE: return s;
+    default: return 8;
+    }
+}
+
+static void query_level_param(BOOL defined, GLenum internal_format, uint32_t w, uint32_t h, uint32_t d,
+                              uint32_t samples, BOOL compressed, BOOL is_proxy, GLenum pname, GLint *params)
+{
     switch (pname) {
     case GL_TEXTURE_WIDTH:
         *params = defined ? (GLint)w : 0;
@@ -1185,21 +1462,47 @@ GLAPI void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum 
         *params = defined ? (GLint)h : 0;
         break;
     case GL_TEXTURE_DEPTH:
-        *params = defined ? (GLint)t->depth : 0;
+        *params = defined ? (GLint)d : 0;
         break;
     case GL_TEXTURE_INTERNAL_FORMAT:
-        *params = defined ? (GLint)t->internal_format : GL_RGBA;
+        *params = defined ? (GLint)internal_format : (is_proxy ? 0 : GL_RGBA);
         break;
     case GL_TEXTURE_COMPRESSED:
-        *params = t->compressed;
+        *params = defined ? compressed : 0;
         break;
     case GL_TEXTURE_SAMPLES:
-        *params = (GLint)t->samples;
+        *params = defined ? (GLint)samples : 0;
         break;
     default:
-        *params = defined ? 8 : 0;
+        *params = defined ? component_bits(internal_format, pname) : 0;
         break;
     }
+}
+
+GLAPI void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLint *params)
+{
+    GL_CONTEXT_OR_RETURN();
+    int ps = proxy_slot(target);
+    if (ps >= 0) {
+        if (level < 0 || level >= PROXY_LEVELS) {
+            *params = 0;
+            return;
+        }
+        const GlProxyLevel *p = &ctx->proxy[ps][level];
+        query_level_param(p->defined, p->internal_format, p->width, p->height, p->depth, p->samples, p->compressed,
+                          TRUE, pname, params);
+        return;
+    }
+    GlTexture *t = bound(ctx, target);
+    if (!t || level < 0 || level >= PROXY_LEVELS) {
+        *params = 0;
+        return;
+    }
+    BOOL defined = (t->defined_levels >> level) & 1;
+    uint32_t w = t->width >> level ? t->width >> level : 1, h = t->height >> level ? t->height >> level : 1;
+    if (t->target == GL_TEXTURE_BUFFER && gl_texbuffer_param(ctx, t, pname, params))
+        return;
+    query_level_param(defined, t->internal_format, w, h, t->depth, t->samples, t->compressed, FALSE, pname, params);
 }
 
 GLAPI void APIENTRY glGetTexLevelParameterfv(GLenum target, GLint level, GLenum pname, GLfloat *params)
@@ -1674,6 +1977,11 @@ GLAPI void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum in
                                            GLint border, GLsizei size, const void *data)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_3D || target == GL_PROXY_TEXTURE_2D_ARRAY ||
+        target == GL_PROXY_TEXTURE_CUBE_MAP_ARRAY) {
+        define_proxy(ctx, target, level, internal, 0, 0, w, h, d, 1, border, TRUE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t || w < 0 || h < 0 || d < 0 || border) {
         gl_error(ctx, t ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
@@ -1710,6 +2018,10 @@ GLAPI void APIENTRY glCompressedTexImage1D(GLenum target, GLint level, GLenum in
                                            GLsizei size, const void *data)
 {
     GL_CONTEXT_OR_RETURN();
+    if (target == GL_PROXY_TEXTURE_1D) {
+        define_proxy(ctx, target, level, internal, 0, 0, w, 1, 1, 1, border, TRUE);
+        return;
+    }
     GlTexture *t = bound(ctx, target);
     if (!t || target != GL_TEXTURE_1D || w < 0 || border) {
         gl_error(ctx, t && target == GL_TEXTURE_1D ? GL_INVALID_VALUE : GL_INVALID_ENUM);

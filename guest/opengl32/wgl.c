@@ -217,6 +217,10 @@ GLAPI BOOL WINAPI wglChoosePixelFormatARB(HDC dc, const int *iattribs, const FLO
             case WGL_DEPTH_BITS_ARB:
             case WGL_STENCIL_BITS_ARB:
             case WGL_ACCUM_BITS_ARB:
+            case WGL_ACCUM_RED_BITS_ARB:
+            case WGL_ACCUM_GREEN_BITS_ARB:
+            case WGL_ACCUM_BLUE_BITS_ARB:
+            case WGL_ACCUM_ALPHA_BITS_ARB:
             case WGL_SAMPLES_ARB:
             case WGL_SAMPLE_BUFFERS_ARB:
             case WGL_AUX_BUFFERS_ARB:

@@ -174,7 +174,7 @@ static char *lift_source(const char *src, size_t len, bool fragment, const MimeG
     text[len] = 0;
 
     int version = 110;
-    bool es = false;
+    bool es = false, compatibility = false;
     char *version_line = nullptr;
     for (char *p = text; *p;) {
         char *q = p;
@@ -205,6 +205,7 @@ static char *lift_source(const char *src, size_t len, bool fragment, const MimeG
                 if (eol)
                     *eol = 0;
                 es = strstr(d, " es") != nullptr;
+                compatibility = strstr(d, " compatibility") != nullptr;
                 if (eol)
                     *eol = save;
             }
@@ -227,6 +228,14 @@ static char *lift_source(const char *src, size_t len, bool fragment, const MimeG
         /* keeps the version and drops a compatibility profile, which SPIR-V does not have. */
         buf_fmt(&out, "#version %d\n", version);
     }
+
+    /* Compatibility profiles keep the legacy texture functions even at GLSL 4.x.
+     * Vulkan's parser treats those names as texture types rather than functions. */
+    if (!lift && compatibility)
+        buf_str(&out, "#define texture2D texture\n#define texture2DProj textureProj\n#define texture2DLod textureLod\n"
+                      "#define texture2DProjLod textureProjLod\n#define textureCube texture\n#define textureCubeLod textureLod\n"
+                      "#define texture1D texture\n#define texture3D texture\n#define texture2DRect texture\n"
+                      "#define shadow2D(s, c) vec4(texture(s, c))\n#define shadow2DProj(s, c) vec4(textureProj(s, c))\n");
 
     /* the declarations of the replaced fragment outputs go after the last #extension line. */
     Buf decl = {};
@@ -828,8 +837,11 @@ static bool bind_resources(Program *p, spvc_compiler c, int stage, int bit, SpvE
             }
             if (index == p->block_count) {
                 p->blocks[index].name = strdup(name);
+                p->blocks[index].info.binding = -1;
                 p->block_count++;
             }
+            if (p->blocks[index].info.binding < 0)
+                p->blocks[index].info.binding = explicit_binding(source, name);
             p->blocks[index].info.bytes = (uint32_t)size;
             p->blocks[index].info.stages |= (uint32_t)bit;
             slot = index + 1;
@@ -980,6 +992,28 @@ static void init_glslang(void)
     glslang_initialize_process();
 }
 
+/* Analyze compatibility built-ins after resolving the application's conditionals.
+ * An inactive gl_Vertex reference must not create an input at location zero. */
+static char *preprocess_source(const char *source, size_t length, glslang_stage_t stage)
+{
+    char *text = strndup(source, length);
+    glslang_input_t in = {
+        .language = GLSLANG_SOURCE_GLSL,
+        .stage = stage,
+        .client = GLSLANG_CLIENT_NONE,
+        .target_language = GLSLANG_TARGET_NONE,
+        .code = text,
+        .default_version = 110,
+        .default_profile = GLSLANG_NO_PROFILE,
+        .resource = glslang_default_resource(),
+    };
+    glslang_shader_t *sh = glslang_shader_create(&in);
+    char *result = glslang_shader_preprocess(sh, &in) ? strdup(glslang_shader_get_preprocessed_code(sh)) : nullptr;
+    glslang_shader_delete(sh);
+    free(text);
+    return result;
+}
+
 static glslang_shader_t *parse_stage(Program *p, glslang_stage_t stage, const char *text, const char *label)
 {
     glslang_input_t in = {
@@ -1095,6 +1129,16 @@ bool mime_shader_compile_stages(const char *vs, size_t vs_len, const char *fs, s
     pthread_once(&g_once, init_glslang);
     Program p = {};
     bool ok = false;
+    char *preprocessed_vs = preprocess_source(vs, vs_len, GLSLANG_STAGE_VERTEX);
+    char *preprocessed_fs = preprocess_source(fs, fs_len, GLSLANG_STAGE_FRAGMENT);
+    if (preprocessed_vs) {
+        vs = preprocessed_vs;
+        vs_len = strlen(vs);
+    }
+    if (preprocessed_fs) {
+        fs = preprocessed_fs;
+        fs_len = strlen(fs);
+    }
     MimeGlslCompat compat;
     {
         char *fcopy = strndup(fs, fs_len);
@@ -1241,6 +1285,8 @@ done:
     }
     free(vtext);
     free(ftext);
+    free(preprocessed_vs);
+    free(preprocessed_fs);
     mime_glsl_compat_free(&compat);
     if (!ok) {
         for (int s = 0; s < MIME_GPU_STAGES; s++) {

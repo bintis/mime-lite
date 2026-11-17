@@ -294,13 +294,13 @@ DECLSPEC_EXPORT int __cdecl __stdio_common_vfwprintf_p(ULONGLONG options, FILE *
 DECLSPEC_EXPORT int __cdecl __stdio_common_vsprintf_p(ULONGLONG options, char *buffer, size_t size, const char *format,
                                                       void *locale, va_list args)
 {
-    return MsvcrtVsprintfPositionalA(buffer, size, format, args);
+    return MsvcrtVsprintfPositionalA(options, buffer, size, format, args);
 }
 
 DECLSPEC_EXPORT int __cdecl __stdio_common_vswprintf_p(ULONGLONG options, wchar_t *buffer, size_t size,
                                                        const wchar_t *format, void *locale, va_list args)
 {
-    return MsvcrtVsprintfPositionalW(buffer, size, format, args);
+    return MsvcrtVsprintfPositionalW(options, buffer, size, format, args);
 }
 
 DECLSPEC_EXPORT int __cdecl __stdio_common_vfprintf_s(ULONGLONG options, FILE *stream, const char *format, void *locale,
@@ -470,7 +470,7 @@ DECLSPEC_EXPORT int __cdecl __conio_common_vcprintf_p(ULONGLONG options, const c
                                                       va_list args)
 {
     char text[1024];
-    int n = MsvcrtVsprintfPositionalA(text, sizeof(text), format, args);
+    int n = MsvcrtVsprintfPositionalA(0, text, sizeof(text), format, args);
     if (n < 0)
         return -1;
     return _cputs(text) ? -1 : n;
@@ -480,7 +480,7 @@ DECLSPEC_EXPORT int __cdecl __conio_common_vcwprintf_p(ULONGLONG options, const 
                                                        va_list args)
 {
     wchar_t text[1024];
-    int n = MsvcrtVsprintfPositionalW(text, RTL_NUMBER_OF(text), format, args);
+    int n = MsvcrtVsprintfPositionalW(0, text, RTL_NUMBER_OF(text), format, args);
     if (n < 0)
         return -1;
     return _cputws(text) ? -1 : n;

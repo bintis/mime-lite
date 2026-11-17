@@ -493,6 +493,13 @@ DECLSPEC_EXPORT HRESULT WINAPI WICCreateColorContext_Proxy(IWICImagingFactory *f
     return factory->lpVtbl->CreateColorContext(factory, context);
 }
 
+DECLSPEC_EXPORT HRESULT WINAPI WICCreateColorTransform_Proxy(IWICColorTransform **transform)
+{
+    if (!transform)
+        return E_INVALIDARG;
+    return WicColorTransformCreate(transform);
+}
+
 DECLSPEC_EXPORT HRESULT WINAPI WICSetEncoderFormat_Proxy(IWICBitmapSource *source, IWICPalette *palette,
                                                          IWICBitmapFrameEncode *frame, IWICBitmapSource **result)
 {

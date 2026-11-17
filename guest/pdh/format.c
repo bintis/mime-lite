@@ -81,6 +81,8 @@ PDH_FUNCTION PdhFormatFromRawValue(DWORD type, DWORD format, LONGLONG *time_base
             break;
         }
         result = 100 * (inverse ? (many ? multi : 1) - busy : busy);
+        if (inverse && result < 0)
+            result = 0;
         if (many && !inverse)
             result /= multi;
         percent = !many;

@@ -397,10 +397,11 @@ WINGDIPAPI GpStatus WINAPI GdipCreateHBITMAPFromBitmap(GpBitmap *bitmap, HBITMAP
                 out[x] = c;
                 continue;
             }
-            UINT r = (((c >> 16) & 0xff) * a + bg_r * (255 - a) + 127) / 255;
-            UINT g = (((c >> 8) & 0xff) * a + bg_g * (255 - a) + 127) / 255;
-            UINT bl = ((c & 0xff) * a + bg_b * (255 - a) + 127) / 255;
-            out[x] = 0xff000000u | r << 16 | g << 8 | bl;
+            /* GetHBITMAP retains source alpha and ignores background alpha. */
+            UINT r = (((c >> 16) & 0xff) * a + 127) / 255 + (bg_r * (255 - a) + 127) / 255;
+            UINT g = (((c >> 8) & 0xff) * a + 127) / 255 + (bg_g * (255 - a) + 127) / 255;
+            UINT bl = ((c & 0xff) * a + 127) / 255 + (bg_b * (255 - a) + 127) / 255;
+            out[x] = a << 24 | r << 16 | g << 8 | bl;
         }
     }
     gp_free(row);

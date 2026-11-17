@@ -715,11 +715,12 @@ int MsvcrtFormatPositionalW(FILE *f, const wchar_t *fmt, va_list ap)
     return r;
 }
 
-int MsvcrtVsprintfPositionalA(char *buf, size_t size, const char *fmt, va_list ap)
+int MsvcrtVsprintfPositionalA(ULONGLONG options, char *buf, size_t size, const char *fmt, va_list ap)
 {
     char *rewritten = nullptr;
     PARG *seq = nullptr;
-    if (!fmt || !buf || !size || positional_a(fmt, ap, &rewritten, &seq) < 0) {
+    if (!fmt || (!buf && size) || (buf && !size && !(options & 2)) ||
+        positional_a(fmt, ap, &rewritten, &seq) < 0) {
         if (buf && size)
             *buf = 0;
         free(rewritten);
@@ -727,24 +728,37 @@ int MsvcrtVsprintfPositionalA(char *buf, size_t size, const char *fmt, va_list a
         MSVCRT_INVALID(EINVAL);
         return -1;
     }
-    SINK s = {nullptr, buf, size - 1, 0, 0, seq, 0};
+    int count_only = !buf || !size;
+    SINK s = {nullptr, buf, count_only ? 0 : size - 1, count_only, 0, seq, 0};
     int r = format_a(&s, rewritten, ap);
+    if (r < 0 && !count_only && !s.cnt && (options & 2)) {
+        buf[size - 1] = 0;
+        SINK sc = {nullptr, nullptr, 0, 1, 0, seq, 0};
+        r = format_a(&sc, rewritten, ap);
+        free(rewritten);
+        free(seq);
+        return r;
+    }
     free(rewritten);
     free(seq);
     if (r < 0) {
-        *buf = 0;
-        MSVCRT_INVALID(ERANGE);
+        if (!count_only) {
+            *buf = 0;
+            MSVCRT_INVALID(ERANGE);
+        }
         return -1;
     }
-    *(char *)s.buf = 0;
+    if (!count_only)
+        *(char *)s.buf = 0;
     return r;
 }
 
-int MsvcrtVsprintfPositionalW(wchar_t *buf, size_t size, const wchar_t *fmt, va_list ap)
+int MsvcrtVsprintfPositionalW(ULONGLONG options, wchar_t *buf, size_t size, const wchar_t *fmt, va_list ap)
 {
     wchar_t *rewritten = nullptr;
     PARG *seq = nullptr;
-    if (!fmt || !buf || !size || positional_w(fmt, ap, &rewritten, &seq) < 0) {
+    if (!fmt || (!buf && size) || (buf && !size && !(options & 2)) ||
+        positional_w(fmt, ap, &rewritten, &seq) < 0) {
         if (buf && size)
             *buf = 0;
         free(rewritten);
@@ -752,15 +766,27 @@ int MsvcrtVsprintfPositionalW(wchar_t *buf, size_t size, const wchar_t *fmt, va_
         MSVCRT_INVALID(EINVAL);
         return -1;
     }
-    SINK s = {nullptr, buf, size - 1, 0, 0, seq, 0};
+    int count_only = !buf || !size;
+    SINK s = {nullptr, buf, count_only ? 0 : size - 1, count_only, 0, seq, 0};
     int r = format_w(&s, rewritten, ap);
+    if (r < 0 && !count_only && !s.cnt && (options & 2)) {
+        buf[size - 1] = 0;
+        SINK sc = {nullptr, nullptr, 0, 1, 0, seq, 0};
+        r = format_w(&sc, rewritten, ap);
+        free(rewritten);
+        free(seq);
+        return r;
+    }
     free(rewritten);
     free(seq);
     if (r < 0) {
-        *buf = 0;
-        MSVCRT_INVALID(ERANGE);
+        if (!count_only) {
+            *buf = 0;
+            MSVCRT_INVALID(ERANGE);
+        }
         return -1;
     }
-    *(wchar_t *)s.buf = 0;
+    if (!count_only)
+        *(wchar_t *)s.buf = 0;
     return r;
 }

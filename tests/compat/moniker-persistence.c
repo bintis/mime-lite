@@ -79,6 +79,37 @@ void mainCRTStartup(void)
             if (nested) roundtrip(nested, 3);
         }
     }
+    IMoniker *null_delim = nullptr, *empty_delim = nullptr;
+    CHECK(CreateItemMoniker(nullptr, L"SolidWorks_PID_1234", &null_delim) == S_OK && null_delim, "null delimiter");
+    CHECK(CreateItemMoniker(L"", L"SolidWorks_PID_1234", &empty_delim) == S_OK && empty_delim, "empty delimiter");
+    if (null_delim && empty_delim) {
+        CHECK(null_delim->lpVtbl->IsEqual(null_delim, empty_delim) == S_OK, "null delimiter equals empty");
+        LPOLESTR dn = nullptr;
+        CHECK(null_delim->lpVtbl->GetDisplayName(null_delim, nullptr, nullptr, &dn) == S_OK && dn, "null delim name");
+        if (dn) {
+            const WCHAR exp[] = L"SolidWorks_PID_1234";
+            unsigned i = 0;
+            while (dn[i] && dn[i] == exp[i]) i++;
+            CHECK(dn[i] == exp[i], "null delim display name matches item");
+            CoTaskMemFree(dn);
+        }
+        IRunningObjectTable *rot = nullptr;
+        DWORD cookie = 0;
+        CHECK(GetRunningObjectTable(0, &rot) == S_OK && rot, "rot");
+        if (rot) {
+            CHECK(rot->lpVtbl->Register(rot, 0, (IUnknown *)null_delim, null_delim, &cookie) == S_OK && cookie,
+                  "rot register null delim");
+            IUnknown *got = nullptr;
+            CHECK(rot->lpVtbl->GetObject(rot, empty_delim, &got) == S_OK && got == (IUnknown *)null_delim,
+                  "rot getobject null delim");
+            if (got) got->lpVtbl->Release(got);
+            if (cookie) rot->lpVtbl->Revoke(rot, cookie);
+            rot->lpVtbl->Release(rot);
+        }
+    }
+    IMoniker *bad_item = (IMoniker *)(ULONG_PTR)1;
+    CHECK(CreateItemMoniker(L"!", nullptr, &bad_item) == E_INVALIDARG && bad_item == nullptr, "null item rejected");
+    release(empty_delim); release(null_delim);
     IMoniker *pointer = nullptr;
     IStream *s = nullptr;
     CHECK(CreatePointerMoniker(nullptr, &pointer) == S_OK, "pointer");

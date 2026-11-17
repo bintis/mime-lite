@@ -2,8 +2,9 @@
 #include <mime/win32/winuser.h>
 
 static unsigned failures, shown, positioned, activated, depth, max_depth;
-static BOOL redraw_lock;
-static HWND tracked;
+static BOOL redraw_lock, check_child_link;
+static BOOL nccreate_parent_ok, nccreate_unlinked_ok, create_linked_ok;
+static HWND tracked, child_parent;
 
 static void report(BOOL ok, const char *name)
 {
@@ -18,6 +19,14 @@ static void report(BOOL ok, const char *name)
 
 static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (check_child_link && hwnd != child_parent) {
+        if (msg == WM_NCCREATE) {
+            nccreate_parent_ok = GetParent(hwnd) == child_parent;
+            nccreate_unlinked_ok = GetWindow(child_parent, GW_CHILD) == nullptr;
+        } else if (msg == WM_CREATE) {
+            create_linked_ok = GetWindow(child_parent, GW_CHILD) == hwnd;
+        }
+    }
     if (hwnd == tracked) {
         if (msg == WM_SHOWWINDOW) shown++;
         if (msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED) positioned++;
@@ -72,6 +81,14 @@ void mainCRTStartup(void)
     ShowWindow(popup, SW_SHOWNA);
     report(IsWindowVisible(popup) && shown == 1 && positioned >= 2 && !activated,
            "ShowWindow still shows without activation");
+    child_parent = owner;
+    check_child_link = TRUE;
+    HWND child = CreateWindowExW(0, cls.lpszClassName, L"Style child", WS_CHILD, 0, 0, 40, 40, owner,
+                                 (HMENU)(UINT_PTR)0xE900, instance, nullptr);
+    check_child_link = FALSE;
+    report(child != nullptr && nccreate_parent_ok && nccreate_unlinked_ok && create_linked_ok,
+           "child links after WM_NCCREATE and before WM_CREATE");
+    if (child) DestroyWindow(child);
     DestroyWindow(popup);
     DestroyWindow(owner);
     UnregisterClassW(cls.lpszClassName, instance);

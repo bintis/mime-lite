@@ -1363,6 +1363,9 @@ WINCODECAPI HRESULT WINAPI WICCreateImagingFactory_Proxy(UINT SDKVersion, IWICIm
 WINCODECAPI HRESULT WINAPI WICSetEncoderFormat_Proxy(IWICBitmapSource *pSourceIn, IWICPalette *pIPalette,
                                                      IWICBitmapFrameEncode *pIFrameEncode,
                                                      IWICBitmapSource **ppSourceOut);
+#ifndef MIME_BUILD_WINDOWSCODECSEXT
+WINCODECAPI HRESULT WINAPI WICCreateColorTransform_Proxy(IWICColorTransform **ppIWICColorTransform);
+#endif
 #ifdef __cplusplus
 }
 #endif

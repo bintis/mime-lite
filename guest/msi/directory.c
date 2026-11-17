@@ -188,6 +188,41 @@ static UINT rebase_directories(MIME_MSI_PACKAGE *package, MIME_MSI_TABLE *table,
     return error;
 }
 
+/* Properties may already contain the new parent path. Walk the authored hierarchy
+ * so cached child properties are refreshed even after MsiSetProperty(parent). */
+static UINT retarget_children(MIME_MSI_PACKAGE *package, MIME_MSI_TABLE *table,
+                              PCWSTR parent, PCWSTR path, ULONG depth)
+{
+    if (depth >= 64)
+        return ERROR_BAD_CONFIGURATION;
+    ULONG id = MimeMsiColumn(table, L"Directory", TRUE);
+    ULONG parent_column = MimeMsiColumn(table, L"Directory_Parent", TRUE);
+    ULONG default_column = MimeMsiColumn(table, L"DefaultDir", TRUE);
+    if (id == UINT32_MAX || parent_column == UINT32_MAX || default_column == UINT32_MAX)
+        return ERROR_INSTALL_PACKAGE_INVALID;
+    UINT error = ERROR_SUCCESS;
+    for (ULONG row = 0; row < table->Rows && !error; row++) {
+        PCWSTR ancestor = MimeMsiText(package->Database, table, row, parent_column);
+        if (!ancestor || wcscmp(ancestor, parent))
+            continue;
+        PCWSTR name = MimeMsiText(package->Database, table, row, id);
+        PCWSTR authored = MimeMsiText(package->Database, table, row, default_column);
+        if (!name || !*name)
+            return ERROR_INSTALL_PACKAGE_INVALID;
+        PWSTR segment = nullptr, selected = nullptr, child = nullptr;
+        error = directory_segment(authored, package->Admin, &segment, &selected);
+        if (!error)
+            error = child_directory(path, selected, &child);
+        if (!error)
+            error = MimeMsiSetProperty(package, name, child);
+        if (!error)
+            error = retarget_children(package, table, name, child, depth + 1);
+        MimeMsiFree(child);
+        MimeMsiFree(segment);
+    }
+    return error;
+}
+
 UINT MimeMsiSetTargetPath(MIME_MSI_PACKAGE *package, PCWSTR name, PCWSTR value)
 {
     MIME_MSI_TABLE *table;
@@ -201,6 +236,8 @@ UINT MimeMsiSetTargetPath(MIME_MSI_PACKAGE *package, PCWSTR name, PCWSTR value)
         error = rebase_directories(package, table, previous, path);
     if (!error)
         error = MimeMsiSetProperty(package, name, path);
+    if (!error)
+        error = retarget_children(package, table, name, path, 0);
     MimeMsiFree(previous);
     MimeMsiFree(path);
     return error;

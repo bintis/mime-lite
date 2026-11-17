@@ -988,8 +988,7 @@ static BOOL record_image(GlContext *ctx, int fn, GLsizei w, GLsizei h, GLsizei d
 
 static BOOL proxy_target(GLenum target)
 {
-    return target == GL_PROXY_TEXTURE_1D || target == GL_PROXY_TEXTURE_2D || target == GL_PROXY_TEXTURE_3D ||
-           target == GL_PROXY_TEXTURE_CUBE_MAP;
+    return gl_is_proxy_target(target);
 }
 
 BOOL gl_dl_custom_glTexImage1D(GlContext *ctx, GLenum target, GLint level, GLint internal, GLsizei w, GLint border,

@@ -260,17 +260,17 @@ LSTATUS KbQueryPerformanceData(LPCWSTR name, LPDWORD type, LPBYTE data, LPDWORD 
     if (!size && data)
         return ERROR_INVALID_PARAMETER;
 
-    LARGE_INTEGER counter, freq, time_100ns;
+    LARGE_INTEGER counter, freq, time_100ns = {};
     QueryPerformanceCounter(&counter);
     QueryPerformanceFrequency(&freq);
-    ULONGLONG interrupt;
-    QueryUnbiasedInterruptTime(&interrupt);
-    time_100ns.QuadPart = (LONGLONG)interrupt;
 
     DWORD object_length = 0;
     BYTE *object = wants_object(name, OBJECT_PROCESSOR)
                        ? processor_object(&object_length, (ULONG64)counter.QuadPart, &time_100ns, &freq)
                        : nullptr;
+    ULONGLONG interrupt;
+    QueryUnbiasedInterruptTimePrecise(&interrupt);
+    time_100ns.QuadPart = (LONGLONG)interrupt;
 
     WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD computer_length = ARRAYSIZE(computer);

@@ -85,21 +85,19 @@ int CcCopyTextA(LPSTR dst, int max, LPCWSTR src)
 {
     if (!dst || max <= 0)
         return 0;
-    int n = 0;
-    if (src && src != LPSTR_TEXTCALLBACKW)
-        n = WideCharToMultiByte(CP_ACP, 0, src, -1, dst, max, nullptr, nullptr);
-    if (n <= 0) {
-        /* too long: copy what fits. */
-        n = src && src != LPSTR_TEXTCALLBACKW
-                ? WideCharToMultiByte(CP_ACP, 0, src, (int)wcslen(src), dst, max - 1, nullptr, nullptr)
-                : 0;
-        if (n < 0)
-            n = 0;
-        dst[n] = 0;
-        return n;
+    int used = 0;
+    while (src && src != LPSTR_TEXTCALLBACKW && *src) {
+        int count = src[0] >= 0xd800 && src[0] <= 0xdbff && src[1] >= 0xdc00 && src[1] <= 0xdfff ? 2 : 1;
+        char bytes[8];
+        int size = WideCharToMultiByte(CP_ACP, 0, src, count, bytes, sizeof(bytes), nullptr, nullptr);
+        if (size <= 0 || size >= max - used)
+            break;
+        memcpy(dst + used, bytes, size);
+        used += size;
+        src += count;
     }
-    dst[n - 1] = 0;
-    return n - 1;
+    dst[used] = 0;
+    return used;
 }
 
 void CcNotifyInit(CC_NOTIFY *n, HWND hwnd, HWND parent)

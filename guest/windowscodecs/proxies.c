@@ -241,6 +241,16 @@ DECLSPEC_EXPORT HRESULT WINAPI IWICColorContext_InitializeFromMemory_Proxy(IWICC
     return This->lpVtbl->InitializeFromMemory(This, pbBuffer, cbBufferSize);
 }
 
+DECLSPEC_EXPORT HRESULT WINAPI IWICColorTransform_Initialize_Proxy(IWICColorTransform *This, IWICBitmapSource *pISource,
+                                                                   IWICColorContext *pIContextSource,
+                                                                   IWICColorContext *pIContextDest,
+                                                                   REFWICPixelFormatGUID pixelFmtDest)
+{
+    if (!This)
+        return E_INVALIDARG;
+    return This->lpVtbl->Initialize(This, pISource, pIContextSource, pIContextDest, pixelFmtDest);
+}
+
 DECLSPEC_EXPORT HRESULT WINAPI IWICComponentFactory_CreateMetadataWriterFromReader_Proxy(IWICComponentFactory *This, IWICMetadataReader *pIReader, const GUID *pguidVendor, IWICMetadataWriter **ppIWriter)
 {
     return This->lpVtbl->CreateMetadataWriterFromReader(This, pIReader, pguidVendor, ppIWriter);

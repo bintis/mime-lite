@@ -260,7 +260,12 @@ DWORD WINAPI OrpcWait(DWORD count, const HANDLE *handles, DWORD timeout, void *c
         return WaitForMultipleObjects(count, handles, FALSE, timeout);
     HANDLE all[MAXIMUM_WAIT_OBJECTS];
     memcpy(all, handles, count * sizeof(HANDLE));
-    all[count] = q->Wake;
+    /* MsgWait reserves one slot for the queue. At the handle limit, the
+     * apartment window's posted WM_ORPC supplies the wake instead. */
+    BOOL room = count + 1 < MAXIMUM_WAIT_OBJECTS;
+    DWORD used = count;
+    if (room)
+        all[used++] = q->Wake;
     ULONGLONG end = timeout == INFINITE ? 0 : GetTickCount64() + timeout;
     for (;;) {
         DWORD remaining = INFINITE;
@@ -270,10 +275,23 @@ DWORD WINAPI OrpcWait(DWORD count, const HANDLE *handles, DWORD timeout, void *c
                 return WAIT_TIMEOUT;
             remaining = (DWORD)(end - now);
         }
-        DWORD got = WaitForMultipleObjects(count + 1, all, FALSE, remaining);
-        if (got != WAIT_OBJECT_0 + count)
-            return got;
-        apartment_pump(a);
+        DWORD got = MsgWaitForMultipleObjectsEx(used, all, remaining,
+            QS_SENDMESSAGE | (room ? 0 : QS_POSTMESSAGE | QS_ALLPOSTMESSAGE), 0);
+        if (room && got == WAIT_OBJECT_0 + count) {
+            apartment_pump(a);
+            continue;
+        }
+        if (got == WAIT_OBJECT_0 + used) {
+            /* Synchronous sends must run during a COM wait: a caller may be
+             * resizing this STA's window before it can complete our call. */
+            MSG msg;
+            PeekMessageW(&msg, nullptr, WM_NULL, WM_NULL, PM_NOREMOVE);
+            if (!room && a->Window)
+                while (PeekMessageW(&msg, a->Window, WM_ORPC, WM_ORPC, PM_REMOVE))
+                    DispatchMessageW(&msg);
+            continue;
+        }
+        return got;
     }
 }
 

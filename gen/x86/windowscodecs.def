@@ -54,6 +54,7 @@ EXPORTS
     IWICBitmap_SetPalette_Proxy=_IWICBitmap_SetPalette_Proxy@8
     IWICBitmap_SetResolution_Proxy=_IWICBitmap_SetResolution_Proxy@20
     IWICColorContext_InitializeFromMemory_Proxy=_IWICColorContext_InitializeFromMemory_Proxy@12
+    IWICColorTransform_Initialize_Proxy=_IWICColorTransform_Initialize_Proxy@20
     IWICComponentFactory_CreateMetadataWriterFromReader_Proxy=_IWICComponentFactory_CreateMetadataWriterFromReader_Proxy@16
     IWICComponentFactory_CreateQueryWriterFromBlockWriter_Proxy=_IWICComponentFactory_CreateQueryWriterFromBlockWriter_Proxy@12
     IWICComponentInfo_GetAuthor_Proxy=_IWICComponentInfo_GetAuthor_Proxy@16
@@ -109,6 +110,7 @@ EXPORTS
     WICCreateBitmapFromSection=_WICCreateBitmapFromSection@28
     WICCreateBitmapFromSectionEx=_WICCreateBitmapFromSectionEx@32
     WICCreateColorContext_Proxy=_WICCreateColorContext_Proxy@8
+    WICCreateColorTransform_Proxy=_WICCreateColorTransform_Proxy@4
     WICCreateImagingFactory_Proxy=_WICCreateImagingFactory_Proxy@8
     WICGetMetadataContentSize=_WICGetMetadataContentSize@12
     WICMapGuidToShortName=_WICMapGuidToShortName@16

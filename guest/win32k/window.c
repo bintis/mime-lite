@@ -166,7 +166,7 @@ UINT WndFrameDpi(WND *w)
 static void unlink_window(WND *w)
 {
     WND *p = w->Parent;
-    if (!p)
+    if (!p || (!w->Prev && !w->Next && p->FirstChild != w))
         return;
     if (w->Prev)
         w->Prev->Next = w->Next;
@@ -1705,6 +1705,11 @@ WND *WndFromPoint(WND *top, POINT pt)
 static void free_window(WND *w)
 {
     ScreenHeldGone(w);
+    if (w->OwnDC) {
+        DC *dc = w->OwnDC;
+        w->OwnDC = nullptr;
+        PaintReleaseDC(dc);
+    }
     GdiWindowDestroyed(w);
     TimerRemoveWindow(w);
     HotkeyRemoveWindow(w);
@@ -2105,7 +2110,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
     }
 
     HWND after = (style & WS_CHILD) ? HWND_BOTTOM : HWND_TOP;
-    link_window(parent, w, after);
+    w->Parent = parent;
     RECT rect = {x, y, x + cx, y + cy};
     parent_to_screen(parent, w->Awareness, &rect);
     w->WindowRect = rect;
@@ -2120,10 +2125,6 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
         int placed[4] = {x, y, cx, cy};
         if (!cbt_create(w, param, parent_h, placed, name, hook_class, &after) || !alive(w))
             goto fail;
-        if (after != ((style & WS_CHILD) ? HWND_BOTTOM : HWND_TOP)) {
-            unlink_window(w);
-            link_window(parent, w, after);
-        }
         x = placed[0], y = placed[1], cx = W32Max(placed[2], 0), cy = W32Max(placed[3], 0);
         rect = (RECT){x, y, x + cx, y + cy};
         parent_to_screen(parent, w->Awareness, &rect);
@@ -2160,6 +2161,10 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
         W32Free(cs);
         goto fail;
     }
+    /* Link into the sibling/child tree only after WM_NCCREATE succeeds (matching Windows), so parent layout during
+     * WM_NCCREATE (e.g. CSplitterWnd::OnNcCreate removing WS_EX_CLIENTEDGE) does not resize a half-created child. */
+    if (!w->Prev && !w->Next && (!w->Parent || w->Parent->FirstChild != w))
+        link_window(w->Parent ? w->Parent : parent, w, after);
 
     /* the window may have been placed again while it handled WM_NCCREATE, the client area follows where it is now. */
     RECT window = w->WindowRect, client;

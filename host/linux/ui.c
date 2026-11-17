@@ -509,8 +509,10 @@ static void update_display(void)
         Placed *m = &d[i];
         memset(m, 0, sizeof(*m));
         m->id = o->id;
-        /* the compositor tells nothing of its panels: the work area is the whole output. */
-        m->bounds = m->usable = (Box){o->x, o->y, o->width, o->height};
+        int usable_w = o->work_width > 0 && o->work_width < o->width ? o->work_width : o->width;
+        int usable_h = o->work_height > 0 && o->work_height < o->height ? o->work_height : o->height;
+        m->bounds = (Box){o->x, o->y, o->width, o->height};
+        m->usable = (Box){o->x, o->y, usable_w, usable_h};
         m->scale = o->scale;
         m->width = (int32_t)lround(m->bounds.w * m->scale);
         m->height = (int32_t)lround(m->bounds.h * m->scale);

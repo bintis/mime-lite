@@ -11,6 +11,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
+    "orpc-sent-message": ["kernel32", "user32", "ole32"],
+    "comboex-control": ["kernel32", "user32", "comctl32"],
+    "gdiplus-hbitmap-alpha": ["kernel32", "gdiplus", "gdi32"],
+    "msi-target-rebase": ["kernel32", "ole32", "msi"],
+    "wksta-info-levels": ["kernel32", "netapi32"],
     "moniker-persistence": ["kernel32", "ole32"],
     "null-device": ["kernel32"],
     "memory-reset": ["kernel32"],
@@ -42,6 +47,21 @@ CASES = {
     "odbc-sql-fallback": ["kernel32", "advapi32"],
     "msi-transform-codepage": ["kernel32", "ole32", "msi"],
     "registry-scale": ["kernel32", "advapi32"],
+    "pdh-processor-time": ["kernel32", "pdh", "advapi32"],
+    "msvcrt-positional-printf": ["kernel32"],
+    "mdi-nonchild": ["kernel32", "user32"],
+    "mdi-superclass": ["kernel32", "user32"],
+    "mdi-hidden": ["kernel32", "user32"],
+    "gl-front-present": ["kernel32", "user32", "gdi32"],
+    "gl-proxy-texture": ["kernel32", "user32", "gdi32"],
+    "gl-vertex-indirect": ["kernel32", "user32", "gdi32"],
+    "gl-ubo-binding": ["kernel32", "user32", "gdi32"],
+    "glsl-modern-compat": ["kernel32", "user32", "gdi32"],
+    "own-dc": ["kernel32", "user32", "gdi32"],
+    "wgl-accum-format": ["kernel32", "user32", "gdi32"],
+    "tab-hittest": ["kernel32", "user32", "comctl32"],
+    "window-maximize-workarea": ["kernel32", "user32"],
+    "windowscodecsext-proxy": ["kernel32"],
 }
 
 

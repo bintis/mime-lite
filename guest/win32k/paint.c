@@ -527,11 +527,26 @@ void PaintRetireSurface(SURFACE *s)
 
 /* window dcs. */
 
-HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
+/* A retained DC can outlive a top-level backing surface after a resize. */
+static void window_dc_surface(DC *dc, SURFACE *surface)
 {
-    DC *dc = DcCreate(DC_WINDOW | DC_CACHE);
-    if (!dc)
-        return nullptr;
+    if (dc->Surface == surface)
+        return;
+    SURFACE *old = dc->Surface;
+    if (dc->DefaultBitmap) {
+        SurfaceDestroy(dc->DefaultBitmap);
+        dc->DefaultBitmap = nullptr;
+    } else if (old && old->Header.SelectCount && --old->Header.SelectCount == 0 && (old->Flags & SURF_RETIRED)) {
+        SurfaceDestroy(old);
+    }
+    dc->Surface = nullptr;
+    DcSetSurface(dc, surface);
+    if (surface)
+        surface->Header.SelectCount++;
+}
+
+static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
+{
     dc->Window = w;
     if (w && w != WndDesktop()) {
         dc->Dpi = WndGetDpi(w);
@@ -547,8 +562,7 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
         if (screen) {
             if (!virtual_screen)
                 origin = ScreenOrigin();
-            DcSetSurface(dc, screen);
-            screen->Header.SelectCount++;
+            window_dc_surface(dc, screen);
             dc->Origin = (POINT){-origin.x, -origin.y};
             if (virtual_screen)
                 ScreenVirtualVisibleRegion(dc->Awareness, &dc->VisRgn);
@@ -559,17 +573,17 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
     }
     if (!s) {
         /* hidden windows and the desktop get a DC that measures without drawing. */
-        dc->DefaultBitmap = SurfaceCreate(1, 1, 32, 0);
         if (!dc->DefaultBitmap) {
-            DcFree(dc);
-            return nullptr;
+            window_dc_surface(dc, nullptr);
+            dc->DefaultBitmap = SurfaceCreate(1, 1, 32, 0);
         }
+        if (!dc->DefaultBitmap)
+            return nullptr;
         DcSetSurface(dc, dc->DefaultBitmap);
         RgnClear(&dc->VisRgn);
         return (HDC)dc->Header.Handle;
     }
-    DcSetSurface(dc, s);
-    s->Header.SelectCount++;
+    window_dc_surface(dc, s);
     BOOLEAN client = !(flags & DCX_WINDOW);
     const RECT *origin = client ? &w->ClientRect : &w->WindowRect;
     dc->Origin = (POINT){origin->left - top->WindowRect.left, origin->top - top->WindowRect.top};
@@ -596,6 +610,32 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
         RgnFree(&upd);
     }
     return (HDC)dc->Header.Handle;
+}
+
+HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
+{
+    BOOLEAN own = w && w != WndDesktop() && w->Class && (w->Class->Style & CS_OWNDC) &&
+                  !(flags & (DCX_CACHE | DCX_WINDOW));
+    DC *dc = own ? w->OwnDC : nullptr;
+    BOOLEAN created = dc == nullptr;
+    if (!dc) {
+        dc = DcCreate(DC_WINDOW | DC_CACHE);
+        if (!dc)
+            return nullptr;
+        if (own)
+            w->OwnDC = dc;
+    }
+    HDC result = configure_window_dc(dc, w, clip, flags);
+    if (!result && created)
+        DcFree(dc);
+    return result;
+}
+
+void PaintRefreshDC(DC *dc)
+{
+    WND *w = dc->Window;
+    if (w && w->OwnDC == dc && !(dc->Flags & DC_PAINT))
+        configure_window_dc(dc, w, nullptr, DCX_USESTYLE);
 }
 
 /* a monitor DC exposes the screen through its display rectangle, with the monitor corner at DC origin 0, 0. */
@@ -634,6 +674,11 @@ HDC PaintGetMonitorDC(ULONG index)
 
 void PaintReleaseDC(DC *dc)
 {
+    if (dc->Window && dc->Window->OwnDC == dc) {
+        dc->Flags &= ~DC_PAINT;
+        PaintRefreshDC(dc);
+        return;
+    }
     SURFACE *s = dc->DefaultBitmap ? nullptr : dc->Surface;
     WND *top = dc->Window ? WndTopLevel(dc->Window) : nullptr;
     DcFree(dc);
@@ -713,7 +758,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
     HDC hdc = PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE);
     BOOLEAN erase = (w->Flags & WNDF_ERASE_PENDING) != 0;
     WndValidate(w, nullptr);
-    DC *dc = DcLookup(hdc);
+    DC *dc = (DC *)GdiLookup(hdc, GDI_TYPE_DC);
     if (dc)
         dc->Flags |= DC_PAINT;
     ps->hdc = hdc;

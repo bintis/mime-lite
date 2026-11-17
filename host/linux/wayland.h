@@ -98,6 +98,7 @@ typedef struct MimeWlOutput {
     uint32_t id;
     struct wl_output *output;
     int x, y, width, height; /* in the compositor's coordinates. */
+    int work_width, work_height; /* usable size without panels/docks when known, else 0. */
     double scale;
     double refresh;
     char name[32];

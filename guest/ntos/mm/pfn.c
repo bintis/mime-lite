@@ -1,7 +1,7 @@
 /* physical memory: pfn database and buddy allocator. */
 #include "../ntos.h"
 
-#define MM_MAX_ORDER 16 /* 256 MiB runs, for the window surfaces of large displays. */
+#define MM_MAX_ORDER 17 /* 512 MiB runs, for large displays and GPU buffer blocks. */
 
 static PMMPFN g_pfn;
 static ULONG64 g_ram_base;

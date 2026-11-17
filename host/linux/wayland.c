@@ -56,6 +56,7 @@ typedef struct Output {
     int x, y, mode_w, mode_h, refresh, scale, transform;
     bool logical;
     int lx, ly, lw, lh;
+    int work_w, work_h;
     char name[32];
     bool listed;
 } Output;
@@ -169,6 +170,7 @@ static struct {
     uint64_t repeat_due;
     uint32_t serial, focus_serial;
     bool no_minimize; /* the compositor said what it can do with a window, and minimizing is not of it. */
+    int probe_bounds_w, probe_bounds_h;
 
     struct zwp_text_input_v3 *text_input;
     MimeWlWindow *text_focus;
@@ -301,6 +303,8 @@ static void output_mode(void *data, struct wl_output *output, uint32_t flags, in
     Output *o = data;
     if (!(flags & WL_OUTPUT_MODE_CURRENT))
         return;
+    if (o->mode_w != width || o->mode_h != height)
+        o->work_w = o->work_h = 0;
     o->mode_w = width;
     o->mode_h = height;
     o->refresh = refresh;
@@ -342,6 +346,8 @@ static void logical_position(void *data, struct zxdg_output_v1 *xdg, int32_t x, 
 static void logical_size(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
 {
     Output *o = data;
+    if (o->lw != width || o->lh != height)
+        o->work_w = o->work_h = 0;
     o->lw = width;
     o->lh = height;
     o->logical = width > 0 && height > 0;
@@ -390,6 +396,24 @@ static void order_done(void *data, struct wl_proxy *order)
 
 static const void *order_listener[2] = {(void *)order_output, (void *)order_done};
 
+static const Output *primary_output(void)
+{
+    const Output *primary = nullptr;
+    for (const Output *o = g.outputs; o && !primary; o = o->next)
+        if (o->listed && o->mode_w > 0 && g.primary[0] && !strcmp(o->name, g.primary))
+            primary = o;
+    /* without an order, the one the coordinates start at. */
+    for (const Output *o = g.outputs; o && !primary; o = o->next)
+        if (o->listed && o->mode_w > 0 && (o->logical ? o->lx == 0 && o->ly == 0 : o->x == 0 && o->y == 0))
+            primary = o;
+    return primary;
+}
+
+static bool valid_work_size(int w, int h, int out_w, int out_h)
+{
+    return w > 0 && h > 0 && w <= out_w && h <= out_h && w >= out_w / 2 && h >= out_h / 2;
+}
+
 static void output_info(const Output *o, MimeWlOutput *out)
 {
     bool turned = o->transform & 1;
@@ -412,18 +436,19 @@ static void output_info(const Output *o, MimeWlOutput *out)
     }
     if (out->scale < 1.0)
         out->scale = 1.0;
+    if (valid_work_size(o->work_w, o->work_h, out->width, out->height)) {
+        out->work_width = o->work_w;
+        out->work_height = o->work_h;
+    } else if (o == primary_output() &&
+               valid_work_size(g.probe_bounds_w, g.probe_bounds_h, out->width, out->height)) {
+        out->work_width = g.probe_bounds_w;
+        out->work_height = g.probe_bounds_h;
+    }
 }
 
 uint32_t mime_wl_outputs(MimeWlOutput *out, uint32_t capacity)
 {
-    const Output *primary = nullptr;
-    for (const Output *o = g.outputs; o && !primary; o = o->next)
-        if (o->listed && o->mode_w > 0 && g.primary[0] && !strcmp(o->name, g.primary))
-            primary = o;
-    /* without an order, the one the coordinates start at. */
-    for (const Output *o = g.outputs; o && !primary; o = o->next)
-        if (o->listed && o->mode_w > 0 && (o->logical ? o->lx == 0 && o->ly == 0 : o->x == 0 && o->y == 0))
-            primary = o;
+    const Output *primary = primary_output();
     uint32_t count = 0;
     if (primary && capacity)
         output_info(primary, &out[count++]);
@@ -840,7 +865,7 @@ static void apply_limits(MimeWlWindow *w)
     if (w->want_fullscreen) {
         /* a compositor leaves a window that says it cannot grow as it is: a game's window has no sizing border. */
         min_w = min_h = max_w = max_h = 0;
-    } else if (!w->resizable) {
+    } else if (!w->resizable && !w->want_maximized && !w->maximized) {
         min_w = max_w = w->floating_w;
         min_h = max_h = w->floating_h;
     }
@@ -879,6 +904,10 @@ static void toplevel_close(void *data, struct xdg_toplevel *toplevel)
 
 static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width, int32_t height)
 {
+    if (!data && width > 0 && height > 0) {
+        g.probe_bounds_w = width;
+        g.probe_bounds_h = height;
+    }
 }
 
 static void toplevel_capabilities(void *data, struct xdg_toplevel *toplevel, struct wl_array *capabilities)
@@ -924,6 +953,22 @@ static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
         w->maximized = w->pending_maximized;
         w->fullscreen = w->pending_fullscreen;
         w->tiled = w->pending_tiled;
+        if (!w->resizable && !w->want_fullscreen && was_maximized != w->maximized)
+            apply_limits(w);
+        if (w->want_maximized && w->maximized && !w->fullscreen && !w->tiled && w->pending_w > 0 &&
+            w->pending_h > 0 && w->output) {
+            Output *o = output_by_id(w->output);
+            if (o) {
+                MimeWlOutput info;
+                output_info(o, &info);
+                if (valid_work_size(w->pending_w, w->pending_h, info.width, info.height) &&
+                    (o->work_w != w->pending_w || o->work_h != w->pending_h)) {
+                    o->work_w = w->pending_w;
+                    o->work_h = w->pending_h;
+                    outputs_changed(false);
+                }
+            }
+        }
         /* nothing tells of a window that left its icon but that it is the active one again. */
         if (w->minimized && w->pending_active)
             w->minimized = false;
@@ -1224,6 +1269,7 @@ void mime_wl_window_maximize(MimeWlWindow *w, bool maximized)
     w->want_maximized = maximized;
     if (!w->toplevel)
         return;
+    apply_limits(w);
     if (maximized)
         xdg_toplevel_set_maximized(w->toplevel);
     else
@@ -2169,7 +2215,9 @@ static const struct xdg_toplevel_listener probe_listener = {probe_configure, pro
  */
 static void probe_capabilities(void)
 {
-    if (xdg_wm_base_get_version(g.base) < XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
+    uint32_t ver = xdg_wm_base_get_version(g.base);
+    if (ver < XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION &&
+        ver < XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
         return;
     struct wl_surface *surface = wl_compositor_create_surface(g.compositor);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(g.base, surface);

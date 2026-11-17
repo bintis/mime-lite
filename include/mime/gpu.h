@@ -16,7 +16,7 @@
 #define MIME_GPU_RING_SIZE (4u << 20)
 #define MIME_GPU_CHANNEL_SIZE (32u << 20)  /* heap block 0: the header, the ring, then heap. */
 #define MIME_GPU_MAX_BLOCKS 64
-#define MIME_GPU_MAX_BLOCK_SIZE (64u << 20)
+#define MIME_GPU_MAX_BLOCK_SIZE (512u << 20)
 #define MIME_GPU_MAX_RECORD (1u << 20)
 
 #define MIME_GPU_MAX_ATTRIBS 16
@@ -325,7 +325,7 @@ typedef struct MimeGpuUniformBlockInfo {
     uint32_t name_offset;
     uint32_t bytes;
     uint32_t stages;
-    uint32_t pad;
+    int32_t binding;
 } MimeGpuUniformBlockInfo;
 
 typedef struct MimeGpuAttribInfo {

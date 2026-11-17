@@ -34,6 +34,8 @@ typedef struct MDI_CLIENT {
     HMENU WindowMenu;
 } MDI_CLIENT;
 
+static const WCHAR g_client_property[] = L"Mime.MdiClientState";
+
 static MDI_CLIENT *client_state(HWND client)
 {
     return (MDI_CLIENT *)GetWindowLongPtrW(client, 0);
@@ -41,16 +43,25 @@ static MDI_CLIENT *client_state(HWND client)
 
 static BOOL is_client(HWND hwnd)
 {
-    WCHAR name[16];
-    return hwnd && GetClassNameW(hwnd, name, RTL_NUMBER_OF(name)) && !_wcsicmp(name, L"MDIClient");
+    /* Applications can superclass MDICLIENT under their own class name. The initialized
+     * client state identifies both those windows and the built-in class. */
+    return hwnd && GetPropW(hwnd, g_client_property) != nullptr;
 }
 
-/* the documents are the children that are not the icon titles of the client. */
+/* non-MDI helper/overlay children lack WS_EX_MDICHILD; only MDI child documents participate. */
+static BOOL is_document(HWND client, HWND child)
+{
+    return IsWindow(child) && GetParent(child) == client &&
+           (GetWindowLongW(child, GWL_EXSTYLE) & WS_EX_MDICHILD) != 0 &&
+           GetWindow(child, GW_OWNER) == nullptr;
+}
+
+/* the documents are the MDI child windows that are not icon titles or non-MDI overlays. */
 static int documents(HWND client, HWND *list, int capacity)
 {
     int count = 0;
     for (HWND child = GetWindow(client, GW_CHILD); child && count < capacity; child = GetWindow(child, GW_HWNDNEXT))
-        if (GetWindow(child, GW_OWNER) == nullptr)
+        if (is_document(client, child))
             list[count++] = child;
     return count;
 }
@@ -197,9 +208,13 @@ static HWND create_document(HWND client, DWORD ex_style, LPCWSTR class_name, LPC
                                      (HMENU)(UINT_PTR)id, (HINSTANCE)owner, &created);
     if (!child)
         return nullptr;
-    if (style & WS_MAXIMIZE)
-        maximize(client, child);
-    activate(client, child);
+    /* MDIS_ALLCHILDSTYLES lets frameworks create a hidden document, finish its
+     * initialization, and show it later. Do not activate or show it here. */
+    if (GetWindowLongW(child, GWL_STYLE) & WS_VISIBLE) {
+        if (style & WS_MAXIMIZE)
+            maximize(client, child);
+        activate(client, child);
+    }
     return child;
 }
 
@@ -274,10 +289,15 @@ LRESULT CALLBACK MdiClientProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
             state->WindowMenu = (HMENU)details->WindowMenu;
             state->FirstChild = details->FirstChild;
         }
+        if (!SetPropW(hwnd, g_client_property, (HANDLE)state)) {
+            HeapFree(GetProcessHeap(), 0, state);
+            return -1;
+        }
         SetWindowLongPtrW(hwnd, 0, (LONG_PTR)state);
         return 0;
     }
     case WM_NCDESTROY:
+        RemovePropW(hwnd, g_client_property);
         if (state) {
             HeapFree(GetProcessHeap(), 0, state);
             SetWindowLongPtrW(hwnd, 0, 0);
@@ -318,11 +338,11 @@ LRESULT CALLBACK MdiClientProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
         return 0;
     }
     case WM_MDIACTIVATE:
-        if (state && IsWindow((HWND)wparam) && GetParent((HWND)wparam) == hwnd)
+        if (state && is_document(hwnd, (HWND)wparam))
             activate(hwnd, (HWND)wparam);
         return 0;
     case WM_MDIRESTORE:
-        if (state && IsWindow((HWND)wparam))
+        if (state && is_document(hwnd, (HWND)wparam))
             restore(hwnd, (HWND)wparam);
         return 0;
     case WM_MDINEXT:
@@ -330,7 +350,7 @@ LRESULT CALLBACK MdiClientProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
             activate_next(hwnd, wparam ? (HWND)wparam : state->Active, lparam != 0);
         return 0;
     case WM_MDIMAXIMIZE:
-        if (state && IsWindow((HWND)wparam))
+        if (state && is_document(hwnd, (HWND)wparam))
             maximize(hwnd, (HWND)wparam);
         return 0;
     case WM_MDITILE:
@@ -369,7 +389,7 @@ LRESULT CALLBACK MdiClientProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
         if (state && LOWORD(wparam) == WM_LBUTTONDOWN) {
             POINT point = {(short)LOWORD(lparam), (short)HIWORD(lparam)};
             HWND hit = ChildWindowFromPoint(hwnd, point);
-            if (hit && hit != hwnd)
+            if (hit && hit != hwnd && is_document(hwnd, hit))
                 activate(hwnd, hit);
         }
         return 0;
@@ -441,7 +461,7 @@ static LRESULT child_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOO
     BOOL in_client = is_client(client);
     switch (msg) {
     case WM_CHILDACTIVATE:
-        if (in_client)
+        if (in_client && (GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE))
             SendMessageW(client, WM_MDIACTIVATE, (WPARAM)hwnd, 0);
         return 0;
     case WM_MDIACTIVATE:

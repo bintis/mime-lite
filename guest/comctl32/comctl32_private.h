@@ -122,6 +122,7 @@ int CcMagicScale(HWND hwnd, BOOL forced, BOOL themed, int value);
 #define CC_TP_BUTTON 1
 #define CC_BP_CHECKBOX 3
 
+LRESULT CALLBACK ComboExProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 LRESULT CALLBACK AnimateProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 LRESULT CALLBACK ProgressProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 LRESULT CALLBACK LinkProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
