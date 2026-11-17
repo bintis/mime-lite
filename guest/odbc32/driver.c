@@ -62,11 +62,31 @@ static BOOL RegistryString(HKEY root, PCWSTR path, PCWSTR value, PWSTR out, DWOR
 }
 
 /* the library of an installed driver, by the name it was installed under. */
-static BOOL OdbcDriverPathByName(PCWSTR name, PWSTR path)
+static BOOL OdbcDriverPathByNameExact(PCWSTR name, PWSTR path)
 {
     WCHAR key[300];
     _snwprintf(key, RTL_NUMBER_OF(key), L"SOFTWARE\\ODBC\\ODBCINST.INI\\%ls", name);
     return RegistryString(HKEY_LOCAL_MACHINE, key, L"Driver", path, MAX_PATH);
+}
+
+static BOOL OdbcDriverPathByName(PCWSTR name, PWSTR path)
+{
+    if (OdbcDriverPathByNameExact(name, path))
+        return TRUE;
+    /* Inbox sqlsrv32.dll ("SQL Server") is absent on Mime; fall back to installed modern SQL Server ODBC drivers. */
+    if (!_wcsicmp(name, L"SQL Server")) {
+        static const PCWSTR fallbacks[] = {
+            L"ODBC Driver 17 for SQL Server",
+            L"ODBC Driver 18 for SQL Server",
+            L"ODBC Driver 13 for SQL Server",
+            L"SQL Server Native Client 11.0",
+        };
+        for (size_t i = 0; i < RTL_NUMBER_OF(fallbacks); i++) {
+            if (OdbcDriverPathByNameExact(fallbacks[i], path))
+                return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* the driver of a data source: the user's list first, then the machine's. */
