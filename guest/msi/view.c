@@ -50,7 +50,8 @@ typedef struct MSI_VIEW {
     ULONG OrderCount;
     BOOL Distinct;
     ULONG Parameters;
-    ULONG *Tuples, TupleCount, Position, Revision;
+    ULONG *Tuples, TupleCount, Position;
+    ULONG TableRevisions[MAX_TABLES];
     BOOL Executed;
     ULONG Operation;
     SQL_OPERAND Values[MAX_COLUMNS];
@@ -793,6 +794,20 @@ static BOOL sort_tuples(MSI_VIEW *view, ULONG *tuples, ULONG count, BOOL by_sele
     return TRUE;
 }
 
+static void snapshot_table_revisions(MSI_VIEW *view)
+{
+    for (ULONG t = 0; t < view->TableCount; t++)
+        view->TableRevisions[t] = view->Tables[t]->Revision;
+}
+
+static BOOL view_revisions_current(const MSI_VIEW *view)
+{
+    for (ULONG t = 0; t < view->TableCount; t++)
+        if (view->TableRevisions[t] != view->Tables[t]->Revision)
+            return FALSE;
+    return TRUE;
+}
+
 static UINT execute_mutation(MSI_VIEW *view, const MIME_MSI_RECORD *parameters);
 
 UINT WINAPI MsiViewExecute(MSIHANDLE handle, MSIHANDLE parameters)
@@ -839,7 +854,7 @@ UINT WINAPI MsiViewExecute(MSIHANDLE handle, MSIHANDLE parameters)
             view->Tuples = run.Tuples;
             view->TupleCount = run.Count;
             view->Executed = TRUE;
-            view->Revision = view->Database->Revision;
+            snapshot_table_revisions(view);
         }
     }
     ReleaseSRWLockExclusive(&MimeMsiLock);
@@ -886,7 +901,7 @@ UINT WINAPI MsiViewFetch(MSIHANDLE handle, MSIHANDLE *out)
     *out = 0;
     AcquireSRWLockExclusive(&MimeMsiLock);
     MSI_VIEW *view = (void *)MimeMsiGetHandle(handle, MIME_MSI_KIND_VIEW);
-    UINT error = !view ? ERROR_INVALID_HANDLE : !view->Executed || view->Revision != view->Database->Revision ? ERROR_FUNCTION_FAILED :
+    UINT error = !view ? ERROR_INVALID_HANDLE : !view->Executed || !view_revisions_current(view) ? ERROR_FUNCTION_FAILED :
                  view->Position == view->TupleCount ? ERROR_NO_MORE_ITEMS : ERROR_SUCCESS;
     MIME_MSI_RECORD *record = nullptr;
     if (!error && !(record = MimeMsiRecordCreate(view->Count)))
@@ -1174,7 +1189,9 @@ static void finish_change(MIME_MSI_DATABASE *database, MIME_MSI_TABLE *table, MI
         }
     } else {
         MimeMsiFree(table->Data);
+        ULONG revision = table->Revision + 1;
         *table = *staged;
+        table->Revision = revision;
         database->Revision++;
     }
 }
@@ -1231,14 +1248,15 @@ static UINT execute_mutation(MSI_VIEW *view, const MIME_MSI_RECORD *parameters)
     view->Tuples = nullptr;
     view->TupleCount = view->Position = 0;
     view->Executed = !error;
-    view->Revision = database->Revision;
+    if (!error)
+        snapshot_table_revisions(view);
     return error;
 }
 
 static UINT modify_atomic(MSI_VIEW *view, int mode, const MIME_MSI_RECORD *record)
 {
     if (view->Operation != SQL_SELECT || view->TableCount != 1 || !view->Executed ||
-        view->Revision != view->Database->Revision || view->Database->ReadOnly)
+        !view_revisions_current(view) || view->Database->ReadOnly)
         return ERROR_FUNCTION_FAILED;
     if (mode == MODIFY_INSERT_TEMPORARY && view->Database->Writable)
         return ERROR_CALL_NOT_IMPLEMENTED;
@@ -1262,7 +1280,7 @@ static UINT modify_atomic(MSI_VIEW *view, int mode, const MIME_MSI_RECORD *recor
         view->Tuples = work.Tuples;
         view->TupleCount = work.TupleCount;
         view->Position = work.Position;
-        view->Revision = view->Database->Revision;
+        snapshot_table_revisions(view);
     } else
         MimeMsiFree(work.Tuples);
     return error;

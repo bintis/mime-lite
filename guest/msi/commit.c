@@ -4,8 +4,10 @@
  * replacement, so another writer cannot open the new image between replacement and our next transaction. */
 UINT MimeMsiCommitDatabase(MIME_MSI_DATABASE *database)
 {
+    /* Read-only and package-session databases have no backing transaction to flush; Windows Installer
+     * treats MsiDatabaseCommit on them as a no-op returning ERROR_SUCCESS. */
     if (!database->Writable)
-        return ERROR_FUNCTION_FAILED;
+        return ERROR_SUCCESS;
     if (!database->OutputPending && database->SavedRevision == database->Revision)
         return ERROR_SUCCESS;
     BYTE *image = nullptr;

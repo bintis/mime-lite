@@ -14,7 +14,7 @@ UINT MimeMsiCacheTransforms(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR product
             return ERROR_BAD_CONFIGURATION;
         characters += wcslen(entry->Database->Path) + (entry->Name ? wcslen(entry->Name) : 0) + MAX_PATH + 3;
     }
-    if (count + package->Database->PatchTransforms != package->Database->Revision || characters > 512 * 1024)
+    if (count != package->Database->TransformCount || characters > 512 * 1024)
         return ERROR_BAD_CONFIGURATION;
     if (!count)
         return ERROR_SUCCESS;

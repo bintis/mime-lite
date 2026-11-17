@@ -74,7 +74,7 @@ typedef struct MIME_MSI_TABLE {
     struct MIME_MSI_TABLE *Next;
     WCHAR Name[64];
     BYTE *Data;
-    ULONG Rows, Count;
+    ULONG Rows, Count, Revision;
     MIME_MSI_COLUMN Columns[64];
 } MIME_MSI_TABLE;
 

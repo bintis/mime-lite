@@ -235,8 +235,10 @@ static void commit_edits(MSI_TABLE_EDIT *edits, BOOL keep)
         else {
             MimeMsiFree(edit->Original->Data);
             MIME_MSI_TABLE *next = edit->Original->Next;
+            ULONG revision = edit->Original->Revision + 1;
             *edit->Original = edit->Table;
             edit->Original->Next = next;
+            edit->Original->Revision = revision;
         }
         MimeMsiFree(edit);
     }
@@ -432,6 +434,11 @@ static UINT apply_opened(MSIHANDLE handle, MIME_MSI_DATABASE *transform, int fla
             flags |= value.Number & 0xFFFF;
             MimeMsiFree(value.Text);
         }
+        /*
+         * TRANSFORMS applied for a package install/open decode strings to UTF-16 in memory without re-encoding a
+         * single-codepage pool, and localized vendor transforms (e.g. 936 onto 1252) often omit 0x20 in PID 16.
+         */
+        flags |= MSITRANSFORM_ERROR_CHANGECODEPAGE;
     }
     MIME_MSI_TRANSFORM *applied = MimeMsiAllocate(sizeof(*applied));
     if (!applied) {

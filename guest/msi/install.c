@@ -1398,25 +1398,30 @@ static UINT copy_planned_file(MIME_MSI_PACKAGE *package, MIME_MSI_FILE_PLAN *fil
 }
 
 /* one pass over a cabinet's folders hands each file to its target. */
+typedef struct EXTRACT_FILE EXTRACT_FILE;
+
 typedef struct EXTRACT_CONTEXT {
     MIME_MSI_PACKAGE *Package;
     MIME_MSI_FILE_PLAN *Plan;
     PCWSTR Cabinet;
     UINT Error;
+    EXTRACT_FILE *Active;
 } EXTRACT_CONTEXT;
 
-typedef struct EXTRACT_FILE {
+struct EXTRACT_FILE {
     INSTALL_TARGET Target;
     BOOL Failed;
     /* a companion file is looked at when its data comes, after the file it follows is done. */
     BOOL Pending;
-} EXTRACT_FILE;
+};
 
 static EXTRACT_FILE g_extract_failed = {.Failed = TRUE};
 
 static void *extract_begin(void *context, const MIME_CAB_FILE *file)
 {
     EXTRACT_CONTEXT *extract = context;
+    if (extract->Error)
+        return &g_extract_failed;
     WCHAR name[128];
     ULONG length = 0;
     for (const char *p = file->Name; *p && length < RTL_NUMBER_OF(name) - 1; p++)
@@ -1440,6 +1445,7 @@ static void *extract_begin(void *context, const MIME_CAB_FILE *file)
             entry->Pending = TRUE;
             entry->Target.File = plan;
             entry->Target.Output = INVALID_HANDLE_VALUE;
+            extract->Active = entry;
             return entry;
         }
         extract->Error = target_open(extract->Package, plan, &entry->Target);
@@ -1451,6 +1457,7 @@ static void *extract_begin(void *context, const MIME_CAB_FILE *file)
             MimeMsiFree(entry);
             return nullptr;
         }
+        extract->Active = entry;
         return entry;
     }
     return nullptr;
@@ -1494,6 +1501,8 @@ static int extract_end(void *context, void *file_context, const MIME_CAB_FILE *f
     FILETIME local, utc;
     BOOL has_time = DosDateTimeToFileTime(file->Date, file->Time, &local) && LocalFileTimeToFileTime(&local, &utc);
     extract->Error = target_close(&entry->Target, has_time ? &utc : nullptr, ERROR_SUCCESS);
+    if (extract->Active == entry)
+        extract->Active = nullptr;
     MimeMsiFree(entry);
     return extract->Error != ERROR_SUCCESS;
 }
@@ -1552,9 +1561,17 @@ static UINT extract_cabinet(MIME_MSI_PACKAGE *package, PCWSTR cabinet)
     if (!error)
         error = status == MIME_CAB_MEMORY ? ERROR_NOT_ENOUGH_MEMORY : status ? ERROR_INSTALL_PACKAGE_INVALID : ERROR_SUCCESS;
     if (!error) {
-        EXTRACT_CONTEXT context = {package, package->Files, cabinet, ERROR_SUCCESS};
+        /* Finish each file before opening the next so shared-offset cabinet entries (e.g. dual-bitness
+         * assemblies targeting the same GAC file) do not collide on exclusive output handles. */
+        MimeCabOneAtATime(cab);
+        EXTRACT_CONTEXT context = {package, package->Files, cabinet, ERROR_SUCCESS, nullptr};
         static const MIME_CAB_FILE_SINK sink = {extract_begin, extract_write, extract_end};
         status = MimeCabExtract(cab, &sink, &context);
+        if (context.Active) {
+            target_close(&context.Active->Target, nullptr, context.Error ? context.Error : ERROR_INSTALL_FAILURE);
+            MimeMsiFree(context.Active);
+            context.Active = nullptr;
+        }
         if (status || context.Error)
             DbgPrint("msi: the cabinet %ws does not extract, status %d, error %u\n", cabinet, status, context.Error);
         error = context.Error ? context.Error : status == MIME_CAB_MEMORY ? ERROR_NOT_ENOUGH_MEMORY :
