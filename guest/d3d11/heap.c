@@ -387,6 +387,35 @@ UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDevi
     return index;
 }
 
+void D3dCbvForgetBuffer(D3dDevice *device, VkBuffer buffer)
+{
+    if (!buffer)
+        return;
+    AcquireSRWLockExclusive(&device->cbv_lock);
+    if (device->cbv_capacity) {
+        UINT cap = device->cbv_capacity;
+        UINT mask = cap - 1;
+        for (UINT i = 0; i < cap; i++) {
+            while (device->cbv[i].buffer == buffer) {
+                D3dHeapFree(device, D3D_HEAP_UNIFORM_BUFFER, device->cbv[i].index);
+                device->cbv[i] = (D3dCbvEntry){0};
+                device->cbv_count--;
+                for (UINT j = (i + 1) & mask; device->cbv[j].buffer; j = (j + 1) & mask) {
+                    D3dCbvEntry move = device->cbv[j];
+                    device->cbv[j] = (D3dCbvEntry){0};
+                    UINT64 h = ((UINT64)(UINT_PTR)move.buffer * 0x9E3779B97F4A7C15ull) ^
+                               (move.offset * 0xC2B2AE3D27D4EB4Full) ^ move.size;
+                    UINT k = (UINT)(h >> 32) & mask;
+                    while (device->cbv[k].buffer)
+                        k = (k + 1) & mask;
+                    device->cbv[k] = move;
+                }
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&device->cbv_lock);
+}
+
 /* ------------------------------------------------------------------ deferred destruction */
 
 static void destroy(D3dDevice *device, D3dGarbage *g)

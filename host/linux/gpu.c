@@ -651,11 +651,50 @@ static bool allocate(const VkMemoryRequirements *req, VkMemoryPropertyFlags want
     return true;
 }
 
+static bool block_is_empty(const Block *b)
+{
+    return b->free_count == 1 && b->free[0].offset == 0 && b->free[0].size == b->size;
+}
+
+static void sweep_empty_blocks_locked(bool keep_one_per_type)
+{
+    uint32_t kept_mask = 0;
+    for (Block **link = &g_blocks; *link;) {
+        Block *b = *link;
+        if (block_is_empty(b)) {
+            uint32_t bit = b->type < 32 ? (1u << b->type) : 0;
+            bool has_other = false;
+            if (keep_one_per_type) {
+                if (bit && !(kept_mask & bit)) {
+                    for (Block *o = g_blocks; o; o = o->next)
+                        if (o != b && o->type == b->type && !block_is_empty(o)) {
+                            has_other = true;
+                            break;
+                        }
+                    if (!has_other) {
+                        kept_mask |= bit;
+                        link = &b->next;
+                        continue;
+                    }
+                }
+            }
+            *link = b->next;
+            g_vk.fn.vkFreeMemory(g_vk.device, b->memory, nullptr);
+            free(b->free);
+            free(b);
+        } else {
+            link = &b->next;
+        }
+    }
+}
+
 static void release_alloc(Alloc *a)
 {
     if (a->block) {
         pthread_mutex_lock(&g_blocks_lock);
         block_give(a->block, a->offset, a->size);
+        if (block_is_empty(a->block))
+            sweep_empty_blocks_locked(true);
         pthread_mutex_unlock(&g_blocks_lock);
     } else if (a->memory) {
         g_vk.fn.vkFreeMemory(g_vk.device, a->memory, nullptr);
@@ -3891,25 +3930,36 @@ static void execute(Channel *c, const MimeGpuCmd *cmd)
             return;
         }
         uint32_t stages = (binding->stages & 3) | ((binding->stages & ~3u) ? 1u : 0);
+        bool changed = false;
         for (int stage = 0; stage < MIME_GPU_STAGES; stage++) {
             if (!(stages & (1u << stage)))
                 continue;
-            c->st.uniform_buffers[stage][binding->slot] = binding->mem;
-            c->st.uniform_buffer_mask[stage] |= 1u << binding->slot;
+            uint32_t bit = 1u << binding->slot;
+            if (!(c->st.uniform_buffer_mask[stage] & bit) ||
+                memcmp(&c->st.uniform_buffers[stage][binding->slot], &binding->mem, sizeof(MimeGpuMem)) != 0) {
+                c->st.uniform_buffers[stage][binding->slot] = binding->mem;
+                c->st.uniform_buffer_mask[stage] |= bit;
+                changed = true;
+            }
         }
-        c->st.dirty |= DIRTY_SET;
+        if (changed)
+            c->st.dirty |= DIRTY_SET;
         break;
     }
     case MIME_GPU_SET_TEXTURE: {
         NEED(MimeGpuSetTexture);
         const MimeGpuSetTexture *t = BODY(MimeGpuSetTexture);
         if (t->stage < MIME_GPU_STAGES && t->index < MIME_GPU_MAX_TEXTURES) {
-            c->st.tex[t->stage][t->index] = (Binding){t->id, t->sampler, t->surface != 0};
-            if (t->id)
-                c->st.tex_mask[t->stage] |= 1u << t->index;
-            else
-                c->st.tex_mask[t->stage] &= ~(1u << t->index);
-            c->st.dirty |= DIRTY_TEXTURES;
+            Binding want = {t->id, t->sampler, t->surface != 0};
+            Binding *cur = &c->st.tex[t->stage][t->index];
+            uint32_t mask = t->id ? (c->st.tex_mask[t->stage] | (1u << t->index))
+                                  : (c->st.tex_mask[t->stage] & ~(1u << t->index));
+            if (cur->id != want.id || cur->sampler != want.sampler || cur->surface != want.surface ||
+                c->st.tex_mask[t->stage] != mask) {
+                *cur = want;
+                c->st.tex_mask[t->stage] = mask;
+                c->st.dirty |= DIRTY_TEXTURES;
+            }
         }
         break;
     }
@@ -4339,4 +4389,13 @@ void mime_gpu_close(uint64_t channel)
     pthread_mutex_destroy(&c->retire_lock);
     pthread_cond_destroy(&c->retire_cond);
     free(c);
+
+    bool any_channel = false;
+    pthread_mutex_lock(&g_lock);
+    for (uint32_t i = 1; i < MAX_CHANNELS && !any_channel; i++)
+        any_channel = g_channels[i] != nullptr;
+    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&g_blocks_lock);
+    sweep_empty_blocks_locked(any_channel);
+    pthread_mutex_unlock(&g_blocks_lock);
 }

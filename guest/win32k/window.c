@@ -163,6 +163,14 @@ UINT WndFrameDpi(WND *w)
 
 /* tree links. */
 
+ULONG WndVisSerial = 1;
+
+void WndBumpVisSerial(void)
+{
+    if (++WndVisSerial == 0)
+        WndVisSerial = 1;
+}
+
 static void unlink_window(WND *w)
 {
     WND *p = w->Parent;
@@ -177,6 +185,7 @@ static void unlink_window(WND *w)
     else
         p->LastChild = w->Prev;
     w->Next = w->Prev = nullptr;
+    WndBumpVisSerial();
 }
 
 static void link_after(WND *parent, WND *w, WND *above)
@@ -192,6 +201,7 @@ static void link_after(WND *parent, WND *w, WND *above)
         above->Next = w;
     else
         parent->FirstChild = w;
+    WndBumpVisSerial();
 }
 
 /* places w below `after` in its parent, honoring the topmost band of top level windows. */
@@ -524,8 +534,14 @@ static WND *find_paint(WND *w, W32THREAD *t)
         if (!(w->Style & WS_VISIBLE) || (w->Flags & WNDF_DESTROYING))
             continue;
         /* a transparent window waits for the siblings beneath it, which it draws over. */
-        if ((w->ExStyle & WS_EX_TRANSPARENT) && w->Next && find_paint(w->Next, t))
-            continue;
+        if ((w->ExStyle & WS_EX_TRANSPARENT) && w->Next) {
+            WND *under = find_paint(w->Next, t);
+            if (under)
+                return under;
+            if (w->Thread == t && needs_paint(w))
+                return w;
+            return find_paint(w->FirstChild, t);
+        }
         if (w->Thread == t && needs_paint(w))
             return w;
         WND *c = find_paint(w->FirstChild, t);
@@ -593,6 +609,7 @@ void WndEnsureSurface(WND *w)
                 row[x] = 0xFF000000u;
         }
     w->Surface = s;
+    WndBumpVisSerial();
     s->Dirty = (RECT){0, 0, width, height};
     FrameSurfaceAlpha(w);
     if (!(w->Flags & WNDF_HOST_WINDOW)) {
@@ -849,11 +866,16 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
         w->Style |= WS_VISIBLE;
     else if (pos.flags & SWP_HIDEWINDOW)
         w->Style &= ~WS_VISIBLE;
+    WndBumpVisSerial();
     BOOLEAN visible = WndIsVisible(w);
 
     if (WndIsTopLevel(w)) {
-        if (visible && !(w->Style & WS_MINIMIZE))
+        if (visible && !(w->Style & WS_MINIMIZE)) {
             WndEnsureSurface(w);
+        } else if (w->Present) {
+            PaintRetireSurface(w->Present);
+            w->Present = nullptr;
+        }
         if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
             w->Flags |= WNDF_FRAME_DIRTY;
             WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -995,6 +1017,7 @@ void WndDisplayChanged(void)
         return;
     g_desktop->WindowRect = (RECT){0, 0, W32Display.Width, W32Display.Height};
     g_desktop->ClientRect = g_desktop->WindowRect;
+    WndBumpVisSerial();
     for (WND *c = g_desktop->FirstChild; c; c = c->Next) {
         if (c->Flags & WNDF_DESTROYING)
             continue;
@@ -1560,6 +1583,7 @@ void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect)
         target = w->FullscreenRect;
     }
     MenuRefreshWindowState(w);
+    WndBumpVisSerial();
     WndSetPos(w, nullptr, target.left, target.top, target.right - target.left, target.bottom - target.top,
               SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 done:
@@ -1782,6 +1806,7 @@ static void free_window(WND *w)
     if (w->Surface) {
         PaintRetireSurface(w->Surface);
         w->Surface = nullptr;
+        WndBumpVisSerial();
     }
     unlink_window(w);
     for (WND *c = g_desktop ? g_desktop->FirstChild : nullptr; c; c = c->Next)
@@ -2216,6 +2241,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
     }
     parent_to_screen(w->Parent, w->Awareness, &client);
     w->ClientRect = client;
+    WndBumpVisSerial();
 
     r = send_kernel(w, WM_CREATE, 0, cs, MIME_LPARAM_CREATESTRUCT, cs_size);
     W32Free(cs);
@@ -2466,6 +2492,7 @@ HWND NTAPI NtUserSetParent(HWND hwnd, HWND parent_h)
         RECT nr = r;
         parent_to_screen(p, w->Awareness, &nr);
         offset_tree(w, nr.left - w->WindowRect.left, nr.top - w->WindowRect.top);
+        WndBumpVisSerial();
         if (visible)
             WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         /* the window takes the monitor of its new parent, and tells its program when the dpi is not the same. */
@@ -2597,6 +2624,7 @@ static LONG_PTR set_long(WND *w, int index, LONG_PTR value, BOOL ansi, SIZE_T si
             w->ExStyle = (ss.styleNew & 0x7FFFFFFFu) | (w->ExStyle & 0x80000000u);
             LayerStyleChanged(w);
         }
+        WndBumpVisSerial();
         if (alive(w))
             MsgSendKernel(w, WM_STYLECHANGED, (WPARAM)index, (LPARAM)&ss, MIME_LPARAM_IN, sizeof(ss));
         if (alive(w) && WndIsTopLevel(w))

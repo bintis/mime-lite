@@ -173,10 +173,8 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
         for (ULONG i = 0; i < count; i++)
             width += dx[i];
     } else if (options & ETO_GLYPH_INDEX) {
-        for (ULONG i = 0; i < count; i++) {
-            const GLYPH *g = FontGetGlyphIndex(fi, text[i]);
-            width += (g ? g->Advance : 0) + st->TextCharExtra;
-        }
+        for (ULONG i = 0; i < count; i++)
+            width += FontAdvanceIndex(fi, text[i]) + st->TextCharExtra;
     } else {
         width = FontTextWidth(fi, text, count, st->TextCharExtra);
     }
@@ -299,8 +297,8 @@ BOOL NTAPI NtGdiGetTextExtentExW(HDC hdc, LPCWSTR user_text, ULONG count, ULONG 
         if (fi) {
             LONG w = 0;
             for (ULONG i = 0; i < count; i++) {
-                const GLYPH *g = (flags & MIME_GTEE_INDICES) ? FontGetGlyphIndex(fi, text[i]) : FontGetGlyph(fi, text[i]);
-                w += (g ? g->Advance : 0) + dc->State.TextCharExtra;
+                LONG adv = (flags & MIME_GTEE_INDICES) ? FontAdvanceIndex(fi, text[i]) : FontAdvanceChar(fi, text[i]);
+                w += adv + dc->State.TextCharExtra;
                 if (dx)
                     dx[i] = (ULONG)w;
                 if ((ULONG)w <= max_extent)
@@ -380,8 +378,7 @@ BOOL NTAPI NtGdiGetCharWidthW(HDC hdc, UINT first, UINT count, PWCHAR user_chars
         if (fi) {
             for (UINT i = 0; i < count; i++) {
                 ULONG c = chars ? chars[i] : first + i;
-                const GLYPH *g = (flags & MIME_GCW_INDICES) ? FontGetGlyphIndex(fi, (USHORT)c) : FontGetGlyph(fi, c);
-                widths[i] = g ? g->Advance : 0;
+                widths[i] = (flags & MIME_GCW_INDICES) ? FontAdvanceIndex(fi, (USHORT)c) : FontAdvanceChar(fi, c);
             }
             ok = TRUE;
         }

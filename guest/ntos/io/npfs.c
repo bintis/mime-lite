@@ -140,6 +140,7 @@ static PDEVICE_OBJECT g_device;
 static FAST_MUTEX g_lock; /* almost always uncontended, since the kernel lock is held. */
 static KMUTEX g_create_lock;
 static LIST_ENTRY g_pipes;
+static LIST_ENTRY g_pipe_waiters; /* threads in FSCTL_PIPE_WAIT waiting for a listening instance. */
 static LIST_ENTRY g_host_pipes; /* the pipes to discord on the host, one instance each, not found by name. */
 /* host arguments live in the kernel image, which is physically contiguous. */
 static UCHAR g_host_buffer[16384] __attribute__((aligned(64)));
@@ -470,6 +471,20 @@ static NP_INSTANCE *listening_instance(NP_PIPE *p)
     return nullptr;
 }
 
+typedef struct NP_PIPE_WAITER {
+    LIST_ENTRY Links;
+    KEVENT Event;
+} NP_PIPE_WAITER;
+
+/* lock held. */
+static void wake_pipe_waiters(void)
+{
+    for (PLIST_ENTRY l = g_pipe_waiters.Flink; l != &g_pipe_waiters; l = l->Flink) {
+        NP_PIPE_WAITER *w = CONTAINING_RECORD(l, NP_PIPE_WAITER, Links);
+        KeSetEvent(&w->Event, IO_NO_INCREMENT, FALSE);
+    }
+}
+
 static void release_instance(NP_INSTANCE *in)
 {
     if (in->ServerOpen || in->ClientOpen)
@@ -486,6 +501,7 @@ static void release_instance(NP_INSTANCE *in)
         SeSdDereference(p->Sd);
         ExFreePool(p->Name.Buffer);
         ExFreePool(p);
+        wake_pipe_waiters();
     }
 }
 
@@ -596,6 +612,7 @@ static NTSTATUS create_server(PFILE_OBJECT file, const NP_CREATE *c, SD_BLOB *cr
     in->ProcessId[0] = (ULONG)(ULONG_PTR)PsCurrentProcess()->UniqueProcessId;
     InsertTailList(&p->InstanceList, &in->Links);
     p->Instances++;
+    wake_pipe_waiters();
     file->FsContext = in;
     file->FsContext2 = END_SERVER;
     return STATUS_SUCCESS;
@@ -1061,6 +1078,7 @@ void IopInitializeNamedPipes(void)
     ExInitializeFastMutex(&g_lock);
     KeInitializeMutex(&g_create_lock, 0);
     InitializeListHead(&g_pipes);
+    InitializeListHead(&g_pipe_waiters);
     InitializeListHead(&g_host_pipes);
     NTSTATUS status = IoCreateDriver(L"\\FileSystem\\Npfs", NpfsDriverEntry, nullptr);
     if (!NT_SUCCESS(status)) {
@@ -1327,21 +1345,34 @@ static NTSTATUS transceive(NP_REQUEST *r, NP_INSTANCE *in, PFILE_OBJECT file, PV
     return pending(r);
 }
 
-/* polls for a listening instance of a pipe, for at most the timeout. */
+/* waits for a listening instance of a pipe, for at most the timeout. */
 static NTSTATUS wait_pipe(const FILE_PIPE_WAIT_FOR_BUFFER *w, ULONG in_len)
 {
     if (in_len < offsetof(FILE_PIPE_WAIT_FOR_BUFFER, Name) || w->NameLength > in_len - offsetof(FILE_PIPE_WAIT_FOR_BUFFER, Name))
         return STATUS_INVALID_PARAMETER;
     UNICODE_STRING name = {(USHORT)w->NameLength, (USHORT)w->NameLength, (PWSTR)w->Name};
-    LONGLONG remaining = 0;
+    ULONG64 deadline = 0;
     BOOLEAN have_timeout = FALSE;
+    BOOLEAN infinite = FALSE;
     for (;;) {
+        NP_PIPE_WAITER waiter;
         lock();
         NP_PIPE *p = find_pipe(&name);
         BOOLEAN ready = p && listening_instance(p);
         if (p && !have_timeout) {
-            remaining = w->TimeoutSpecified ? w->Timeout.QuadPart : p->DefaultTimeout;
+            LONGLONG rel = w->TimeoutSpecified ? w->Timeout.QuadPart : p->DefaultTimeout;
+            if (rel == (LONGLONG)0x8000000000000000ULL) {
+                infinite = TRUE;
+            } else if (rel < 0) {
+                deadline = KeQueryInterruptTime() + (ULONG64)(-rel);
+            }
             have_timeout = TRUE;
+        }
+        BOOLEAN queued = FALSE;
+        if (p && !ready) {
+            KeInitializeEvent(&waiter.Event, NotificationEvent, FALSE);
+            InsertTailList(&g_pipe_waiters, &waiter.Links);
+            queued = TRUE;
         }
         unlock();
         /* a pipe to discord is there whenever the host serves it. */
@@ -1352,17 +1383,29 @@ static NTSTATUS wait_pipe(const FILE_PIPE_WAIT_FOR_BUFFER *w, ULONG in_len)
             return STATUS_OBJECT_NAME_NOT_FOUND;
         if (ready)
             return STATUS_SUCCESS;
-        /* relative timeouts are negative counts of 100 ns; zero or positive values give up now. */
-        if (remaining >= 0)
-            return STATUS_IO_TIMEOUT;
         LARGE_INTEGER step;
-        step.QuadPart = -100000; /* 10 ms. */
-        NTSTATUS st = KeDelayExecutionThread(UserMode, TRUE, &step);
+        PLARGE_INTEGER timeout_ptr = nullptr;
+        if (!infinite) {
+            ULONG64 now = KeQueryInterruptTime();
+            if (now >= deadline) {
+                if (queued) {
+                    lock();
+                    RemoveEntryList(&waiter.Links);
+                    unlock();
+                }
+                return STATUS_IO_TIMEOUT;
+            }
+            step.QuadPart = -(LONGLONG)(deadline - now);
+            timeout_ptr = &step;
+        }
+        NTSTATUS st = KeWaitForSingleObject(&waiter.Event, Executive, UserMode, TRUE, timeout_ptr);
+        lock();
+        RemoveEntryList(&waiter.Links);
+        unlock();
+        if (st == STATUS_TIMEOUT)
+            return STATUS_IO_TIMEOUT;
         if (st != STATUS_SUCCESS)
             return st;
-        remaining += 100000;
-        if (remaining >= 0)
-            return STATUS_IO_TIMEOUT;
     }
 }
 
@@ -1396,10 +1439,13 @@ NTSTATUS NpfsFsControl(PFILE_OBJECT file, HANDLE event, PVOID apc_routine, PVOID
             status = STATUS_PIPE_CONNECTED;
         else if (in->State == FILE_PIPE_CLOSING_STATE)
             status = STATUS_PIPE_CLOSING;
-        else if (in->CompletionMode[0] == FILE_PIPE_COMPLETE_OPERATION)
-            status = (in->State = FILE_PIPE_LISTENING_STATE, STATUS_PIPE_LISTENING);
-        else {
+        else if (in->CompletionMode[0] == FILE_PIPE_COMPLETE_OPERATION) {
             in->State = FILE_PIPE_LISTENING_STATE;
+            wake_pipe_waiters();
+            status = STATUS_PIPE_LISTENING;
+        } else {
+            in->State = FILE_PIPE_LISTENING_STATE;
+            wake_pipe_waiters();
             InsertTailList(&in->Listeners, &r->Links);
             return pending(r);
         }

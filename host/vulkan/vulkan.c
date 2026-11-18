@@ -80,6 +80,27 @@ static uint64_t reverse_get(MvkConnection *c, uint64_t handle)
     return 0;
 }
 
+static void reverse_del(MvkConnection *c, uint64_t handle)
+{
+    if (!c->reverse_size || !handle)
+        return;
+    size_t mask = c->reverse_size - 1, i = mix(handle) & mask;
+    while (c->reverse[i].handle && c->reverse[i].handle != handle)
+        i = (i + 1) & mask;
+    if (!c->reverse[i].handle)
+        return;
+    c->reverse[i].handle = 0;
+    c->reverse[i].id = 0;
+    c->reverse_used--;
+    for (size_t j = (i + 1) & mask; c->reverse[j].handle; j = (j + 1) & mask) {
+        uint64_t h = c->reverse[j].handle, id = c->reverse[j].id;
+        c->reverse[j].handle = 0;
+        c->reverse[j].id = 0;
+        c->reverse_used--;
+        reverse_put(c, h, id);
+    }
+}
+
 /* ------------------------------------------------------------------ objects left alive. */
 
 static void live_put(MvkConnection *c, uint64_t handle, uint32_t kind)
@@ -202,6 +223,38 @@ static VkCommandPool pool_of(MvkConnection *c, VkCommandBuffer buffer)
     return VK_NULL_HANDLE;
 }
 
+static void pool_of_del(MvkConnection *c, VkCommandBuffer buffer)
+{
+    if (!c->buffer_pool_size || !buffer)
+        return;
+    size_t mask = c->buffer_pool_size - 1, i = mix((uint64_t)(uintptr_t)buffer) & mask;
+    while (c->buffer_pools[i].buffer && c->buffer_pools[i].buffer != buffer)
+        i = (i + 1) & mask;
+    if (!c->buffer_pools[i].buffer)
+        return;
+    c->buffer_pools[i].buffer = VK_NULL_HANDLE;
+    c->buffer_pools[i].pool = VK_NULL_HANDLE;
+    c->buffer_pool_used--;
+    for (size_t j = (i + 1) & mask; c->buffer_pools[j].buffer; j = (j + 1) & mask) {
+        VkCommandBuffer b = c->buffer_pools[j].buffer;
+        VkCommandPool p = c->buffer_pools[j].pool;
+        c->buffer_pools[j].buffer = VK_NULL_HANDLE;
+        c->buffer_pools[j].pool = VK_NULL_HANDLE;
+        c->buffer_pool_used--;
+        pool_of_put(c, b, p);
+    }
+}
+
+static void pool_of_del_pool(MvkConnection *c, VkCommandPool pool)
+{
+    if (!c->buffer_pool_size || !pool)
+        return;
+    for (size_t i = 0; i < c->buffer_pool_size; i++) {
+        while (c->buffer_pools[i].buffer && c->buffer_pools[i].pool == pool)
+            pool_of_del(c, c->buffer_pools[i].buffer);
+    }
+}
+
 #define CHUNK_BITS 16u
 #define CHUNK_IDS (1u << CHUNK_BITS)
 #define CHUNKS (MAX_IDS >> CHUNK_BITS)
@@ -232,8 +285,12 @@ static void bind(MvkConnection *c, uint64_t id, uint64_t handle)
 {
     if (!id || id >= MAX_IDS)
         return;
+    uint64_t old = handle ? 0 : table_get(c, id);
     table_set(c, id, handle);
-    reverse_put(c, handle, id);
+    if (handle)
+        reverse_put(c, handle, id);
+    else if (old)
+        reverse_del(c, old);
 }
 
 static uint64_t await_id(MvkConnection *c, uint64_t id);
@@ -1859,6 +1916,7 @@ static void free_command_buffers(MvkCall *call)
     for (uint32_t i = 0; i < n; i++) {
         uint64_t id = mvk_get_u64(d);
         buffers[i] = (VkCommandBuffer)(uintptr_t)lookup(c, id);
+        pool_of_del(c, buffers[i]);
         bind(c, id, 0);
     }
     if (!d->error && c->device)
@@ -1899,8 +1957,20 @@ static uint32_t g_recorders;
 
 static void run_stream(MvkCall *outer, VkCommandBuffer buffer, const uint8_t *stream, size_t size);
 
-static void record_stream(MvkConnection *c, VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info,
-                          const uint8_t *stream, size_t size, uint8_t *arena, size_t arena_size)
+#define ARENA_KEEP_BYTES (1u << 20)
+
+static void trim_arena_tail(uint8_t *arena, size_t used)
+{
+    if (!arena || used <= ARENA_KEEP_BYTES)
+        return;
+    uintptr_t start = MIME_ALIGN_UP((uintptr_t)(arena + ARENA_KEEP_BYTES), (uintptr_t)MIME_PAGE_SIZE);
+    uintptr_t end = MIME_ALIGN_UP((uintptr_t)(arena + used), (uintptr_t)MIME_PAGE_SIZE);
+    if (end > start)
+        madvise((void *)start, end - start, MADV_DONTNEED);
+}
+
+static size_t record_stream(MvkConnection *c, VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info,
+                            const uint8_t *stream, size_t size, uint8_t *arena, size_t arena_size)
 {
     MvkCall outer = {.conn = c, .fn = &c->fn};
     outer.header.reply = MVK_NO_REPLY;
@@ -1910,6 +1980,7 @@ static void record_stream(MvkConnection *c, VkCommandBuffer buffer, const VkComm
     VkResult result = c->fn.vkEndCommandBuffer(buffer);
     if (result != VK_SUCCESS)
         mime_warn("vulkan: vkEndCommandBuffer failed: %d", result);
+    return outer.in.arena_used;
 }
 
 static void wait_record(MvkConnection *c, MvkRecord *r)
@@ -1938,8 +2009,10 @@ static void *recorder_main(void *arg)
         MvkConnection *c = r->conn;
         if (r->after)
             wait_record(c, r->after);
-        if (arena)
-            record_stream(c, r->buffer, &r->info, r->stream, r->size, arena, ARENA_SIZE);
+        if (arena) {
+            size_t used = record_stream(c, r->buffer, &r->info, r->stream, r->size, arena, ARENA_SIZE);
+            trim_arena_tail(arena, used);
+        }
         free(r->stream);
         r->stream = nullptr;
         pthread_mutex_lock(&c->record_lock);
@@ -2059,13 +2132,13 @@ static void record(MvkCall *call)
             wait_record(c, last);
         if (executes_others(stream, at))
             drain_records(c);
-        record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
+        d->arena_used += record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
         free(stream);
         return;
     }
     MvkRecord *r = calloc(1, sizeof(*r));
     if (!r) {
-        record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
+        d->arena_used += record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
         free(stream);
         return;
     }
@@ -2104,6 +2177,7 @@ static void destroy_command_pool(MvkCall *call)
     uint64_t id = mvk_get_u64(d);
     VkCommandPool pool = (VkCommandPool)lookup(call->conn, id);
     if (call->conn->device && pool) {
+        pool_of_del_pool(call->conn, pool);
         call->fn->vkDestroyCommandPool(call->conn->device, pool, nullptr);
         mvk_forget(call->conn, (uint64_t)pool);
     }
@@ -2870,10 +2944,12 @@ typedef struct MvkWatch {
     int32_t slot;
 } MvkWatch;
 
+/* c->watch_lock held. */
 static void wake_watcher(MvkConnection *c)
 {
     VkSemaphoreSignalInfo signal = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, c->wake, ++c->wake_value};
     c->fn.vkSignalSemaphore(c->device, &signal);
+    pthread_cond_broadcast(&c->watch_round);
 }
 
 static void *watcher_main(void *arg)
@@ -2883,31 +2959,44 @@ static void *watcher_main(void *arg)
     VkSemaphore *semaphores = nullptr;
     uint64_t *values = nullptr;
     uint32_t capacity = 0;
+    uint64_t seen_wake = 0;
     for (;;) {
         pthread_mutex_lock(&c->watch_lock);
+        while (!c->watch_stop && c->watch_count == 0) {
+            seen_wake = c->wake_value;
+            pthread_cond_wait(&c->watch_round, &c->watch_lock);
+        }
         if (c->watch_stop) {
             pthread_mutex_unlock(&c->watch_lock);
             break;
         }
-        if (c->watch_count + 1 > capacity) {
-            capacity = (c->watch_count + 1) * 2;
-            semaphores = realloc(semaphores, capacity * sizeof(*semaphores));
-            values = realloc(values, capacity * sizeof(*values));
+        bool need_wait = c->wake_value == seen_wake;
+        uint64_t n = 0;
+        if (need_wait) {
+            if (c->watch_count + 1 > capacity) {
+                capacity = (c->watch_count + 1) * 2;
+                semaphores = realloc(semaphores, capacity * sizeof(*semaphores));
+                values = realloc(values, capacity * sizeof(*values));
+            }
+            for (uint32_t i = 0; i < c->watch_count; i++, n++) {
+                semaphores[n] = c->watches[i].semaphore;
+                values[n] = c->watches[i].value;
+            }
+            semaphores[n] = c->wake;
+            values[n++] = seen_wake + 1;
+        } else {
+            seen_wake = c->wake_value;
         }
-        uint32_t n = 0;
-        for (uint32_t i = 0; i < c->watch_count; i++, n++) {
-            semaphores[n] = c->watches[i].semaphore;
-            values[n] = c->watches[i].value;
-        }
-        semaphores[n] = c->wake;
-        values[n++] = c->wake_value + 1;
         pthread_mutex_unlock(&c->watch_lock);
 
-        VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, VK_SEMAPHORE_WAIT_ANY_BIT, n,
-                                    semaphores, values};
-        c->fn.vkWaitSemaphores(c->device, &wait, 1000000000ull);
+        if (need_wait) {
+            VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, VK_SEMAPHORE_WAIT_ANY_BIT,
+                                        (uint32_t)n, semaphores, values};
+            c->fn.vkWaitSemaphores(c->device, &wait, UINT64_MAX);
+        }
 
         pthread_mutex_lock(&c->watch_lock);
+        seen_wake = c->wake_value;
         bool reached = false;
         for (uint32_t i = 0; i < c->watch_count;) {
             uint64_t value = 0;
@@ -2982,8 +3071,8 @@ static void mirror_semaphore(MvkCall *call)
         __atomic_store_n(&c->header->mirror[slot], value, __ATOMIC_RELEASE);
         add_watch(c, semaphore, value + 1, (int32_t)slot);
     }
-    pthread_mutex_unlock(&c->watch_lock);
     wake_watcher(c);
+    pthread_mutex_unlock(&c->watch_lock);
 }
 
 /* importing another device semaphore payload invalidates the cached value; refresh both mirror and watch. */
@@ -3001,8 +3090,8 @@ void mvk_mirror_refresh(MvkConnection *c, VkSemaphore semaphore)
             }
         }
     }
-    pthread_mutex_unlock(&c->watch_lock);
     wake_watcher(c);
+    pthread_mutex_unlock(&c->watch_lock);
 }
 
 static void watch_semaphores(MvkCall *call)
@@ -3023,8 +3112,8 @@ static void watch_semaphores(MvkCall *call)
             continue;
         add_watch(c, semaphore, value, -1);
     }
-    pthread_mutex_unlock(&c->watch_lock);
     wake_watcher(c);
+    pthread_mutex_unlock(&c->watch_lock);
 }
 
 /* a semaphore going away leaves the watches, and the watcher's wait, before it is destroyed. */
@@ -3057,8 +3146,8 @@ static void stop_watcher(MvkConnection *c)
         return;
     pthread_mutex_lock(&c->watch_lock);
     c->watch_stop = true;
-    pthread_mutex_unlock(&c->watch_lock);
     wake_watcher(c);
+    pthread_mutex_unlock(&c->watch_lock);
     pthread_join(c->watcher, nullptr);
     c->fn.vkDestroySemaphore(c->device, c->wake, nullptr);
     c->wake = VK_NULL_HANDLE;
@@ -3276,18 +3365,8 @@ static void *connection_main(void *arg)
                 put = __atomic_load_n(&h->put, __ATOMIC_SEQ_CST);
                 if (put == get) {
                     pthread_mutex_lock(&c->lock);
-                    while (!c->kicked && !c->closing) {
-                        struct timespec ts;
-                        clock_gettime(CLOCK_REALTIME, &ts);
-                        ts.tv_nsec += 100000000;
-                        if (ts.tv_nsec >= 1000000000) {
-                            ts.tv_sec++;
-                            ts.tv_nsec -= 1000000000;
-                        }
-                        pthread_cond_timedwait(&c->cond, &c->lock, &ts);
-                        if (__atomic_load_n(&h->put, __ATOMIC_ACQUIRE) != get)
-                            break;
-                    }
+                    while (!c->kicked && !c->closing && __atomic_load_n(&h->put, __ATOMIC_SEQ_CST) == get)
+                        pthread_cond_wait(&c->cond, &c->lock);
                     c->kicked = false;
                     pthread_mutex_unlock(&c->lock);
                 }
@@ -3320,6 +3399,7 @@ static void *connection_main(void *arg)
             call.in = (MvkDecoder){c->call + sizeof(header), c->call + sizeof(header), c->call + header.size, 0, c,
                                    c->arena, 0, ARENA_SIZE};
             run_call(&call);
+            trim_arena_tail(c->arena, call.in.arena_used);
             __atomic_store_n(&g_vk_busy, mime_now_ns(), __ATOMIC_RELAXED);
         }
         get += header.size;

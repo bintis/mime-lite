@@ -485,15 +485,8 @@ void PaintPresent(WND *top)
     RECT client = top->ClientRect;
     RectOffset(&client, -top->WindowRect.left, -top->WindowRect.top);
     if (dirty.left <= client.left || dirty.right >= client.right || dirty.top <= client.top ||
-        dirty.bottom >= client.bottom) {
-        FrameBleed(top);
-        RECT vis;
-        FrameGetVisibleRect(top, &vis);
-        dirty.left = W32Min(dirty.left, vis.left);
-        dirty.top = W32Min(dirty.top, vis.top);
-        dirty.right = W32Max(dirty.right, vis.right);
-        dirty.bottom = W32Max(dirty.bottom, vis.bottom);
-    }
+        dirty.bottom >= client.bottom)
+        FrameBleed(top, &dirty);
     if (ScreenHeldCount)
         ScreenHeldFlush(top);
     HostPresent(top, &dirty);
@@ -554,6 +547,8 @@ static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
     }
     WND *top = w ? WndTopLevel(w) : nullptr;
     SURFACE *s = top && top != WndDesktop() ? top->Surface : nullptr;
+    dc->VisSerial = 0;
+    dc->VisSurface = nullptr;
     if (!top || top == WndDesktop()) {
         /* screen and desktop DCs use virtual screen coordinates and are composed on read. */
         BOOLEAN virtual_screen = DpiVirtual(dc->Awareness);
@@ -609,6 +604,11 @@ static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
         RgnCombine(&dc->VisRgn, &dc->VisRgn, &upd, RGN_AND);
         RgnFree(&upd);
     }
+    if (!clip && !(flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN | DCX_INTERSECTUPDATE))) {
+        dc->VisSerial = WndVisSerial;
+        dc->VisSurface = s;
+        dc->VisFlags = flags;
+    }
     return (HDC)dc->Header.Handle;
 }
 
@@ -634,8 +634,14 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
 void PaintRefreshDC(DC *dc)
 {
     WND *w = dc->Window;
-    if (w && w->OwnDC == dc && !(dc->Flags & DC_PAINT))
+    if (w && w->OwnDC == dc && !(dc->Flags & DC_PAINT)) {
+        WND *top = WndTopLevel(w);
+        SURFACE *s = top && top != WndDesktop() ? top->Surface : nullptr;
+        if (s && dc->VisSerial == WndVisSerial && dc->VisSurface == s && dc->Surface == s &&
+            dc->VisFlags == DCX_USESTYLE && dc->Awareness == w->Awareness && dc->Dpi == WndGetDpi(w))
+            return;
         configure_window_dc(dc, w, nullptr, DCX_USESTYLE);
+    }
 }
 
 /* a monitor DC exposes the screen through its display rectangle, with the monitor corner at DC origin 0, 0. */

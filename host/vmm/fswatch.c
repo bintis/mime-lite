@@ -71,6 +71,7 @@ static volatile int g_watching; /* directories watched: the fast path of the not
 /* the queue of records the guest fetches: size, watch, action, name_chars, then the name in utf-16. */
 static uint8_t *g_queue;
 static uint32_t g_queue_used;
+static uint32_t g_queue_last = ~0u;
 static bool g_overflow[WATCHES];
 static bool g_armed = true; /* the guest fetched to the end: the next record raises the interrupt. */
 
@@ -229,22 +230,19 @@ static void queue_push(uint32_t watch_id, uint32_t action, const char *relative)
         return;
     }
     /* the last record, if it is the same change. */
-    uint32_t at = 0, last = ~0u;
-    while (at < g_queue_used) {
-        last = at;
-        at += ((MimeFsChange *)(g_queue + at))->size;
-    }
-    if (last != ~0u) {
-        MimeFsChange *r = (MimeFsChange *)(g_queue + last);
+    if (g_queue_last != ~0u && g_queue_last < g_queue_used) {
+        MimeFsChange *r = (MimeFsChange *)(g_queue + g_queue_last);
         if (r->watch == watch_id && r->action == action && r->name_chars == chars && !memcmp(r->name, wide, chars * 2))
             return;
     }
-    MimeFsChange *r = (MimeFsChange *)(g_queue + g_queue_used);
+    uint32_t off = g_queue_used;
+    MimeFsChange *r = (MimeFsChange *)(g_queue + off);
     r->size = size;
     r->watch = watch_id;
     r->action = action;
     r->name_chars = chars;
     memcpy(r->name, wide, chars * 2);
+    g_queue_last = off;
     g_queue_used += size;
     queue_raise();
 }
@@ -619,6 +617,7 @@ uint64_t mime_fswatch_fetch(MimeVm *vm, uint64_t pa, uint64_t capacity, uint64_t
     if (taken) {
         memmove(g_queue, g_queue + taken, g_queue_used - taken);
         g_queue_used -= taken;
+        g_queue_last = g_queue_last >= taken && g_queue_used ? g_queue_last - taken : ~0u;
     }
     if (!used && !g_queue_used)
         g_armed = true; /* the guest has everything: what comes next interrupts it. */

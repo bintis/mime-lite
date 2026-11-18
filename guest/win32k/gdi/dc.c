@@ -155,6 +155,10 @@ BOOLEAN DcGetClip(DC *dc, REGION *out)
         return FALSE;
     if (!RgnCopy(out, &dc->VisRgn))
         return FALSE;
+    if (!dc->State.HasClip && !dc->State.HasMeta &&
+        out->Extents.left >= 0 && out->Extents.top >= 0 &&
+        out->Extents.right <= dc->Surface->Width && out->Extents.bottom <= dc->Surface->Height)
+        return !RgnIsEmpty(out);
     if (dc->State.HasClip) {
         REGION app;
         RgnInit(&app);
@@ -1099,7 +1103,16 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
                     select_unref(&dc->State.Font->Header);
                     RgnFree(&dc->State.ClipRgn);
                     RgnFree(&dc->State.MetaRgn);
+                    REGION saved_clip, saved_meta;
+                    RgnInit(&saved_clip);
+                    RgnInit(&saved_meta);
+                    RgnMove(&saved_clip, &sv->State.ClipRgn);
+                    RgnMove(&saved_meta, &sv->State.MetaRgn);
                     dc->State = sv->State;
+                    RgnInit(&dc->State.ClipRgn);
+                    RgnInit(&dc->State.MetaRgn);
+                    RgnMove(&dc->State.ClipRgn, &saved_clip);
+                    RgnMove(&dc->State.MetaRgn, &saved_meta);
                     if (dc->Flags & DC_MEMORY)
                         DcSetSurface(dc, sv->Surface);
                 } else {

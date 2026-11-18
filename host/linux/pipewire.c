@@ -72,6 +72,8 @@ static struct pw_thread_loop *g_loop;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_synced = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_changed = PTHREAD_COND_INITIALIZER;
+static uint64_t g_change_seq = 1;
 static Object *g_objects;
 static char g_default[2][256];
 static struct pw_core *g_core;
@@ -79,6 +81,22 @@ static struct pw_registry *g_registry;
 static struct spa_hook g_core_listener, g_registry_listener;
 static int g_sync_seq, g_sync_rounds;
 static bool g_started, g_alive;
+
+static void note_change_locked(void)
+{
+    g_change_seq++;
+    pthread_cond_broadcast(&g_changed);
+}
+
+uint64_t mime_pipewire_wait_change(uint64_t seen)
+{
+    pthread_mutex_lock(&g_lock);
+    while (g_change_seq == seen)
+        pthread_cond_wait(&g_changed, &g_lock);
+    uint64_t cur = g_change_seq;
+    pthread_mutex_unlock(&g_lock);
+    return cur;
+}
 
 static void copy(char *out, size_t size, const char *text)
 {
@@ -194,6 +212,7 @@ static void read_format(Object *o, const struct spa_pod *param)
     o->rate = rate && *rate > 0 ? (uint32_t)*rate : 0;
     o->channels = channels && *channels > 0 ? (uint32_t)*channels : 0;
     o->channel_mask = o->channels && positions == o->channels ? mask : 0;
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -231,6 +250,7 @@ static void read_route(Object *o, uint32_t index, const struct spa_pod *param)
         o->route_count = 0;
     if (o->route_count < MAX_ROUTES)
         o->routes[o->route_count++] = route;
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -247,6 +267,7 @@ static void node_info(void *data, const struct pw_node_info *info)
     o->device = number(info->props, PW_KEY_DEVICE_ID, SPA_ID_INVALID);
     o->route_device = number(info->props, "card.profile.device", SPA_ID_INVALID);
     o->resolution = number(info->props, "alsa.resolution_bits", 0);
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -264,6 +285,7 @@ static void device_info(void *data, const struct pw_device_info *info)
     pthread_mutex_lock(&g_lock);
     copy(o->adapter, sizeof(o->adapter), spa_dict_lookup(info->props, PW_KEY_DEVICE_DESCRIPTION));
     copy(o->form, sizeof(o->form), spa_dict_lookup(info->props, PW_KEY_DEVICE_FORM_FACTOR));
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -297,6 +319,7 @@ static int metadata_property(void *data, uint32_t subject, const char *key, cons
     for (int i = 0; i < 2; i++)
         if (which == i || which < 0)
             copy(g_default[i], sizeof(g_default[i]), name);
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
     return 0;
 }
@@ -357,6 +380,7 @@ static void registry_global(void *data, uint32_t id, uint32_t permissions, const
     while (*last)
         last = &(*last)->next;
     *last = o;
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
     if (kind == KIND_NODE) {
         uint32_t params[] = {SPA_PARAM_EnumFormat};
@@ -384,6 +408,8 @@ static void registry_global_remove(void *data, uint32_t id)
     }
     if (found && found->kind == KIND_METADATA)
         g_default[0][0] = g_default[1][0] = 0;
+    if (found)
+        note_change_locked();
     pthread_mutex_unlock(&g_lock);
     if (!found)
         return;
@@ -418,6 +444,7 @@ static void core_error(void *data, uint32_t id, int seq, int res, const char *me
     /* the server is gone: what it told no longer stands. */
     pthread_mutex_lock(&g_lock);
     g_alive = false;
+    note_change_locked();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -620,8 +647,12 @@ static void stream_process(void *data)
 static void stream_state(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *error)
 {
     MimePwStream *s = data;
-    if (state == PW_STREAM_STATE_ERROR)
+    if (state == PW_STREAM_STATE_ERROR) {
         __atomic_store_n(&s->failed, true, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&g_lock);
+        note_change_locked();
+        pthread_mutex_unlock(&g_lock);
+    }
 }
 
 static const struct pw_stream_events stream_events = {

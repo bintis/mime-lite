@@ -178,6 +178,7 @@ static struct {
 
     struct wl_surface *cursor_surface;
     struct wp_viewport *cursor_viewport;
+    struct wl_buffer *clear_buffer;
     struct wl_cursor_theme *theme;
     int theme_scale;
     MimeWlCursor *cursor;
@@ -558,6 +559,16 @@ static void drop_buffers(MimeWlWindow *w)
     w->attached_w = w->attached_h = 0;
 }
 
+static void trim_idle_buffers(MimeWlWindow *w)
+{
+    for (int i = 0; i < MAX_BUFFERS; i++) {
+        if (w->buffers[i] && !w->buffers[i]->busy) {
+            buffer_free(w->buffers[i]);
+            w->buffers[i] = nullptr;
+        }
+    }
+}
+
 void mime_wl_window_get_pixels(const MimeWlWindow *w, int *width, int *height)
 {
     *width = MIME_MAX(1, (int)lround(w->width * w->scale));
@@ -669,6 +680,33 @@ void mime_wl_window_commit_state(MimeWlWindow *w)
         return;
     wl_surface_commit(w->surface);
     wl_display_flush(g.display);
+}
+
+bool mime_wl_window_commit_clear(MimeWlWindow *w)
+{
+    if (w->shown && !w->xdg && w->kind != MIME_WL_BARE)
+        map(w);
+    if (!w->shown || !w->configured || !w->surface || !w->viewport)
+        return false;
+    if (!g.clear_buffer) {
+        uint8_t *map_ptr = nullptr;
+        size_t size = 0;
+        g.clear_buffer = shm_buffer(1, 1, &map_ptr, &size);
+        if (!g.clear_buffer)
+            return false;
+        memset(map_ptr, 0, size);
+        munmap(map_ptr, size);
+    }
+    int width, height;
+    mime_wl_window_get_pixels(w, &width, &height);
+    wl_surface_attach(w->surface, g.clear_buffer, 0, 0);
+    w->attached_w = width;
+    w->attached_h = height;
+    wl_surface_damage_buffer(w->surface, 0, 0, 1, 1);
+    wp_viewport_set_destination(w->viewport, w->width, w->height);
+    wl_surface_commit(w->surface);
+    wl_display_flush(g.display);
+    return true;
 }
 
 /* ------------------------------------------------------------------ windows. */
@@ -1256,6 +1294,7 @@ void mime_wl_window_minimize(MimeWlWindow *w)
         return;
     xdg_toplevel_set_minimized(w->toplevel);
     w->minimized = true;
+    trim_idle_buffers(w);
     wl_display_flush(g.display);
 }
 
@@ -2283,6 +2322,10 @@ void mime_wl_quit(void)
         return;
     while (g.windows)
         mime_wl_window_destroy(g.windows);
+    if (g.clear_buffer) {
+        wl_buffer_destroy(g.clear_buffer);
+        g.clear_buffer = nullptr;
+    }
     wl_display_flush(g.display);
     wl_display_disconnect(g.display);
     g.display = nullptr;

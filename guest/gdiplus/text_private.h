@@ -15,6 +15,7 @@
 /* font file bytes, shared by the faces of a collection file. */
 typedef struct GFontBlob {
     LONG refs;
+    BOOL mapped;
     BYTE *bytes;
     SIZE_T size;
 } GFontBlob;

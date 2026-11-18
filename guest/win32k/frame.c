@@ -403,14 +403,18 @@ typedef struct GLYPH_MASK {
 static struct {
     BOOLEAN Tried;
     BOOLEAN Ready;
-    PUCHAR File;
+    BOOLEAN Mapped;
+    PVOID WindowRef;
+    const UCHAR *File;
     MimeMsstyles Theme;
     int Class[CLASS_COUNT];
     GLYPH_MASK *Masks;
 } g_theme;
 
-static PUCHAR read_whole_file(PCWSTR path, SIZE_T *size_out)
+static const UCHAR *read_whole_file(PCWSTR path, SIZE_T *size_out, PVOID *ref_out, BOOLEAN *mapped_out)
 {
+    *ref_out = nullptr;
+    *mapped_out = FALSE;
     UNICODE_STRING name;
     RtlInitUnicodeString(&name, path);
     OBJECT_ATTRIBUTES oa;
@@ -420,6 +424,17 @@ static PUCHAR read_whole_file(PCWSTR path, SIZE_T *size_out)
     if (!NT_SUCCESS(ZwCreateFile(&h, FILE_READ_DATA | SYNCHRONIZE, &oa, &iosb, nullptr, 0, FILE_SHARE_READ, FILE_OPEN,
                                  FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, nullptr, 0)))
         return nullptr;
+    const void *mapped = nullptr;
+    SIZE_T mapped_size = 0;
+    PVOID ref = nullptr;
+    if (MimeMapReadOnlyFile(h, &mapped, &mapped_size, &ref) && mapped_size > 0 && mapped_size < 32 * 1024 * 1024) {
+        ZwClose(h);
+        *size_out = mapped_size;
+        *ref_out = ref;
+        *mapped_out = TRUE;
+        return (const UCHAR *)mapped;
+    }
+    MimeUnmapReadOnlyFile(ref);
     FILE_STANDARD_INFORMATION info;
     PUCHAR data = nullptr;
     if (NT_SUCCESS(ZwQueryInformationFile(h, &iosb, &info, sizeof(info), FileStandardInformation)) &&
@@ -445,7 +460,8 @@ static BOOLEAN load_theme(void)
         return g_theme.Ready;
     g_theme.Tried = TRUE;
     SIZE_T size = 0;
-    g_theme.File = read_whole_file(L"\\SystemRoot\\Resources\\Themes\\aero\\aero.msstyles", &size);
+    g_theme.File = read_whole_file(L"\\SystemRoot\\Resources\\Themes\\aero\\aero.msstyles", &size, &g_theme.WindowRef,
+                                   &g_theme.Mapped);
     if (!g_theme.File) {
         W32Trace("win32k: aero.msstyles not found, using the built in frame\n");
         return FALSE;
@@ -1052,10 +1068,10 @@ static void recompose_buttons(WND *w)
  * the visible 1 pixel border takes the color just inside it, so a dark program does not show the light
  * frame the caption color would give. runs before the present, after the program painted.
  */
-void FrameBleed(WND *w)
+void FrameBleed(WND *w, RECT *dirty)
 {
     SURFACE *s = w->Surface;
-    if (!s || !WndIsTopLevel(w))
+    if (!s || !WndIsTopLevel(w) || (w->Style & WS_MAXIMIZE))
         return;
     FRAME_METRICS m;
     FrameGetMetrics(w->Style, w->ExStyle, WndFrameDpi(w), &m);
@@ -1066,22 +1082,46 @@ void FrameBleed(WND *w)
     LONG left = vis.left, right = vis.right - 1, bottom = vis.bottom - 1;
     if (left < 0 || right >= s->Width || bottom <= 0 || bottom >= s->Height || right <= left)
         return;
-    for (LONG x = left; x <= right; x++) {
+    BOOLEAN touch_left = !dirty || dirty->left <= left + 1;
+    BOOLEAN touch_right = !dirty || dirty->right >= right;
+    BOOLEAN touch_bottom = !dirty || dirty->bottom >= bottom;
+    BOOLEAN no_caption = !FrameHasCaption(w->Style, w->ExStyle) && vis.top + m.Top < s->Height;
+    BOOLEAN touch_top = no_caption && (!dirty || dirty->top <= vis.top + m.Top);
+    if (dirty) {
+        if (touch_left)
+            dirty->left = W32Min(dirty->left, left);
+        if (touch_right)
+            dirty->right = W32Max(dirty->right, right + 1);
+        if (touch_bottom)
+            dirty->bottom = W32Max(dirty->bottom, bottom + 1);
+        if (touch_top)
+            dirty->top = W32Min(dirty->top, vis.top);
+    }
+    LONG x0 = dirty ? W32Max(left, dirty->left) : left;
+    LONG x1 = dirty ? W32Min(right, dirty->right - 1) : right;
+    LONG y0 = dirty ? W32Max(vis.top, dirty->top) : vis.top;
+    LONG y1 = dirty ? W32Min(bottom, dirty->bottom - 1) : bottom;
+    if (touch_bottom && x0 <= x1) {
         ULONG *dst = (ULONG *)(s->Bits + (SIZE_T)bottom * s->Stride);
         ULONG *src = (ULONG *)(s->Bits + (SIZE_T)(bottom - 1) * s->Stride);
-        dst[x] = src[x];
+        for (LONG x = x0; x <= x1; x++)
+            dst[x] = src[x];
     }
-    for (LONG y = vis.top; y <= bottom; y++) {
-        ULONG *row = (ULONG *)(s->Bits + (SIZE_T)y * s->Stride);
-        row[left] = row[left + 1];
-        row[right] = row[right - 1];
+    if ((touch_left || touch_right) && y0 <= y1) {
+        for (LONG y = y0; y <= y1; y++) {
+            ULONG *row = (ULONG *)(s->Bits + (SIZE_T)y * s->Stride);
+            if (touch_left)
+                row[left] = row[left + 1];
+            if (touch_right)
+                row[right] = row[right - 1];
+        }
     }
     /* a window without a caption has no title bar to keep, so its top frame takes the client too. */
-    if (!FrameHasCaption(w->Style, w->ExStyle) && vis.top + m.Top < s->Height) {
+    if (touch_top && x0 <= x1) {
         ULONG *src = (ULONG *)(s->Bits + (SIZE_T)(vis.top + m.Top) * s->Stride);
         for (LONG y = vis.top; y < vis.top + m.Top; y++) {
             ULONG *row = (ULONG *)(s->Bits + (SIZE_T)y * s->Stride);
-            memcpy(row + left, src + left, (SIZE_T)(right - left + 1) * sizeof(ULONG));
+            memcpy(row + x0, src + x0, (SIZE_T)(x1 - x0 + 1) * sizeof(ULONG));
         }
     }
 }

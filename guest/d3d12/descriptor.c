@@ -144,6 +144,12 @@ static void texel_descriptor(D12Device *device, BOOL storage, VkDeviceAddress ad
     address_descriptor(device,
                        storage ? VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
                        address, range, format, out);
+    if (device->texel_count >= 4096) {
+        /* drop the older half so long-running dynamic range suballocations stay bounded. */
+        UINT half = device->texel_count / 2;
+        memmove(device->texels, device->texels + half, (device->texel_count - half) * sizeof(D12TexelEntry));
+        device->texel_count -= half;
+    }
     if (device->texel_count == device->texel_capacity) {
         UINT capacity = device->texel_capacity ? device->texel_capacity * 2 : 256;
         D12TexelEntry *list = device->texels
@@ -162,6 +168,21 @@ static void texel_descriptor(D12Device *device, BOOL storage, VkDeviceAddress ad
     e->format = format;
     e->storage = (BYTE)storage;
     memcpy(e->descriptor, out, sizeof(e->descriptor));
+    ReleaseSRWLockExclusive(&device->texel_lock);
+}
+
+void D12TexelsForget(D12Device *device, D3D12_GPU_VIRTUAL_ADDRESS va, UINT64 size)
+{
+    if (!va || !size)
+        return;
+    UINT64 end = va + size;
+    AcquireSRWLockExclusive(&device->texel_lock);
+    for (UINT i = 0; i < device->texel_count;) {
+        if (device->texels[i].address >= va && device->texels[i].address < end)
+            device->texels[i] = device->texels[--device->texel_count];
+        else
+            i++;
+    }
     ReleaseSRWLockExclusive(&device->texel_lock);
 }
 

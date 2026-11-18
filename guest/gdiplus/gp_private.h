@@ -442,6 +442,13 @@ typedef struct GGraphics {
     HGDIOBJ bitmap_old;
     BYTE *bitmap_bits;
     UINT32 *bitmap_copy;
+    /* reusable scratch tile for HDC-backed GSurface acquisitions. */
+    HDC tile_dc;
+    HBITMAP tile_dib;
+    HGDIOBJ tile_old;
+    BYTE *tile_bits;
+    INT tile_w, tile_h;
+    BOOL tile_busy;
 } GGraphics;
 
 GGraphics *gp_graphics_cast(const void *p);

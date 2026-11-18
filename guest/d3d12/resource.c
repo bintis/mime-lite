@@ -170,6 +170,7 @@ static void heap_destroy(D12Heap *heap)
     D12Device *device = heap->child.device;
     if (heap->buffer) {
         D12AccelerationStructuresForget(device, heap->va, heap->desc.SizeInBytes);
+        D12TexelsForget(device, heap->va, heap->desc.SizeInBytes);
         D12AddressRemove(device, heap);
         D12Defer(device, VK_OBJECT_TYPE_BUFFER, (UINT64)heap->buffer);
     }
@@ -516,9 +517,34 @@ void D12Free(D12Device *device, D12Allocation *alloc)
 {
     if (!alloc->heap)
         return;
+    D12Heap *reclaim = nullptr;
     AcquireSRWLockExclusive(&device->memory_lock);
-    add_free(alloc->heap, alloc->offset, alloc->size);
+    D12Heap *heap = alloc->heap;
+    add_free(heap, alloc->offset, alloc->size);
+    if (heap->free_count == 1 && heap->free[0].offset == 0 && heap->free[0].size == heap->desc.SizeInBytes) {
+        BOOL has_warm = FALSE;
+        for (D12Heap *o = device->internal_heaps; o; o = o->next) {
+            if (o != heap && o->kind == heap->kind && o->type == heap->type && o->demoted == heap->demoted &&
+                (o->buffer != VK_NULL_HANDLE) == (heap->buffer != VK_NULL_HANDLE)) {
+                has_warm = TRUE;
+                break;
+            }
+        }
+        if (has_warm) {
+            for (D12Heap **link = &device->internal_heaps; *link; link = &(*link)->next) {
+                if (*link == heap) {
+                    *link = heap->next;
+                    reclaim = heap;
+                    break;
+                }
+            }
+        }
+    }
     ReleaseSRWLockExclusive(&device->memory_lock);
+    if (reclaim) {
+        heap_destroy(reclaim);
+        HeapFree(GetProcessHeap(), 0, reclaim);
+    }
     memset(alloc, 0, sizeof(*alloc));
 }
 
@@ -955,8 +981,10 @@ static void resource_destroy(D12Resource *resource)
     destroy_views(device, resource->views);
     if (resource->image && !resource->swapchain && release_image(resource))
         D12Defer(device, VK_OBJECT_TYPE_IMAGE, (UINT64)resource->image);
-    if (resource->buffer)
+    if (resource->buffer) {
         D12AccelerationStructuresForget(device, resource->va, resource->desc.Width);
+        D12TexelsForget(device, resource->va, resource->desc.Width);
+    }
     if (resource->reserved)
         D12FreeTiles(resource);
     if (resource->committed)

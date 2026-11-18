@@ -1358,9 +1358,11 @@ static void draw(UiWindow *w)
     if (!w->pixels) {
         pthread_mutex_unlock(&w->lock);
         /* a window the guest draws nothing in, such as a popup its GPU process fills, is clear, not black. */
-        if (!mime_wl_window_attached(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
-            memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
-            mime_wl_window_commit(w->window, &frame, nullptr);
+        if (!mime_wl_window_attached(w->window)) {
+            if (!mime_wl_window_commit_clear(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
+                memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
+                mime_wl_window_commit(w->window, &frame, nullptr);
+            }
         } else {
             mime_wl_window_commit_state(w->window);
         }
@@ -1371,9 +1373,18 @@ static void draw(UiWindow *w)
     double stretch = surface_stretch(&w->config);
     /* the buffer is in pixels, the fit in surface coordinates. */
     Fit fit = window_fit(w);
-    fit.scale *= density;
-    fit.x *= density;
-    fit.y *= density;
+    if (stretch == 1.0 && fit.x == 0 && fit.y == 0 &&
+        ((host.right - host.left == (int32_t)w->pixel_width && host.bottom - host.top == (int32_t)w->pixel_height) ||
+         (w->logical_width > 0 && w->logical_height > 0 && fit.scale > 0 &&
+          lround((double)w->logical_width / fit.scale) == (long)w->pixel_width &&
+          lround((double)w->logical_height / fit.scale) == (long)w->pixel_height))) {
+        /* fractional scaling rounds logical size to an integer; keep 1:1 physical mapping onto the pixel buffer. */
+        fit.scale = 1.0;
+    } else {
+        fit.scale *= density;
+        fit.x *= density;
+        fit.y *= density;
+    }
     double left = fit.x + (vis.left - host.left) * fit.scale, top = fit.y + (vis.top - host.top) * fit.scale;
     double width = (vis.right - vis.left) * fit.scale, height = (vis.bottom - vis.top) * fit.scale;
     Blit b = {.src = w->pixels, .src_w = (int)w->width, .src_h = (int)w->height};

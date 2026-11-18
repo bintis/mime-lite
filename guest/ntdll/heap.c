@@ -292,7 +292,7 @@ static void free_locked(PHEAP heap, HEAP_BLOCK *b)
 NTDLL_EXPORT PVOID NTAPI RtlCreateHeap(ULONG flags, PVOID base, SIZE_T reserve, SIZE_T commit, PVOID lock,
                                        PVOID parameters)
 {
-    SIZE_T size = reserve ? reserve : HEAP_SEGMENT_SIZE;
+    SIZE_T size = reserve ? reserve : (g_heap_count ? (commit > 0x10000 ? commit : 0x10000) : HEAP_SEGMENT_SIZE);
     size = (size + 0xFFFF) & ~(SIZE_T)0xFFFF;
     BOOLEAN external = base != nullptr;
     if (!base) {

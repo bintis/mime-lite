@@ -14,8 +14,10 @@
 
 #include "genuine_manifest.h" /* mime_genuine_manifest[], written by scripts/genuine.cmake. */
 
+#define CURL_DISABLE_TYPECHECK 1
 #include <curl/curl.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -258,6 +260,63 @@ static void progress(const char *what, uint32_t done, uint32_t total)
 
 #define PARALLEL_DOWNLOADS 8
 
+static struct {
+    void *handle;
+    CURLcode (*global_init)(long flags);
+    CURL *(*easy_init)(void);
+    CURLcode (*easy_setopt)(CURL *curl, CURLoption option, ...);
+    CURLcode (*easy_getinfo)(CURL *curl, CURLINFO info, ...);
+    void (*easy_cleanup)(CURL *curl);
+    const char *(*easy_strerror)(CURLcode code);
+    CURLM *(*multi_init)(void);
+    CURLMcode (*multi_add_handle)(CURLM *multi, CURL *curl);
+    CURLMcode (*multi_remove_handle)(CURLM *multi, CURL *curl);
+    CURLMcode (*multi_perform)(CURLM *multi, int *running_handles);
+    CURLMsg *(*multi_info_read)(CURLM *multi, int *msgs_in_queue);
+    CURLMcode (*multi_poll)(CURLM *multi, struct curl_waitfd extra_fds[], unsigned int extra_nfds, int timeout_ms,
+                            int *ret);
+    CURLMcode (*multi_cleanup)(CURLM *multi);
+} g_curl;
+
+static bool ensure_curl(void)
+{
+    if (g_curl.multi_cleanup)
+        return true;
+    static const char *const names[] = {
+#ifdef __APPLE__
+        "libcurl.4.dylib", "libcurl.dylib",
+#else
+        "libcurl.so.4", "libcurl.so",
+#endif
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && !g_curl.handle; i++)
+        g_curl.handle = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
+    if (!g_curl.handle)
+        return false;
+#define LOAD_CURL(fn)                                                                                                  \
+    do {                                                                                                               \
+        *(void **)&g_curl.fn = dlsym(g_curl.handle, "curl_" #fn);                                                      \
+        if (!g_curl.fn)                                                                                                \
+            return false;                                                                                              \
+    } while (0)
+    LOAD_CURL(global_init);
+    LOAD_CURL(easy_init);
+    LOAD_CURL(easy_setopt);
+    LOAD_CURL(easy_getinfo);
+    LOAD_CURL(easy_cleanup);
+    LOAD_CURL(easy_strerror);
+    LOAD_CURL(multi_init);
+    LOAD_CURL(multi_add_handle);
+    LOAD_CURL(multi_remove_handle);
+    LOAD_CURL(multi_perform);
+    LOAD_CURL(multi_info_read);
+    LOAD_CURL(multi_poll);
+    LOAD_CURL(multi_cleanup);
+#undef LOAD_CURL
+    g_curl.global_init(CURL_GLOBAL_DEFAULT);
+    return true;
+}
+
 typedef struct {
     uint32_t index;
     uint8_t *data;
@@ -287,7 +346,7 @@ static CURL *start_download(CURLM *multi, Download *d, uint32_t index)
     d->overflow = false;
     d->capacity = (size_t)e->size;
     d->data = malloc(d->capacity ? d->capacity : 1);
-    d->curl = d->data ? curl_easy_init() : nullptr;
+    d->curl = d->data ? g_curl.easy_init() : nullptr;
     if (!d->curl) {
         free(d->data);
         d->data = nullptr;
@@ -296,27 +355,27 @@ static CURL *start_download(CURLM *multi, Download *d, uint32_t index)
     char url[512];
     snprintf(url, sizeof(url), SYMBOL_SERVER "/%s/%s/%s", e->name, e->key, e->name);
     CURL *c = d->curl;
-    curl_easy_setopt(c, CURLOPT_URL, url);
-    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 300L);
-    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Microsoft-Symbol-Server/10.0");
-    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_bytes);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, d);
-    curl_easy_setopt(c, CURLOPT_PRIVATE, d);
-    curl_multi_add_handle(multi, c);
+    g_curl.easy_setopt(c, CURLOPT_URL, url);
+    g_curl.easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    g_curl.easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
+    g_curl.easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
+    g_curl.easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    g_curl.easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
+    g_curl.easy_setopt(c, CURLOPT_TIMEOUT, 300L);
+    g_curl.easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+    g_curl.easy_setopt(c, CURLOPT_USERAGENT, "Microsoft-Symbol-Server/10.0");
+    g_curl.easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+    g_curl.easy_setopt(c, CURLOPT_WRITEFUNCTION, on_bytes);
+    g_curl.easy_setopt(c, CURLOPT_WRITEDATA, d);
+    g_curl.easy_setopt(c, CURLOPT_PRIVATE, d);
+    g_curl.multi_add_handle(multi, c);
     return c;
 }
 
 static void end_download(CURLM *multi, Download *d)
 {
-    curl_multi_remove_handle(multi, d->curl);
-    curl_easy_cleanup(d->curl);
+    g_curl.multi_remove_handle(multi, d->curl);
+    g_curl.easy_cleanup(d->curl);
     free(d->data);
     d->curl = nullptr;
     d->data = nullptr;
@@ -325,12 +384,11 @@ static void end_download(CURLM *multi, Download *d)
 /* a few at a time: each file costs the server's redirect and a connection more than its bytes. */
 static bool from_network(char *detail, size_t detail_size)
 {
-    static bool curl_ready;
-    if (!curl_ready) {
-        curl_global_init(CURL_GLOBAL_DEFAULT);
-        curl_ready = true;
+    if (!ensure_curl()) {
+        snprintf(detail, detail_size, "libcurl is not installed on the host");
+        return false;
     }
-    CURLM *multi = curl_multi_init();
+    CURLM *multi = g_curl.multi_init();
     if (!multi) {
         snprintf(detail, detail_size, "cannot start a download");
         return false;
@@ -353,19 +411,19 @@ static bool from_network(char *detail, size_t detail_size)
                 ok = false;
             }
         }
-        curl_multi_perform(multi, &running);
+        g_curl.multi_perform(multi, &running);
         CURLMsg *message;
         int left;
-        while ((message = curl_multi_info_read(multi, &left))) {
+        while ((message = g_curl.multi_info_read(multi, &left))) {
             if (message->msg != CURLMSG_DONE)
                 continue;
             Download *d = nullptr;
-            curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, (char **)&d);
+            g_curl.easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, (char **)&d);
             CURLcode result = message->data.result;
             const GenuineEntry *e = &g_entries[d->index];
             if (ok && result != CURLE_OK) {
                 long status = 0;
-                curl_easy_getinfo(d->curl, CURLINFO_RESPONSE_CODE, &status);
+                g_curl.easy_getinfo(d->curl, CURLINFO_RESPONSE_CODE, &status);
                 if (g_terminal_progress && done)
                     printf("\n");
                 if (d->overflow)
@@ -373,10 +431,10 @@ static bool from_network(char *detail, size_t detail_size)
                              e->name, g_build);
                 else if (status)
                     snprintf(detail, detail_size, "Microsoft's server did not give %s: %s, http %ld.", e->name,
-                             curl_easy_strerror(result), status);
+                             g_curl.easy_strerror(result), status);
                 else
                     snprintf(detail, detail_size, "Cannot download %s from Microsoft: %s. Check the connection and "
-                             "try again.", e->name, curl_easy_strerror(result));
+                             "try again.", e->name, g_curl.easy_strerror(result));
                 ok = false;
             } else if (ok && !install(d->index, d->data, d->length, "Microsoft's server", detail, detail_size)) {
                 ok = false;
@@ -397,9 +455,9 @@ static bool from_network(char *detail, size_t detail_size)
                     end_download(multi, &slots[k]);
             break;
         }
-        curl_multi_poll(multi, nullptr, 0, 1000, nullptr);
+        g_curl.multi_poll(multi, nullptr, 0, 1000, nullptr);
     }
-    curl_multi_cleanup(multi);
+    g_curl.multi_cleanup(multi);
     return ok;
 }
 

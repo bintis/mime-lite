@@ -93,11 +93,60 @@ GpStatus gp_surface_acquire(GGraphics *g, const RECT *area, GSurface *s)
         s->copy_alpha = format == PixelFormat32bppRGB;
         return Ok;
     }
-    /* a 32-bit tile that starts with the context's contents. */
+    /* a 32-bit tile that starts with the context's contents; reuse GGraphics's scratch tile when large enough. */
     s->x = area->left;
     s->y = area->top;
     s->width = area->right - area->left;
     s->height = area->bottom - area->top;
+    if (!g->tile_busy && s->width <= 2048 && s->height <= 2048) {
+        if (!g->tile_dib || g->tile_w < s->width || g->tile_h < s->height) {
+            INT alloc_w = g->tile_w > s->width ? g->tile_w : (s->width < 64 ? 64 : s->width);
+            INT alloc_h = g->tile_h > s->height ? g->tile_h : (s->height < 64 ? 64 : s->height);
+            BITMAPINFO info = {};
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            info.bmiHeader.biWidth = alloc_w;
+            info.bmiHeader.biHeight = -alloc_h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            BYTE *tile = nullptr;
+            HBITMAP dib = CreateDIBSection(g->hdc, &info, DIB_RGB_COLORS, (void **)&tile, nullptr, 0);
+            if (dib && tile) {
+                if (!g->tile_dc)
+                    g->tile_dc = CreateCompatibleDC(g->hdc);
+                if (g->tile_dc) {
+                    HGDIOBJ prev = SelectObject(g->tile_dc, dib);
+                    if (g->tile_dib)
+                        DeleteObject(g->tile_dib);
+                    else
+                        g->tile_old = prev;
+                    g->tile_dib = dib;
+                    g->tile_bits = tile;
+                    g->tile_w = alloc_w;
+                    g->tile_h = alloc_h;
+                } else {
+                    DeleteObject(dib);
+                }
+            } else if (dib) {
+                DeleteObject(dib);
+            }
+        }
+        if (g->tile_dc && g->tile_dib && g->tile_w >= s->width && g->tile_h >= s->height) {
+            g->tile_busy = TRUE;
+            BitBlt(g->tile_dc, 0, 0, s->width, s->height, g->hdc, area->left - g->dc_x, area->top - g->dc_y, SRCCOPY);
+            s->mem = g->tile_dc;
+            s->dib = nullptr; /* owned by g->tile_dib */
+            s->hdc = g->hdc;
+            s->dc_x = g->dc_x;
+            s->dc_y = g->dc_y;
+            s->bits = g->tile_bits;
+            s->stride = g->tile_w * 4;
+            s->format = glass_dc(g->hdc) || GetObjectType(g->hdc) == OBJ_MEMDC ? PixelFormat32bppPARGB : PixelFormat32bppRGB;
+            s->copy_alpha = TRUE;
+            s->write_back = TRUE;
+            return Ok;
+        }
+    }
     BITMAPINFO info = {};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = s->width;
@@ -141,8 +190,12 @@ void gp_surface_release(GGraphics *g, GSurface *s, BOOL modified)
     if (s->mem) {
         if (modified && s->write_back)
             BitBlt(s->hdc, s->x - s->dc_x, s->y - s->dc_y, s->width, s->height, s->mem, 0, 0, SRCCOPY);
-        SelectObject(s->mem, s->old);
-        DeleteDC(s->mem);
+        if (g && s->mem == g->tile_dc) {
+            g->tile_busy = FALSE;
+        } else {
+            SelectObject(s->mem, s->old);
+            DeleteDC(s->mem);
+        }
     }
     if (s->dib)
         DeleteObject(s->dib);

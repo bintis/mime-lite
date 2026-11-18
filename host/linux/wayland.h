@@ -185,5 +185,7 @@ bool mime_wl_window_attached(const MimeWlWindow *w);
 void mime_wl_window_stale(MimeWlWindow *w);
 /* a commit of the surface with no new buffer, for the state of its subsurfaces. */
 void mime_wl_window_commit_state(MimeWlWindow *w);
+/* attaches a shared 1x1 transparent buffer stretched through the viewport for GPU-only windows. */
+bool mime_wl_window_commit_clear(MimeWlWindow *w);
 
 #endif

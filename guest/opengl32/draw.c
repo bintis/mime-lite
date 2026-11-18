@@ -15,6 +15,8 @@ void gl_invalidate_bindings(GlContext *ctx)
 {
     memset(ctx->bound_tex, 0xFF, sizeof(ctx->bound_tex));
     memset(ctx->bound_vb, 0xFF, sizeof(ctx->bound_vb));
+    memset(ctx->bound_ub, 0xFF, sizeof(ctx->bound_ub));
+    memset(ctx->bound_ub_stages, 0, sizeof(ctx->bound_ub_stages));
     memset(&ctx->pipeline_desc, 0, sizeof(ctx->pipeline_desc));
     ctx->pipeline_id = 0;
     ctx->depth_id = 0;
@@ -1045,12 +1047,20 @@ static BOOL prepare(GlContext *ctx, GlProgram *p, const GlVertexInput *in, const
         GlUniformBlock *block = &p->blocks[i];
         GlBufferBinding *binding = &ctx->uniform_bindings[block->binding];
         GlBuffer *buffer = gl_buffer(ctx, binding->name);
+        MimeGpuMem mem = gl_mem(&buffer->mem);
+        mem.offset += binding->offset;
+        buffer->last_use = gl_batch_fence();
+        if (i < MIME_GPU_MAX_UNIFORM_BLOCKS && ctx->bound_ub_stages[i] == block->stages &&
+            !memcmp(&ctx->bound_ub[i], &mem, sizeof(MimeGpuMem)))
+            continue;
         MimeGpuSetUniformBuffer *command = gl_emit(MIME_GPU_SET_UNIFORM_BUFFER, sizeof(MimeGpuSetUniformBuffer));
         command->slot = i;
         command->stages = block->stages;
-        command->mem = gl_mem(&buffer->mem);
-        command->mem.offset += binding->offset;
-        buffer->last_use = gl_batch_fence();
+        command->mem = mem;
+        if (i < MIME_GPU_MAX_UNIFORM_BLOCKS) {
+            ctx->bound_ub[i] = mem;
+            ctx->bound_ub_stages[i] = block->stages;
+        }
     }
     gl_emit_storage(ctx, p);
     gl_emit_images(ctx, p);

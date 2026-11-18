@@ -403,10 +403,12 @@ BOOLEAN RgnFromPolygons(REGION *out, const POINT *pts, const ULONG *counts, ULON
         W32Free(rects);
         return FALSE;
     }
-    W32Free(out->Rects);
-    out->Rects = rects;
-    out->Count = count;
-    out->Capacity = capacity;
+    RgnFree(out);
+    if (rects) {
+        out->Rects = rects;
+        out->Count = count;
+        out->Capacity = capacity;
+    }
     if (count) {
         RECT e = rects[0];
         for (ULONG i = 1; i < count; i++) {

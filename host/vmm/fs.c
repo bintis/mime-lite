@@ -13,6 +13,8 @@
 #ifdef __APPLE__
 #include <sys/mount.h>
 #else
+#include <linux/openat2.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #endif
 #include <pthread.h>
@@ -373,8 +375,10 @@ static uint64_t alloc_handle(MimeVm *vm, MimeFsHandle *fh)
             vm->fs_handle_slots += MIME_VMM_FS_CHUNK;
         }
     }
-    if (h)
+    if (h) {
         vm->fs_handle_next = (uint32_t)(h % vm->fs_handle_slots);
+        pthread_mutex_init(&fh->append_lock, nullptr);
+    }
     pthread_mutex_unlock(&vm->fs_lock);
     return h;
 }
@@ -391,6 +395,7 @@ static void free_handle(MimeVm *vm, uint64_t h)
     pthread_mutex_unlock(&vm->fs_lock);
     if (!fh)
         return;
+    pthread_mutex_destroy(&fh->append_lock);
     if (fh->fd >= 0)
         close(fh->fd);
     if (fh->append_tried && fh->append_fd >= 0)
@@ -612,11 +617,175 @@ static uint64_t fs_open_link(MimeVm *vm, MimeFsOpen *req, const char *path, cons
     return MIME_HC_STATUS_OK;
 }
 
+#ifdef __linux__
+static int system_root_fd(MimeVm *vm)
+{
+    int cur = __atomic_load_n(&vm->drive_c_fd_plus1, __ATOMIC_ACQUIRE);
+    if (cur > 0)
+        return cur - 1;
+    if (cur < 0)
+        return -1;
+    int fd = open_quiet(vm->paths->drive_c, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    int next = fd >= 0 ? fd + 1 : -1;
+    int expected = 0;
+    if (!__atomic_compare_exchange_n(&vm->drive_c_fd_plus1, &expected, next, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (fd >= 0)
+            close(fd);
+        return expected > 0 ? expected - 1 : -1;
+    }
+    return fd;
+}
+
+/*
+ * Fast path for exact-case, symlink-free read-only opens and stat-only queries on C: using Linux openat2
+ * (RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH). Collapses 8~12 per-component lstat/stat/open syscalls into 2 syscalls,
+ * falling back cleanly to the full case-folding + reparse-point path on any mismatch (-ENOENT/-ELOOP/etc.).
+ */
+static bool fs_open_fast_system(MimeVm *vm, MimeFsOpen *req, uint64_t *status_out)
+{
+    if (req->volume != MIME_FS_VOLUME_SYSTEM || (req->flags & (MIME_FS_OPEN_BY_ID | MIME_FS_OPEN_WRITE)))
+        return false;
+    bool stat_only = (req->flags & MIME_FS_OPEN_STAT_ONLY) != 0;
+    if (stat_only) {
+        if (req->disposition != MIME_FS_DISP_OPEN)
+            return false;
+    } else if (req->disposition != MIME_FS_DISP_OPEN && req->disposition != MIME_FS_DISP_OPEN_IF) {
+        return false;
+    }
+    int root_fd = system_root_fd(vm);
+    if (root_fd < 0)
+        return false;
+
+    char utf8[MIME_PATH_MAX * 2];
+    mime_utf16_to_utf8(utf8, sizeof(utf8), req->path, req->path_chars);
+    char *components[256];
+    int depth = 0;
+    char *save = nullptr;
+    for (char *p = utf8; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    for (char *tok = strtok_r(utf8, "/", &save); tok; tok = strtok_r(nullptr, "/", &save)) {
+        if (strcmp(tok, ".") == 0)
+            continue;
+        if (strcmp(tok, "..") == 0) {
+            if (depth > 0)
+                depth--;
+            continue;
+        }
+        if (depth == 256)
+            return false;
+        components[depth++] = tok;
+    }
+    if (depth == 0)
+        return false;
+
+    char full[MIME_PATH_MAX];
+    size_t root_len = strlen(vm->paths->drive_c);
+    if (root_len >= sizeof(full))
+        return false;
+    memcpy(full, vm->paths->drive_c, root_len);
+    size_t n = root_len;
+    for (int i = 0; i < depth; i++) {
+        size_t clen = strlen(components[i]);
+        if (n + 1 + clen >= sizeof(full))
+            return false;
+        full[n++] = '/';
+        memcpy(full + n, components[i], clen);
+        n += clen;
+    }
+    full[n] = 0;
+    if (!stat_only && is_private_registry(vm, full))
+        return false;
+
+    const char *rel = full + root_len + 1;
+    bool want_dir = (req->flags & MIME_FS_OPEN_DIRECTORY) != 0;
+    bool want_file = (req->flags & MIME_FS_OPEN_NON_DIRECTORY) != 0;
+    struct open_how how = {
+        .flags = stat_only ? (uint64_t)(O_PATH | O_CLOEXEC | O_NOFOLLOW)
+                           : (uint64_t)(O_RDONLY | O_CLOEXEC | (want_dir ? O_DIRECTORY : 0)),
+        .resolve = RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH,
+    };
+#ifdef O_NOATIME
+    if (!stat_only)
+        how.flags |= O_NOATIME;
+#endif
+    int fd = (int)syscall(SYS_openat2, root_fd, rel, &how, sizeof(how));
+#ifdef O_NOATIME
+    if (fd < 0 && !stat_only && errno == EPERM) {
+        how.flags &= ~(uint64_t)O_NOATIME;
+        fd = (int)syscall(SYS_openat2, root_fd, rel, &how, sizeof(how));
+    }
+#endif
+    if (fd < 0)
+        return false;
+
+    MimeFsStat ms;
+    if (mime_fs_fstat(fd, &ms) != 0 || S_ISLNK(ms.st.st_mode)) {
+        close(fd);
+        return false;
+    }
+    bool is_dir = S_ISDIR(ms.st.st_mode);
+    const char *leaf = components[depth - 1];
+    if (stat_only) {
+        close(fd);
+        if (want_dir && !is_dir) {
+            *status_out = MIME_HC_STATUS_NOT_DIRECTORY;
+            return true;
+        }
+        if (want_file && is_dir) {
+            *status_out = MIME_HC_STATUS_IS_DIRECTORY;
+            return true;
+        }
+        fill_info(&ms, full, -1, leaf, &req->info_out);
+        req->handle_out = 0;
+        req->action_out = FILE_OPENED;
+        open_fill_sd(vm, req, full);
+        *status_out = MIME_HC_STATUS_OK;
+        return true;
+    }
+    if (want_dir && !is_dir) {
+        close(fd);
+        *status_out = MIME_HC_STATUS_NOT_DIRECTORY;
+        return true;
+    }
+    if (want_file && is_dir) {
+        close(fd);
+        *status_out = MIME_HC_STATUS_IS_DIRECTORY;
+        return true;
+    }
+    MimeFsHandle *fh = mime_xcalloc(1, sizeof(*fh));
+    fh->fd = fd;
+    fh->is_dir = is_dir;
+    fh->volume = req->volume;
+    fh->no_access_update = (req->flags & MIME_FS_OPEN_NO_ACCESS_TIME) != 0;
+    fh->host_path = mime_xstrdup(full);
+    uint64_t h = alloc_handle(vm, fh);
+    if (!h) {
+        close(fd);
+        free(fh->host_path);
+        free(fh);
+        *status_out = MIME_HC_STATUS_NO_MEMORY;
+        return true;
+    }
+    fill_info(&ms, full, fd, leaf, &req->info_out);
+    req->handle_out = h;
+    req->action_out = FILE_OPENED;
+    open_fill_sd(vm, req, full);
+    *status_out = MIME_HC_STATUS_OK;
+    return true;
+}
+#endif
+
 static uint64_t fs_open(MimeVm *vm, MimeFsOpen *req)
 {
     char path[MIME_PATH_MAX];
     if (req->path_chars > MIME_ARRAY_COUNT(req->path))
         return MIME_HC_STATUS_INVALID;
+#ifdef __linux__
+    uint64_t fast_status;
+    if (fs_open_fast_system(vm, req, &fast_status))
+        return fast_status;
+#endif
     if (req->flags & MIME_FS_OPEN_BY_ID) {
         if (!mime_fs_path_of_id(vm, req->volume, req->path, req->path_chars, path, sizeof(path))) {
             req->action_out = 0;
@@ -818,6 +987,7 @@ static void load_dir(MimeFsHandle *fh)
     DIR *dir = opendir_quiet(fh->host_path);
     if (!dir)
         return;
+    int dfd = dirfd(dir);
     uint32_t capacity = 64;
     MimeFsDirEntry *entries = mime_xmalloc(capacity * sizeof(MimeFsDirEntry));
     uint32_t count = 0;
@@ -825,11 +995,17 @@ static void load_dir(MimeFsHandle *fh)
     while ((e = readdir(dir))) {
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
             continue;
+        MimeFsStat st;
+        if ((dfd >= 0 ? mime_fs_lstat_at(dfd, e->d_name, &st) : -1) != 0) {
+            if (dfd >= 0)
+                continue;
+            char full_fallback[MIME_PATH_MAX];
+            mime_path_join(full_fallback, sizeof(full_fallback), fh->host_path, e->d_name);
+            if (mime_fs_lstat(full_fallback, &st) != 0)
+                continue;
+        }
         char full[MIME_PATH_MAX];
         mime_path_join(full, sizeof(full), fh->host_path, e->d_name);
-        MimeFsStat st;
-        if (mime_fs_lstat(full, &st) != 0)
-            continue;
         if (count == capacity) {
             capacity *= 2;
             entries = mime_xrealloc(entries, capacity * sizeof(MimeFsDirEntry));
@@ -1230,7 +1406,7 @@ static int open_append_fd(const MimeFsHandle *fh)
 static ssize_t append_write(MimeFsHandle *fh, const void *buf, size_t length, uint64_t *start)
 {
     ssize_t done = 0;
-    pthread_mutex_lock(&g_append_lock);
+    pthread_mutex_lock(&fh->append_lock);
     if (!fh->append_tried) {
         fh->append_tried = true;
         fh->append_fd = open_append_fd(fh);
@@ -1253,13 +1429,14 @@ static ssize_t append_write(MimeFsHandle *fh, const void *buf, size_t length, ui
         *start = end >= done && done > 0 ? (uint64_t)(end - done) : 0;
     } else {
         /* a file that cannot be opened again is appended to at the size it has, which guest writers still agree on. */
+        pthread_mutex_lock(&g_append_lock);
         struct stat st;
         if (fstat(fh->fd, &st) < 0) {
             done = -1;
         } else {
             *start = (uint64_t)st.st_size;
             while ((size_t)done < length) {
-                ssize_t part = pwrite(fh->fd, (const char *)buf + done, length - (size_t)done,
+                ssize_t part = pwrite(fh->fd, (const char *)buf + done, (size_t)(length - (size_t)done),
                                       (off_t)(*start + (uint64_t)done));
                 if (part < 0 && errno == EINTR)
                     continue;
@@ -1273,9 +1450,12 @@ static ssize_t append_write(MimeFsHandle *fh, const void *buf, size_t length, ui
                 done += part;
             }
         }
+        int inner = errno;
+        pthread_mutex_unlock(&g_append_lock);
+        errno = inner;
     }
     int saved = errno;
-    pthread_mutex_unlock(&g_append_lock);
+    pthread_mutex_unlock(&fh->append_lock);
     errno = saved;
     return done;
 }
@@ -1489,16 +1669,23 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        if (a[2] == 0 || !fh->dir_entries) {
+        if (a[2] == 0 || !fh->dir_loaded) {
             free(fh->dir_entries);
             fh->dir_entries = nullptr;
             fh->dir_count = 0;
             load_dir(fh);
+            fh->dir_loaded = true;
         }
         uint64_t n = 0;
-        while (n < want && a[2] + n < fh->dir_count) {
-            de[n] = ((MimeFsDirEntry *)fh->dir_entries)[a[2] + n];
-            n++;
+        if (fh->dir_entries) {
+            while (n < want && a[2] + n < fh->dir_count) {
+                de[n] = ((MimeFsDirEntry *)fh->dir_entries)[a[2] + n];
+                n++;
+            }
+            if (a[2] + n >= fh->dir_count) {
+                free(fh->dir_entries);
+                fh->dir_entries = nullptr;
+            }
         }
         regs[1] = n;
         break;

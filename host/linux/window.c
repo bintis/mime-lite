@@ -55,17 +55,37 @@ static struct {
 
 #define WINDOW_LOCK_OF(vm) (&(vm)->window_lock)
 
+/* finds the window covering ipa in sorted vm->windows; window_lock held. */
+static MimeFileWindow *find_window_containing(MimeVm *vm, uint64_t ipa, uint32_t *index_out)
+{
+    uint32_t lo = 0, hi = vm->window_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (vm->windows[mid].ipa <= ipa)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == 0)
+        return nullptr;
+    uint32_t idx = lo - 1;
+    MimeFileWindow *w = &vm->windows[idx];
+    if (ipa >= w->ipa && ipa < w->ipa + w->size) {
+        if (index_out)
+            *index_out = idx;
+        return w;
+    }
+    return nullptr;
+}
+
 /* replaces lost pages with writable zeros if the window still matches the notification. */
 static void give_up(MimeVm *vm, uint64_t id, uint64_t ipa, uint64_t size)
 {
     pthread_mutex_lock(WINDOW_LOCK_OF(vm));
-    for (uint32_t i = 0; i < vm->window_count; i++) {
-        MimeFileWindow *w = &vm->windows[i];
-        if (w->id == id && ipa >= w->ipa && ipa + size <= w->ipa + w->size) {
-            mmap(vm->window_host + (ipa - MIME_WINDOW_BASE), size, PROT_READ | PROT_WRITE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-            break;
-        }
+    MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
+    if (w && w->id == id && ipa + size <= w->ipa + w->size) {
+        mmap(vm->window_host + (ipa - MIME_WINDOW_BASE), size, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
     }
     pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
 }
@@ -184,9 +204,9 @@ static void *lost_main(void *arg)
                 g_lost.bus_head++;
                 uint64_t ipa = MIME_WINDOW_BASE + (page - 1), id = 0;
                 pthread_mutex_lock(WINDOW_LOCK_OF(vm));
-                for (uint32_t i = 0; i < vm->window_count; i++)
-                    if (ipa >= vm->windows[i].ipa && ipa < vm->windows[i].ipa + vm->windows[i].size)
-                        id = vm->windows[i].id;
+                MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
+                if (w)
+                    id = w->id;
                 pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
                 /* the window is already gone; no notification is needed. */
                 if (id)
@@ -359,11 +379,11 @@ static void unmap_at(MimeVm *vm, uint32_t at)
 
 uint64_t mime_window_unmap(MimeVm *vm, uint64_t ipa)
 {
-    for (uint32_t i = 0; i < vm->window_count; i++) {
-        if (vm->windows[i].ipa == ipa) {
-            unmap_at(vm, i);
-            return MIME_HC_STATUS_OK;
-        }
+    uint32_t idx;
+    MimeFileWindow *w = find_window_containing(vm, ipa, &idx);
+    if (w && w->ipa == ipa) {
+        unmap_at(vm, idx);
+        return MIME_HC_STATUS_OK;
     }
     return MIME_HC_STATUS_INVALID;
 }
@@ -408,10 +428,8 @@ static void *warm_main(void *arg)
 /* queues window prefetch; a full queue leaves the window to fault normally. */
 void mime_window_warm(MimeVm *vm, uint64_t ipa)
 {
-    uint64_t size = 0;
-    for (uint32_t i = 0; i < vm->window_count; i++)
-        if (vm->windows[i].ipa == ipa)
-            size = vm->windows[i].size;
+    MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
+    uint64_t size = (w && w->ipa == ipa) ? w->size : 0;
     if (!size)
         return;
     pthread_mutex_lock(&g_warm_lock);

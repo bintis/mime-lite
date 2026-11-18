@@ -53,9 +53,129 @@ static GFontBlob *blob_new(BYTE *bytes, SIZE_T size)
 static void blob_release(GFontBlob *blob)
 {
     if (blob && InterlockedDecrement(&blob->refs) == 0) {
-        gp_free(blob->bytes);
+        if (blob->mapped)
+            UnmapViewOfFile(blob->bytes);
+        else
+            gp_free(blob->bytes);
         gp_free(blob);
     }
+}
+
+typedef struct MappedFontEntry {
+    WCHAR *path;
+    GFontBlob *blob;
+} MappedFontEntry;
+
+static volatile LONG g_blob_lock;
+static MappedFontEntry *g_mapped_blobs;
+static INT g_mapped_count, g_mapped_cap;
+
+static void blob_lock(void)
+{
+    while (InterlockedCompareExchange(&g_blob_lock, 1, 0) != 0)
+        Sleep(0);
+}
+
+static void blob_unlock(void) { InterlockedExchange(&g_blob_lock, 0); }
+
+static BOOL normalize_font_path(const WCHAR *raw, WCHAR *out)
+{
+    if (!raw || !raw[0])
+        return FALSE;
+    if (lstrlenW(raw) >= 12 && CompareStringOrdinal(raw, 12, L"\\SystemRoot\\", 12, TRUE) == CSTR_EQUAL) {
+        UINT n = GetWindowsDirectoryW(out, MAX_PATH);
+        if (!n || n + 1 + (UINT)lstrlenW(raw + 12) >= MAX_PATH)
+            return FALSE;
+        if (out[n - 1] != '\\') {
+            out[n++] = '\\';
+            out[n] = 0;
+        }
+        lstrcpyW(out + n, raw + 12);
+    } else if (raw[0] == '\\' && raw[1] == '?' && raw[2] == '?' && raw[3] == '\\') {
+        if (lstrlenW(raw + 4) >= MAX_PATH)
+            return FALSE;
+        lstrcpyW(out, raw + 4);
+    } else {
+        if (lstrlenW(raw) >= MAX_PATH)
+            return FALSE;
+        lstrcpyW(out, raw);
+    }
+    CharUpperBuffW(out, (DWORD)lstrlenW(out));
+    return TRUE;
+}
+
+/* maps a font file read-only from the OS section cache and shares the view across faces/styles. */
+static GFontBlob *blob_map_file(const WCHAR *raw_path)
+{
+    WCHAR key[MAX_PATH];
+    if (!normalize_font_path(raw_path, key))
+        return nullptr;
+    blob_lock();
+    for (INT i = 0; i < g_mapped_count; i++) {
+        if (!lstrcmpW(g_mapped_blobs[i].path, key)) {
+            GFontBlob *cached = g_mapped_blobs[i].blob;
+            InterlockedIncrement(&cached->refs);
+            blob_unlock();
+            return cached;
+        }
+    }
+    blob_unlock();
+
+    HANDLE f = CreateFileW(key, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE)
+        return nullptr;
+    LARGE_INTEGER fsize;
+    BYTE *view = nullptr;
+    if (GetFileSizeEx(f, &fsize) && fsize.QuadPart > 0 && (ULONGLONG)fsize.QuadPart <= (SIZE_T)-1) {
+        HANDLE m = CreateFileMappingW(f, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (m) {
+            view = (BYTE *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+            CloseHandle(m);
+        }
+    }
+    CloseHandle(f);
+    if (!view)
+        return nullptr;
+
+    GFontBlob *blob = blob_new(view, (SIZE_T)fsize.QuadPart);
+    if (!blob) {
+        UnmapViewOfFile(view);
+        return nullptr;
+    }
+    blob->mapped = TRUE;
+
+    blob_lock();
+    for (INT i = 0; i < g_mapped_count; i++) {
+        if (!lstrcmpW(g_mapped_blobs[i].path, key)) {
+            GFontBlob *cached = g_mapped_blobs[i].blob;
+            InterlockedIncrement(&cached->refs);
+            blob_unlock();
+            blob_release(blob);
+            return cached;
+        }
+    }
+    WCHAR *copy = gp_dup(key, sizeof(WCHAR) * (SIZE_T)(lstrlenW(key) + 1));
+    if (copy) {
+        if (g_mapped_count == g_mapped_cap) {
+            INT cap = g_mapped_cap ? g_mapped_cap * 2 : 32;
+            MappedFontEntry *grown = gp_realloc(g_mapped_blobs, sizeof(*grown) * (SIZE_T)cap);
+            if (grown) {
+                g_mapped_blobs = grown;
+                g_mapped_cap = cap;
+            }
+        }
+        if (g_mapped_count < g_mapped_cap) {
+            InterlockedIncrement(&blob->refs);
+            g_mapped_blobs[g_mapped_count].path = copy;
+            g_mapped_blobs[g_mapped_count].blob = blob;
+            g_mapped_count++;
+            copy = nullptr;
+        }
+    }
+    gp_free(copy);
+    blob_unlock();
+    return blob;
 }
 
 static void face_free(GFace *face)
@@ -322,23 +442,37 @@ static GFace *load_installed_face(const LOGFONTW *lf)
     HFONT font = CreateFontIndirectW(lf);
     if (font) {
         HGDIOBJ old = SelectObject(dc, font);
-        DWORD tag = TABLE_TAG('t', 't', 'c', 'f');
-        DWORD size = GetFontData(dc, tag, 0, nullptr, 0);
-        BOOL collection = size != GDI_ERROR;
-        if (!collection) {
-            tag = 0;
-            size = GetFontData(dc, 0, 0, nullptr, 0);
+        WCHAR nt_path[MAX_PATH];
+        GFontBlob *mapped = nullptr;
+        DWORD path_bytes = GetFontData(dc, TABLE_TAG('M', 'F', 'P', 'T'), 0x4D494D45u, nt_path, sizeof(nt_path));
+        if (path_bytes != GDI_ERROR && path_bytes >= sizeof(WCHAR) && path_bytes <= sizeof(nt_path)) {
+            nt_path[MAX_PATH - 1] = 0;
+            mapped = blob_map_file(nt_path);
         }
-        if (size != GDI_ERROR && size > 0) {
-            BYTE *bytes = gp_alloc(size);
-            GFontBlob *blob = nullptr;
-            if (bytes && GetFontData(dc, tag, 0, bytes, size) == size)
-                blob = blob_new(bytes, size);
-            if (blob) {
-                face = face_open(blob, collection ? collection_face_index(dc, blob, lf) : 0);
-                blob_release(blob);
-            } else {
-                gp_free(bytes);
+        if (mapped) {
+            BOOL collection = mime_ttf_face_count(mapped->bytes, mapped->size) > 1 ||
+                              (mapped->size >= 4 && memcmp(mapped->bytes, "ttcf", 4) == 0);
+            face = face_open(mapped, collection ? collection_face_index(dc, mapped, lf) : 0);
+            blob_release(mapped);
+        } else {
+            DWORD tag = TABLE_TAG('t', 't', 'c', 'f');
+            DWORD size = GetFontData(dc, tag, 0, nullptr, 0);
+            BOOL collection = size != GDI_ERROR;
+            if (!collection) {
+                tag = 0;
+                size = GetFontData(dc, 0, 0, nullptr, 0);
+            }
+            if (size != GDI_ERROR && size > 0) {
+                BYTE *bytes = gp_alloc(size);
+                GFontBlob *blob = nullptr;
+                if (bytes && GetFontData(dc, tag, 0, bytes, size) == size)
+                    blob = blob_new(bytes, size);
+                if (blob) {
+                    face = face_open(blob, collection ? collection_face_index(dc, blob, lf) : 0);
+                    blob_release(blob);
+                } else {
+                    gp_free(bytes);
+                }
             }
         }
         SelectObject(dc, old);
@@ -663,15 +797,19 @@ WINGDIPAPI GpStatus WINAPI GdipPrivateAddFontFile(GpFontCollection *collection, 
         if (!lstrcmpW(c->files[i], path))
             return Ok;
     }
-    BYTE *bytes = nullptr;
-    SIZE_T size = 0;
-    GpStatus status = gp_read_file(path, &bytes, &size);
-    if (status != Ok)
-        return status;
-    GFontBlob *blob = blob_new(bytes, size);
+    GFontBlob *blob = blob_map_file(path);
+    GpStatus status = Ok;
     if (!blob) {
-        gp_free(bytes);
-        return OutOfMemory;
+        BYTE *bytes = nullptr;
+        SIZE_T size = 0;
+        status = gp_read_file(path, &bytes, &size);
+        if (status != Ok)
+            return status;
+        blob = blob_new(bytes, size);
+        if (!blob) {
+            gp_free(bytes);
+            return OutOfMemory;
+        }
     }
     status = collection_add_blob(c, blob);
     blob_release(blob);

@@ -196,6 +196,18 @@ void mainCRTStartup(void)
     DestroyWindow(top);
     pump_ms(50);
 
+    {
+        HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+        typedef HRGN(WINAPI * PFN_CreatePolygonRgn)(const POINT *, int, int);
+        PFN_CreatePolygonRgn create_poly = (PFN_CreatePolygonRgn)GetProcAddress(gdi, "CreatePolygonRgn");
+        POINT tri[4] = {{10, 10}, {90, 10}, {90, 70}, {10, 70}};
+        HRGN poly = create_poly ? create_poly(tri, 4, 1 /* ALTERNATE */) : 0;
+        BOOL in_ok = poly && PtInRegion(poly, 50, 40) && !PtInRegion(poly, 5, 5);
+        if (poly)
+            DeleteObject(poly);
+        report(in_ok, "CreatePolygonRgn inline-region replacement + DeleteObject");
+    }
+
     report(failures == 0, "WINDOW SHAPE CLIP REGRESSION %s (failures=%u)", failures == 0 ? "PASS" : "FAIL", failures);
     ExitProcess(failures ? 1 : 0);
 }

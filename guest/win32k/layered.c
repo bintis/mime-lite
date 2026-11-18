@@ -120,6 +120,7 @@ void LayerWindowDestroyed(WND *w)
         RgnFree(w->Shape);
         W32Free(w->Shape);
         w->Shape = nullptr;
+        WndBumpVisSerial();
     }
     w->LayerFlags = 0;
 }
@@ -337,6 +338,7 @@ int NTAPI NtUserSetWindowRgn(HWND hwnd, HRGN region, BOOL redraw)
                 W32Free(w->Shape);
             }
             w->Shape = shape;
+            WndBumpVisSerial();
             ScreenSerial++;
             ScreenLayersChanged(w);
             /* the system owns the region from now on. */

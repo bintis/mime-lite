@@ -16,6 +16,8 @@ typedef void (*MimePwProcess)(void *ctx, uint8_t *data, uint32_t frames);
 
 /* connects to the sound server and keeps what it tells of its devices. false without PipeWire. */
 bool mime_pipewire_start(void);
+/* blocks until the server's device list, default device or a stream error changes after seen; returns the new serial. */
+uint64_t mime_pipewire_wait_change(uint64_t seen);
 /* the devices of a direction as the server has them now, the one it plays to or records from flagged. */
 void mime_pipewire_list(bool capture, MimeAudioDeviceList *out);
 /*

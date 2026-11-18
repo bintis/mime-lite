@@ -31,16 +31,24 @@
 #define ST_CTIME(st) ((st)->st_ctim)
 #endif
 
-#define DIR_NAMES_SLOTS 64
+#define DIR_NAMES_SLOTS 512
 #define DIR_NAMES_MAX_DIRECTORY 200000u /* names in one directory. */
-#define DIR_NAMES_MAX_TOTAL 600000u     /* names in all. */
+#define DIR_NAMES_MAX_TOTAL 2000000u    /* names in all. */
 #define DIR_NAMES_SETTLE_NS 100000000ll
+#define DIR_ARENA_CHUNK 16384u
 
 typedef struct DirName {
     struct DirName *next;
     uint32_t hash;
     char name[];
 } DirName;
+
+typedef struct DirArena {
+    struct DirArena *next;
+    size_t used;
+    size_t cap;
+    char data[];
+} DirArena;
 
 typedef struct DirNames {
     char *path;
@@ -49,7 +57,8 @@ typedef struct DirNames {
     struct timespec mtime, ctime; /* when there is no watch. */
     int watch;                    /* 0 when there is none, as inotify numbers its watches from 1. */
     DirName **table;
-    uint32_t buckets, count;
+    DirArena *arena;
+    uint32_t buckets, count, dead;
     uint64_t stamp; /* of the last use, the oldest slot is replaced. */
 } DirNames;
 
@@ -129,6 +138,25 @@ static bool directory_settled(const struct stat *st)
     return nanoseconds - changed > DIR_NAMES_SETTLE_NS;
 }
 
+static void *arena_alloc(DirNames *d, size_t bytes)
+{
+    size_t aligned = (bytes + 7u) & ~(size_t)7u;
+    DirArena *a = d->arena;
+    if (!a || a->cap - a->used < aligned) {
+        size_t cap = aligned > DIR_ARENA_CHUNK ? aligned : DIR_ARENA_CHUNK;
+        a = malloc(sizeof(*a) + cap);
+        if (!a)
+            return nullptr;
+        a->next = d->arena;
+        a->used = 0;
+        a->cap = cap;
+        d->arena = a;
+    }
+    void *p = a->data + a->used;
+    a->used += aligned;
+    return p;
+}
+
 static bool slot_add(DirNames *d, const char *name)
 {
     uint32_t hash = fold_hash(name);
@@ -154,7 +182,7 @@ static bool slot_add(DirNames *d, const char *name)
             return true;
     }
     size_t length = strlen(name);
-    DirName *n = malloc(sizeof(*n) + length + 1);
+    DirName *n = arena_alloc(d, sizeof(*n) + length + 1);
     if (!n)
         return false;
     n->hash = hash;
@@ -176,8 +204,8 @@ static void slot_remove(DirNames *d, const char *name)
         if ((*link)->hash == hash && !strcmp((*link)->name, name)) {
             DirName *gone = *link;
             *link = gone->next;
-            free(gone);
             d->count--;
+            d->dead++;
             g_total--;
             return;
         }
@@ -213,12 +241,10 @@ static void slot_free(DirNames *d)
             inotify_rm_watch(g_inotify, d->watch);
     }
 #endif
-    for (uint32_t b = 0; b < d->buckets; b++) {
-        for (DirName *n = d->table[b]; n;) {
-            DirName *next = n->next;
-            free(n);
-            n = next;
-        }
+    for (DirArena *a = d->arena; a;) {
+        DirArena *next = a->next;
+        free(a);
+        a = next;
     }
     free(d->table);
     free(d->path);
@@ -261,6 +287,8 @@ static void drain(void)
                         slot_free(d);
                 } else if ((e->mask & (IN_DELETE | IN_MOVED_FROM)) && e->len) {
                     slot_remove(d, e->name);
+                    if (d->dead > 4096 && d->dead > d->count)
+                        slot_free(d);
                 }
             }
         }

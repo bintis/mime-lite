@@ -14,6 +14,15 @@ void *memcpy(void *dst, const void *src, size_t n)
 {
     uint8_t *d = dst;
     const uint8_t *s = src;
+#ifdef __x86_64__
+    if (n >= 256) {
+        void *di = d;
+        const void *si = s;
+        size_t cx = n;
+        __asm__ volatile("rep movsb" : "+D"(di), "+S"(si), "+c"(cx) : : "memory");
+        return dst;
+    }
+#endif
     while (n >= 32) {
         u64u a = ((const u64u *)s)[0], b = ((const u64u *)s)[1];
         u64u c = ((const u64u *)s)[2], e = ((const u64u *)s)[3];
@@ -60,6 +69,15 @@ void *memmove(void *dst, const void *src, size_t n)
 void *memset(void *dst, int c, size_t n)
 {
     uint8_t *d = dst;
+#ifdef __x86_64__
+    if (n >= 256) {
+        void *di = d;
+        size_t cx = n;
+        uint8_t al = (uint8_t)c;
+        __asm__ volatile("rep stosb" : "+D"(di), "+c"(cx) : "a"(al) : "memory");
+        return dst;
+    }
+#endif
     uint64_t v = (uint8_t)c;
     v |= v << 8;
     v |= v << 16;
@@ -206,11 +224,14 @@ char *strrchr(const char *s, int c)
 
 char *strstr(const char *hay, const char *needle)
 {
-    size_t n = strlen(needle);
+    char first = *needle;
+    if (!first)
+        return (char *)hay;
+    size_t rest = strlen(needle + 1);
     for (; *hay; hay++)
-        if (!strncmp(hay, needle, n))
+        if (*hay == first && !strncmp(hay + 1, needle + 1, rest))
             return (char *)hay;
-    return n ? nullptr : (char *)hay;
+    return nullptr;
 }
 
 size_t wcslen(const wchar_t *s)
@@ -325,11 +346,12 @@ wchar_t *wcsrchr(const wchar_t *s, wchar_t c)
 
 wchar_t *wcsstr(const wchar_t *hay, const wchar_t *needle)
 {
-    size_t n = wcslen(needle);
-    if (!n)
+    wchar_t first = *needle;
+    if (!first)
         return (wchar_t *)hay;
+    size_t rest = wcslen(needle + 1);
     for (; *hay; hay++) {
-        if (wcsncmp(hay, needle, n) == 0)
+        if (*hay == first && wcsncmp(hay + 1, needle + 1, rest) == 0)
             return (wchar_t *)hay;
     }
     return nullptr;

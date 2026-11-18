@@ -765,6 +765,7 @@ void D3dDefer(D3dDevice *device, UINT64 serial, D3dGarbageType type, UINT64 hand
 void D3dDeferFree(D3dDevice *device, UINT64 serial, D3dAllocation *alloc);
 HRESULT D3dMemoryInit(D3dDevice *device);
 UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size);
+void D3dCbvForgetBuffer(D3dDevice *device, VkBuffer buffer);
 
 D3dDevice *D3dDeviceFrom(ID3D11Device *iface);
 HRESULT D3dCreateDevice(IDXGIAdapter *adapter, UINT flags, const D3D_FEATURE_LEVEL *levels, UINT count,

@@ -690,6 +690,8 @@ typedef struct GlContext {
     } bound_tex[MIME_GPU_STAGES][MIME_GPU_MAX_TEXTURES];
     uint32_t bound_tex_count[MIME_GPU_STAGES];
     MimeGpuMem bound_vb[MIME_GPU_MAX_ATTRIBS];
+    MimeGpuMem bound_ub[MIME_GPU_MAX_UNIFORM_BLOCKS];
+    uint32_t bound_ub_stages[MIME_GPU_MAX_UNIFORM_BLOCKS];
     GlProgram *uniforms_of;
     uint32_t uniforms_serial;
     GLint last_viewport[4];

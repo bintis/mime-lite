@@ -49,6 +49,24 @@ static ULONG swap32(ULONG v)
 
 ULONG NTAPI NtGdiGetFontData(HDC hdc, DWORD table, DWORD offset, PVOID buffer, ULONG size)
 {
+    if (table == 0x5450464Du && offset == 0x4D494D45u) {
+        WCHAR path[MAX_PATH];
+        ULONG bytes = 0;
+        UserEnter();
+        FONT_FACE *face = dc_face(hdc);
+        if (face && !face->File->Memory && face->File->Path[0]) {
+            wcscpy(path, face->File->Path);
+            bytes = (ULONG)(wcslen(path) + 1) * sizeof(WCHAR);
+        }
+        UserLeave();
+        if (!bytes)
+            return GDI_ERROR;
+        if (!buffer || !size)
+            return bytes;
+        if (size < bytes || !NT_SUCCESS(MimeCopyToUser(buffer, path, bytes)))
+            return GDI_ERROR;
+        return bytes;
+    }
     UserEnter();
     FONT_FACE *face = dc_face(hdc);
     ULONG length = 0;

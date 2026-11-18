@@ -254,6 +254,12 @@ WINGDIPAPI GpStatus WINAPI GdipDeleteGraphics(GpGraphics *graphics)
         gp_meta_graphics_deleted(g);
     if (g->bitmap_dc)
         gp_graphics_release_bitmap_dc(g, g->bitmap_dc, FALSE);
+    if (g->tile_dc) {
+        SelectObject(g->tile_dc, g->tile_old);
+        DeleteDC(g->tile_dc);
+    }
+    if (g->tile_dib)
+        DeleteObject(g->tile_dib);
     while (g->states) {
         GState *s = g->states;
         g->states = s->next;

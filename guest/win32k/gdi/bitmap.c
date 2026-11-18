@@ -41,7 +41,7 @@ SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags)
     s->Width = width;
     s->Height = height;
     s->Bpp = bpp;
-    s->Flags = (UCHAR)flags;
+    s->Flags = (USHORT)flags;
     s->Stride = (flags & SURF_DEVICE) ? width * 4 : ddb_stride(width, bpp);
     if (bpp == 32 || (flags & SURF_DEVICE))
         s->Stride = width * 4;
@@ -52,10 +52,10 @@ SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags)
         s->Bits = MmAllocateContiguousMemory(size, highest);
         if (s->Bits)
             memset(s->Bits, 0, size);
-    } else {
+    } else if (!(flags & SURF_LAZY_BITS)) {
         s->Bits = W32Alloc(size);
     }
-    if (!s->Bits) {
+    if (!s->Bits && !(flags & SURF_LAZY_BITS)) {
         W32Free(s);
         return nullptr;
     }
@@ -100,13 +100,25 @@ SURFACE *SurfaceWrap(LONG width, LONG height, UCHAR bpp, PVOID bits, LONG stride
     return s;
 }
 
+BOOLEAN SurfaceEnsureBits(SURFACE *s)
+{
+    if (!s)
+        return FALSE;
+    if (s->Bits)
+        return TRUE;
+    if (!(s->Flags & SURF_LAZY_BITS) || s->Stride <= 0 || s->Height <= 0)
+        return FALSE;
+    s->Bits = W32Alloc((SIZE_T)s->Stride * (SIZE_T)s->Height);
+    return s->Bits != nullptr;
+}
+
 void SurfaceDestroy(SURFACE *s)
 {
     if (!s)
         return;
     if (s->Header.Handle)
         GdiFreeHandle(&s->Header);
-    if (s->Flags & SURF_OWNS_BITS) {
+    if ((s->Flags & SURF_OWNS_BITS) && s->Bits) {
         if (s->Flags & SURF_CONTIGUOUS)
             MmFreeContiguousMemory(s->Bits);
         else
@@ -210,6 +222,8 @@ static UCHAR nearest_color(const SURFACE *s, ULONG pixel)
 
 ULONG SurfaceGetPixel(SURFACE *s, LONG x, LONG y)
 {
+    if (!s->Bits && !SurfaceEnsureBits(s))
+        return 0;
     PUCHAR row = s->Bits + (LONG_PTR)y * s->Stride;
     switch (s->Bpp) {
     case 32:
@@ -241,6 +255,8 @@ ULONG SurfaceGetPixel(SURFACE *s, LONG x, LONG y)
 
 void SurfacePutPixel(SURFACE *s, LONG x, LONG y, ULONG pixel)
 {
+    if (!s->Bits && !SurfaceEnsureBits(s))
+        return;
     PUCHAR row = s->Bits + (LONG_PTR)y * s->Stride;
     switch (s->Bpp) {
     case 32:
@@ -955,7 +971,7 @@ LONG NTAPI NtGdiGetBitmapBits(HBITMAP bitmap, ULONG size, PUCHAR user_bits)
         ULONG total = (ULONG)row * (ULONG)s->Height;
         if (!user_bits) {
             result = (LONG)total;
-        } else {
+        } else if (s->Bits || SurfaceEnsureBits(s)) {
             ULONG n = size < total ? size : total;
             copy = n ? W32Alloc(n) : nullptr;
             if (copy) {
@@ -987,7 +1003,7 @@ LONG NTAPI NtGdiSetBitmapBits(HBITMAP bitmap, ULONG size, const UCHAR *user_bits
     UserEnter();
     SURFACE *s = SurfaceLookup(bitmap);
     LONG result = 0;
-    if (s) {
+    if (s && (s->Bits || SurfaceEnsureBits(s))) {
         LONG row = ddb_stride(s->Width, s->Bpp);
         ULONG total = (ULONG)row * (ULONG)s->Height;
         ULONG n = size < total ? size : total;

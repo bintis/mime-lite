@@ -157,7 +157,14 @@ void NTAPI KeReleaseGuardedMutex(PKGUARDED_MUTEX mutex)
     KeLeaveGuardedRegion();
 }
 
-/* push locks and eresources, exclusive only for now. */
+/* push locks and eresources, exclusive with direct waiter handoff. */
+typedef struct _EX_PUSH_LOCK_WAIT_BLOCK {
+    struct _EX_PUSH_LOCK_WAIT_BLOCK *Next;
+    KEVENT Event;
+} __attribute__((aligned(16))) EX_PUSH_LOCK_WAIT_BLOCK;
+
+static KSPIN_LOCK g_push_lock_spin;
+
 void NTAPI ExInitializePushLock(PEX_PUSH_LOCK lock)
 {
     lock->Value = 0;
@@ -165,16 +172,48 @@ void NTAPI ExInitializePushLock(PEX_PUSH_LOCK lock)
 
 void FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK lock)
 {
-    while (__atomic_exchange_n(&lock->Value, 1, __ATOMIC_ACQUIRE)) {
-        LARGE_INTEGER t;
-        t.QuadPart = -10000;
-        KeDelayExecutionThread(KernelMode, FALSE, &t);
+    ULONG_PTR expected = 0;
+    if (__atomic_compare_exchange_n(&lock->Value, &expected, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+    EX_PUSH_LOCK_WAIT_BLOCK wb;
+    KIRQL old;
+    KeAcquireSpinLock(&g_push_lock_spin, &old);
+    ULONG_PTR v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    if (v == 0) {
+        __atomic_store_n(&lock->Value, 1, __ATOMIC_RELEASE);
+        KeReleaseSpinLock(&g_push_lock_spin, old);
+        return;
     }
+    KeInitializeEvent(&wb.Event, SynchronizationEvent, FALSE);
+    wb.Next = (EX_PUSH_LOCK_WAIT_BLOCK *)(v & ~(ULONG_PTR)3);
+    __atomic_store_n(&lock->Value, (ULONG_PTR)&wb | 3, __ATOMIC_RELEASE);
+    KeReleaseSpinLock(&g_push_lock_spin, old);
+    KeWaitForSingleObject(&wb.Event, Executive, KernelMode, FALSE, nullptr);
 }
 
 void FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK lock)
 {
-    __atomic_store_n(&lock->Value, 0, __ATOMIC_RELEASE);
+    ULONG_PTR expected = 1;
+    if (__atomic_compare_exchange_n(&lock->Value, &expected, 0, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+        return;
+    KIRQL old;
+    KeAcquireSpinLock(&g_push_lock_spin, &old);
+    ULONG_PTR v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    EX_PUSH_LOCK_WAIT_BLOCK *head = (EX_PUSH_LOCK_WAIT_BLOCK *)(v & ~(ULONG_PTR)3);
+    if (!head) {
+        __atomic_store_n(&lock->Value, 0, __ATOMIC_RELEASE);
+        KeReleaseSpinLock(&g_push_lock_spin, old);
+        return;
+    }
+    /* wake the oldest waiter (FIFO) and hand ownership of the lock bit directly to it. */
+    EX_PUSH_LOCK_WAIT_BLOCK **prev = &head;
+    while ((*prev)->Next)
+        prev = &(*prev)->Next;
+    EX_PUSH_LOCK_WAIT_BLOCK *woken = *prev;
+    *prev = nullptr;
+    __atomic_store_n(&lock->Value, head ? ((ULONG_PTR)head | 3) : 1, __ATOMIC_RELEASE);
+    KeReleaseSpinLock(&g_push_lock_spin, old);
+    KeSetEvent(&woken->Event, IO_NO_INCREMENT, FALSE);
 }
 
 void FASTCALL ExfAcquirePushLockShared(PEX_PUSH_LOCK lock)

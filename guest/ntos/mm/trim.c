@@ -102,6 +102,7 @@ static void trim(ULONG level)
 {
     /* low keeps a few windows for the files that are opened again at once, critical keeps none. */
     ULONG windows = FsCacheTrim(level >= MIME_MEMORY_CRITICAL ? 0 : 16);
+    MmDrainKernelStackCache();
     MmReturnCredit();
     ULONG64 released = MmReleaseFreeMemory();
     KiLogPrintf("mm: trim for host pressure %u, %u file windows closed, %llu MiB handed back (%llu MiB free)", level, windows,
@@ -119,6 +120,7 @@ static void sweep_when_quiet(void)
     if (freed != g_sweep_seen)
         g_sweep_quiet = 0;
     else if (freed >= SWEEP_MIN_PAGES && ++g_sweep_quiet >= SWEEP_QUIET_POLLS) {
+        MmDrainKernelStackCache();
         ULONG64 released = MmReleaseFreeMemory();
         KiLogPrintf("mm: quiet, %llu MiB of free memory reported to the host", released >> 20);
         g_sweep_quiet = 0;
@@ -126,16 +128,20 @@ static void sweep_when_quiet(void)
     g_sweep_seen = MmFreedSinceSweep();
 }
 
+static BOOLEAN g_ready;
+
 static void worker(PVOID context)
 {
     g_low = make_condition(L"\\KernelObjects\\LowMemoryCondition");
     g_high = make_condition(L"\\KernelObjects\\HighMemoryCondition");
     if (!g_low || !g_high)
         KiLogPrintf("mm: cannot make the memory condition events");
+    update_conditions();
     for (;;) {
+        BOOLEAN poll = FsCacheHasBigIdle() || MmFreedSinceSweep() >= SWEEP_MIN_PAGES;
         LARGE_INTEGER timeout;
         timeout.QuadPart = -(LONGLONG)TRIM_POLL_MS * 10000;
-        KeWaitForSingleObject(&g_wake, Executive, KernelMode, FALSE, &timeout);
+        KeWaitForSingleObject(&g_wake, Executive, KernelMode, FALSE, poll ? &timeout : nullptr);
         ULONG level = __atomic_load_n(&HalSharedPage->memory_pressure, __ATOMIC_ACQUIRE);
         ULONG serial = __atomic_load_n(&HalSharedPage->memory_serial, __ATOMIC_ACQUIRE);
         g_level = level;
@@ -155,11 +161,13 @@ static void worker(PVOID context)
 void MmTrimInitialize(void)
 {
     KeInitializeEvent(&g_wake, SynchronizationEvent, FALSE);
+    __atomic_store_n(&g_ready, TRUE, __ATOMIC_RELEASE);
     PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, worker, nullptr);
 }
 
-/* called from the session interrupt on MIME_IRQ_MEMORY. */
+/* called from the session interrupt on MIME_IRQ_MEMORY or when background trim work appears. */
 void MmTrimInterrupt(void)
 {
-    KeSetEvent(&g_wake, IO_NO_INCREMENT, FALSE);
+    if (__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE))
+        KeSetEvent(&g_wake, IO_NO_INCREMENT, FALSE);
 }

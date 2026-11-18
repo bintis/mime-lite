@@ -106,7 +106,7 @@ void KiProgramNextTimer(void)
     if (prcb->CurrentThread != prcb->IdleThread)
         deadline = prcb->TickTime + KI_CLOCK_TICK_HNS;
     if (prcb->Number == g_timer_cpu) {
-        if (g_next_tick < deadline)
+        if (KiActiveCpuMask && g_next_tick < deadline)
             deadline = g_next_tick;
         if (!IsListEmpty(&g_timer_list)) {
             PKTIMER first = CONTAINING_RECORD(g_timer_list.Flink, KTIMER, TimerListEntry);
@@ -128,11 +128,6 @@ void KiProgramNextTimer(void)
             prcb->UnlockWork &= (UCHAR)~KI_UNLOCK_TIMER;
         }
         return;
-    }
-    {
-        ULONG64 now = KiQueryInterruptTime();
-        if (deadline > now + 2000)
-            deadline = now + (deadline - now) / 8 * 7;
     }
     ULONG64 target = g_boot_counter + HalHnsToCounter(deadline);
     if (prcb->TimerArmed && prcb->TimerArmed <= target && !(KiOptions & KI_OPT_EAGER_TIMER))
@@ -312,6 +307,20 @@ void KiChargeServiceTime(PKPRCB prcb, ULONG64 start_counter, BOOLEAN dpc)
         prcb->TickTime += elapsed;
 }
 
+/* dispatcher lock held. refreshes shared time after a tickless idle period and claims the clock if its owner sleeps. */
+void KiCatchUpClockTick(void)
+{
+    PKPRCB prcb = KeGetCurrentPrcb();
+    if (g_timer_cpu < 64 && !(KiActiveCpuMask & (1ull << g_timer_cpu)))
+        g_timer_cpu = prcb->Number;
+    ULONG64 counter = HalReadCounter();
+    ULONG64 now = HalCounterToHns(counter - g_boot_counter);
+    if (now >= g_next_tick) {
+        g_next_tick += ((now - g_next_tick) / KI_CLOCK_TICK_HNS + 1) * KI_CLOCK_TICK_HNS;
+        update_shared_time(counter);
+    }
+}
+
 /* interrupts masked. */
 void KiClockInterrupt(PKTRAP_FRAME frame)
 {
@@ -322,8 +331,7 @@ void KiClockInterrupt(PKTRAP_FRAME frame)
     PKPRCB prcb = KeGetCurrentPrcb();
 
     if (now >= g_next_tick) {
-        while (g_next_tick <= now)
-            g_next_tick += KI_CLOCK_TICK_HNS;
+        g_next_tick += ((now - g_next_tick) / KI_CLOCK_TICK_HNS + 1) * KI_CLOCK_TICK_HNS;
         update_shared_time(counter);
         check_stalled_dispatch(now);
     }

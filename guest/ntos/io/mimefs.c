@@ -314,11 +314,21 @@ static WCHAR fold(WCHAR c)
  */
 static BOOLEAN access_time_disabled(void)
 {
-    ULONG type, value, length = sizeof(value);
-    if (NT_SUCCESS(CmQueryValueUnlessBusy(KEY_FILE_SYSTEM, L"NtfsDisableLastAccessUpdate", &type, &value, &length)) &&
-        type == 4 /* REG_DWORD */ && length >= sizeof(value))
-        return (value & 1) != 0;
-    return TRUE;
+    static volatile ULONG64 cached_gen;
+    static volatile UCHAR cached_val = TRUE;
+    ULONG64 gen = __atomic_load_n(&CmpWriteGeneration, __ATOMIC_ACQUIRE);
+    if (gen && gen == __atomic_load_n(&cached_gen, __ATOMIC_ACQUIRE))
+        return __atomic_load_n(&cached_val, __ATOMIC_RELAXED) != 0;
+    ULONG type = 0, value = 0, length = sizeof(value);
+    NTSTATUS status = CmQueryValueUnlessBusy(KEY_FILE_SYSTEM, L"NtfsDisableLastAccessUpdate", &type, &value, &length);
+    if (status == STATUS_UNSUCCESSFUL)
+        return TRUE;
+    BOOLEAN disabled = TRUE;
+    if (NT_SUCCESS(status) && type == 4 /* REG_DWORD */ && length >= sizeof(value))
+        disabled = (value & 1) != 0;
+    __atomic_store_n(&cached_val, disabled ? 1 : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&cached_gen, gen, __ATOMIC_RELEASE);
+    return disabled;
 }
 
 static void rom_info(const MimeRomEntry *rom, MimeFsInfo *info)
@@ -595,6 +605,30 @@ void IoReleaseFileWindow(PVOID ref)
     ExFreePool(r);
 }
 
+BOOLEAN NTAPI MimeMapReadOnlyFile(HANDLE handle, const void **data, SIZE_T *size, PVOID *ref)
+{
+    PFILE_OBJECT file = nullptr;
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(handle, FILE_READ_DATA, IoFileObjectTypeObject, KernelMode, (PVOID *)&file, nullptr)))
+        return FALSE;
+    ULONG64 pa = 0, len = 0;
+    PVOID win_ref = nullptr;
+    BOOLEAN ok = IoGetFileWindow(file, &pa, &len, &win_ref);
+    ObDereferenceObject(file);
+    if (!ok || !pa || !len || len > (SIZE_T)-1) {
+        IoReleaseFileWindow(win_ref);
+        return FALSE;
+    }
+    *data = HalPhysmap(pa);
+    *size = (SIZE_T)len;
+    *ref = win_ref;
+    return TRUE;
+}
+
+void NTAPI MimeUnmapReadOnlyFile(PVOID ref)
+{
+    IoReleaseFileWindow(ref);
+}
+
 BOOLEAN IopIsMimeFs(PFILE_OBJECT file)
 {
     return file->DeviceObject && file->DeviceObject->DriverObject == g_driver;
@@ -800,9 +834,6 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
     /* user mode programs are held to file descriptors, the kernel and drivers are not. */
     BOOLEAN check = (stack->Flags & SL_FORCE_ACCESS_CHECK) && security && SeAccessCheckRequired();
 
-    MimeFsOpen *req = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MimeFsOpen), KI_TAG('M', 'f', 'O', 'p'));
-    if (!req)
-        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
     ULONG chars = file->FileName.Length / sizeof(WCHAR);
     /* an open by id names the file by its 8 or 16 byte id, with or without the backslash that follows the device. */
     BOOLEAN by_id = (options & FILE_OPEN_BY_FILE_ID) != 0;
@@ -812,18 +843,13 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
             name++;
             chars--;
         }
-        if (disposition != FILE_OPEN || (chars != 4 && chars != 8)) {
-            ExFreePool(req);
+        if (disposition != FILE_OPEN || (chars != 4 && chars != 8))
             return complete(irp, STATUS_INVALID_PARAMETER, 0);
-        }
     }
-    if (vol->Gone) {
-        ExFreePool(req);
+    if (vol->Gone)
         return complete(irp, STATUS_DEVICE_NOT_READY, 0);
-    }
     /* the volume itself, opened as \\.\C:, has no name under the device: it answers the ioctls of the drive. */
     if (!chars) {
-        ExFreePool(req);
         if (disposition != FILE_OPEN && disposition != FILE_OPEN_IF)
             return complete(irp, STATUS_OBJECT_NAME_COLLISION, 0);
         file->FsContext = nullptr;
@@ -832,52 +858,42 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
     /* the parts under a disk, \Device\Harddisk0\Partition1, and \Device\Harddisk0\DR0, are the drive too. */
     if (vol->Raw && disposition == FILE_OPEN &&
         ((chars >= 9 && !_wcsnicmp(name, L"Partition", 9)) || (chars == 3 && !_wcsnicmp(name, L"DR0", 3)))) {
-        ExFreePool(req);
         file->FsContext = nullptr;
         return complete(irp, STATUS_SUCCESS, FILE_OPENED);
     }
-    if (chars > RTL_NUMBER_OF(req->path)) {
-        ExFreePool(req);
+    if (chars > RTL_NUMBER_OF(((MimeFsOpen *)nullptr)->path))
         return complete(irp, STATUS_NAME_TOO_LONG, 0);
-    }
     /* reject wildcards and the characters ntfs refuses. */
     for (ULONG i = 0; i < chars && !by_id; i++) {
         WCHAR c = file->FileName.Buffer[i];
-        if (c == '*' || c == '?' || c == '<' || c == '>' || c == '|' || c == '"' || (c == ':' && i != 1)) {
-            ExFreePool(req);
+        if (c == '*' || c == '?' || c == '<' || c == '>' || c == '|' || c == '"' || (c == ':' && i != 1))
             return complete(irp, STATUS_OBJECT_NAME_INVALID, 0);
-        }
     }
     if (vol->HostVolume == MIME_FS_VOLUME_SYSTEM && !by_id) {
         const MimeRomEntry *rom = HalRomFind(file->FileName.Buffer, chars);
-        if (rom) {
-            ExFreePool(req);
+        if (rom)
             return create_rom(irp, file, rom, access, options, disposition, security, check);
-        }
     }
-    memcpy(req->path, name, chars * sizeof(WCHAR));
-    req->path_chars = chars;
-    req->volume = vol->HostVolume;
-    req->flags = by_id ? MIME_FS_OPEN_BY_ID : 0;
+    ULONG flags = by_id ? MIME_FS_OPEN_BY_ID : 0;
     if (access & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL | MAXIMUM_ALLOWED | FILE_EXECUTE | GENERIC_EXECUTE))
-        req->flags |= MIME_FS_OPEN_READ;
+        flags |= MIME_FS_OPEN_READ;
     if (access & (FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE | GENERIC_ALL))
-        req->flags |= MIME_FS_OPEN_WRITE;
+        flags |= MIME_FS_OPEN_WRITE;
     if (options & FILE_DIRECTORY_FILE)
-        req->flags |= MIME_FS_OPEN_DIRECTORY;
+        flags |= MIME_FS_OPEN_DIRECTORY;
     if (options & FILE_NON_DIRECTORY_FILE)
-        req->flags |= MIME_FS_OPEN_NON_DIRECTORY;
+        flags |= MIME_FS_OPEN_NON_DIRECTORY;
     if (options & FILE_OPEN_REPARSE_POINT)
-        req->flags |= MIME_FS_OPEN_REPARSE_POINT;
+        flags |= MIME_FS_OPEN_REPARSE_POINT;
     if (check)
-        req->flags |= MIME_FS_OPEN_WANT_SD;
-    if ((req->flags & MIME_FS_OPEN_READ) && access_time_disabled())
-        req->flags |= MIME_FS_OPEN_NO_ACCESS_TIME;
+        flags |= MIME_FS_OPEN_WANT_SD;
+    if ((flags & MIME_FS_OPEN_READ) && access_time_disabled())
+        flags |= MIME_FS_OPEN_NO_ACCESS_TIME;
     /* a query by name only needs the attributes: the host answers without making a handle. */
     BOOLEAN stat_only = (stack->Flags & SL_OPEN_STAT_ONLY) != 0 && disposition == FILE_OPEN && !by_id &&
-                        !(req->flags & MIME_FS_OPEN_WRITE) && !(file->Flags & FO_DELETE_ON_CLOSE);
+                        !(flags & MIME_FS_OPEN_WRITE) && !(file->Flags & FO_DELETE_ON_CLOSE);
     if (stat_only)
-        req->flags |= MIME_FS_OPEN_STAT_ONLY;
+        flags |= MIME_FS_OPEN_STAT_ONLY;
     ULONG host_disposition;
     switch (disposition) {
     case FILE_SUPERSEDE: host_disposition = MIME_FS_DISP_SUPERSEDE; break;
@@ -887,32 +903,44 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
     case FILE_OVERWRITE_IF: host_disposition = MIME_FS_DISP_OVERWRITE_IF; break;
     default: host_disposition = MIME_FS_DISP_OPEN; break;
     }
-    req->disposition = host_disposition;
     /*
-     * a name asked about lately is answered from io/fsattr.c. otherwise the host is asked, and the answer is kept if
-     * the directory is watched for host changes.
+     * a name asked about lately is answered from io/fsattr.c without allocating MimeFsOpen. otherwise the host is
+     * asked, and the answer is kept if the directory is watched for host changes.
      */
     BOOLEAN keep = FALSE;
     LONG keep_token = 0;
     ULONG64 hs;
     ACCESS_MASK granted = access;
     BOOLEAN checked = FALSE;
+    ULONG64 host = 0;
+    ULONG action = FILE_OPENED;
+    ULONG req_flags = flags;
+    MimeFsInfo opened = {};
+    BOOLEAN directory = FALSE;
     if (stat_only && !check && disposition == FILE_OPEN && !(options & (FILE_DIRECTORY_FILE | FILE_NON_DIRECTORY_FILE))) {
         BOOLEAN missing;
         MimeFsInfo known;
         if (FsAttrLookup(vol->HostVolume, &file->FileName, &missing, &known)) {
-            if (missing) {
-                ExFreePool(req);
+            if (missing)
                 return complete(irp, host_status(MIME_HC_STATUS_NOT_FOUND, FALSE), 0);
-            }
-            req->info_out = known;
-            req->handle_out = 0;
-            req->action_out = FILE_OPENED;
-            hs = MIME_HC_STATUS_OK;
-            goto opened;
+            opened = known;
+            directory = (opened.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            goto have_opened;
         }
         keep = FsAttrBegin(vol->HostVolume, &file->FileName, &keep_token);
     }
+
+    MimeFsOpen *req = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MimeFsOpen), KI_TAG('M', 'f', 'O', 'p'));
+    if (!req) {
+        if (keep)
+            FsAttrKeep(vol->HostVolume, &file->FileName, ATTR_KEEP_NOTHING, nullptr, keep_token);
+        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+    }
+    memcpy(req->path, name, chars * sizeof(WCHAR));
+    req->path_chars = chars;
+    req->volume = vol->HostVolume;
+    req->flags = flags;
+    req->disposition = host_disposition;
     /* buffered writes for this name are flushed before the host looks at its size, time, or truncates it. */
     if (!by_id)
         FsWbSyncPath(vol->HostVolume, &file->FileName, FALSE);
@@ -988,7 +1016,6 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
     }
 reopen:
     hs = HalHypercallUnlocked(MIME_HC_FS_OPEN, HalPhysicalOf(req), 0, 0, 0, 0, 0, nullptr);
-opened:
     if (keep) {
         BOOLEAN found = hs == MIME_HC_STATUS_OK && !req->handle_out;
         BOOLEAN missing = hs == MIME_HC_STATUS_NOT_FOUND && req->action_out == 0;
@@ -1008,11 +1035,11 @@ opened:
         ExFreePool(req);
         return complete(irp, status, 0);
     }
-    ULONG64 host = req->handle_out;
-    ULONG action = req->action_out;
-    ULONG req_flags = req->flags;
-    MimeFsInfo opened = req->info_out;
-    BOOLEAN directory = (opened.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    host = req->handle_out;
+    action = req->action_out;
+    req_flags = req->flags;
+    opened = req->info_out;
+    directory = (opened.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     if (by_id) {
         /* the file object takes the name the host found the id at. */
         ULONG found = req->path_chars;
@@ -1055,6 +1082,7 @@ opened:
     }
     ExFreePool(req);
 
+have_opened:
     MIMEFS_FCB *fcb = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MIMEFS_FCB), KI_TAG('M', 'f', 'F', 'c'));
     if (!fcb) {
         if (host)

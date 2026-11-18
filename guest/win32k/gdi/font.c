@@ -90,14 +90,25 @@ static BOOLEAN load_file(FONT_FILE *f)
         return FALSE;
     HANDLE h = open_font_file(f->Path);
     if (h) {
-        ULONG64 size = file_size(h);
-        if (size && size < 64 * 1024 * 1024) {
-            f->Data = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, FONT_TAG);
-            if (f->Data && read_at(h, 0, f->Data, (ULONG)size)) {
-                f->Size = size;
-            } else if (f->Data) {
-                ExFreePool(f->Data);
-                f->Data = nullptr;
+        const void *mapped = nullptr;
+        SIZE_T mapped_size = 0;
+        PVOID ref = nullptr;
+        if (MimeMapReadOnlyFile(h, &mapped, &mapped_size, &ref) && mapped_size && mapped_size < 128 * 1024 * 1024) {
+            f->Data = (PUCHAR)mapped;
+            f->Size = mapped_size;
+            f->WindowRef = ref;
+            f->Mapped = TRUE;
+        } else {
+            MimeUnmapReadOnlyFile(ref);
+            ULONG64 size = file_size(h);
+            if (size && size < 64 * 1024 * 1024) {
+                f->Data = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, FONT_TAG);
+                if (f->Data && read_at(h, 0, f->Data, (ULONG)size)) {
+                    f->Size = size;
+                } else if (f->Data) {
+                    ExFreePool(f->Data);
+                    f->Data = nullptr;
+                }
             }
         }
         ZwClose(h);
@@ -346,8 +357,17 @@ static ULONG register_file(PCWSTR path, HANDLE owner, BOOLEAN hidden)
     wcscpy(file->Path, path);
     file->OwnerPid = owner;
     file->Hidden = hidden;
+    const void *mapped = nullptr;
+    SIZE_T mapped_size = 0;
+    PVOID ref = nullptr;
     FONT_SOURCE src = {h, nullptr, 0};
+    if (MimeMapReadOnlyFile(h, &mapped, &mapped_size, &ref) && mapped_size) {
+        src.File = nullptr;
+        src.Data = mapped;
+        src.Size = mapped_size;
+    }
     register_source(file, &src);
+    MimeUnmapReadOnlyFile(ref);
     ZwClose(h);
     ULONG added = file->FaceCount;
     if (!added)
@@ -509,13 +529,21 @@ BOOLEAN FontReadTable(FONT_FACE *f, ULONG tag, ULONG offset, PVOID buffer, ULONG
 {
     FONT_FILE *file = f->File;
     HANDLE h = nullptr;
+    PVOID ref = nullptr;
     FONT_SOURCE src = {nullptr, file->Data, file->Size};
     if (!file->Data) {
         h = open_font_file(file->Path);
         if (!h)
             return FALSE;
-        src.File = h;
-        src.Size = (SIZE_T)file_size(h);
+        const void *mapped = nullptr;
+        SIZE_T mapped_size = 0;
+        if (MimeMapReadOnlyFile(h, &mapped, &mapped_size, &ref) && mapped_size) {
+            src.Data = mapped;
+            src.Size = mapped_size;
+        } else {
+            src.File = h;
+            src.Size = (SIZE_T)file_size(h);
+        }
     }
     BOOLEAN ok = FALSE;
     ULONG start = 0, length = 0;
@@ -554,6 +582,7 @@ BOOLEAN FontReadTable(FONT_FACE *f, ULONG tag, ULONG offset, PVOID buffer, ULONG
         else
             ok = source_read(&src, (ULONG64)start + offset, buffer, size);
     }
+    MimeUnmapReadOnlyFile(ref);
     if (h)
         ZwClose(h);
     return ok;
@@ -804,13 +833,51 @@ static const UCHAR g_link_quality[] = {
     [FONT_SMOOTH_NATURAL] = CLEARTYPE_NATURAL_QUALITY,
 };
 
+static FONT_FACE *link_face(FONT_INSTANCE *fi, ULONG slot)
+{
+    if (!fi->LinkFaceTried[slot]) {
+        fi->LinkFaceTried[slot] = TRUE;
+        FONT_FACE *face = match_family(g_link_families[slot], fi->Weight, fi->Italic);
+        /* the instances are everyone's, so a font private to a process is no link. */
+        if (face && face != fi->Face && !face->File->OwnerPid)
+            fi->LinkFace[slot] = face;
+    }
+    return fi->LinkFace[slot];
+}
+
+/* OpenType OS/2 ulUnicodeRange bit for major single-bit script/PUA blocks, or -1 when uncategorized. */
+static int unicode_range_bit(ULONG c)
+{
+    if (c >= 0xE000 && c <= 0xF8FF)
+        return 57; /* Private Use Area (plane 0) */
+    if (c >= 0xF0000 && c <= 0x10FFFF)
+        return 90; /* Private Use Area (planes 15 & 16) */
+    if (c >= 0x4E00 && c <= 0x9FFF)
+        return 59; /* CJK Unified Ideographs */
+    if (c >= 0xAC00 && c <= 0xD7AF)
+        return 56; /* Hangul Syllables */
+    if (c >= 0x0E00 && c <= 0x0E7F)
+        return 24; /* Thai */
+    return -1;
+}
+
+static BOOLEAN face_may_have_codepoint(const FONT_FACE *face, ULONG codepoint)
+{
+    int bit = unicode_range_bit(codepoint);
+    if (bit < 0)
+        return TRUE;
+    const DWORD *usb = face->Signature.fsUsb;
+    if (!(usb[0] | usb[1] | usb[2] | usb[3]))
+        return TRUE;
+    return (usb[bit >> 5] & (1u << (bit & 31))) != 0;
+}
+
 static FONT_INSTANCE *linked(FONT_INSTANCE *fi, ULONG slot)
 {
     if (!fi->LinkedTried[slot]) {
         fi->LinkedTried[slot] = TRUE;
-        FONT_FACE *face = match_family(g_link_families[slot], fi->Weight, fi->Italic);
-        /* the instances are everyone's, so a font private to a process is no link. */
-        if (face && face != fi->Face && !face->File->OwnerPid) {
+        FONT_FACE *face = link_face(fi, slot);
+        if (face) {
             LOGFONTW lf = {};
             lf.lfHeight = -fi->EmPixels;
             lf.lfWeight = fi->Weight;
@@ -842,6 +909,9 @@ static ULONG link_entry(FONT_INSTANCE *fi, ULONG codepoint)
     }
     for (int pass = 0; pass < 2; pass++) {
         for (ULONG i = 0; i < count; i++) {
+            FONT_FACE *cand = link_face(fi, order[i]);
+            if (!cand || !face_may_have_codepoint(cand, codepoint))
+                continue;
             FONT_INSTANCE *l = linked(fi, order[i]);
             USHORT found = l ? mime_ttf_glyph_index(&l->Face->Ttf, codepoint) : 0;
             if (found)
@@ -859,9 +929,12 @@ static ULONG char_entry(FONT_INSTANCE *fi, ULONG codepoint)
 {
     if (fi->Generation != g_font_generation) {
         fi->Generation = g_font_generation;
-        for (ULONG i = 0; i < FONT_LINKS; i++)
+        for (ULONG i = 0; i < FONT_LINKS; i++) {
+            if (!fi->LinkFace[i])
+                fi->LinkFaceTried[i] = FALSE;
             if (!fi->Linked[i])
                 fi->LinkedTried[i] = FALSE;
+        }
         for (ULONG p = 0; p < 256; p++)
             for (ULONG c = 0; fi->CharPages[p] && c < 256; c++)
                 if (fi->CharPages[p][c] == 1 || fi->CharPages[p][c] >> 17)
@@ -1039,42 +1112,107 @@ static BOOLEAN render_aliased(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
     return TRUE;
 }
 
-static BOOLEAN render_glyph(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
+static BOOLEAN render_gray_coverage(FONT_INSTANCE *fi, USHORT index, GLYPH *g, BOOLEAN compute_box)
 {
     FONT_FACE *face = fi->Face;
     MimeTtfRenderParams params = {fi->ScaleX, fi->ScaleY, 0, 0, fi->SimItalic ? 0.2f : 0.0f,
                                   fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
     params.hinter = FontHinter(fi);
+    if (compute_box) {
+        int x0, y0, x1, y1;
+        if (params.hinter && !mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1))
+            params.hinter = nullptr;
+        if (!mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0) {
+            g->Width = g->Height = 0;
+            g->CoverageReady = 1;
+            return TRUE;
+        }
+        LONG w = x1 - x0, h = y1 - y0;
+        if (w > 4096 || h > 4096)
+            return FALSE;
+        g->Left = (SHORT)x0;
+        g->Top = (SHORT)y0;
+        g->Width = (USHORT)w;
+        g->Height = (USHORT)h;
+    }
+    if (!g->Width || !g->Height) {
+        g->CoverageReady = 1;
+        return TRUE;
+    }
+    if (fi->Smooth >= FONT_SMOOTH_CLEARTYPE && g->Subpixel)
+        return TRUE;
+    int x0, y0, x1, y1;
+    if (params.hinter && !mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1))
+        params.hinter = nullptr;
+    UCHAR *cov = W32Alloc((SIZE_T)g->Width * (SIZE_T)g->Height);
+    if (!cov)
+        return FALSE;
+    if (!mime_ttf_render_glyph_ex(&face->Ttf, &FontAllocator, index, &params, cov, (int)g->Width, (int)g->Height,
+                                  (int)g->Width)) {
+        W32Free(cov);
+        g->Width = g->Height = 0;
+        g->CoverageReady = 1;
+        return TRUE;
+    }
+    g->Coverage = cov;
+    g->CoverageReady = 1;
+    return TRUE;
+}
+
+static BOOLEAN render_glyph(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
+{
+    g->Owner = fi;
     g->Index = index;
     g->Advance = (SHORT)(FontGlyphAdvance(fi, index) + (fi->SimBold ? W32Max(1, fi->EmPixels / 24) : 0));
     if (fi->Smooth >= FONT_SMOOTH_CLEARTYPE)
         render_clear_type(fi, index, g);
-    if (fi->Smooth == FONT_SMOOTH_ALIASED)
-        return render_aliased(fi, index, g);
+    if (fi->Smooth == FONT_SMOOTH_ALIASED) {
+        BOOLEAN ok = render_aliased(fi, index, g);
+        g->CoverageReady = 1;
+        return ok;
+    }
+    return render_gray_coverage(fi, index, g, TRUE);
+}
+
+const UCHAR *FontGlyphCoverage(const GLYPH *glyph)
+{
+    GLYPH *g = (GLYPH *)glyph;
+    if (!g)
+        return nullptr;
+    if (g->CoverageReady || !g->Width || !g->Height || !g->Owner)
+        return g->Coverage;
+    FONT_INSTANCE *fi = g->Owner;
+    MimeTtfRenderParams params = {fi->ScaleX, fi->ScaleY, 0, 0, fi->SimItalic ? 0.2f : 0.0f,
+                                  fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+    params.hinter = FontHinter(fi);
     int x0, y0, x1, y1;
-    if (params.hinter && !mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1))
+    if (params.hinter && !mime_ttf_glyph_box_ex(&fi->Face->Ttf, g->Index, &params, &x0, &y0, &x1, &y1))
         params.hinter = nullptr;
-    if (!mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0) {
-        g->Width = g->Height = 0;
-        return TRUE;
+    UCHAR *cov = W32Alloc((SIZE_T)g->Width * (SIZE_T)g->Height);
+    if (cov) {
+        if (mime_ttf_render_glyph_ex(&fi->Face->Ttf, &FontAllocator, g->Index, &params, cov, (int)g->Width,
+                                     (int)g->Height, (int)g->Width))
+            g->Coverage = cov;
+        else
+            W32Free(cov);
     }
-    LONG w = x1 - x0, h = y1 - y0;
-    if (w > 4096 || h > 4096)
-        return FALSE;
-    UCHAR *cov = W32Alloc((SIZE_T)w * (SIZE_T)h);
-    if (!cov)
-        return FALSE;
-    if (!mime_ttf_render_glyph_ex(&face->Ttf, &FontAllocator, index, &params, cov, (int)w, (int)h, (int)w)) {
-        W32Free(cov);
-        g->Width = g->Height = 0;
-        return TRUE;
-    }
-    g->Left = (SHORT)x0;
-    g->Top = (SHORT)y0;
-    g->Width = (USHORT)w;
-    g->Height = (USHORT)h;
-    g->Coverage = cov;
-    return TRUE;
+    g->CoverageReady = 1;
+    return g->Coverage;
+}
+
+LONG FontAdvanceIndex(FONT_INSTANCE *fi, USHORT index)
+{
+    GLYPH *page = fi->Pages[index >> 8];
+    if (page && page[index & 0xFF].Ready)
+        return page[index & 0xFF].Advance;
+    return (SHORT)(FontGlyphAdvance(fi, index) + (fi->SimBold ? W32Max(1, fi->EmPixels / 24) : 0));
+}
+
+LONG FontAdvanceChar(FONT_INSTANCE *fi, ULONG codepoint)
+{
+    FONT_INSTANCE *owner;
+    USHORT index = FontLinkedGlyph(fi, codepoint, &owner);
+    return FontAdvanceIndex(owner, index);
 }
 
 /* the face's own glyph, without the linked fonts, as GetGlyphIndices gives it. */
@@ -1127,11 +1265,8 @@ void FontGetFaceName(FONT_INSTANCE *fi, PWSTR name, ULONG chars)
 LONG FontTextWidth(FONT_INSTANCE *fi, PCWSTR text, ULONG count, LONG extra)
 {
     LONG w = 0;
-    for (ULONG i = 0; i < count; i++) {
-        const GLYPH *g = FontGetGlyph(fi, text[i]);
-        if (g)
-            w += g->Advance + extra;
-    }
+    for (ULONG i = 0; i < count; i++)
+        w += FontAdvanceChar(fi, text[i]) + extra;
     return w;
 }
 

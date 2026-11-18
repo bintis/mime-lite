@@ -27,7 +27,7 @@ SURFACE *ScreenSurface(void)
         g_screen = nullptr;
     }
     if (!g_screen) {
-        g_screen = SurfaceCreate(width, height, 32, SURF_TOPDOWN);
+        g_screen = SurfaceCreate(width, height, 32, SURF_TOPDOWN | SURF_LAZY_BITS);
         g_screen_origin = (POINT){all.left, all.top};
         RgnClear(&g_kept);
     }
@@ -653,9 +653,7 @@ SURFACE *ScreenVirtualSurface(ULONG awareness, POINT *origin)
         g_virtual[i].Surface = s = nullptr;
     }
     if (!s) {
-        s = SurfaceCreate(width, height, 32, SURF_TOPDOWN);
-        if (s)
-            s->Flags |= SURF_VSCREEN;
+        s = SurfaceCreate(width, height, 32, SURF_TOPDOWN | SURF_VSCREEN | SURF_LAZY_BITS);
         g_virtual[i].Surface = s;
         g_virtual[i].Origin = (POINT){all.left, all.top};
     }
@@ -706,11 +704,13 @@ static void virtual_refresh(SURFACE *s, ULONG awareness, const RECT *area)
 {
     SURFACE *screen = ScreenSurface();
     RECT r, bounds = {0, 0, s->Width, s->Height};
-    if (!screen || !RectIntersect(&r, area, &bounds))
+    if (!screen || !SurfaceEnsureBits(s) || !RectIntersect(&r, area, &bounds))
         return;
     POINT origin = g_virtual[virtual_index(awareness)].Origin;
     RECT physical = physical_area(awareness, origin, &r);
     ScreenCompose(&physical);
+    if (!screen->Bits)
+        return;
     POINT row[256];
     for (LONG y = r.top; y < r.bottom; y++) {
         ULONG *to = (ULONG *)(s->Bits + (LONG_PTR)y * s->Stride);
@@ -739,7 +739,7 @@ void ScreenVirtualFlush(SURFACE *s, const RECT *dirty)
 {
     ULONG awareness = virtual_awareness(s);
     SURFACE *screen = ScreenSurface();
-    if (awareness == DPI_AWARE_PER_MONITOR || !screen)
+    if (awareness == DPI_AWARE_PER_MONITOR || !screen || !SurfaceEnsureBits(s) || !SurfaceEnsureBits(screen))
         return;
     POINT origin = g_virtual[virtual_index(awareness)].Origin;
     RECT physical = physical_area(awareness, origin, dirty), bounds = {0, 0, screen->Width, screen->Height}, r;
@@ -814,7 +814,7 @@ static void draw_border(SURFACE *screen, const REGION *vis, WND *w)
 void ScreenCompose(const RECT *area)
 {
     SURFACE *screen = ScreenSurface();
-    if (!screen)
+    if (!screen || !SurfaceEnsureBits(screen))
         return;
     RECT bounds = {0, 0, screen->Width, screen->Height}, r;
     if (!RectIntersect(&r, area ? area : &bounds, &bounds))
@@ -859,8 +859,7 @@ void ScreenCompose(const RECT *area)
     RgnFree(&below);
     RgnFree(&touched);
     RgnFree(&under);
-    RgnFree(&bare);
-    bare = fresh;
+    RgnMove(&bare, &fresh);
     for (ULONG i = 0; i < bare.Count; i++) {
         const RECT *b = &bare.Rects[i];
         for (LONG y = b->top; y < b->bottom; y++)

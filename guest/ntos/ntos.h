@@ -255,6 +255,7 @@ typedef struct _KPRCB {
      */
     ULONG64 FastServices[KI_FAST_SERVICE_KINDS], FastServicesLocked, FastWin32Services, FastInterrupts,
         FastInterruptsLocked;
+    volatile ULONG ActiveAsid; /* ASID currently loaded in CR3 on this processor (0 for system/idle). */
 } KPRCB, *PKPRCB;
 
 #define KI_UNLOCK_TIMER 1 /* the timer is to be set to TimerArmed. */
@@ -523,8 +524,10 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
                        BOOLEAN alertable, PLARGE_INTEGER timeout, PKWAIT_BLOCK blocks);
 void KiSignalWaiters(PDISPATCHER_HEADER object, KPRIORITY increment);
 void KiUnwaitThread(PKTHREAD thread, LONG_PTR status);
+extern ULONG64 KiActiveCpuMask;
 void KiInitializeTimers(void);
 void KiClockInterrupt(PKTRAP_FRAME frame);
+void KiCatchUpClockTick(void);
 ULONG64 KiQueryInterruptTime(void);
 ULONG64 KiQpcFrequency(void);
 void KiProgramNextTimer(void);
@@ -791,7 +794,8 @@ typedef struct _SECTION {
     ULONG RelocIndexState; /* 0 not tried, 1 built, 2 the table is one the index cannot describe. */
     ULONG_PTR RelocBase;   /* where the first view away from the preferred base went, and where later ones go. */
     ULONG64 *RelocPages;   /* relocated pages of the views at RelocBase, built on touch. */
-    ULONG ImageSlot;       /* file images: one plus the slot in the table of images processes share. */
+    LIST_ENTRY ImageLinks; /* file images: hash bucket chain of images processes share. */
+    BOOLEAN ImageHashed;
     ULONG64 *PageHash;     /* MI_SECTION_WRITE_BACK: a hash of each page as the file has it. */
     LIST_ENTRY WriteBackLinks; /* MI_SECTION_WRITE_BACK: among the sections reads and writes of their file look at. */
     ULONG FileVolume;      /* a data section of a host file: what names the file, see IoFileIdentity. */
@@ -893,6 +897,7 @@ PVOID MmMapPagesInSystem(const ULONG64 *pages, SIZE_T count, ULONG64 attrs);
 PVOID MmAllocateKernelStack(SIZE_T size, SIZE_T reserve, PVOID *limit, PVOID *top);
 BOOLEAN MmGrowKernelStack(PKTHREAD thread, SIZE_T bytes);
 void MmFreeKernelStack(PVOID allocation, PVOID limit, SIZE_T reserve);
+void MmDrainKernelStackCache(void);
 
 void ExInitializePool(void);
 SIZE_T ExQueryPoolUsage(void);
@@ -1536,6 +1541,7 @@ NTSTATUS PspAdaptEnvironment(USHORT machine, const WCHAR *in, SIZE_T in_bytes, P
 
 /* cm, the configuration manager. */
 extern POBJECT_TYPE CmKeyType;
+extern volatile ULONG64 CmpWriteGeneration;
 ULONG CmQueryKeyObjectName(PVOID key, PWCHAR out, ULONG capacity);
 void CmInitSystem1(void);
 /* answers the thread's pending registry notifications with the clean up status. */
@@ -1555,6 +1561,7 @@ NTSTATUS CmEnumerateValues(PCWSTR key_path,
 typedef struct _MIMEFS_CACHE MIMEFS_CACHE;
 void FsCacheInitialize(void);
 ULONG FsCacheAge(ULONG64 now_100ns); /* closes the windows of big files idle for a while, returns how many. */
+BOOLEAN FsCacheHasBigIdle(void);
 ULONG FsCacheTrim(ULONG keep); /* closes the idle file windows down to keep entries, returns how many. */
 MIMEFS_CACHE *FsCacheOpen(ULONG volume, const MimeFsInfo *info);
 void FsCacheClose(MIMEFS_CACHE *cache);

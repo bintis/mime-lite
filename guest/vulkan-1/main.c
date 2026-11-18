@@ -247,7 +247,7 @@ static uint64_t submit(MvkEncoder *e, uint32_t reply, uint32_t reply_size)
         at = 0;
     }
     memcpy(g_ring + at, e->start, size);
-    __atomic_store_n(&g_header->put, put + size, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_header->put, put + size, __ATOMIC_SEQ_CST);
     ReleaseSRWLockExclusive(&g_ring_lock);
     if (__atomic_load_n(&g_header->host_idle, __ATOMIC_SEQ_CST))
         NtGdiMimeVkKick();

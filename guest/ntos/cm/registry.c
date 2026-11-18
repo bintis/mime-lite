@@ -536,6 +536,7 @@ NTSTATUS CmpSetValue(CM_NODE *node, const WCHAR *name, ULONG chars, ULONG type, 
     v->DataLength = length;
     v->Written = TRUE;
     node->LastWrite = changed;
+    __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
     CmpNotifyChange(node, REG_NOTIFY_CHANGE_LAST_SET);
     return STATUS_SUCCESS;
 }
@@ -571,6 +572,7 @@ NTSTATUS CmpDeleteValue(CM_NODE *node, const WCHAR *name, ULONG chars)
             ExFreePool(v->Data);
             ExFreePool(v);
             node->LastWrite = changed;
+            __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
             CmpNotifyChange(node, REG_NOTIFY_CHANGE_LAST_SET);
             return STATUS_SUCCESS;
         }
@@ -883,21 +885,29 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
     return STATUS_SUCCESS;
 }
 
+volatile ULONG64 CmpWriteGeneration = 1;
+
 CM_NODE *CmpOpenPath(PCWSTR path, BOOLEAN create)
 {
     static const WCHAR prefix[] = L"\\REGISTRY";
     ULONG len = (ULONG)wcslen(path), p = RTL_NUMBER_OF(prefix) - 1;
     if (len < p || compare_names(path, p, prefix, p) != 0 || len >= MAX_PATH_CHARS)
         return nullptr;
-    PWCHAR buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
+    WCHAR local[256];
+    ULONG sub_len = len - p;
+    PWCHAR buffer = sub_len < RTL_NUMBER_OF(local)
+                        ? local
+                        : ExAllocatePool2(POOL_FLAG_NON_PAGED, (sub_len + 1) * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
     if (!buffer)
         return nullptr;
-    memcpy(buffer, path + p, (len - p) * sizeof(WCHAR));
+    memcpy(buffer, path + p, sub_len * sizeof(WCHAR));
+    buffer[sub_len] = 0;
     CM_PARSE_CONTEXT ctx = {create, TRUE, 0, 0};
     CM_NODE *node = nullptr;
-    if (!NT_SUCCESS(walk(CmpRoot, buffer, len - p, 0, &ctx, &node)))
+    if (!NT_SUCCESS(walk(CmpRoot, buffer, sub_len, 0, &ctx, &node)))
         node = nullptr;
-    ExFreePool(buffer);
+    if (buffer != local)
+        ExFreePool(buffer);
     return node;
 }
 
@@ -925,10 +935,15 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ULONG len = remaining->Length / sizeof(WCHAR);
     if (len >= MAX_PATH_CHARS)
         return STATUS_NAME_TOO_LONG;
-    PWCHAR path = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
+    WCHAR local_path[256];
+    ULONG path_cap = len + 32 < RTL_NUMBER_OF(local_path) ? RTL_NUMBER_OF(local_path) : MAX_PATH_CHARS;
+    PWCHAR path = path_cap == RTL_NUMBER_OF(local_path)
+                      ? local_path
+                      : ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
     if (!path)
         return STATUS_INSUFFICIENT_RESOURCES;
     memcpy(path, remaining->Buffer, len * sizeof(WCHAR));
+    path[len] = 0;
     CM_NODE *node;
     CM_PARSE_CONTEXT *ctx = context;
     ExAcquireFastMutex(&CmpLock);
@@ -942,7 +957,7 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             view = ctx->RegistryView;
         if (!view)
             view = ctx->Mode == UserMode && PsCurrentProcess()->Machine == IMAGE_FILE_MACHINE_I386 ? 32 : 64;
-        status = CmpMapRegistryView(root, view, path, &len, MAX_PATH_CHARS, &start, &physical, &ctx->ViewContainer);
+        status = CmpMapRegistryView(root, view, path, &len, path_cap, &start, &physical, &ctx->ViewContainer);
     }
     PWCHAR requested = nullptr;
     if (g_trace) {
@@ -982,7 +997,8 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
         }
     }
     CmpUnlock();
-    ExFreePool(path);
+    if (path != local_path)
+        ExFreePool(path);
     if (NT_SUCCESS(status)) {
         status = new_body(node, found);
         if (NT_SUCCESS(status)) {
@@ -1510,6 +1526,7 @@ static NTSTATUS delete_key(CM_NODE *node)
         }
         node->Flags |= CM_NODE_DELETED;
         node->Parent->LastWrite = changed;
+        __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
         CmpNotifyChange(node->Parent, REG_NOTIFY_CHANGE_NAME);
         CmpNotifyKeyDeleted(node);
     }

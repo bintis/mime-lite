@@ -28,14 +28,19 @@ static DECLSPEC_ALIGN(16) UCHAR g_fault_stacks[MAXIMUM_PROCESSORS][8192];
 
 void KiSwitchAddressSpace(PKPROCESS process)
 {
-    if (KiReadCr3() == process->DirectoryTableBase)
+    ULONG64 state = KiDisableInterrupts();
+    __atomic_store_n(&KeGetCurrentPrcb()->ActiveAsid, (ULONG)process->Asid, __ATOMIC_SEQ_CST);
+    if (KiReadCr3() == process->DirectoryTableBase) {
+        KiRestoreInterrupts(state);
         return;
+    }
     /* a root without the kernel's half leaves the next fault nowhere to go and the processor resets: stop before. */
     ULONG kernel = (MIME_KVA_KERNEL >> 39) & 0x1FF;
     if (((ULONG64 *)HalPhysmap(process->DirectoryTableBase))[kernel] != MiKernelRoot()[kernel])
         KeBugCheckEx(0x0000001A, process->DirectoryTableBase, (ULONG_PTR)process,
                      (ULONG_PTR)__builtin_return_address(0), 0); /* MEMORY_MANAGEMENT */
     KiWriteCr3(process->DirectoryTableBase);
+    KiRestoreInterrupts(state);
 }
 
 /* in 32-bit code, fs of a wow64 thread points at its 32-bit teb. */

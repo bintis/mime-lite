@@ -24,28 +24,58 @@ void RectUnion(RECT *out, const RECT *a, const RECT *b)
 void RgnInit(REGION *r)
 {
     r->Count = 0;
-    r->Capacity = 0;
-    r->Rects = nullptr;
+    r->Capacity = RTL_NUMBER_OF(r->Inline);
+    r->Rects = r->Inline;
     r->Extents = (RECT){0, 0, 0, 0};
 }
 
 void RgnFree(REGION *r)
 {
-    W32Free(r->Rects);
+    if (r->Rects && r->Rects != r->Inline)
+        W32Free(r->Rects);
     RgnInit(r);
 }
 
 void RgnClear(REGION *r)
 {
+    if (!r->Rects) {
+        r->Rects = r->Inline;
+        r->Capacity = RTL_NUMBER_OF(r->Inline);
+    }
     r->Count = 0;
     r->Extents = (RECT){0, 0, 0, 0};
 }
 
+void RgnMove(REGION *dst, REGION *src)
+{
+    if (dst == src)
+        return;
+    if (dst->Rects && dst->Rects != dst->Inline)
+        W32Free(dst->Rects);
+    dst->Count = src->Count;
+    dst->Extents = src->Extents;
+    if (src->Rects && src->Rects != src->Inline) {
+        dst->Rects = src->Rects;
+        dst->Capacity = src->Capacity;
+        src->Rects = nullptr;
+    } else {
+        dst->Rects = dst->Inline;
+        dst->Capacity = RTL_NUMBER_OF(dst->Inline);
+        if (src->Count && src->Rects)
+            memcpy(dst->Inline, src->Rects, src->Count * sizeof(RECT));
+    }
+    RgnInit(src);
+}
+
 static BOOLEAN reserve(REGION *r, ULONG count)
 {
+    if (!r->Rects) {
+        r->Rects = r->Inline;
+        r->Capacity = RTL_NUMBER_OF(r->Inline);
+    }
     if (count <= r->Capacity)
         return TRUE;
-    ULONG capacity = r->Capacity ? r->Capacity : 8;
+    ULONG capacity = r->Capacity >= 8 ? r->Capacity : 8;
     while (capacity < count)
         capacity *= 2;
     RECT *rects = W32Alloc(capacity * sizeof(RECT));
@@ -53,7 +83,8 @@ static BOOLEAN reserve(REGION *r, ULONG count)
         return FALSE;
     if (r->Count)
         memcpy(rects, r->Rects, r->Count * sizeof(RECT));
-    W32Free(r->Rects);
+    if (r->Rects != r->Inline)
+        W32Free(r->Rects);
     r->Rects = rects;
     r->Capacity = capacity;
     return TRUE;
@@ -349,8 +380,7 @@ BOOLEAN RgnCombine(REGION *dst, const REGION *a, const REGION *b, int mode)
         return FALSE;
     }
     update_extents(&out);
-    RgnFree(dst);
-    *dst = out;
+    RgnMove(dst, &out);
     return TRUE;
 }
 
@@ -359,34 +389,51 @@ BOOLEAN RgnCombineRect(REGION *dst, const REGION *a, const RECT *rect, int mode)
     REGION r;
     RgnInit(&r);
     RECT one = *rect;
-    if (RectEmpty(&one)) {
-        RgnClear(&r);
-    } else {
-        r.Rects = &one;
+    if (!RectEmpty(&one)) {
+        r.Inline[0] = one;
         r.Count = 1;
-        r.Capacity = 1;
         r.Extents = one;
     }
-    /* the temporary region borrows the stack rectangle, never free it. */
     REGION tmp;
     RgnInit(&tmp);
     BOOLEAN ok = RgnCombine(&tmp, a, &r, mode);
-    if (ok) {
-        RgnFree(dst);
-        *dst = tmp;
-    } else {
+    if (ok)
+        RgnMove(dst, &tmp);
+    else
         RgnFree(&tmp);
+    return ok;
+}
+
+static BOOLEAN rgn_from_rects_range(REGION *out, const RECT *rects, ULONG count)
+{
+    if (count == 0) {
+        RgnClear(out);
+        return TRUE;
     }
+    if (count == 1)
+        return RgnSetRect(out, &rects[0]);
+    if (count <= 4) {
+        RgnClear(out);
+        for (ULONG i = 0; i < count; i++)
+            if (!RgnCombineRect(out, out, &rects[i], RGN_OR))
+                return FALSE;
+        return TRUE;
+    }
+    ULONG mid = count / 2;
+    REGION left, right;
+    RgnInit(&left);
+    RgnInit(&right);
+    BOOLEAN ok = rgn_from_rects_range(&left, rects, mid) &&
+                 rgn_from_rects_range(&right, rects + mid, count - mid) &&
+                 RgnCombine(out, &left, &right, RGN_OR);
+    RgnFree(&left);
+    RgnFree(&right);
     return ok;
 }
 
 BOOLEAN RgnFromRects(REGION *r, const RECT *rects, ULONG count)
 {
-    RgnClear(r);
-    for (ULONG i = 0; i < count; i++)
-        if (!RgnCombineRect(r, r, &rects[i], RGN_OR))
-            return FALSE;
-    return TRUE;
+    return rgn_from_rects_range(r, rects, count);
 }
 
 /* integer square root for the ellipse corners. */

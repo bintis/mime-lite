@@ -419,8 +419,8 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
         return false;
     }
     struct kvm_enable_cap triple = {.cap = KVM_CAP_X86_TRIPLE_FAULT_EVENT};
-    int triple_event = ioctl(vm->vm_fd, KVM_ENABLE_CAP, &triple) == 0;
-    if (!triple_event)
+    vm->triple_event = ioctl(vm->vm_fd, KVM_ENABLE_CAP, &triple) == 0;
+    if (!vm->triple_event)
         mime_error("kvm cannot report the state of a triple fault: %s", strerror(errno));
     if (!load_cpuid(vm))
         return false;
@@ -680,7 +680,7 @@ static void *vcpu_main(void *arg)
         mime_vm_request_stop(vm, 1);
         return nullptr;
     }
-    vcpu->run->kvm_valid_regs = KVM_SYNC_X86_REGS | KVM_SYNC_X86_SREGS;
+    vcpu->run->kvm_valid_regs = KVM_SYNC_X86_REGS | (vm->triple_event ? 0 : KVM_SYNC_X86_SREGS);
     /* KVM holds processors other than the first for an init and startup ipi pair; the guest starts them by hypercall. */
     struct kvm_mp_state runnable = {KVM_MP_STATE_RUNNABLE};
     if (ioctl(vcpu->fd, KVM_SET_MP_STATE, &runnable) != 0)
@@ -712,7 +712,8 @@ static void *vcpu_main(void *arg)
     struct kvm_sregs previous_sregs = vcpu->run->s.regs.sregs;
     while (!vm->stopping) {
         previous = vcpu->run->s.regs.regs;
-        previous_sregs = vcpu->run->s.regs.sregs;
+        if (!vm->triple_event)
+            previous_sregs = vcpu->run->s.regs.sregs;
         int r = ioctl(vcpu->fd, KVM_RUN, 0);
         vcpu->exits_total++;
         if (r != 0) {
@@ -779,6 +780,8 @@ static void *vcpu_main(void *arg)
             break;
         case KVM_EXIT_TRIPLE_FAULT:
         case KVM_EXIT_SHUTDOWN: {
+            if (vm->triple_event)
+                ioctl(vcpu->fd, KVM_GET_SREGS, &previous_sregs);
             uint8_t *xtrace = vm->ram + 0x2000 + (size_t)vcpu->index * 256;
             dump_state(vcpu, "guest triple fault");
             mime_error("  before the reset: rip %#llx rsp %#llx cr2 %#llx cr3 %#llx",

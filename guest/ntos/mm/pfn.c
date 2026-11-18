@@ -319,15 +319,22 @@ static void discard_free(BOOLEAN idle)
     report_free(g_discard_min_order, DISCARD_PASS_BYTES, idle, FALSE);
 }
 
+static BOOLEAN g_sweep_woken;
+
 BOOLEAN MmDiscardIdleDue(void)
 {
-    return g_freed_since_discard >= DISCARD_IDLE;
+    return g_freed_since_discard >= DISCARD_IDLE ||
+           (!g_sweep_woken && MmFreedSinceSweep() >= ((16ull << 20) >> PAGE_SHIFT));
 }
 
 void MmDiscardIdle(void)
 {
-    if (MmDiscardIdleDue())
+    if (g_freed_since_discard >= DISCARD_IDLE)
         discard_free(TRUE);
+    if (!g_sweep_woken && MmFreedSinceSweep() >= ((16ull << 20) >> PAGE_SHIFT)) {
+        g_sweep_woken = TRUE;
+        MmTrimInterrupt();
+    }
 }
 
 /* non-temporal stores: a normal fill first reads the page from memory, and the new owner touches little of it at first. */
@@ -551,6 +558,7 @@ static void free_pages(const ULONG64 *pages, ULONG count, BOOLEAN zero)
 ULONG64 MmReleaseFreeMemory(void)
 {
     __atomic_store_n(&g_freed_since_sweep, 0, __ATOMIC_RELAXED);
+    g_sweep_woken = FALSE;
     drain_all_caches();
     return report_free(HOST_PAGE_ORDER, 0, FALSE, TRUE);
 }
@@ -628,8 +636,54 @@ ULONG64 MmAllocateContiguous(SIZE_T pages)
 
 void MmFreeContiguous(ULONG64 pa, SIZE_T pages)
 {
-    for (SIZE_T i = 0; i < pages; i++)
-        MmFreePage(pa + (i << PAGE_SHIFT));
+    if (!pages)
+        return;
+    PMMPFN first = MiGetPfn(pa);
+    if (!first)
+        return;
+    ULONG64 idx = (ULONG64)(first - g_pfn);
+    if (idx + pages > g_ram_pages)
+        return;
+    ULONG64 state = pfn_lock();
+    SIZE_T freed = 0;
+    BOOLEAN clean_run = TRUE;
+    for (SIZE_T i = 0; i < pages; i++) {
+        PMMPFN p = &g_pfn[idx + i];
+        if (p->Flags & MM_PFN_FREE) {
+            clean_run = FALSE;
+            break;
+        }
+    }
+    if (clean_run) {
+        for (SIZE_T i = 0; i < pages; i++) {
+            PMMPFN p = &g_pfn[idx + i];
+            p->Flags = 0;
+            p->Order = 0;
+            p->RefCount = 0;
+            p->ShareCount = 0;
+        }
+        ULONG64 cur = idx, rem = pages;
+        while (rem) {
+            ULONG order = 0;
+            while (order < MM_MAX_ORDER && (cur & (1ull << order)) == 0 && (1ull << (order + 1)) <= rem)
+                order++;
+            free_block(cur, order, FALSE);
+            cur += 1ull << order;
+            rem -= 1ull << order;
+        }
+        g_free_pages += pages;
+        freed = pages;
+    }
+    pfn_unlock(state);
+    if (!clean_run) {
+        for (SIZE_T i = 0; i < pages; i++)
+            MmFreePage(pa + (i << PAGE_SHIFT));
+        return;
+    }
+    __atomic_add_fetch(&g_freed_since_discard, freed, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_freed_since_sweep, freed, __ATOMIC_RELAXED);
+    if (g_freed_since_discard >= DISCARD_BATCH)
+        discard_free(FALSE);
 }
 
 SIZE_T MmGetFreePages(void)

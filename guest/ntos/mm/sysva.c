@@ -11,6 +11,19 @@ static SYSVA_RANGE *g_free_ranges;
 static ULONG_PTR g_bump = MIME_KVA_SYSTEM;
 static KSPIN_LOCK g_lock;
 
+#define CACHED_STACK_SIZE (64 * 1024)
+#define CACHED_STACK_RESERVE (4 * 1024 * 1024)
+#define STACK_CACHE_MAX 6
+
+typedef struct CACHED_STACK {
+    PVOID Allocation;
+    PVOID Limit;
+    PVOID Top;
+} CACHED_STACK;
+
+static CACHED_STACK g_stack_cache[STACK_CACHE_MAX];
+static ULONG g_stack_cache_count;
+
 PVOID MmAllocateSystemVa(SIZE_T pages)
 {
     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_lock);
@@ -20,11 +33,14 @@ PVOID MmAllocateSystemVa(SIZE_T pages)
             ULONG_PTR va = r->Start;
             r->Start += pages * PAGE_SIZE;
             r->Pages -= pages;
+            SYSVA_RANGE *empty = nullptr;
             if (r->Pages == 0) {
                 *link = r->Next;
-                ExFreePool(r);
+                empty = r;
             }
             KeReleaseSpinLock(&g_lock, irql);
+            if (empty)
+                ExFreePool(empty);
             return (PVOID)va;
         }
     }
@@ -40,15 +56,86 @@ PVOID MmAllocateSystemVa(SIZE_T pages)
 
 void MmFreeSystemVa(PVOID va, SIZE_T pages)
 {
-    SYSVA_RANGE *r = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*r), KI_TAG('M', 'm', 'S', 'v'));
-    if (!r)
-        return; /* leaks the range, which is harmless. */
-    r->Start = (ULONG_PTR)va;
-    r->Pages = pages;
+    if (!pages)
+        return;
+    ULONG_PTR start = (ULONG_PTR)va;
+    ULONG_PTR end = start + pages * PAGE_SIZE;
+    SYSVA_RANGE *fresh = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*fresh), KI_TAG('M', 'm', 'S', 'v'));
+    SYSVA_RANGE *free_a = nullptr, *free_b = nullptr;
+
     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_lock);
-    r->Next = g_free_ranges;
-    g_free_ranges = r;
+    SYSVA_RANGE *prev = nullptr, *cur = g_free_ranges;
+    while (cur && cur->Start < start) {
+        prev = cur;
+        cur = cur->Next;
+    }
+    BOOLEAN merge_prev = prev && prev->Start + prev->Pages * PAGE_SIZE == start;
+    BOOLEAN merge_next = cur && end == cur->Start;
+    if (merge_prev && merge_next) {
+        prev->Pages += pages + cur->Pages;
+        prev->Next = cur->Next;
+        free_a = cur;
+        free_b = fresh;
+    } else if (merge_prev) {
+        prev->Pages += pages;
+        free_a = fresh;
+    } else if (merge_next) {
+        cur->Start = start;
+        cur->Pages += pages;
+        free_a = fresh;
+    } else if (fresh) {
+        fresh->Start = start;
+        fresh->Pages = pages;
+        fresh->Next = cur;
+        if (prev)
+            prev->Next = fresh;
+        else
+            g_free_ranges = fresh;
+    }
+    /* reclaim the bump tail when the highest free range reaches g_bump. */
+    SYSVA_RANGE **tail_link = &g_free_ranges;
+    while (*tail_link && (*tail_link)->Next)
+        tail_link = &(*tail_link)->Next;
+    if (*tail_link && (*tail_link)->Start + (*tail_link)->Pages * PAGE_SIZE == g_bump) {
+        SYSVA_RANGE *tail = *tail_link;
+        g_bump = tail->Start;
+        *tail_link = nullptr;
+        if (!free_a)
+            free_a = tail;
+        else
+            free_b = tail;
+    }
     KeReleaseSpinLock(&g_lock, irql);
+    if (free_a)
+        ExFreePool(free_a);
+    if (free_b)
+        ExFreePool(free_b);
+}
+
+static void unmap_kernel_stack_pages(PVOID allocation, PVOID limit, SIZE_T reserve)
+{
+    SIZE_T total = BYTES_TO_PAGES(reserve);
+    PUCHAR end = (PUCHAR)allocation + (total + 1) * PAGE_SIZE;
+    PUCHAR page = (PUCHAR)limit;
+    while (page < end) {
+        ULONG64 pas[64];
+        ULONG count = 0;
+        for (; page < end && count < RTL_NUMBER_OF(pas); page += PAGE_SIZE) {
+            ULONG64 *pte = MiWalk(MiKernelRoot(), (ULONG_PTR)page, FALSE, 3);
+            if (!pte)
+                continue;
+            ULONG64 old = *pte;
+            *pte = 0;
+            if (old & MM_PTE_VALID)
+                pas[count++] = old & MM_PTE_ADDR_MASK;
+        }
+        if (count) {
+            MiFlushTlbAll();
+            for (ULONG i = 0; i < count; i++)
+                MmFreePage(pas[i]);
+        }
+    }
+    MmFreeSystemVa(allocation, total + 1);
 }
 
 PVOID MmMapPagesInSystem(const ULONG64 *pages, SIZE_T count, ULONG64 attrs)
@@ -64,6 +151,19 @@ PVOID MmMapPagesInSystem(const ULONG64 *pages, SIZE_T count, ULONG64 attrs)
 /* with an unmapped guard page below it. the pages of the top of the reserved room are mapped, the rest when it grows. */
 PVOID MmAllocateKernelStack(SIZE_T size, SIZE_T reserve, PVOID *limit, PVOID *top)
 {
+    if (size == CACHED_STACK_SIZE && reserve == CACHED_STACK_RESERVE) {
+        KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_lock);
+        if (g_stack_cache_count > 0) {
+            CACHED_STACK s = g_stack_cache[--g_stack_cache_count];
+            KeReleaseSpinLock(&g_lock, irql);
+            if (limit)
+                *limit = s.Limit;
+            if (top)
+                *top = s.Top;
+            return s.Allocation;
+        }
+        KeReleaseSpinLock(&g_lock, irql);
+    }
     SIZE_T pages = BYTES_TO_PAGES(size), total = BYTES_TO_PAGES(reserve);
     if (pages > total)
         total = pages;
@@ -74,9 +174,7 @@ PVOID MmAllocateKernelStack(SIZE_T size, SIZE_T reserve, PVOID *limit, PVOID *to
     for (SIZE_T i = first; i <= total; i++) {
         ULONG64 pa = MmAllocatePage();
         if (!pa) {
-            for (SIZE_T j = first; j < i; j++)
-                MmFreePage(MiUnmapPage(MiKernelRoot(), (ULONG_PTR)va + j * PAGE_SIZE, 0) & MM_PTE_ADDR_MASK);
-            MmFreeSystemVa(va, total + 1);
+            unmap_kernel_stack_pages(va, va + first * PAGE_SIZE, total * PAGE_SIZE);
             return nullptr;
         }
         MiMapPage(MiKernelRoot(), (ULONG_PTR)va + i * PAGE_SIZE, pa, MM_KERNEL_RW);
@@ -113,10 +211,28 @@ BOOLEAN MmGrowKernelStack(PKTHREAD thread, SIZE_T bytes)
 void MmFreeKernelStack(PVOID allocation, PVOID limit, SIZE_T reserve)
 {
     SIZE_T total = BYTES_TO_PAGES(reserve);
-    for (PUCHAR page = limit; page < (PUCHAR)allocation + (total + 1) * PAGE_SIZE; page += PAGE_SIZE) {
-        ULONG64 pte = MiUnmapPage(MiKernelRoot(), (ULONG_PTR)page, 0);
-        if (pte & MM_PTE_VALID)
-            MmFreePage(pte & MM_PTE_ADDR_MASK);
+    PUCHAR top = (PUCHAR)allocation + (total + 1) * PAGE_SIZE;
+    if (reserve == CACHED_STACK_RESERVE && (SIZE_T)(top - (PUCHAR)limit) == CACHED_STACK_SIZE) {
+        KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_lock);
+        if (g_stack_cache_count < STACK_CACHE_MAX) {
+            g_stack_cache[g_stack_cache_count++] = (CACHED_STACK){allocation, limit, top};
+            KeReleaseSpinLock(&g_lock, irql);
+            return;
+        }
+        KeReleaseSpinLock(&g_lock, irql);
     }
-    MmFreeSystemVa(allocation, total + 1);
+    unmap_kernel_stack_pages(allocation, limit, reserve);
+}
+
+void MmDrainKernelStackCache(void)
+{
+    CACHED_STACK local[STACK_CACHE_MAX];
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_lock);
+    ULONG count = g_stack_cache_count;
+    for (ULONG i = 0; i < count; i++)
+        local[i] = g_stack_cache[i];
+    g_stack_cache_count = 0;
+    KeReleaseSpinLock(&g_lock, irql);
+    for (ULONG i = 0; i < count; i++)
+        unmap_kernel_stack_pages(local[i].Allocation, local[i].Limit, CACHED_STACK_RESERVE);
 }
