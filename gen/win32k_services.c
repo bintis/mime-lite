@@ -19,6 +19,7 @@ void NtGdiCreateBitmap(void);
 void NtGdiCreateCompatibleBitmap(void);
 void NtGdiCreateCompatibleDC(void);
 void NtGdiCreateDIBSection(void);
+void NtGdiCreateHatchBrushInternal(void);
 void NtGdiCreateMetafileDC(void);
 void NtGdiCreatePen(void);
 void NtGdiCreateRectRgn(void);
@@ -109,6 +110,7 @@ void NtGdiSelectClipPath(void);
 void NtGdiSelectFont(void);
 void NtGdiSelectPen(void);
 void NtGdiSetBitmapBits(void);
+void NtGdiSetBrushOrg(void);
 void NtGdiSetDIBitsToDeviceInternal(void);
 void NtGdiSetMetaRgn(void);
 void NtGdiSetMiterLimit(void);
@@ -357,6 +359,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiCreateDIBSection & 0xFFF] = (SERVICE){(void *)NtGdiCreateDIBSection, STACK_ARGS(9), 1, 0};
 #else
 #warning "NtGdiCreateDIBSection has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiCreateHatchBrushInternal
+    table[MIME_SVC_NtGdiCreateHatchBrushInternal & 0xFFF] = (SERVICE){(void *)NtGdiCreateHatchBrushInternal, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiCreateHatchBrushInternal has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiCreateMetafileDC
     table[MIME_SVC_NtGdiCreateMetafileDC & 0xFFF] = (SERVICE){(void *)NtGdiCreateMetafileDC, STACK_ARGS(1), 1, 0};
@@ -807,6 +814,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiSetBitmapBits & 0xFFF] = (SERVICE){(void *)NtGdiSetBitmapBits, STACK_ARGS(3), 1, 0};
 #else
 #warning "NtGdiSetBitmapBits has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetBrushOrg
+    table[MIME_SVC_NtGdiSetBrushOrg & 0xFFF] = (SERVICE){(void *)NtGdiSetBrushOrg, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtGdiSetBrushOrg has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiSetDIBitsToDeviceInternal
     table[MIME_SVC_NtGdiSetDIBitsToDeviceInternal & 0xFFF] = (SERVICE){(void *)NtGdiSetDIBitsToDeviceInternal, STACK_ARGS(16), 1, 0};

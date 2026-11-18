@@ -192,7 +192,7 @@ NTDLL_EXPORT NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOEXW *info)
     info->dwBuildNumber = peb->OSBuildNumber;
     info->dwPlatformId = peb->OSPlatformId;
     info->szCSDVersion[0] = 0;
-    if (info->dwOSVersionInfoSize >= sizeof(RTL_OSVERSIONINFOEXW)) {
+    if (info->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW)) {
         info->wServicePackMajor = 0;
         info->wServicePackMinor = 0;
         info->wSuiteMask = 0x100; /* VER_SUITE_SINGLEUSERTS */

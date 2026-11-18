@@ -587,18 +587,27 @@ static BOOL record_pen(EMF_DC *emf, DWORD index, HGDIOBJ pen)
 
 static BOOL record_extpen(EMF_DC *emf, DWORD index, HGDIOBJ pen)
 {
-    EXTLOGPEN lp;
+    struct {
+        EXTLOGPEN p;
+        DWORD extra[16];
+    } lp;
+    memset(&lp, 0, sizeof(lp));
     if (GetObjectW(pen, sizeof(lp), &lp) < (int)offsetof(EXTLOGPEN, elpStyleEntry))
         return FALSE;
-    EMREXTCREATEPEN *r = EmfRecordAlloc(emf, EMR_EXTCREATEPEN, offsetof(EMREXTCREATEPEN, elp.elpStyleEntry));
+    DWORD entries = lp.p.elpNumEntries <= 16 ? lp.p.elpNumEntries : 0;
+    EMREXTCREATEPEN *r = EmfRecordAlloc(emf, EMR_EXTCREATEPEN,
+                                        offsetof(EMREXTCREATEPEN, elp.elpStyleEntry) + entries * sizeof(DWORD));
     if (!r)
         return FALSE;
     r->ihPen = index;
-    r->elp.elpPenStyle = lp.elpPenStyle;
-    r->elp.elpWidth = lp.elpWidth;
-    r->elp.elpBrushStyle = lp.elpBrushStyle;
-    r->elp.elpColor = lp.elpColor;
-    r->elp.elpHatch = (ULONG)lp.elpHatch;
+    r->elp.elpPenStyle = lp.p.elpPenStyle;
+    r->elp.elpWidth = lp.p.elpWidth;
+    r->elp.elpBrushStyle = lp.p.elpBrushStyle;
+    r->elp.elpColor = lp.p.elpColor;
+    r->elp.elpHatch = (ULONG)lp.p.elpHatch;
+    r->elp.elpNumEntries = entries;
+    memcpy((BYTE *)r + offsetof(EMREXTCREATEPEN, elp.elpStyleEntry),
+           (const BYTE *)&lp + offsetof(EXTLOGPEN, elpStyleEntry), entries * sizeof(DWORD));
     return TRUE;
 }
 

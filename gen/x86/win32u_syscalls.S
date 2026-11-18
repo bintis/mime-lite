@@ -2001,3 +2001,17 @@ _NtGdiExtCreatePen@28:
     movl %esp, %edx
     int $0x2e
     retl $28
+    .p2align 4, 0x90
+    .globl _NtGdiSetBrushOrg@16
+_NtGdiSetBrushOrg@16:
+    movl $0x109f, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $16
+    .p2align 4, 0x90
+    .globl _NtGdiCreateHatchBrushInternal@12
+_NtGdiCreateHatchBrushInternal@12:
+    movl $0x11a5, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12

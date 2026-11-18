@@ -26,20 +26,41 @@ static NTSTATUS NTAPI null_request(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MJ_CLOSE:
     case IRP_MJ_FLUSH_BUFFERS:
         break;
-    case IRP_MJ_QUERY_INFORMATION:
-        if (stack->Parameters.QueryFile.FileInformationClass == FileStandardInformation) {
+    case IRP_MJ_QUERY_INFORMATION: {
+        FILE_INFORMATION_CLASS klass = stack->Parameters.QueryFile.FileInformationClass;
+        ULONG len = stack->Parameters.QueryFile.Length;
+        if (klass == FileStandardInformation) {
             FILE_STANDARD_INFORMATION *info = irp->AssociatedIrp.SystemBuffer;
-            if (stack->Parameters.QueryFile.Length < sizeof(*info)) {
+            if (len < sizeof(*info)) {
                 status = STATUS_INFO_LENGTH_MISMATCH;
                 break;
             }
             memset(info, 0, sizeof(*info));
             info->NumberOfLinks = 1;
             information = sizeof(*info);
+        } else if (klass == FileBasicInformation) {
+            FILE_BASIC_INFORMATION *info = irp->AssociatedIrp.SystemBuffer;
+            if (len < sizeof(*info)) {
+                status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+            memset(info, 0, sizeof(*info));
+            info->FileAttributes = FILE_ATTRIBUTE_ARCHIVE;
+            information = sizeof(*info);
+        } else if (klass == FileNetworkOpenInformation) {
+            FILE_NETWORK_OPEN_INFORMATION *info = irp->AssociatedIrp.SystemBuffer;
+            if (len < sizeof(*info)) {
+                status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+            memset(info, 0, sizeof(*info));
+            info->FileAttributes = FILE_ATTRIBUTE_ARCHIVE;
+            information = sizeof(*info);
         } else {
             status = STATUS_INVALID_PARAMETER;
         }
         break;
+    }
     default:
         status = STATUS_INVALID_DEVICE_REQUEST;
         break;

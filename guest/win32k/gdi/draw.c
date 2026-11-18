@@ -125,6 +125,20 @@ void DrawFillRectRop(SURFACE *s, const REGION *clip, const RECT *rect, ULONG pix
     }
 }
 
+static BOOLEAN hatch_on(ULONG_PTR hatch, LONG x, LONG y)
+{
+    ULONG hx = (ULONG)x & 7, hy = (ULONG)y & 7;
+    switch (hatch) {
+    case 0: return hy == 4;                  /* HS_HORIZONTAL */
+    case 1: return hx == 4;                  /* HS_VERTICAL */
+    case 2: return hx == hy;                 /* HS_FDIAGONAL */
+    case 3: return hx == 7 - hy;             /* HS_BDIAGONAL */
+    case 4: return hx == 4 || hy == 4;       /* HS_CROSS */
+    case 5: return hx == hy || hx == 7 - hy; /* HS_DIAGCROSS */
+    default: return FALSE;
+    }
+}
+
 static ULONG brush_pixel(DC *dc, BRUSH *b, LONG x, LONG y)
 {
     if (b->Header.Handle == GdiStockHandle(DC_BRUSH))
@@ -139,19 +153,8 @@ static ULONG brush_pixel(DC *dc, BRUSH *b, LONG x, LONG y)
             return ColorToPixel((v & 0xFFFFFF) ? dc->State.BkColor : dc->State.TextColor);
         return v & 0xFFFFFF;
     }
-    if (b->Style == BS_HATCHED) {
-        LONG hx = ((x % 8) + 8) % 8, hy = ((y % 8) + 8) % 8;
-        BOOLEAN on = FALSE;
-        switch (b->Hatch) {
-        case 0: on = hy == 4; break;           /* HS_HORIZONTAL */
-        case 1: on = hx == 4; break;           /* HS_VERTICAL */
-        case 2: on = hx == hy; break;          /* HS_FDIAGONAL */
-        case 3: on = hx == 7 - hy; break;      /* HS_BDIAGONAL */
-        case 4: on = hx == 4 || hy == 4; break; /* HS_CROSS */
-        case 5: on = hx == hy || hx == 7 - hy; break;
-        }
-        return ColorToPixel(on ? b->Color : dc->State.BkColor);
-    }
+    if (b->Style == BS_HATCHED)
+        return ColorToPixel(hatch_on(b->Hatch, x, y) ? b->Color : dc->State.BkColor);
     return ColorToPixel(b->Color);
 }
 
@@ -167,6 +170,11 @@ void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, D
         DrawFillRect(s, clip, rect, solid_pixel);
         return;
     }
+    if (!s->Bits && !SurfaceEnsureBits(s))
+        return;
+    BOOLEAN hatch_trans = brush->Style == BS_HATCHED && dc->State.BkMode == TRANSPARENT;
+    ULONG hatch_fg = brush->Style == BS_HATCHED ? ColorToPixel(brush->Color) : 0;
+    LONG ox = dc->Origin.x + dc->State.BrushOrigin.x, oy = dc->Origin.y + dc->State.BrushOrigin.y;
     BOOLEAN needs_dst = ((code >> 1) & 0x55) != (code & 0x55);
     for (ULONG i = 0; i < clip->Count; i++) {
         RECT r;
@@ -174,7 +182,16 @@ void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, D
             continue;
         for (LONG y = r.top; y < r.bottom; y++) {
             for (LONG x = r.left; x < r.right; x++) {
-                ULONG p = solid ? solid_pixel : brush_pixel(dc, brush, x - dc->Origin.x, y - dc->Origin.y);
+                ULONG p;
+                if (solid) {
+                    p = solid_pixel;
+                } else if (hatch_trans) {
+                    if (!hatch_on(brush->Hatch, x - ox, y - oy))
+                        continue;
+                    p = hatch_fg;
+                } else {
+                    p = brush_pixel(dc, brush, x - ox, y - oy);
+                }
                 ULONG d = needs_dst ? SurfaceGetPixel(s, x, y) : 0;
                 SurfacePutPixel(s, x, y, rop3(code, p, 0, d) & 0xFFFFFF);
             }
@@ -246,7 +263,10 @@ BOOLEAN BltSurface(SURFACE *dst, const REGION *clip, LONG dx, LONG dy, LONG widt
                         s = ((s & 0xFFFFFF) == ColorToPixel(dst_dc->State.BkColor)) ? 0xFFFFFF : 0;
                     }
                 }
-                ULONG p = needs_pat && dst_dc ? brush_pixel(dst_dc, brush, x - dst_dc->Origin.x, y - dst_dc->Origin.y) : 0;
+                ULONG p = needs_pat && dst_dc
+                              ? brush_pixel(dst_dc, brush, x - dst_dc->Origin.x - dst_dc->State.BrushOrigin.x,
+                                            y - dst_dc->Origin.y - dst_dc->State.BrushOrigin.y)
+                              : 0;
                 ULONG d = needs_dst ? SurfaceGetPixel(dst, x, y) : 0;
                 ULONG v = rop3(code, p, s, d);
                 if (dst->Bpp != 32)
@@ -836,26 +856,59 @@ BOOL NTAPI NtGdiAlphaBlend(HDC hdst, int x, int y, int width, int height, HDC hs
     return ok;
 }
 
-/* bresenham in surface coordinates, last point excluded like gdi. */
-void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty)
+static BOOLEAN pen_step_on(const PEN *pen, ULONG step)
+{
+    UINT style = PenStyle(pen);
+    switch (style) {
+    case PS_DASH:
+        return (step % 24) < 18;
+    case PS_DOT:
+    case PS_ALTERNATE:
+        return (step & 1) == 0;
+    case PS_DASHDOT: {
+        ULONG p = step % 24;
+        return p < 12 || (p >= 16 && p < 19);
+    }
+    case PS_DASHDOTDOT: {
+        ULONG p = step % 24;
+        return p < 10 || (p >= 13 && p < 15) || (p >= 18 && p < 20);
+    }
+    case PS_USERSTYLE:
+        if (pen->StyleCount && pen->StyleTotal) {
+            ULONG p = step % pen->StyleTotal;
+            for (ULONG i = 0; i < pen->StyleCount; i++) {
+                if (p < pen->Styles[i])
+                    return (i & 1) == 0;
+                p -= pen->Styles[i];
+            }
+        }
+        return TRUE;
+    default:
+        return TRUE;
+    }
+}
+
+/* bresenham in surface coordinates, last point excluded like gdi; step_io preserves dash phase across segments. */
+void DrawLineStep(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty, ULONG *step_io)
 {
     PEN *pen = dc->State.Pen;
-    if (PenStyle(pen) == PS_NULL)
+    UINT style = PenStyle(pen);
+    if (style == PS_NULL)
         return;
     ULONG px = pen_pixel(dc);
+    ULONG bk_px = ColorToPixel(dc->State.BkColor);
     LONG width = DcPenWidth(dc);
+    BOOLEAN styled = style != PS_SOLID && style != PS_INSIDEFRAME;
+    BOOLEAN opaque_gap = styled && width == 1 && dc->State.BkMode == OPAQUE;
     LONG dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
     LONG sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
-    LONG step = 0;
+    ULONG step = step_io ? *step_io : 0;
     while (x0 != x1 || y0 != y1) {
-        BOOLEAN on = TRUE;
-        if (PenStyle(pen) == PS_DOT)
-            on = (step & 1) == 0;
-        else if (PenStyle(pen) == PS_DASH)
-            on = (step % 24) < 18;
-        if (on) {
-            RECT r = {x0 - (width - 1) / 2, y0 - (width - 1) / 2, x0 - (width - 1) / 2 + width, y0 - (width - 1) / 2 + width};
-            DrawFillRectRop(dc->Surface, clip, &r, px, dc->State.Rop2);
+        BOOLEAN on = styled ? pen_step_on(pen, step) : TRUE;
+        if (on || opaque_gap) {
+            RECT r = {x0 - (width - 1) / 2, y0 - (width - 1) / 2, x0 - (width - 1) / 2 + width,
+                      y0 - (width - 1) / 2 + width};
+            DrawFillRectRop(dc->Surface, clip, &r, on ? px : bk_px, dc->State.Rop2);
             RectUnion(dirty, dirty, &r);
         }
         step++;
@@ -869,6 +922,13 @@ void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RE
             y0 += sy;
         }
     }
+    if (step_io)
+        *step_io = step;
+}
+
+void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty)
+{
+    DrawLineStep(dc, clip, x0, y0, x1, y1, dirty, nullptr);
 }
 
 /* while a path is open, drawing calls only record figures. */
@@ -982,6 +1042,19 @@ static BOOL draw_round_rect(HDC hdc, int left, int top, int right, int bottom, i
             RgnCopy(&ring, &ctx.Clip);
             DrawRoundRectAA(ctx.Dc->Surface, &ring, &r, rx, ry, FALSE, 0, pen_pixel(ctx.Dc), bw);
             RgnFree(&ring);
+        } else if (b->Style == BS_HATCHED) {
+            HRGN hrgn = NtGdiCreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, rx * 2, ry * 2);
+            GDI_REGION *gr = hrgn ? (GDI_REGION *)GdiLookup(hrgn, GDI_TYPE_REGION) : nullptr;
+            if (gr) {
+                REGION c;
+                RgnInit(&c);
+                RgnCombine(&c, &ctx.Clip, &gr->Region, RGN_AND);
+                DrawBrushRect(ctx.Dc, &c, &r, b, PATCOPY);
+                RgnFree(&c);
+                GdiDeleteObject(&gr->Header);
+            }
+            if (bw)
+                DrawRoundRectAA(ctx.Dc->Surface, &ctx.Clip, &r, rx, ry, FALSE, 0, pen_pixel(ctx.Dc), bw);
         } else {
             DrawRoundRectAA(ctx.Dc->Surface, &ctx.Clip, &r, rx, ry, TRUE, fill, bw ? pen_pixel(ctx.Dc) : fill, bw);
         }
@@ -1023,7 +1096,7 @@ BOOL NTAPI NtGdiEllipse(HDC hdc, int left, int top, int right, int bottom)
 }
 
 /* flattens one cubic bezier from p0 into 16 segments, in surface coordinates. */
-static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RECT *dirty)
+static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RECT *dirty, ULONG *step_io)
 {
     LONG px = p0.x, py = p0.y;
     for (int s = 1; s <= 16; s++) {
@@ -1031,7 +1104,7 @@ static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RE
         LONG64 x = u * u * u * p0.x + 3 * u * u * t * c[0].x + 3 * u * t * t * c[1].x + t * t * t * c[2].x;
         LONG64 y = u * u * u * p0.y + 3 * u * u * t * c[0].y + 3 * u * t * t * c[1].y + t * t * t * c[2].y;
         LONG nx = (LONG)((x + d / 2) / d), ny = (LONG)((y + d / 2) / d);
-        DrawLine(dc, clip, px, py, nx, ny, dirty);
+        DrawLineStep(dc, clip, px, py, nx, ny, dirty, step_io);
         px = nx;
         py = ny;
     }
@@ -1150,27 +1223,28 @@ ULONG NTAPI NtGdiPolyPolyDraw(HDC hdc, POINT *user_points, ULONG *user_counts, U
         for (ULONG i = 0; i < count; i++) {
             ULONG n = counts[i];
             POINT *p = pts + base;
+            ULONG step = 0;
             switch (function) {
             case MIME_POLY_POLYGON:
             case MIME_POLY_POLYLINE:
                 for (ULONG k = 0; k + 1 < n; k++)
-                    DrawLine(dc, &ctx.Clip, p[k].x, p[k].y, p[k + 1].x, p[k + 1].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, p[k].x, p[k].y, p[k + 1].x, p[k + 1].y, &dirty, &step);
                 if (function == MIME_POLY_POLYGON && n > 2)
-                    DrawLine(dc, &ctx.Clip, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y, &dirty, &step);
                 break;
             case MIME_POLY_LINETO:
                 for (ULONG k = 0; k < n; k++) {
-                    DrawLine(dc, &ctx.Clip, cur.x, cur.y, p[k].x, p[k].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, cur.x, cur.y, p[k].x, p[k].y, &dirty, &step);
                     cur = p[k];
                 }
                 break;
             case MIME_POLY_BEZIER:
                 for (ULONG k = 1; k + 2 < n; k += 3)
-                    draw_bezier(dc, &ctx.Clip, p[k - 1], p + k, &dirty);
+                    draw_bezier(dc, &ctx.Clip, p[k - 1], p + k, &dirty, &step);
                 break;
             case MIME_POLY_BEZIERTO:
                 for (ULONG k = 0; k + 2 < n; k += 3) {
-                    draw_bezier(dc, &ctx.Clip, cur, p + k, &dirty);
+                    draw_bezier(dc, &ctx.Clip, cur, p + k, &dirty, &step);
                     cur = p[k + 2];
                 }
                 break;

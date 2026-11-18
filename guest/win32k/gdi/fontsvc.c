@@ -777,6 +777,67 @@ UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LO
     return cov;
 }
 
+BOOLEAN FontRecordGlyphPath(DC *dc, FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG gx, LONG gy)
+{
+    float a11 = m->eM11, a12 = -m->eM12, a21 = -m->eM21, a22 = m->eM22;
+    float sx = fi->ScaleX, sy = fi->ScaleY, shear = fi->SimItalic ? 0.2f : 0.0f;
+    OUTLINE o;
+    if (!outline_load(fi, index, &o))
+        return TRUE;
+    if (!o.Count || !o.Contours) {
+        outline_free(&o);
+        return TRUE;
+    }
+    GLYPH_XFORM t = {sx * a11, sx * a12, shear * sy * a11 + sy * a21, shear * sy * a12 + sy * a22};
+    SEGMENT *segs = W32Alloc((o.Count * 2 + 4) * sizeof(SEGMENT));
+    BOOLEAN ok = segs != nullptr;
+    ULONG first = 0;
+    for (ULONG c = 0; ok && c < o.Contours; c++) {
+        float start_x, start_y;
+        ULONG n = contour_segments(&o, first, o.Ends[c], &start_x, &start_y, segs);
+        first = o.Ends[c];
+        if (!n)
+            continue;
+        float tx, ty;
+        xform_apply(&t, start_x, start_y, &tx, &ty);
+        if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), PT_MOVETO)) {
+            ok = FALSE;
+            break;
+        }
+        float cx = start_x, cy = start_y;
+        for (ULONG k = 0; k < n; k++) {
+            const SEGMENT *s = &segs[k];
+            BYTE close_bit = (k + 1 == n) ? PT_CLOSEFIGURE : 0;
+            if (!s->Curve) {
+                xform_apply(&t, s->X, s->Y, &tx, &ty);
+                if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), PT_LINETO | close_bit)) {
+                    ok = FALSE;
+                    break;
+                }
+            } else {
+                float c1x = cx + 2.0f / 3.0f * (s->Cx - cx), c1y = cy + 2.0f / 3.0f * (s->Cy - cy);
+                float c2x = s->X + 2.0f / 3.0f * (s->Cx - s->X), c2y = s->Y + 2.0f / 3.0f * (s->Cy - s->Y);
+                float pts[3][2] = {{c1x, c1y}, {c2x, c2y}, {s->X, s->Y}};
+                for (int q = 0; q < 3; q++) {
+                    xform_apply(&t, pts[q][0], pts[q][1], &tx, &ty);
+                    BYTE pt_type = PT_BEZIERTO | (q == 2 ? close_bit : 0);
+                    if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), pt_type)) {
+                        ok = FALSE;
+                        break;
+                    }
+                }
+                if (!ok)
+                    break;
+            }
+            cx = s->X;
+            cy = s->Y;
+        }
+    }
+    W32Free(segs);
+    outline_free(&o);
+    return ok;
+}
+
 static float fixed_to_float(FIXED f)
 {
     return (float)f.value + (float)f.fract / 65536.0f;
@@ -1015,8 +1076,21 @@ static const CHARSET_INFO *face_charset(FONT_FACE *f, ULONG wanted)
     return nullptr;
 }
 
+static void copy_prefixed(PWSTR dst, ULONG cap, PCWSTR src, BOOLEAN at_prefix)
+{
+    if (!cap)
+        return;
+    ULONG o = 0;
+    if (at_prefix && o + 1 < cap)
+        dst[o++] = L'@';
+    for (ULONG i = 0; src[i] && o + 1 < cap; i++)
+        dst[o++] = src[i];
+    dst[o] = 0;
+}
+
 /* metrics for a cell height of 16 pixels, computed from the registration data without loading the file. */
-static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_RECORD *r)
+static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, BOOLEAN use_alt, BOOLEAN at_prefix,
+                        MIME_FONT_ENUM_RECORD *r)
 {
     memset(r, 0, sizeof(*r));
     LONG cell = f->WinAscent + f->WinDescent;
@@ -1058,8 +1132,10 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_REC
     lf->lfClipPrecision = 2; /* CLIP_STROKE_PRECIS */
     lf->lfQuality = DRAFT_QUALITY;
     lf->lfPitchAndFamily = (f->Fixed ? FIXED_PITCH : VARIABLE_PITCH) | f->PitchFamily;
-    wcscpy(lf->lfFaceName, f->Family);
-    wcscpy(r->Font.elfFullName, f->FullName);
+    PCWSTR fam = use_alt && f->AltFamily[0] ? f->AltFamily : f->Family;
+    PCWSTR full = use_alt && f->AltFullName[0] ? f->AltFullName : f->FullName;
+    copy_prefixed(lf->lfFaceName, LF_FACESIZE, fam, at_prefix);
+    copy_prefixed(r->Font.elfFullName, LF_FULLFACESIZE, full, at_prefix);
     wcscpy(r->Font.elfStyle, f->Style);
     wcscpy(r->Font.elfScript, cs->Script);
     r->Type = TRUETYPE_FONTTYPE;
@@ -1069,6 +1145,31 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_REC
 static LONG regular_distance(FONT_FACE *f)
 {
     return (f->Weight > FW_NORMAL ? f->Weight - FW_NORMAL : FW_NORMAL - f->Weight) + (f->Italic ? 1000 : 0);
+}
+
+static void emit_unique_family(FONT_FACE *f, ULONG face_idx, const CHARSET_INFO *cs, BOOLEAN use_alt,
+                               MIME_FONT_ENUM_RECORD *records, ULONG *count_io)
+{
+    PCWSTR fam = use_alt ? f->AltFamily : f->Family;
+    if (!fam[0])
+        return;
+    ULONG count = *count_io;
+    for (ULONG k = 0; k < count; k++) {
+        if (_wcsicmp(records[k].Font.elfLogFont.lfFaceName, fam))
+            continue;
+        FONT_FACE *other = nullptr;
+        for (ULONG j = 0; j < face_idx && !other; j++) {
+            FONT_FACE *g = FontFaceAt(j);
+            PCWSTR gfam = use_alt ? g->AltFamily : g->Family;
+            PCWSTR gfull = use_alt && g->AltFullName[0] ? g->AltFullName : g->FullName;
+            if (gfam[0] && !_wcsicmp(gfam, fam) && !_wcsicmp(gfull, records[k].Font.elfFullName))
+                other = g;
+        }
+        if (other && regular_distance(f) < regular_distance(other))
+            enum_record(f, cs, use_alt, FALSE, &records[k]);
+        return;
+    }
+    enum_record(f, cs, use_alt, FALSE, &records[(*count_io)++]);
 }
 
 ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, LPCWSTR user_face, ULONG charset,
@@ -1081,10 +1182,12 @@ ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, L
     if (face_chars && (!user_face || !NT_SUCCESS(MimeCopyFromUser(face, user_face, face_chars * sizeof(WCHAR)))))
         return 0;
     face[face_chars] = 0;
+    BOOLEAN want_at = face[0] == L'@';
+    PCWSTR query = want_at ? face + 1 : face;
     UserEnter();
     ULONG total = FontFaceCount();
     ULONG count = 0;
-    MIME_FONT_ENUM_RECORD *records = W32Alloc((total ? total : 1) * sizeof(MIME_FONT_ENUM_RECORD));
+    MIME_FONT_ENUM_RECORD *records = W32Alloc((total ? total * 2 : 1) * sizeof(MIME_FONT_ENUM_RECORD));
     if (records) {
         for (ULONG i = 0; i < total; i++) {
             FONT_FACE *f = FontFaceAt(i);
@@ -1093,32 +1196,18 @@ ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, L
             const CHARSET_INFO *cs = face_charset(f, charset);
             if (!cs)
                 continue;
-            if (face[0]) {
-                if (_wcsicmp(f->Family, face) && _wcsicmp(f->TypoFamily, face))
+            if (query[0]) {
+                BOOLEAN primary = !_wcsicmp(f->Family, query) || !_wcsicmp(f->TypoFamily, query);
+                BOOLEAN alt = (f->AltFamily[0] && !_wcsicmp(f->AltFamily, query)) ||
+                              (f->AltTypoFamily[0] && !_wcsicmp(f->AltTypoFamily, query));
+                if (!primary && !alt)
                     continue;
+                enum_record(f, cs, !primary && alt, want_at, &records[count++]);
             } else {
-                /* one face per family: keep the one closest to regular. */
-                BOOLEAN replaced = FALSE, seen = FALSE;
-                for (ULONG k = 0; k < count; k++) {
-                    if (_wcsicmp(records[k].Font.elfLogFont.lfFaceName, f->Family))
-                        continue;
-                    seen = TRUE;
-                    FONT_FACE *other = nullptr;
-                    for (ULONG j = 0; j < i && !other; j++) {
-                        FONT_FACE *g = FontFaceAt(j);
-                        if (!_wcsicmp(g->Family, f->Family) && !_wcsicmp(g->FullName, records[k].Font.elfFullName))
-                            other = g;
-                    }
-                    if (other && regular_distance(f) < regular_distance(other)) {
-                        enum_record(f, cs, &records[k]);
-                        replaced = TRUE;
-                    }
-                    break;
-                }
-                if (seen || replaced)
-                    continue;
+                emit_unique_family(f, i, cs, FALSE, records, &count);
+                if (f->AltFamily[0])
+                    emit_unique_family(f, i, cs, TRUE, records, &count);
             }
-            enum_record(f, cs, &records[count++]);
         }
     }
     UserLeave();

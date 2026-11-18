@@ -3370,8 +3370,8 @@ void mime_vk_layer(const MimeWinLayer *layer)
             p->needs_reshow = true;
         } else if (p->shown_from) {
             MimeRect last = shown_area(&p->last_target);
-            if (last.right <= last.left || area.left < last.left || area.top < last.top ||
-                area.right > last.right || area.bottom > last.bottom)
+            if (last.right <= last.left || memcmp(&area, &last, sizeof(area)) != 0 ||
+                memcmp(&t.client, &p->last_target.client, sizeof(t.client)) != 0)
                 p->needs_reshow = true;
         }
         pthread_mutex_unlock(&p->lock);

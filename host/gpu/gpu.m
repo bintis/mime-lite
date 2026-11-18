@@ -1644,7 +1644,7 @@ static bool flush_state(Channel *c)
     if (d & DIRTY_RASTER) {
         [e setCullMode:c->st.raster.cull];
         [e setFrontFacingWinding:c->st.raster.winding];
-        [e setTriangleFillMode:c->st.raster.fill];
+        [e setTriangleFillMode:c->st.raster.fill == 1 ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
         [e setDepthBias:c->st.raster.depth_bias slopeScale:c->st.raster.slope_scale clamp:c->st.raster.bias_clamp];
         [e setDepthClipMode:c->st.raster.depth_clip ? MTLDepthClipModeClip : MTLDepthClipModeClamp];
     }

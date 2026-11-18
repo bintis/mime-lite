@@ -133,6 +133,7 @@ BOOLEAN SepIsElevatedGroup(const SEP_GROUP *group);
 /* sd.c */
 NTSTATUS SeSdAssignForToken(const SD_BLOB *creator, SD_MAPPING mapping, KPROCESSOR_MODE mode, PTOKEN token, SD_BLOB **out);
 NTSTATUS SeSdForToken(PTOKEN token, SD_MAPPING mapping, SD_BLOB **out);
+NTSTATUS SeSdEnsureLabel(SD_BLOB *sd, ULONG rid, SD_BLOB **out);
 
 /* token.c */
 ULONG64 SepAllocateLuid(void);

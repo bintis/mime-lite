@@ -1,6 +1,12 @@
 /* truetype font file parsing. */
 #include "ttf.h"
 #include "ttf_internal.h"
+#include "cp936.h"
+
+size_t mime_ttf_decode_cp936(const uint8_t *src, size_t src_len, uint16_t *dst, size_t dst_cap)
+{
+    return mime_cp936_decode_sfnt(src, src_len, dst, dst_cap);
+}
 
 #define TAG(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -95,6 +101,8 @@ static int cmap_score(uint16_t platform, uint16_t encoding, uint16_t format)
         return 4;
     if (platform == 3 && encoding == 0)
         return 3;
+    if (platform == 3 && encoding == 3)
+        return 2;
     if (platform == 1 && encoding == 0 && format == 0)
         return 1;
     return 0;
@@ -129,6 +137,7 @@ static void select_cmap(MimeTtfFont *f)
         f->cmap_sub = sub(c, off, len);
         f->cmap_format = format;
         f->cmap_symbol = platform == 3 && encoding == 0;
+        f->cmap_cp936 = platform == 3 && encoding == 3;
     }
 }
 
@@ -323,6 +332,13 @@ uint16_t mime_ttf_glyph_index(const MimeTtfFont *font, uint32_t codepoint)
 {
     if (!font || !font->cmap_sub.data)
         return 0;
+    if (font->cmap_cp936) {
+        uint16_t mb = mime_wide_to_cp936(codepoint);
+        if (!mb)
+            return 0;
+        uint32_t g = cmap_lookup(font, mb);
+        return g < font->num_glyphs ? (uint16_t)g : 0;
+    }
     uint32_t g = cmap_lookup(font, codepoint);
     /* symbol fonts map their characters into the private use area at f000. */
     if (g == 0 && font->cmap_symbol && codepoint <= 0xff)
@@ -574,6 +590,8 @@ static int name_score(uint16_t platform, uint16_t encoding, uint16_t language)
         return english ? 9 : 7;
     if (platform == 3 && encoding == 0)
         return english ? 6 : 5;
+    if (platform == 3 && encoding == 3)
+        return english ? 5 : 4;
     if (platform == 0)
         return 4;
     if (platform == 1 && encoding == 0)
@@ -593,6 +611,7 @@ bool mime_ttf_name(const MimeTtfFont *font, unsigned name_id, uint16_t *buffer, 
     int best = 0;
     MimeTtfTable str = {0, 0};
     bool wide = false;
+    bool cp936 = false;
     for (uint32_t i = 0; i < count; i++) {
         uint64_t rec = 6 + 12ull * i;
         if (!has(n, rec, 12))
@@ -607,10 +626,20 @@ bool mime_ttf_name(const MimeTtfFont *font, unsigned name_id, uint16_t *buffer, 
             continue;
         best = score;
         str = sub(n, off, len);
-        wide = platform != 1;
+        cp936 = platform == 3 && encoding == 3;
+        wide = platform != 1 && !cp936;
     }
     if (!best)
         return false;
+
+    if (cp936) {
+        size_t total = mime_cp936_decode_sfnt(str.data, str.size, buffer, capacity);
+        if (buffer && total < capacity)
+            buffer[total] = 0;
+        if (length)
+            *length = total;
+        return total > 0;
+    }
 
     size_t total = wide ? str.size / 2 : str.size;
     size_t copy = total < capacity ? total : capacity;

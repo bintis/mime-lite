@@ -56,6 +56,7 @@ static uint32_t g_family;
 static VkPhysicalDeviceMemoryProperties g_memory;
 static VkPhysicalDeviceProperties g_props;
 static bool g_polygon_mode, g_depth_clamp, g_clip_control, g_null_descriptor, g_logic_op, g_storage;
+static bool g_wide_lines, g_non_solid;
 static bool g_geometry, g_tessellation, g_xfb, g_queries, g_generated_query, g_fp64, g_dual_blend, g_cube_array;
 static uint32_t g_viewports = 1;
 static PFN_vkGetMemoryHostPointerPropertiesEXT g_host_pointer;
@@ -242,6 +243,8 @@ static void init_device(void)
         .occlusionQueryPrecise = all.features.occlusionQueryPrecise,
     };
     g_logic_op = all.features.logicOp;
+    g_wide_lines = all.features.wideLines;
+    g_non_solid = all.features.fillModeNonSolid;
     g_geometry = all.features.geometryShader;
     g_fp64 = all.features.shaderFloat64;
     g_dual_blend = all.features.dualSrcBlend;
@@ -739,6 +742,8 @@ typedef struct Program {
     MimeShaderBinding *bindings;
     uint32_t binding_count;
     bool has_uniforms;
+    bool uses_clip_mask;
+    VkShaderStageFlags clip_stage;
     bool compute;
     VkPipeline compute_pipeline;
 } Program;
@@ -747,7 +752,7 @@ typedef struct Pipeline {
     bool valid;
     MimeGpuPipelineDesc desc;
     Program *program;
-    VkPipeline variants[8]; /* fill mode times depth clamp, when they are not dynamic, times the depth range of clip space. */
+    VkPipeline variants[12]; /* fill mode (0..2) times depth clamp times the depth range of clip space. */
 } Pipeline;
 
 typedef struct Surface {
@@ -1818,7 +1823,9 @@ static bool program_objects(Program *p, MimeShaderResult *r)
     free(b);
     if (res != VK_SUCCESS)
         return false;
-    VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &p->set_layout};
+    VkPushConstantRange pc_range = {p->clip_stage, 0, sizeof(uint32_t)};
+    VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &p->set_layout,
+                                         p->uses_clip_mask ? 1u : 0u, p->uses_clip_mask ? &pc_range : nullptr};
     if (g_vk.fn.vkCreatePipelineLayout(g_vk.device, &layout, nullptr, &p->layout) != VK_SUCCESS)
         return false;
     p->bindings = r->bindings;
@@ -1942,6 +1949,29 @@ static void compile_job(CompileJob *j)
     if (ok && !j->compute && (has_extra || j->feedback_len)) {
         ok = stage_details(j->p, &r, j, &stage, &fb);
         append_stage_info(&r, &stage, &fb);
+    }
+    if (ok && !j->compute) {
+        uint32_t **clip_spv = &r.spirv[0];
+        size_t *clip_words = &r.spirv_words[0];
+        VkShaderStageFlags clip_stage = VK_SHADER_STAGE_VERTEX_BIT;
+        if (r.spirv_extra[MIME_SHADER_GEOMETRY]) {
+            clip_spv = &r.spirv_extra[MIME_SHADER_GEOMETRY];
+            clip_words = &r.extra_words[MIME_SHADER_GEOMETRY];
+            clip_stage = VK_SHADER_STAGE_GEOMETRY_BIT;
+        } else if (r.spirv_extra[MIME_SHADER_EVALUATION]) {
+            clip_spv = &r.spirv_extra[MIME_SHADER_EVALUATION];
+            clip_words = &r.extra_words[MIME_SHADER_EVALUATION];
+            clip_stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+        }
+        uint32_t *patched;
+        size_t patched_words;
+        if (spirv_clip_mask(*clip_spv, *clip_words, &patched, &patched_words)) {
+            free(*clip_spv);
+            *clip_spv = patched;
+            *clip_words = patched_words;
+            j->p->uses_clip_mask = true;
+            j->p->clip_stage = clip_stage;
+        }
     }
     const char *dump = getenv("MIME_GPU_DUMP_SPIRV");
     if (dump && r.ok) {
@@ -2186,6 +2216,7 @@ static void program_destroy(Channel *c, uint32_t id_)
 static const VkDynamicState g_dynamic[] = {
     VK_DYNAMIC_STATE_VIEWPORT,
     VK_DYNAMIC_STATE_SCISSOR,
+    VK_DYNAMIC_STATE_LINE_WIDTH,
     VK_DYNAMIC_STATE_DEPTH_BIAS,
     VK_DYNAMIC_STATE_BLEND_CONSTANTS,
     VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
@@ -2208,7 +2239,7 @@ static const VkDynamicState g_dynamic[] = {
 
 static uint32_t dynamic_count(void)
 {
-    uint32_t n = 18;
+    uint32_t n = 19;
     if (g_polygon_mode)
         n++;
     if (g_depth_clamp)
@@ -2218,13 +2249,20 @@ static uint32_t dynamic_count(void)
 
 static const VkDynamicState *dynamic_states(VkDynamicState *buf)
 {
-    uint32_t n = 18;
-    memcpy(buf, g_dynamic, sizeof(VkDynamicState) * 18);
+    uint32_t n = 19;
+    memcpy(buf, g_dynamic, sizeof(VkDynamicState) * 19);
     if (g_polygon_mode)
         buf[n++] = VK_DYNAMIC_STATE_POLYGON_MODE_EXT;
     if (g_depth_clamp)
         buf[n++] = VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT;
     return buf;
+}
+
+static VkPolygonMode vk_polygon_mode(uint32_t fill)
+{
+    if (!g_non_solid)
+        return VK_POLYGON_MODE_FILL;
+    return fill == 2 ? VK_POLYGON_MODE_POINT : fill == 1 ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
 }
 
 static VkPrimitiveTopology class_topology(uint32_t topology_class)
@@ -2293,7 +2331,7 @@ static VkPipeline build_pipeline(Pipeline *pl, uint32_t fill, bool clamp, bool z
     VkPipelineRasterizationStateCreateInfo raster = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .depthClampEnable = clamp,
-        .polygonMode = fill ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL,
+        .polygonMode = vk_polygon_mode(fill),
         .lineWidth = 1.0f,
     };
     VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, nullptr, 0,
@@ -2347,7 +2385,7 @@ static VkPipeline build_pipeline(Pipeline *pl, uint32_t fill, bool clamp, bool z
 
 static void pipeline_drop(Channel *c, Pipeline *pl)
 {
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 12; i++)
         if (pl->variants[i])
             defer(c, (Garbage){.pipeline = pl->variants[i]});
     memset(pl, 0, sizeof(*pl));
@@ -2374,9 +2412,12 @@ static void pipeline_create(Channel *c, const MimeGpuPipelineCreate *pc)
 static VkPipeline pipeline_variant(Pipeline *pl, uint32_t fill, bool clamp, bool zero_to_one)
 {
     zero_to_one = zero_to_one && g_clip_control;
-    uint32_t i = (g_polygon_mode ? 0 : fill ? 2 : 0) + (g_depth_clamp ? 0 : clamp ? 1 : 0) + (zero_to_one ? 4 : 0);
+    uint32_t f = (!g_non_solid || g_polygon_mode || fill > 2) ? 0 : fill;
+    uint32_t c_bit = (!g_depth_clamp && clamp) ? 1 : 0;
+    uint32_t z_bit = zero_to_one ? 1 : 0;
+    uint32_t i = f * 4 + z_bit * 2 + c_bit;
     if (!pl->variants[i] && pl->program)
-        pl->variants[i] = build_pipeline(pl, g_polygon_mode ? 0 : fill, g_depth_clamp ? false : clamp, zero_to_one);
+        pl->variants[i] = build_pipeline(pl, f, g_depth_clamp ? false : clamp, zero_to_one);
     return pl->variants[i];
 }
 
@@ -2979,14 +3020,27 @@ static bool flush_state(Channel *c)
         /* both count windings on the framebuffer, where rows run the same way here. */
         g_vk.fn.vkCmdSetFrontFace(cb, r->winding ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
         g_vk.fn.vkCmdSetRasterizerDiscardEnable(cb, (r->depth_clip & 2) != 0);
+        float lw = 1.0f;
+        if (g_wide_lines && r->line_width > 0.0f) {
+            lw = r->line_width;
+            if (lw < g_props.limits.lineWidthRange[0])
+                lw = g_props.limits.lineWidthRange[0];
+            if (lw > g_props.limits.lineWidthRange[1])
+                lw = g_props.limits.lineWidthRange[1];
+        }
+        g_vk.fn.vkCmdSetLineWidth(cb, lw);
         bool bias = r->depth_bias != 0.0f || r->slope_scale != 0.0f;
         g_vk.fn.vkCmdSetDepthBiasEnable(cb, bias);
         if (bias)
             g_vk.fn.vkCmdSetDepthBias(cb, r->depth_bias, r->bias_clamp, r->slope_scale);
         if (g_polygon_mode)
-            g_vk.fn.vkCmdSetPolygonModeEXT(cb, r->fill ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL);
+            g_vk.fn.vkCmdSetPolygonModeEXT(cb, vk_polygon_mode(r->fill));
         if (g_depth_clamp)
             g_vk.fn.vkCmdSetDepthClampEnableEXT(cb, clamp);
+    }
+    if (pl->program->uses_clip_mask && (d & (DIRTY_RASTER | DIRTY_SET))) {
+        uint32_t mask = c->st.raster.clip_mask;
+        g_vk.fn.vkCmdPushConstants(cb, pl->program->layout, pl->program->clip_stage, 0, sizeof(mask), &mask);
     }
     if (d & DIRTY_VIEWPORT) {
         VkViewport vs[MIME_GPU_MAX_VIEWPORTS];
@@ -3197,6 +3251,8 @@ static void clear(Channel *c, const MimeGpuClear *cl)
     g_vk.fn.vkCmdSetFrontFace(cb, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     g_vk.fn.vkCmdSetPrimitiveTopology(cb, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     g_vk.fn.vkCmdSetPrimitiveRestartEnable(cb, VK_FALSE);
+    g_vk.fn.vkCmdSetRasterizerDiscardEnable(cb, VK_FALSE);
+    g_vk.fn.vkCmdSetLineWidth(cb, 1.0f);
     g_vk.fn.vkCmdSetDepthBiasEnable(cb, VK_FALSE);
     g_vk.fn.vkCmdSetDepthTestEnable(cb, (mask & MIME_GPU_CLEAR_DEPTH) != 0);
     g_vk.fn.vkCmdSetDepthWriteEnable(cb, (mask & MIME_GPU_CLEAR_DEPTH) != 0);
@@ -4218,6 +4274,7 @@ uint64_t mime_gpu_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *channel
     Channel *c = calloc(1, sizeof(Channel));
     c->vm = vm;
     c->hdr = (MimeGpuHeader *)base;
+    c->st.raster.line_width = 1.0f;
     c->hdr->features = (g_storage ? MIME_GPU_FEATURE_COMPUTE : 0) | (g_clip_control ? MIME_GPU_FEATURE_CLIP_CONTROL : 0);
     c->ring = base + MIME_GPU_HEADER_SIZE;
     c->hdr->features |= (g_geometry ? MIME_GPU_FEATURE_GEOMETRY : 0) | (g_tessellation ? MIME_GPU_FEATURE_TESSELLATION : 0) |
@@ -4345,7 +4402,7 @@ void mime_gpu_close(uint64_t channel)
     for (uint32_t i = 0; i < c->textures_cap; i++)
         texture_free(nullptr, &c->textures[i]);
     for (uint32_t i = 0; i < c->pipelines_cap; i++)
-        for (int k = 0; k < 8; k++)
+        for (size_t k = 0; k < sizeof(c->pipelines[i].variants) / sizeof(c->pipelines[i].variants[0]); k++)
             if (c->pipelines[i].variants[k])
                 g_vk.fn.vkDestroyPipeline(g_vk.device, c->pipelines[i].variants[k], nullptr);
     for (uint32_t i = 0; i < c->programs_cap; i++)

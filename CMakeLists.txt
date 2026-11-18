@@ -1262,7 +1262,7 @@ mime_dll(kernel32 x86 BASE 0x75000000 SOURCES guest/kernel32/main.c guest/kernel
     OPTIONS -DMIME_BUILD_KERNEL32 IMPORTS kernelbase ntdll DEF ${gen86}/kernel32.def
     IMPORTS_DEF ${gen86}/kernel32.imports.def)
 
-mime_dll(mscoree x86 BASE 0x03000000 SOURCES guest/mscoree/main.c guest/kernelbase/features.c guest/mscoree/x86/common.S ${gen86}/mscoree_thunks.S OBJECTS x86-chkstk IMPORTS ntdll kernel32)
+mime_dll(mscoree x86 BASE 0x71f80000 SOURCES guest/mscoree/main.c guest/kernelbase/features.c guest/mscoree/x86/common.S ${gen86}/mscoree_thunks.S OBJECTS x86-chkstk IMPORTS ntdll kernel32)
 
 set(sources ${stubs86}/win32u_syscalls.S)
 set(imports)
@@ -1278,35 +1278,35 @@ mime_dll(gdi32 x86 BASE 0x73000000 SOURCES ${sources} guest/kernelbase/features.
 mime_sources(sources user32 x86)
 mime_dll(user32 x86 BASE 0x72000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-png
     OPTIONS -DMIME_BUILD_USER32 INCLUDES guest/lib IMPORTS ntdll kernel32 win32u gdi32 FLAGS ${MIME_USER32_ORDINALS_x86})
-mime_dll(imageres x86 BASE 0x6C000000 ENTRY /noentry NOIMPLIB DEF ${CMAKE_SOURCE_DIR}/guest/imageres/imageres.def)
+mime_dll(imageres x86 BASE 0x71a00000 ENTRY /noentry NOIMPLIB DEF ${CMAKE_SOURCE_DIR}/guest/imageres/imageres.def)
 
 set(all_five ntdll kernel32 user32 gdi32 win32u)
 set(MIME_X86_DLLS
-    shlwapi:0x71000000:all_five shell32:0x70000000:shell32_imports winmm:0x6f000000:all_five version:0x6e000000:all_five
-    advapi32:0x6d000000:all_five sechost:0x0F000000:base ws2_32:0x6c000000:all_five uxtheme:0x6b000000:all_five
-    netapi32:0x6a000000:all_five wtsapi32:0x69000000:all_five secur32:0x68000000:secur32_imports
-    crypt32:0x67000000:all_five userenv:0x66000000:all_five ole32:0x65000000:ole32_imports oleaut32:0x64000000:oleaut32_imports
-    rpcrt4:0x63000000:rpcrt4_imports imm32:0x62000000:all_five comctl32:0x61000000:comctl comdlg32:0x60000000:dialog_imports
-    msi:0x5f000000:msi_imports mpr:0x5e000000:base wintrust:0x5d000000:crypt odbc32:0x5c000000:user
-    gdiplus:0x5b000000:gdiplus_imports d2d1:0x1E500000:d2d1_imports msvbvm60:0x1E400000:msvbvm60_imports wininet:0x5a000000:wininet_imports urlmon:0x59000000:urlmon_imports msimg32:0x58000000:gdi
-    oleacc:0x57000000:oleacc_imports oledlg:0x56000000:oledlg_imports combase:0x54000000:all_five usp10:0x51000000:gdi
-    cfgmgr32:0x39000000:base setupapi:0x46000000:setup dwrite:0x45000000:all_five msacm32:0x42000000:acm dsound:0x3D000000:all_five ddraw:0x3C000000:direct3d
-    dinput8:0x3B000000:all_five dinput:0x3A000000:all_five hid:0x38000000:base xinput1_4:0x37000000:xinput
-    xinput1_3:0x36000000:xinput xinput1_2:0x35000000:xinput xinput1_1:0x34000000:xinput xinput9_1_0:0x33000000:base
-    winhttp:0x2C000000:http windows_storage:0x15000000:storage_imports explorerframe:0x14000000:explorerframe_imports ieframe:0x55700000:ieframe_imports
-    dwmapi:0x13000000:all_five prntvpt:0x11000000:all_five psapi:0x0D000000:base lz32:0x0C000000:base wsock32:0x0B000000:http mswsock:0x0A000000:base
-    propsys:0x2B000000:propsys_imports shcore:0x2A000000:shcore_imports powrprof:0x29000000:all_five
-    bcryptprimitives:0x28000000:all_five pdh:0x27000000:all_five wevtapi:0x26000000:all_five tbs:0x25000000:all_five
-    ncrypt:0x24000000:all_five credui:0x23000000:all_five cryptui:0x22000000:all_five ndfapi:0x21000000:all_five
-    winusb:0x20000000:all_five dhcpcsvc:0x1E000000:all_five esent:0x1D000000:all_five
-    uiautomationcore:0x1C000000:uia_imports iphlpapi:0x1B000000:base bcrypt:0x1A000000:all_five
-    mfplat:0x12400000:mfplat_imports mf:0x12200000:mf_imports mfreadwrite:0x12000000:mfreadwrite_imports
-    mfcaptureengine:0x12100000:mfce_imports
-    schannel:0x19000000:base msctf:0x0E000000:ctf_imports activeds:0x47000000:ads_imports advpack:0x10000000:advpack_imports
-    imagehlp:0x02000000:base cabinet:0x09000000:base sfc:0x08000000:base sfc_os:0x07000000:sfc_os_imports
-    dnsapi:0x04000000:dnsapi_imports msxml3:0x06000000:msxml_imports msxml6:0x05000000:msxml_imports windowscodecs:0x5A000000:wic_imports
-    onecorecommonproxystub:0x02000000:proxy_imports onecoreuapcommonproxystub:0x01000000:proxy_imports
-    feclient:0x03000000:base wkscli:0x55600000:wkscli_imports zipfldr:0x15800000:explorerframe_imports mstask:0x31D00000:mstask_imports msado15:0x31C00000:msado15_imports vbscript:0x30900000:vbscript_imports jscript:0x30A00000:jscript_imports scrrun:0x31B00000:scrrun_imports wshom:0x31A00000:wshom_imports avifil32:0x16800000:avifil32_imports glu32:0x16C00000:base dbghelp:0x32D00000:base odbccp32:0x55500000:base mscms:0x55400000:mscms_imports mapi32:0x55300000:mapi32_imports hlink:0x55200000:hlink_imports atl:0x55800000:base authz:0x55100000:authz_imports wldap32:0x55000000:base ntdsapi:0x32C00000:base mlang:0x32E00000:mlang_imports query:0x32B00000:all_five fontsub:0x32A00000:base tdh:0x32900000:base windows.networking:0x32800000:base dbgeng:0x32700000:base wmvcore:0x32600000:base atmlib:0x32500000:base avicap32:0x32400000:all_five rstrtmgr:0x32300000:base wlanapi:0x32200000:base snmpapi:0x32100000:base ktmw32:0x32000000:base httpapi:0x31F00000:base wbemcore:0x31E00000:wbem_imports loadperf:0x1E800000:loadperf_imports xmllite:0x1E700000:xmllite_imports security:0x1E600000:base sspicli:0x1E300000:base rsaenh:0x1E200000:mscms_imports msvfw32:0x1FC00000:msvfw32_imports normaliz:0x1F800000:base cryptsp:0x1F400000:base shfolder:0x1F000000:base msdmo:0x32F00000:mstask_imports dxva2:0x32F80000:user srvcli:0x1E900000:base netutils:0x1EA00000:base)
+    shlwapi:0x71900000:all_five shell32:0x71780000:shell32_imports winmm:0x71680000:all_five version:0x71600000:all_five
+    advapi32:0x71400000:all_five sechost:0x71380000:base ws2_32:0x71280000:all_five uxtheme:0x71180000:all_five
+    netapi32:0x71100000:all_five wtsapi32:0x71080000:all_five secur32:0x70f00000:secur32_imports
+    crypt32:0x70d00000:all_five userenv:0x70c80000:all_five ole32:0x70b00000:ole32_imports oleaut32:0x70880000:oleaut32_imports
+    rpcrt4:0x70780000:rpcrt4_imports imm32:0x70700000:all_five comctl32:0x70580000:comctl comdlg32:0x70480000:dialog_imports
+    msi:0x70280000:msi_imports mpr:0x70200000:base wintrust:0x70080000:crypt odbc32:0x70000000:user
+    gdiplus:0x6fd00000:gdiplus_imports d2d1:0x6f800000:d2d1_imports msvbvm60:0x6f680000:msvbvm60_imports wininet:0x6f580000:wininet_imports urlmon:0x6f480000:urlmon_imports msimg32:0x6f400000:gdi
+    oleacc:0x6f380000:oleacc_imports oledlg:0x6f300000:oledlg_imports combase:0x6f180000:all_five usp10:0x6f100000:gdi
+    cfgmgr32:0x6f080000:base setupapi:0x6ef80000:setup dwrite:0x6ed00000:all_five msacm32:0x6ec80000:acm dsound:0x6eb80000:all_five ddraw:0x6e900000:direct3d
+    dinput8:0x6e800000:all_five dinput:0x6e700000:all_five hid:0x6e680000:base xinput1_4:0x6e600000:xinput
+    xinput1_3:0x6e580000:xinput xinput1_2:0x6e500000:xinput xinput1_1:0x6e480000:xinput xinput9_1_0:0x6e400000:base
+    winhttp:0x6e300000:http windows_storage:0x6e200000:storage_imports explorerframe:0x6e100000:explorerframe_imports ieframe:0x6e080000:ieframe_imports
+    dwmapi:0x6e000000:all_five prntvpt:0x6df80000:all_five psapi:0x6df00000:base lz32:0x6de80000:base wsock32:0x6de00000:http mswsock:0x6dd80000:base
+    propsys:0x6dc00000:propsys_imports shcore:0x6db80000:shcore_imports powrprof:0x6db00000:all_five
+    bcryptprimitives:0x6da80000:all_five pdh:0x6da00000:all_five wevtapi:0x6d980000:all_five tbs:0x6d900000:all_five
+    ncrypt:0x6d880000:all_five credui:0x6d800000:all_five cryptui:0x6d780000:all_five ndfapi:0x6d700000:all_five
+    winusb:0x6d680000:all_five dhcpcsvc:0x6d600000:all_five esent:0x6d500000:all_five
+    uiautomationcore:0x6d380000:uia_imports iphlpapi:0x6d280000:base bcrypt:0x6d180000:all_five
+    mfplat:0x6d080000:mfplat_imports mf:0x6d000000:mf_imports mfreadwrite:0x6cf80000:mfreadwrite_imports
+    mfcaptureengine:0x6cf00000:mfce_imports
+    schannel:0x6ce80000:base msctf:0x6cd80000:ctf_imports activeds:0x6cd00000:ads_imports advpack:0x6cc80000:advpack_imports
+    imagehlp:0x6cc00000:base cabinet:0x6cb80000:base sfc:0x6cb00000:base sfc_os:0x6ca80000:sfc_os_imports
+    dnsapi:0x6c980000:dnsapi_imports msxml3:0x6c780000:msxml_imports msxml6:0x6c580000:msxml_imports windowscodecs:0x6c200000:wic_imports
+    onecorecommonproxystub:0x6c180000:proxy_imports onecoreuapcommonproxystub:0x6c100000:proxy_imports
+    feclient:0x6c080000:base wkscli:0x6c000000:wkscli_imports zipfldr:0x6bf80000:explorerframe_imports mstask:0x6bf00000:mstask_imports msado15:0x6be80000:msado15_imports vbscript:0x6bd00000:vbscript_imports jscript:0x6bb80000:jscript_imports scrrun:0x6ba80000:scrrun_imports wshom:0x6b980000:wshom_imports avifil32:0x6b880000:avifil32_imports glu32:0x6b800000:base dbghelp:0x6b780000:base odbccp32:0x6b700000:base mscms:0x6b600000:mscms_imports mapi32:0x6b580000:mapi32_imports hlink:0x6b500000:hlink_imports atl:0x6b480000:base authz:0x6b400000:authz_imports wldap32:0x6b380000:base ntdsapi:0x6b300000:base mlang:0x6b280000:mlang_imports query:0x6b200000:all_five fontsub:0x6b180000:base tdh:0x6b100000:base windows.networking:0x6b080000:base dbgeng:0x6b000000:base wmvcore:0x6af80000:base atmlib:0x6af00000:base avicap32:0x6ae80000:all_five rstrtmgr:0x6ae00000:base wlanapi:0x6ad80000:base snmpapi:0x6ad00000:base ktmw32:0x6ac80000:base httpapi:0x6ac00000:base wbemcore:0x6ab00000:wbem_imports loadperf:0x6aa80000:loadperf_imports xmllite:0x6aa00000:xmllite_imports security:0x6a980000:base sspicli:0x6a900000:base rsaenh:0x6a880000:mscms_imports msvfw32:0x6a800000:msvfw32_imports normaliz:0x6a780000:base cryptsp:0x6a700000:base shfolder:0x6a680000:base msdmo:0x6a600000:mstask_imports dxva2:0x6a580000:user srvcli:0x6a500000:base netutils:0x6a480000:base)
 set(base ntdll kernel32)
 set(mscms_imports ntdll kernel32 advapi32)
 set(wbem_imports ntdll kernel32 advapi32 ole32 oleaut32)
@@ -1426,17 +1426,17 @@ set(includes_wininet guest/lib)
 
 # the hlsl compiler catches its own faults through msvcrt's _except_handler3.
 set(d3dcompiler_imports ${all_five} msvcrt)
-list(APPEND MIME_X86_DLLS d3dcompiler_47:0x4F000000:d3dcompiler_imports)
-list(APPEND MIME_X86_DLLS newdev:0x31800000:base windowscodecsext:0x5B000000:wic_ext_imports wldp:0x31900000:base cryptnet:0x55900000:crypt)
+list(APPEND MIME_X86_DLLS d3dcompiler_47:0x6a280000:d3dcompiler_imports)
+list(APPEND MIME_X86_DLLS newdev:0x6a200000:base windowscodecsext:0x6a180000:wic_ext_imports wldp:0x6a100000:base cryptnet:0x6a080000:crypt)
 set(wic_ext_imports ntdll kernel32 windowscodecs)
 set(objects_d3dcompiler_47 x86-lib-dxbc:guest/lib/dxbc/container.c x86-lib-dxbc:guest/lib/dxbc/reader.c x86-lib-hlsl x86-div)
 
-mime_dll(vulkan-1 x86 BASE 0x53000000 SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
+mime_dll(vulkan-1 x86 BASE 0x69780000 SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
     OBJECTS x86-chkstk OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES}
     IMPORTS ntdll kernel32 win32u user32)
-list(APPEND MIME_X86_DLLS dxgi:0x52000000:all_five d3d11:0x50000000:all_five
-    d3d10core:0x4E000000:base d3d10_1core:0x4D000000:base d3d10:0x4C000000:all_five d3d10_1:0x4B000000:all_five
-    d3d12:0x4A000000:all_five d3d9:0x49000000:all_five dcomp:0x13000000:all_five)
+list(APPEND MIME_X86_DLLS dxgi:0x69680000:all_five d3d11:0x68f00000:all_five
+    d3d10core:0x68e80000:base d3d10_1core:0x68e00000:base d3d10:0x68d00000:all_five d3d10_1:0x68c80000:all_five
+    d3d12:0x68580000:all_five d3d9:0x68300000:all_five dcomp:0x68100000:all_five)
 set(objects_dxgi x86-lib-privdata)
 set(objects_d3d11 x86-lib-privdata x86-lib-dxbc)
 set(objects_d3d10 x86-lib-dxbc:guest/lib/dxbc/container.c)
@@ -1469,11 +1469,11 @@ foreach(entry IN LISTS MIME_X86_DLLS)
 endforeach()
 
 mime_sources(sources d3d8 x86)
-mime_dll(d3d8 x86 BASE 0x32000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-privdata
+mime_dll(d3d8 x86 BASE 0x68000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-privdata
     DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.def IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.imports.def
     IMPORTS ntdll kernel32 user32 gdi32 d3d9)
 
-foreach(entry riched20:0x18000000 msftedit:0x17000000)
+foreach(entry riched20:0x67f00000 msftedit:0x67e00000)
     string(REPLACE ":" ";" entry ${entry})
     list(GET entry 0 name)
     list(GET entry 1 base)
@@ -1483,34 +1483,34 @@ foreach(entry riched20:0x18000000 msftedit:0x17000000)
         IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/${name}/x86/${name}.imports.def IMPORTS ntdll kernel32 user32 gdi32 win32u)
 endforeach()
 mime_sources(sources riched32 x86)
-mime_dll(riched32 x86 BASE 0x16000000 SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 riched20)
+mime_dll(riched32 x86 BASE 0x67d80000 SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 riched20)
 
 mime_glob(sources guest/winspool/*.c)
-mime_dll(winspool x86 BASE 0x55000000 FILE winspool.drv SOURCES ${sources}
+mime_dll(winspool x86 BASE 0x67c80000 FILE winspool.drv SOURCES ${sources}
     OBJECTS x86-chkstk x86-lib-png:guest/lib/png/deflate.c x86-lib-png:guest/lib/png/inflate.c INCLUDES guest/lib
     IMPORTS ntdll kernel32 user32 gdi32)
 
 mime_sources(sources bthprops x86)
-mime_dll(bthprops x86 BASE 0x1F000000 FILE bthprops.cpl SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ${all_five} rpcrt4 ole32)
+mime_dll(bthprops x86 BASE 0x67c00000 FILE bthprops.cpl SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ${all_five} rpcrt4 ole32)
 
 mime_sources(sources msvcrt x86)
 mime_objects(x86-msvcrt x86 SOURCES ${sources} INCLUDES guest/msvcrt)
-mime_dll(msvcrt x86 BASE 0x48000000 OBJECTS x86-msvcrt x86-chkstk x86-div IMPORTS ntdll kernel32
+mime_dll(msvcrt x86 BASE 0x67a00000 OBJECTS x86-msvcrt x86-chkstk x86-div IMPORTS ntdll kernel32
     DEF ${gen86}/msvcrt.def IMPORTS_DEF ${gen86}/msvcrt.imports.def)
 
 mime_objects(x86-ucrtbase x86 SOURCES guest/ucrtbase/main.c INCLUDES guest/ucrtbase)
-mime_dll(ucrtbase x86 BASE 0x47000000 ENTRY /noentry OBJECTS x86-ucrtbase x86-chkstk DEF ${gen86}/ucrtbase.def
+mime_dll(ucrtbase x86 BASE 0x67980000 ENTRY /noentry OBJECTS x86-ucrtbase x86-chkstk DEF ${gen86}/ucrtbase.def
     IMPORTS_DEF ${gen86}/ucrtbase.imports.def DEPENDS ${MIME_LIB_x86}/msvcrt.lib)
 
-mime_dll(opengl32 x86 BASE 0x44000000 ENTRY /noentry SOURCES ${MIME_OPENGL32_SOURCES} ${MIME_GEN}/opengl32/procs.c ${MIME_GEN}/opengl32/dlist_gen.c
+mime_dll(opengl32 x86 BASE 0x67500000 ENTRY /noentry SOURCES ${MIME_OPENGL32_SOURCES} ${MIME_GEN}/opengl32/procs.c ${MIME_GEN}/opengl32/dlist_gen.c
     OBJECTS ${MIME_RUNTIME_x86} OPTIONS ${opengl32_options} INCLUDES ${opengl32_includes} IMPORTS ntdll win32u)
 
-mime_dll(mmdevapi x86 BASE 0x45000000 SOURCES ${MIME_MMDEVAPI_SOURCES} OBJECTS x86-chkstk x86-lib-audio
+mime_dll(mmdevapi x86 BASE 0x67480000 SOURCES ${MIME_MMDEVAPI_SOURCES} OBJECTS x86-chkstk x86-lib-audio
     IMPORTS ntdll kernel32 user32 gdi32 win32u)
-mime_dll(avrt x86 BASE 0x43000000 SOURCES guest/avrt/main.c OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 gdi32 win32u)
+mime_dll(avrt x86 BASE 0x67400000 SOURCES guest/avrt/main.c OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 gdi32 win32u)
 
-set(MIME_X86_MCI_DRIVERS mciwave:0x30000000:winmm mciseq:0x2F000000:winmm mciqtz32:0x2E000000:winmm,msacm32
-    mcicda:0x2D000000:winmm)
+set(MIME_X86_MCI_DRIVERS mciwave:0x67380000:winmm mciseq:0x67300000:winmm mciqtz32:0x67280000:winmm,msacm32
+    mcicda:0x67200000:winmm)
 foreach(entry IN LISTS MIME_X86_MCI_DRIVERS)
     string(REPLACE ":" ";" entry ${entry})
     list(GET entry 0 name)
@@ -1521,8 +1521,8 @@ foreach(entry IN LISTS MIME_X86_MCI_DRIVERS)
     mime_dll(${name} x86 BASE ${base} SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 ${extra})
 endforeach()
 
-set(MIME_X86_ACM_CODECS msg711:0x41000000 imaadp32:0x40000000 msadp32:0x3F000000 msgsm32:0x3E000000
-    l3codeca:0x31000000)
+set(MIME_X86_ACM_CODECS msg711:0x67180000 imaadp32:0x67100000 msadp32:0x67080000 msgsm32:0x67000000
+    l3codeca:0x66f80000)
 foreach(entry IN LISTS MIME_X86_ACM_CODECS)
     string(REPLACE ":" ";" entry ${entry})
     list(GET entry 0 name)

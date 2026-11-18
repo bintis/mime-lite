@@ -656,9 +656,9 @@ static void generate_varyings(Plan *p)
     if (in_stage(p, 0, N_CLIPVERTEX)) {
         define(p, 0, "gl_ClipVertex", "mime_cg_ClipVertex");
         str_cat(&p->globals[0], "vec4 mime_cg_ClipVertex;\n");
-        str_cat(&p->decl[0], "out float gl_ClipDistance[6];\n");
+        str_cat(&p->decl[0], "out float gl_ClipDistance[8];\n");
         str_fmt(&p->epilogue[0],
-                "    for (int i = 0; i < 6; i++)\n"
+                "    for (int i = 0; i < 8; i++)\n"
                 "        gl_ClipDistance[i] = ((int(mime_cg_u[%d].y + 0.5) >> i) & 1) != 0 ? dot(mime_cg_u[%d + i], mime_cg_ClipVertex) : 1.0;\n",
                 MIME_GLC_STATE1, MIME_GLC_CLIP);
         need(p, MIME_GLC_STATE1 + 1);

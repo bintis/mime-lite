@@ -244,6 +244,12 @@
 #define BS_PATTERN 3
 #define BS_DIBPATTERN 5
 #define BS_DIBPATTERNPT 6
+#define HS_HORIZONTAL 0
+#define HS_VERTICAL 1
+#define HS_FDIAGONAL 2
+#define HS_BDIAGONAL 3
+#define HS_CROSS 4
+#define HS_DIAGCROSS 5
 #define PS_SOLID 0
 #define PS_DASH 1
 #define PS_DOT 2

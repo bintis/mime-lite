@@ -18,6 +18,7 @@ EXPORTS
     MFCreateMemoryBuffer@8
     MFCreatePresentationDescriptor@12
     MFCreateSample@4
+    MFCreateSourceResolver@4
     MFCreateStreamDescriptor@16
     MFCreateVideoSampleAllocatorEx@8
     MFCreateWaveFormatExFromMFMediaType@16

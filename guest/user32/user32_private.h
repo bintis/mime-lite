@@ -164,9 +164,7 @@ void UserDrawScrollBar(HWND hwnd, HDC dc);
 void UserScrollBarHover(HWND hwnd, BOOL leave, POINT client);
 void UserTrackScrollBar(HWND hwnd, POINT screen);
 
-HWND UserCreateDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGPROC proc, LPARAM param, BOOL ansi,
-                      BOOL modal);
-INT_PTR UserModalLoop(HWND dialog, HWND owner);
+INT_PTR UserModalDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGPROC proc, LPARAM param, BOOL ansi);
 
 /* mdi.c */
 void UserRegisterMdiClient(void);

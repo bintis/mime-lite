@@ -203,9 +203,29 @@ NTDLL_EXPORT ULONG NTAPI RtlGetFullPathName_U(PCWSTR name, ULONG size, PWSTR buf
 NTDLL_EXPORT BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR dos, PUNICODE_STRING nt, PCWSTR *file_part,
                                                          PVOID relative)
 {
+    if (!dos || !*dos)
+        return FALSE;
+    ULONG dev = RtlIsDosDeviceName_U(dos);
+    if (dev) {
+        SIZE_T off_chars = (dev >> 16) / sizeof(WCHAR);
+        SIZE_T len_chars = (dev & 0xFFFF) / sizeof(WCHAR);
+        SIZE_T bytes = (4 + len_chars + 1) * sizeof(WCHAR);
+        PWSTR buf = RtlAllocateHeap(NtCurrentPeb()->ProcessHeap, 0, bytes);
+        if (!buf)
+            return FALSE;
+        memcpy(buf, L"\\??\\", 4 * sizeof(WCHAR));
+        memcpy(buf + 4, dos + off_chars, len_chars * sizeof(WCHAR));
+        buf[4 + len_chars] = 0;
+        nt->Buffer = buf;
+        nt->Length = (USHORT)(bytes - sizeof(WCHAR));
+        nt->MaximumLength = (USHORT)bytes;
+        if (file_part)
+            *file_part = buf + 4;
+        return TRUE;
+    }
     WCHAR full[MAX_PATH * 4];
     SIZE_T len;
-    if (!dos || !*dos || !NT_SUCCESS(full_path(dos, full, RTL_NUMBER_OF(full), &len, TRUE)))
+    if (!NT_SUCCESS(full_path(dos, full, RTL_NUMBER_OF(full), &len, TRUE)))
         return FALSE;
     PCWSTR prefix = L"\\??\\";
     PCWSTR rest = full;
@@ -489,14 +509,26 @@ NTDLL_EXPORT NTSTATUS NTAPI RtlDosSearchPath_Ustr(ULONG flags, PCUNICODE_STRING 
 
 NTDLL_EXPORT ULONG NTAPI RtlIsDosDeviceName_U(PCWSTR name)
 {
-    static const PCWSTR devices[] = {L"CON", L"PRN", L"AUX", L"NUL", L"COM1", L"COM2", L"COM3", L"COM4",
-                                     L"LPT1", L"LPT2", L"LPT3"};
+    static const PCWSTR devices[] = {L"CON",  L"PRN",  L"AUX",  L"NUL",  L"COM1", L"COM2", L"COM3", L"COM4",
+                                     L"COM5", L"COM6", L"COM7", L"COM8", L"COM9", L"LPT1", L"LPT2", L"LPT3",
+                                     L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9"};
+    if (!name || verbatim_prefix(name))
+        return 0;
     PCWSTR file = name + wcslen(name);
     while (file > name && !is_sep(file[-1]) && file[-1] != ':')
         file--;
     SIZE_T n = 0;
     while (file[n] && file[n] != '.' && file[n] != ':')
         n++;
+    if (file[n] == ':') {
+        PCWSTR after = file + n + 1;
+        while (*after == ' ')
+            after++;
+        if (*after)
+            return 0;
+    }
+    while (n > 0 && file[n - 1] == ' ')
+        n--;
     for (ULONG i = 0; i < RTL_NUMBER_OF(devices); i++) {
         if (wcslen(devices[i]) == n && !_wcsnicmp(file, devices[i], n))
             return (ULONG)(((file - name) * sizeof(WCHAR)) << 16 | (n * sizeof(WCHAR)));

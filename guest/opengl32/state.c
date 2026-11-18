@@ -93,6 +93,12 @@ static BOOL *capability(GlContext *ctx, GLenum cap, uint32_t *dirty)
     case GL_POLYGON_OFFSET_FILL:
         *dirty = DIRTY_RASTER;
         return &ctx->polygon_offset_fill;
+    case GL_POLYGON_OFFSET_LINE:
+        *dirty = DIRTY_RASTER;
+        return &ctx->polygon_offset_line;
+    case GL_POLYGON_OFFSET_POINT:
+        *dirty = DIRTY_RASTER;
+        return &ctx->polygon_offset_point;
     case GL_DEPTH_CLAMP:
         *dirty = DIRTY_RASTER;
         return &ctx->depth_clamp;
@@ -571,6 +577,7 @@ GLAPI void APIENTRY glLineWidth(GLfloat width)
         return;
     }
     ctx->line_width = width;
+    ctx->dirty |= DIRTY_RASTER;
 }
 
 GLAPI void APIENTRY glPointSize(GLfloat size)
@@ -898,7 +905,7 @@ static const char *gl_version_text(int major, int minor)
 {
     static char text[2][5][8][64];
     int arm = MimeArm64Machine() ? 1 : 0;
-    char *t = text[arm][major & 3 | (major == 4 ? 4 : 0)][minor & 7];
+    char *t = text[arm][(major & 3) | (major == 4 ? 4 : 0)][minor & 7];
     if (!t[0])
         _snprintf(t, 64, "%d.%d.0 - Build %s", major, minor, arm ? ADRENO_BUILD : HOST_BUILD);
     return t;
@@ -1071,7 +1078,8 @@ static int get_values(GlContext *ctx, GLenum pname, GLdouble *v, BOOL *colors)
         return 1;
     case GL_ALIASED_LINE_WIDTH_RANGE:
     case GL_SMOOTH_LINE_WIDTH_RANGE:
-        v[0] = v[1] = 1;
+        v[0] = 1;
+        v[1] = 64;
         return 2;
     case GL_ALIASED_POINT_SIZE_RANGE:
     case GL_POINT_SIZE_RANGE:

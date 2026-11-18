@@ -448,8 +448,7 @@ static int box_layout_and_run(MSGBOX *mb)
         if (root)
             owner = root;
     }
-    HWND dialog = UserCreateDialog(User32Instance, (LPCDLGTEMPLATEW)t.Data, owner, msgbox_proc, (LPARAM)mb, FALSE, TRUE);
-    INT_PTR result = dialog ? UserModalLoop(dialog, owner) : -1;
+    INT_PTR result = UserModalDialog(User32Instance, (LPCDLGTEMPLATEW)t.Data, owner, msgbox_proc, (LPARAM)mb, FALSE);
     SetCursor(old_cursor);
     UserFree(t.Data);
     DeleteObject(font);

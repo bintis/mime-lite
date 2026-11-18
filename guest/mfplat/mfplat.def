@@ -18,6 +18,7 @@ EXPORTS
     MFCreateMFByteStreamOnStream
     MFCreatePresentationDescriptor
     MFCreateSample
+    MFCreateSourceResolver
     MFCreateStreamDescriptor
     MFCreateVideoSampleAllocatorEx
     MFCreateWaveFormatExFromMFMediaType

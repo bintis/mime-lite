@@ -12,6 +12,7 @@ EXPORTS
     NtGdiCreateCompatibleBitmap=_NtGdiCreateCompatibleBitmap@12
     NtGdiCreateCompatibleDC=_NtGdiCreateCompatibleDC@4
     NtGdiCreateDIBSection=_NtGdiCreateDIBSection@36
+    NtGdiCreateHatchBrushInternal=_NtGdiCreateHatchBrushInternal@12
     NtGdiCreateMetafileDC=_NtGdiCreateMetafileDC@4
     NtGdiCreatePen=_NtGdiCreatePen@16
     NtGdiCreateRectRgn=_NtGdiCreateRectRgn@16
@@ -102,6 +103,7 @@ EXPORTS
     NtGdiSelectFont=_NtGdiSelectFont@8
     NtGdiSelectPen=_NtGdiSelectPen@8
     NtGdiSetBitmapBits=_NtGdiSetBitmapBits@12
+    NtGdiSetBrushOrg=_NtGdiSetBrushOrg@16
     NtGdiSetDIBitsToDeviceInternal=_NtGdiSetDIBitsToDeviceInternal@64
     NtGdiSetMetaRgn=_NtGdiSetMetaRgn@4
     NtGdiSetMiterLimit=_NtGdiSetMiterLimit@12

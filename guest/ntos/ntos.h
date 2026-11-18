@@ -772,8 +772,10 @@ typedef struct _SECTION {
     ULONG Protect; /* maximum protection of views. */
     ULONG64 Size;
     ULONG PageCount;
-    ULONG Pad;
-    ULONG64 *Pages;       /* physical address of every prototype page. */
+    ULONG InitialPageCount;
+    ULONG64 *Pages;       /* physical address of initial prototype pages [0..InitialPageCount). */
+    ULONG64 *volatile *GrowPages;  /* sparse directory of extended prototype pages beyond InitialPageCount. */
+    ULONG64 *volatile *GrowHashes; /* sparse directory of PageHash chunks beyond InitialPageCount. */
     UCHAR *PageProtect;   /* image sections: protection per page. */
     PVOID SystemVa;       /* kernel mapping when mapped in system space. */
     PFILE_OBJECT File;
@@ -823,6 +825,7 @@ void MmMappedFileWritten(ULONG volume, ULONG64 file_id, ULONG64 offset, const vo
 BOOLEAN IoFileIdentity(PFILE_OBJECT file, PULONG volume, PULONG64 file_id);
 
 ULONG64 MiSectionPage(PSECTION s, ULONG index);
+NTSTATUS MiExtendSectionForView(PSECTION s, ULONG64 needed_size);
 /* what the first touch of a view page maps. shared says the page belongs to the section. */
 BOOLEAN MiSectionFaultPage(PMMVAD vad, ULONG_PTR page, ULONG protect, ULONG64 *pa, BOOLEAN *shared);
 /* the page a view would map without building or copying anything, or 0. */

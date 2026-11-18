@@ -854,6 +854,9 @@ BOOL NTAPI NtGdiGetDCPoint(HDC hdc, UINT index, POINT *point)
         case MIME_DCPT_VIEWPORTEXT:
             p = (POINT){dc->State.ViewportExt.cx, dc->State.ViewportExt.cy};
             break;
+        case MIME_DCPT_BRUSHORG:
+            p = dc->State.BrushOrigin;
+            break;
         case MIME_DCPT_DCORG:
             p = dc->Origin;
             if (dc->Window && dc->Surface && dc->Surface->Window) {
@@ -926,6 +929,21 @@ BOOL NTAPI NtGdiSetWindowOrgEx(HDC hdc, int x, int y, LPPOINT old)
     UserLeave();
     if (dc && old)
         MimeCopyToUser(old, &prev, sizeof(prev));
+    return dc != nullptr;
+}
+
+BOOL NTAPI NtGdiSetBrushOrg(HDC hdc, int x, int y, LPPOINT old)
+{
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    POINT prev = {0, 0};
+    if (dc) {
+        prev = dc->State.BrushOrigin;
+        dc->State.BrushOrigin = (POINT){x, y};
+    }
+    UserLeave();
+    if (dc && old && !NT_SUCCESS(MimeCopyToUser(old, &prev, sizeof(prev))))
+        return FALSE;
     return dc != nullptr;
 }
 

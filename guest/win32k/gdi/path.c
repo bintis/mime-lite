@@ -49,6 +49,14 @@ static BOOLEAN path_add(GDI_PATH *p, LONG x, LONG y, BYTE type)
     return TRUE;
 }
 
+BOOLEAN PathAddDevice(DC *dc, LONG x, LONG y, BYTE type)
+{
+    if (!path_add(&dc->Path, x, y, type))
+        return FALSE;
+    dc->Path.NewFigure = (type & PT_CLOSEFIGURE) != 0;
+    return TRUE;
+}
+
 static void to_device(DC *dc, LONG *x, LONG *y)
 {
     DcLogicalToDevice(dc, x, y);
@@ -744,8 +752,9 @@ static void fill_path(DC *dc, REGION *clip, RECT *dirty)
 
 static void stroke_path(DC *dc, REGION *clip, RECT *dirty)
 {
-    /* geometric pens fill their outline. */
-    if (DcPenWidth(dc) > 1 && PenStyle(dc->State.Pen) != PS_NULL) {
+    /* solid geometric pens fill their widened outline; styled pens step along segments. */
+    UINT pstyle = PenStyle(dc->State.Pen);
+    if (DcPenWidth(dc) > 1 && (pstyle == PS_SOLID || pstyle == PS_INSIDEFRAME)) {
         GDI_PATH outline;
         if (!widen(dc, &outline))
             return;
@@ -775,9 +784,11 @@ static void stroke_path(DC *dc, REGION *clip, RECT *dirty)
     ULONG base = 0;
     for (ULONG i = 0; i < pg.PolygonCount; i++) {
         ULONG n = pg.Counts[i];
+        ULONG step = 0;
         for (ULONG k = 0; k + 1 < n + (pg.Closed[i] ? 1 : 0); k++) {
             POINT a = pg.Points[base + k], b = pg.Points[base + (k + 1) % n];
-            DrawLine(dc, clip, a.x + dc->Origin.x, a.y + dc->Origin.y, b.x + dc->Origin.x, b.y + dc->Origin.y, dirty);
+            DrawLineStep(dc, clip, a.x + dc->Origin.x, a.y + dc->Origin.y, b.x + dc->Origin.x, b.y + dc->Origin.y,
+                         dirty, &step);
         }
         base += n;
     }

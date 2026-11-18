@@ -481,12 +481,14 @@ SIZE_T MiReleasePages(PMMADDRESS_SPACE as, ULONG_PTR start, ULONG_PTR end)
 }
 
 /* keeps the page's contents. a write watched page stays read-only while clean and writable once written. */
-static ULONG64 reprotect_pte(ULONG64 v, ULONG protect, BOOLEAN watch)
+static ULONG64 reprotect_pte(PMMVAD vad, ULONG64 v, ULONG protect, BOOLEAN watch)
 {
     if (v & MM_PTE_VALID) {
         ULONG64 attrs = MiProtectToPte(protect, TRUE) | (v & MM_PTE_SW_SHARED);
-        /* shared pages become copy on write when they are made writable. */
-        if ((v & MM_PTE_SW_SHARED) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)))
+        /* shared pages become copy on write when they are made writable, except RAM or writable-window data sections. */
+        BOOLEAN cow = !vad || vad->Type != MiVadMapped || !vad->Section ||
+                      (!MiGetPfn(v & MM_PTE_ADDR_MASK) && !(vad->Section->Flags & MI_SECTION_WRITABLE_WINDOW));
+        if ((v & MM_PTE_SW_SHARED) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) && cow)
             attrs = MI_PTE_SET_RO(attrs) | MM_PTE_SW_COW;
         if (watch && !(v & MM_PTE_SW_SHARED) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) {
             BOOLEAN written = !(v & MM_PTE_SW_WATCH) && (MiPteToProtect(v) & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE));
@@ -512,7 +514,7 @@ static void apply_protection(PMMADDRESS_SPACE as, PMMVAD vad, ULONG_PTR start, U
     ULONG_PTR va;
     for (ULONG64 *pte; (pte = cursor_next(&c, &va, &count));) {
         for (SIZE_T i = 0; i < count; i++)
-            values[i] = reprotect_pte(pte[i], protect, watch);
+            values[i] = reprotect_pte(vad, pte[i], protect, watch);
         MiRewritePtes(pte, va, count, values, as->Asid);
     }
 }
@@ -953,8 +955,26 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
             status = STATUS_SECTION_PROTECTION;
         else if (type & MEM_RESET)
             reset_range(as, start, end);
-        else if (type & MEM_COMMIT)
-            status = commit_range(as, vad, start, end, protect);
+        else if (type & MEM_COMMIT) {
+            if (vad->Type == MiVadMapped && vad->Section && !(vad->Section->Flags & SEC_IMAGE)) {
+                ULONG64 needed = vad->SectionOffset + (end - vad->StartVa);
+                if (needed > __atomic_load_n(&vad->Section->Size, __ATOMIC_ACQUIRE)) {
+                    PSECTION sec = vad->Section;
+                    ObReferenceObject(sec);
+                    MiUnlockAddressSpace(as);
+                    status = MiExtendSectionForView(sec, needed);
+                    MiLockAddressSpace(as);
+                    if (NT_SUCCESS(status)) {
+                        vad = MiFindVad(as, start);
+                        if (!vad || end > vad->EndVa || vad->Section != sec || (vad->Flags & MM_VAD_PLACEHOLDER))
+                            status = STATUS_CONFLICTING_ADDRESSES;
+                    }
+                    ObDereferenceObject(sec);
+                }
+            }
+            if (NT_SUCCESS(status))
+                status = commit_range(as, vad, start, end, protect);
+        }
     }
     MiUnlockAddressSpace(as);
     if (NT_SUCCESS(status)) {
@@ -1519,8 +1539,8 @@ static BOOLEAN access_fault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute, KPROCE
     if (pte) {
         ULONG64 v = *pte;
         ULONG sw_protect = (ULONG)((v & MM_SWPTE_PROT_MASK) >> MM_SWPTE_PROT_SHIFT);
-        if (!(v & MM_PTE_VALID) && (v & MM_SWPTE_SECTION) && vad->Section && (sw_protect & 0xFF) != PAGE_NOACCESS &&
-            !(sw_protect & PAGE_GUARD)) {
+        if (!(v & MM_PTE_VALID) && (v & MM_SWPTE_COMMITTED) && (v & MM_SWPTE_SECTION) && vad->Section &&
+            (sw_protect & 0xFF) != PAGE_NOACCESS && !(sw_protect & PAGE_GUARD)) {
             handled = section_fault(as, vad, page, pte, sw_protect);
         } else if (!(v & MM_PTE_VALID) && (v & MM_SWPTE_COMMITTED)) {
             ULONG protect = (ULONG)((v & MM_SWPTE_PROT_MASK) >> MM_SWPTE_PROT_SHIFT);

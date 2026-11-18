@@ -18,6 +18,7 @@ EXPORTS
     MFCreateMemoryBuffer=_MFCreateMemoryBuffer@8
     MFCreatePresentationDescriptor=_MFCreatePresentationDescriptor@12
     MFCreateSample=_MFCreateSample@4
+    MFCreateSourceResolver=_MFCreateSourceResolver@4
     MFCreateStreamDescriptor=_MFCreateStreamDescriptor@16
     MFCreateVideoSampleAllocatorEx=_MFCreateVideoSampleAllocatorEx@8
     MFCreateWaveFormatExFromMFMediaType=_MFCreateWaveFormatExFromMFMediaType@16

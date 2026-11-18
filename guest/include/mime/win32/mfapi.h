@@ -252,5 +252,6 @@ MFAPI HRESULT WINAPI MFTEnum2(GUID category, UINT32 flags, const MFT_REGISTER_TY
                               IMFActivate ***activates, UINT32 *count);
 MFAPI HRESULT WINAPI MFTEnum(GUID category, UINT32 flags, MFT_REGISTER_TYPE_INFO *input,
                              MFT_REGISTER_TYPE_INFO *output, IMFAttributes *attributes, CLSID **clsids, UINT32 *count);
+MFAPI HRESULT WINAPI MFCreateSourceResolver(IMFSourceResolver **resolver);
 
 #endif

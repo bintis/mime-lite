@@ -56,6 +56,8 @@ CASES = {
     "gl-proxy-texture": ["kernel32", "user32", "gdi32"],
     "gl-vertex-indirect": ["kernel32", "user32", "gdi32"],
     "gl-ubo-binding": ["kernel32", "user32", "gdi32"],
+    "gl-cad-raster": ["kernel32", "user32", "gdi32"],
+    "gl-wide-lines-cull": ["kernel32", "user32", "gdi32"],
     "glsl-modern-compat": ["kernel32", "user32", "gdi32"],
     "own-dc": ["kernel32", "user32", "gdi32"],
     "wgl-accum-format": ["kernel32", "user32", "gdi32"],
@@ -69,6 +71,16 @@ CASES = {
     "threadpool-timer-ex": ["kernel32", "ntdll", "ole32", "oleaut32"],
     "spi-menu-latency": ["kernel32", "user32", "gdi32", "ole32", "d3d11", "d2d1"],
     "viewport-grow-hold": ["kernel32", "user32", "gdi32", "d3d11", "win32u"],
+    "gdi-cad-drawing": ["kernel32", "gdi32"],
+    "printer-reset-dc": ["kernel32", "gdi32"],
+    "pagesetup-custom-template": ["kernel32", "user32", "comdlg32"],
+    "modal-owner-order": ["kernel32", "user32"],
+    "taskdialog-timer": ["kernel32", "user32", "comctl32"],
+    "dos-device-paths": ["kernel32"],
+    "mf-session-topology": ["kernel32", "mfplat", "mf", "ole32"],
+    "rtl-get-version": ["kernel32", "ntdll"],
+    "x86-large-va": ["kernel32"],
+    "section-reserve-view": ["kernel32", "ntdll"],
 }
 
 

@@ -535,64 +535,24 @@ WINGDIAPI BOOL WINAPI UnrealizeObject(HGDIOBJ object)
 
 /* ------------------------------------------------------------------ brush origin */
 
-#define ORIGIN_MAX 64
-
-static struct {
-    HDC Dc;
-    POINT Origin;
-} g_origins[ORIGIN_MAX];
-static RTL_SRWLOCK g_origin_lock;
-
 static void forget_icm(HDC dc);
 
 void GdiForgetBrushOrigin(HDC dc)
 {
     forget_icm(dc);
-    RtlAcquireSRWLockExclusive(&g_origin_lock);
-    for (UINT i = 0; i < ORIGIN_MAX; i++)
-        if (g_origins[i].Dc == dc)
-            g_origins[i].Dc = nullptr;
-    RtlReleaseSRWLockExclusive(&g_origin_lock);
 }
 
-/* the origin is only kept and read back: patterns always start at the dc's origin. */
 BOOL GdiSwapBrushOrigin(HDC dc, int x, int y, LPPOINT old)
 {
-    if (!dc_valid(dc))
-        return FALSE;
-    RtlAcquireSRWLockExclusive(&g_origin_lock);
-    UINT free_slot = ORIGIN_MAX, found = ORIGIN_MAX;
-    for (UINT i = 0; i < ORIGIN_MAX; i++) {
-        if (g_origins[i].Dc == dc)
-            found = i;
-        else if (!g_origins[i].Dc && free_slot == ORIGIN_MAX)
-            free_slot = i;
-    }
-    POINT previous = found < ORIGIN_MAX ? g_origins[found].Origin : (POINT){0, 0};
-    UINT slot = found < ORIGIN_MAX ? found : free_slot;
-    if (slot < ORIGIN_MAX) {
-        g_origins[slot].Dc = dc;
-        g_origins[slot].Origin = (POINT){x, y};
-    }
-    RtlReleaseSRWLockExclusive(&g_origin_lock);
-    if (old)
-        *old = previous;
-    return TRUE;
+    return NtGdiSetBrushOrg(dc, x, y, old);
 }
 
 WINGDIAPI BOOL WINAPI GetBrushOrgEx(HDC dc, LPPOINT point)
 {
-    if (!dc_valid(dc) || !point) {
+    if (!point || !NtGdiGetDCPoint(dc, MIME_DCPT_BRUSHORG, point)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    POINT origin = {0, 0};
-    RtlAcquireSRWLockShared(&g_origin_lock);
-    for (UINT i = 0; i < ORIGIN_MAX; i++)
-        if (g_origins[i].Dc == dc)
-            origin = g_origins[i].Origin;
-    RtlReleaseSRWLockShared(&g_origin_lock);
-    *point = origin;
     return TRUE;
 }
 

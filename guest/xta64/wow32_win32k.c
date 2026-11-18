@@ -250,19 +250,27 @@ static ULONG get_object32(const ULONG *a)
     }
     if (type == 0x50) {
         /* EXTLOGPEN narrows its hatch, the style entries move up. */
-        EXTLOGPEN native;
+        struct {
+            EXTLOGPEN p;
+            DWORD extra[16];
+        } native;
+        memset(&native, 0, sizeof(native));
         v[1] = sizeof(native);
         v[2] = (ULONG_PTR)&native;
         if (!MxCallService(MIME_SVC_NtGdiExtGetObjectW, v))
             return 0;
+        ULONG count = native.p.elpNumEntries <= 16 ? native.p.elpNumEntries : 16;
+        ULONG need = 24 + count * 4;
         if (!a[2])
-            return 24;
+            return need;
         if (a[1] < 24)
             return 0;
-        ULONG out[6] = {native.elpPenStyle, native.elpWidth, native.elpBrushStyle, native.elpColor,
-                        (ULONG)native.elpHatch, 0};
-        memcpy(ptr32(a[2]), out, sizeof(out));
-        return 24;
+        ULONG out[22] = {native.p.elpPenStyle, native.p.elpWidth, native.p.elpBrushStyle, native.p.elpColor,
+                         (ULONG)native.p.elpHatch, count};
+        memcpy(out + 6, (const BYTE *)&native + offsetof(EXTLOGPEN, elpStyleEntry), count * sizeof(DWORD));
+        ULONG copy = a[1] < need ? a[1] : need;
+        memcpy(ptr32(a[2]), out, copy);
+        return copy;
     }
     return (ULONG)MxCallService(MIME_SVC_NtGdiExtGetObjectW, v);
 }

@@ -275,6 +275,43 @@ void mainCRTStartup(void)
            "BI static swapchain SW_HIDE -> SW_SHOW re-presents retained frame on host (px=%06x)",
            (unsigned)px_after_show);
 
+    /*
+     * Case 3: Shrink vp from 200x140 to 100x80 with SWP_NOREDRAW (no parent GDI paint).
+     * hold_area must expire shrank within ~50ms and vkwsi mime_vk_layer must trigger host reshow.
+     */
+    DestroyWindow(btn);
+    UpdateWindow(top);
+    for (int i = 0; i < 3; i++) {
+        pump_messages();
+        Sleep(15);
+    }
+    MIME_CAPTURE_OPEN open3 = {.Monitor = (ULONG)(ULONG_PTR)top,
+                               .Flags = MIME_CAPTURE_WINDOW_TARGET | MIME_CAPTURE_TARGET_CLIENT};
+    st = NtUserMimeCapture(MIME_CAPOP_OPEN, 0, (PUCHAR)&open3, 0, 0);
+    if (st == 0)
+        latch_capture_serials(open3.Handle, &frame, cap_buf, cap_bytes);
+
+    SetWindowPos(vp, 0, 0, 0, 100, 80, SWP_NOREDRAW | SWP_NOZORDER | SWP_NOACTIVATE);
+
+    BOOL shrink_reshown = FALSE;
+    for (int i = 0; i < 20; i++) {
+        MsgWaitForMultipleObjects(0, 0, FALSE, 20, QS_ALLINPUT);
+        pump_messages();
+        NtUserMimeCapture(MIME_CAPOP_FRAME, open3.Handle, (PUCHAR)&frame, cap_buf, cap_bytes);
+        LONG probe = NtUserMimeCapture(MIME_CAPOP_FRAME, open3.Handle, (PUCHAR)&frame, 0, 0);
+        if (probe == STATUS_BUFFER_TOO_SMALL_NT) {
+            shrink_reshown = TRUE;
+            break;
+        }
+    }
+    if (open3.Handle)
+        NtUserMimeCapture(MIME_CAPOP_CLOSE, open3.Handle, 0, 0, 0);
+    COLORREF px_uncovered = screen_px(top, 150, 90);
+    COLORREF px_shrunk = screen_px(vp, 50, 40);
+    report(shrink_reshown && px_uncovered == c_blue && px_shrunk == c_green,
+           "shrunk vulkan child layer expires hold_area and triggers host reshow (px150=%06x px50=%06x)",
+           (unsigned)px_uncovered, (unsigned)px_shrunk);
+
     if (cap_buf)
         VirtualFree(cap_buf, 0, MEM_RELEASE);
     sc->lpVtbl->Release(sc);

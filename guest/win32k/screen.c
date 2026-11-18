@@ -1037,16 +1037,18 @@ static void hold_area(WND *top, WND *w, MIME_PRESENT_LAYER *out)
     BOOLEAN grew = !RectEmpty(&now) && !RectEmpty(&shown) && now.left == shown.left && now.top == shown.top &&
                    now.right >= shown.right && now.bottom >= shown.bottom && !same_rect(&now, &shown);
     ULONGLONG time = KeQueryInterruptTime();
-    BOOLEAN arm_grew = FALSE;
-    if (h && h->Grew && time >= h->Until)
+    BOOLEAN arm_timer = FALSE;
+    if (h && time >= h->Until) {
         grew = FALSE;
+        shrank = FALSE;
+    }
     if (h && !(h->Grew ? grew : shrank)) {
         held_drop(h);
         h = nullptr;
     } else if (!h && (shrank || grew) && ScreenHeldCount < (LONG)RTL_NUMBER_OF(g_held)) {
         h = &g_held[ScreenHeldCount++];
         *h = (HELD){.Window = w, .Left = shown, .Grew = grew, .Until = time + HELD_GREW_MS * 10000ull};
-        arm_grew = grew;
+        arm_timer = TRUE;
     }
     if (h && h->Grew) {
         h->Top = top;
@@ -1064,7 +1066,7 @@ static void hold_area(WND *top, WND *w, MIME_PRESENT_LAYER *out)
     }
     KeReleaseSpinLock(&g_held_lock, irql);
     w->LayerShown = out->Visible;
-    if (arm_grew)
+    if (arm_timer)
         schedule_held_timer((HELD_GREW_MS + 5) * 10000ll);
 }
 
@@ -1252,8 +1254,6 @@ void ScreenHeldExpire(void)
     KeAcquireSpinLock(&g_held_lock, &irql);
     for (LONG i = ScreenHeldCount - 1; i >= 0; i--) {
         HELD *h = &g_held[i];
-        if (!h->Grew)
-            continue;
         if (now >= h->Until) {
             WND *w = h->Window;
             w->LayerShown = h->Now;

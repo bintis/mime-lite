@@ -572,6 +572,12 @@
         v[2] = (LONG64)(LONG)a[2];
         v[3] = a[3];
         return MxCallService(number, v);
+    case MIME_SVC_NtGdiSetBrushOrg:
+        v[0] = a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        v[2] = (LONG64)(LONG)a[2];
+        v[3] = a[3];
+        return MxCallService(number, v);
     case MIME_SVC_NtGdiTransformPoints:
         v[0] = a[0];
         v[1] = a[1];
@@ -584,6 +590,11 @@
     case MIME_SVC_NtGdiCreateSolidBrush:
         v[0] = a[0];
         v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiCreateHatchBrushInternal:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
         return MxCallService(number, v);
     case MIME_SVC_NtGdiCreatePen:
         v[0] = (LONG64)(LONG)a[0];

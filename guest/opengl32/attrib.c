@@ -26,7 +26,7 @@ typedef struct AttribEntry {
         GLfloat width;
     } line;
     struct {
-        BOOL cull_face, offset_fill;
+        BOOL cull_face, offset_fill, offset_line, offset_point;
         GLenum cull_mode, front_face, mode;
         GLfloat factor, units;
     } polygon;
@@ -64,9 +64,10 @@ typedef struct AttribEntry {
         BOOL normalize, rescale_normal;
     } transform;
     struct {
-        BOOL blend, depth, stencil, scissor, cull, offset_fill, dither, multisample, alpha_to_coverage;
+        BOOL blend, depth, stencil, scissor, cull, offset_fill, offset_line, offset_point, dither, multisample, alpha_to_coverage;
         BOOL lighting, alpha_test, fog, normalize, rescale_normal, color_material;
         BOOL texture_1d[FF_UNITS], texture_2d[FF_UNITS], texture_3d[FF_UNITS], lights[FF_LIGHTS];
+        uint8_t clip_mask;
         BOOL stored[FF_STORED_CAPS];
     } enable;
     struct {
@@ -123,6 +124,8 @@ static void save(GlContext *ctx, AttribEntry *e, GLbitfield mask)
     e->line.width = ctx->line_width;
     e->polygon.cull_face = ctx->cull_face;
     e->polygon.offset_fill = ctx->polygon_offset_fill;
+    e->polygon.offset_line = ctx->polygon_offset_line;
+    e->polygon.offset_point = ctx->polygon_offset_point;
     e->polygon.cull_mode = ctx->cull_mode;
     e->polygon.front_face = ctx->front_face;
     e->polygon.mode = ctx->polygon_mode;
@@ -169,6 +172,8 @@ static void save(GlContext *ctx, AttribEntry *e, GLbitfield mask)
     e->enable.scissor = ctx->scissor_test;
     e->enable.cull = ctx->cull_face;
     e->enable.offset_fill = ctx->polygon_offset_fill;
+    e->enable.offset_line = ctx->polygon_offset_line;
+    e->enable.offset_point = ctx->polygon_offset_point;
     e->enable.dither = ctx->dither;
     e->enable.multisample = ctx->multisample;
     e->enable.alpha_to_coverage = ctx->sample_alpha_to_coverage;
@@ -183,6 +188,7 @@ static void save(GlContext *ctx, AttribEntry *e, GLbitfield mask)
     memcpy(e->enable.texture_3d, f->texture_3d, sizeof(f->texture_3d));
     for (int i = 0; i < FF_LIGHTS; i++)
         e->enable.lights[i] = f->lights[i].enabled;
+    e->enable.clip_mask = f->clip_mask;
     memcpy(e->enable.stored, f->stored, sizeof(f->stored));
     e->color_buffer.alpha_test = f->alpha_test;
     e->color_buffer.blend = ctx->blend.enabled;
@@ -241,6 +247,8 @@ static void restore(GlContext *ctx, const AttribEntry *e)
     if (mask & GL_POLYGON_BIT) {
         ctx->cull_face = e->polygon.cull_face;
         ctx->polygon_offset_fill = e->polygon.offset_fill;
+        ctx->polygon_offset_line = e->polygon.offset_line;
+        ctx->polygon_offset_point = e->polygon.offset_point;
         ctx->cull_mode = e->polygon.cull_mode;
         ctx->front_face = e->polygon.front_face;
         ctx->polygon_mode = e->polygon.mode;
@@ -291,8 +299,7 @@ static void restore(GlContext *ctx, const AttribEntry *e)
     }
     if (mask & GL_TRANSFORM_BIT) {
         memcpy(f->clip_plane, e->clip_plane, sizeof(f->clip_plane));
-        for (int i = 0; i < FF_CLIP_PLANES; i++)
-            gl_ff_capability(ctx, GL_CLIP_PLANE0 + (GLenum)i, gl_ff_stored_in(e->enable.stored, GL_CLIP_PLANE0 + (GLenum)i));
+        f->clip_mask = e->enable.clip_mask;
         f->matrix_mode = e->transform.matrix_mode;
         f->normalize = e->transform.normalize;
         f->rescale_normal = e->transform.rescale_normal;
@@ -304,6 +311,8 @@ static void restore(GlContext *ctx, const AttribEntry *e)
         ctx->scissor_test = e->enable.scissor;
         ctx->cull_face = e->enable.cull;
         ctx->polygon_offset_fill = e->enable.offset_fill;
+        ctx->polygon_offset_line = e->enable.offset_line;
+        ctx->polygon_offset_point = e->enable.offset_point;
         ctx->dither = e->enable.dither;
         ctx->multisample = e->enable.multisample;
         ctx->sample_alpha_to_coverage = e->enable.alpha_to_coverage;
@@ -318,6 +327,7 @@ static void restore(GlContext *ctx, const AttribEntry *e)
         memcpy(f->texture_3d, e->enable.texture_3d, sizeof(f->texture_3d));
         for (int i = 0; i < FF_LIGHTS; i++)
             f->lights[i].enabled = e->enable.lights[i];
+        f->clip_mask = e->enable.clip_mask;
         memcpy(f->stored, e->enable.stored, sizeof(f->stored));
     }
     if (mask & GL_COLOR_BUFFER_BIT) {

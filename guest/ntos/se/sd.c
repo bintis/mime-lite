@@ -347,6 +347,15 @@ static NTSTATUS add_label(SD_BLOB *sd, ULONG rid, SD_BLOB **out)
     return add_label_flags(sd, rid, 0, out);
 }
 
+NTSTATUS SeSdEnsureLabel(SD_BLOB *sd, ULONG rid, SD_BLOB **out)
+{
+    if (find_label((const SECURITY_DESCRIPTOR_RELATIVE *)sd->Data)) {
+        *out = SeSdReference(sd);
+        return STATUS_SUCCESS;
+    }
+    return add_label(sd, rid, out);
+}
+
 /* adds a label of the level that objects made inside inherit. */
 NTSTATUS SeSdAddInheritedLabel(SD_BLOB *sd, ULONG rid, SD_BLOB **out)
 {

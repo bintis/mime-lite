@@ -2030,6 +2030,7 @@ typedef struct FIND_STATE {
     HANDLE Directory;
     ULONG Offset; /* of the next entry, ~0 when the buffer is used up. */
     FINDEX_INFO_LEVELS Level;
+    BOOLEAN Done;
     RTL_CRITICAL_SECTION Lock;
     ULONG_PTR Buffer[FIND_BUFFER_SIZE / sizeof(ULONG_PTR)];
 } FIND_STATE;
@@ -2161,6 +2162,22 @@ HANDLE WINAPI FindFirstFileExW(LPCWSTR name, FINDEX_INFO_LEVELS level, LPVOID da
     f->Offset = (ULONG)~0u;
     f->Level = level;
     RtlInitializeCriticalSection(&f->Lock);
+    /* A DOS device name (e.g. C:\NUL) resolves in any existing directory without a directory entry. */
+    ULONG dev = RtlIsDosDeviceName_U(name);
+    if (dev && op == FindExSearchNameMatch) {
+        SIZE_T off_chars = (dev >> 16) / sizeof(WCHAR);
+        SIZE_T dev_chars = (dev & 0xFFFF) / sizeof(WCHAR);
+        LPWIN32_FIND_DATAW out = data;
+        memset(out, 0, sizeof(*out));
+        out->dwFileAttributes = FILE_ATTRIBUTE_ARCHIVE;
+        if (dev_chars >= MAX_PATH)
+            dev_chars = MAX_PATH - 1;
+        memcpy(out->cFileName, name + off_chars, dev_chars * sizeof(WCHAR));
+        out->cFileName[dev_chars] = 0;
+        f->Done = TRUE;
+        KbFree(pattern);
+        return f;
+    }
     UNICODE_STRING us;
     RtlInitUnicodeString(&us, pattern);
     const FILE_BOTH_DIR_INFORMATION *e = next_entry(f, &us, TRUE);
@@ -2202,6 +2219,11 @@ BOOL WINAPI FindNextFileW(HANDLE find, LPWIN32_FIND_DATAW data)
         return FALSE;
     }
     RtlEnterCriticalSection(&f->Lock);
+    if (f->Done) {
+        RtlLeaveCriticalSection(&f->Lock);
+        KbSetError(ERROR_NO_MORE_FILES);
+        return FALSE;
+    }
     const FILE_BOTH_DIR_INFORMATION *e = next_entry(f, nullptr, FALSE);
     if (e)
         fill_find_data(e, f->Level, data);

@@ -10,6 +10,24 @@
 #define MFIDLAPI DECLSPEC_IMPORT
 #endif
 
+typedef UINT64 TOPOID;
+
+typedef enum MF_TOPOLOGY_TYPE {
+    MF_TOPOLOGY_OUTPUT_NODE = 0,
+    MF_TOPOLOGY_SOURCESTREAM_NODE = 1,
+    MF_TOPOLOGY_TRANSFORM_NODE = 2,
+    MF_TOPOLOGY_TEE_NODE = 3,
+    MF_TOPOLOGY_MAX = 0xFFFFFFFF,
+} MF_TOPOLOGY_TYPE;
+
+typedef enum MF_OBJECT_TYPE {
+    MF_OBJECT_MEDIASOURCE = 0,
+    MF_OBJECT_BYTESTREAM = 1,
+    MF_OBJECT_INVALID = 2,
+} MF_OBJECT_TYPE;
+
+typedef struct IPropertyStore IPropertyStore;
+typedef struct IMFClock IMFClock;
 typedef struct IMFMediaTypeHandler IMFMediaTypeHandler;
 typedef struct IMFStreamDescriptor IMFStreamDescriptor;
 typedef struct IMFPresentationDescriptor IMFPresentationDescriptor;
@@ -17,6 +35,10 @@ typedef struct IMFMediaSource IMFMediaSource;
 typedef struct IMFMediaStream IMFMediaStream;
 typedef struct IMFGetService IMFGetService;
 typedef struct IMFMediaSourceEx IMFMediaSourceEx;
+typedef struct IMFTopologyNode IMFTopologyNode;
+typedef struct IMFTopology IMFTopology;
+typedef struct IMFMediaSession IMFMediaSession;
+typedef struct IMFSourceResolver IMFSourceResolver;
 
 #define IMFMediaTypeHandler_METHODS(T)                                                                                 \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
@@ -72,6 +94,71 @@ typedef struct IMFMediaSourceEx IMFMediaSourceEx;
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetService)(T * This, REFGUID service, REFIID riid, void **object);
 
+#define IMFTopologyNode_METHODS(T)                                                                                     \
+    IMFAttributes_METHODS(T)                                                                                           \
+    HRESULT(STDMETHODCALLTYPE *SetObject)(T * This, IUnknown *object);                                                 \
+    HRESULT(STDMETHODCALLTYPE *GetObject)(T * This, IUnknown **object);                                                \
+    HRESULT(STDMETHODCALLTYPE *GetNodeType)(T * This, MF_TOPOLOGY_TYPE *type);                                         \
+    HRESULT(STDMETHODCALLTYPE *GetTopoNodeID)(T * This, TOPOID *id);                                                   \
+    HRESULT(STDMETHODCALLTYPE *SetTopoNodeID)(T * This, TOPOID id);                                                    \
+    HRESULT(STDMETHODCALLTYPE *GetInputCount)(T * This, DWORD *count);                                                 \
+    HRESULT(STDMETHODCALLTYPE *GetOutputCount)(T * This, DWORD *count);                                                \
+    HRESULT(STDMETHODCALLTYPE *ConnectOutput)(T * This, DWORD output_index, IMFTopologyNode *node, DWORD input_index); \
+    HRESULT(STDMETHODCALLTYPE *DisconnectOutput)(T * This, DWORD index);                                               \
+    HRESULT(STDMETHODCALLTYPE *GetInput)(T * This, DWORD input_index, IMFTopologyNode **node, DWORD *output_index);    \
+    HRESULT(STDMETHODCALLTYPE *GetOutput)(T * This, DWORD output_index, IMFTopologyNode **node, DWORD *input_index);   \
+    HRESULT(STDMETHODCALLTYPE *SetOutputPrefType)(T * This, DWORD index, IMFMediaType *type);                          \
+    HRESULT(STDMETHODCALLTYPE *GetOutputPrefType)(T * This, DWORD index, IMFMediaType **type);                         \
+    HRESULT(STDMETHODCALLTYPE *SetInputPrefType)(T * This, DWORD index, IMFMediaType *type);                           \
+    HRESULT(STDMETHODCALLTYPE *GetInputPrefType)(T * This, DWORD index, IMFMediaType **type);                          \
+    HRESULT(STDMETHODCALLTYPE *CloneFrom)(T * This, IMFTopologyNode *node);
+
+#define IMFTopology_METHODS(T)                                                                                         \
+    IMFAttributes_METHODS(T)                                                                                           \
+    HRESULT(STDMETHODCALLTYPE *GetTopologyID)(T * This, TOPOID *id);                                                   \
+    HRESULT(STDMETHODCALLTYPE *AddNode)(T * This, IMFTopologyNode *node);                                              \
+    HRESULT(STDMETHODCALLTYPE *RemoveNode)(T * This, IMFTopologyNode *node);                                           \
+    HRESULT(STDMETHODCALLTYPE *GetNodeCount)(T * This, WORD *nodes);                                                   \
+    HRESULT(STDMETHODCALLTYPE *GetNode)(T * This, WORD index, IMFTopologyNode **node);                                 \
+    HRESULT(STDMETHODCALLTYPE *Clear)(T * This);                                                                       \
+    HRESULT(STDMETHODCALLTYPE *CloneFrom)(T * This, IMFTopology *topology);                                            \
+    HRESULT(STDMETHODCALLTYPE *GetNodeByID)(T * This, TOPOID id, IMFTopologyNode **node);                              \
+    HRESULT(STDMETHODCALLTYPE *GetSourceNodeCollection)(T * This, IMFCollection **collection);                         \
+    HRESULT(STDMETHODCALLTYPE *GetOutputNodeCollection)(T * This, IMFCollection **collection);
+
+#define IMFMediaSession_METHODS(T)                                                                                     \
+    IMFMediaEventGenerator_METHODS(T)                                                                                  \
+    HRESULT(STDMETHODCALLTYPE *SetTopology)(T * This, DWORD flags, IMFTopology *topology);                             \
+    HRESULT(STDMETHODCALLTYPE *ClearTopologies)(T * This);                                                             \
+    HRESULT(STDMETHODCALLTYPE *Start)(T * This, const GUID *format, const PROPVARIANT *start);                         \
+    HRESULT(STDMETHODCALLTYPE *Pause)(T * This);                                                                       \
+    HRESULT(STDMETHODCALLTYPE *Stop)(T * This);                                                                        \
+    HRESULT(STDMETHODCALLTYPE *Close)(T * This);                                                                       \
+    HRESULT(STDMETHODCALLTYPE *Shutdown)(T * This);                                                                    \
+    HRESULT(STDMETHODCALLTYPE *GetClock)(T * This, IMFClock **clock);                                                  \
+    HRESULT(STDMETHODCALLTYPE *GetSessionCapabilities)(T * This, DWORD *caps);                                         \
+    HRESULT(STDMETHODCALLTYPE *GetFullTopology)(T * This, DWORD flags, TOPOID id, IMFTopology **topology);
+
+#define IMFSourceResolver_METHODS(T)                                                                                   \
+    MIME_IUNKNOWN_METHODS(T)                                                                                           \
+    HRESULT(STDMETHODCALLTYPE *CreateObjectFromURL)(T * This, LPCWSTR url, DWORD flags, IPropertyStore *props,         \
+                                                    MF_OBJECT_TYPE *object_type, IUnknown **object);                   \
+    HRESULT(STDMETHODCALLTYPE *CreateObjectFromByteStream)(T * This, IMFByteStream *stream, LPCWSTR url, DWORD flags,  \
+                                                           IPropertyStore *props, MF_OBJECT_TYPE *object_type,         \
+                                                           IUnknown **object);                                         \
+    HRESULT(STDMETHODCALLTYPE *BeginCreateObjectFromURL)(T * This, LPCWSTR url, DWORD flags, IPropertyStore *props,    \
+                                                         IUnknown **cancel_cookie, IMFAsyncCallback *callback,         \
+                                                         IUnknown *state);                                             \
+    HRESULT(STDMETHODCALLTYPE *EndCreateObjectFromURL)(T * This, IMFAsyncResult *result, MF_OBJECT_TYPE *object_type,  \
+                                                       IUnknown **object);                                             \
+    HRESULT(STDMETHODCALLTYPE *BeginCreateObjectFromByteStream)(T * This, IMFByteStream *stream, LPCWSTR url,          \
+                                                                DWORD flags, IPropertyStore *props,                    \
+                                                                IUnknown **cancel_cookie, IMFAsyncCallback *callback,  \
+                                                                IUnknown *state);                                      \
+    HRESULT(STDMETHODCALLTYPE *EndCreateObjectFromByteStream)(T * This, IMFAsyncResult *result,                        \
+                                                              MF_OBJECT_TYPE *object_type, IUnknown **object);         \
+    HRESULT(STDMETHODCALLTYPE *CancelObjectCreation)(T * This, IUnknown *cancel_cookie);
+
 MIME_COM_INTERFACE(IMFMediaTypeHandler)
 MIME_COM_INTERFACE(IMFStreamDescriptor)
 MIME_COM_INTERFACE(IMFPresentationDescriptor)
@@ -79,6 +166,10 @@ MIME_COM_INTERFACE(IMFMediaSource)
 MIME_COM_INTERFACE(IMFMediaStream)
 MIME_COM_INTERFACE(IMFMediaSourceEx)
 MIME_COM_INTERFACE(IMFGetService)
+MIME_COM_INTERFACE(IMFTopologyNode)
+MIME_COM_INTERFACE(IMFTopology)
+MIME_COM_INTERFACE(IMFMediaSession)
+MIME_COM_INTERFACE(IMFSourceResolver)
 
 MIME_DEFINE_GUID(IID_IMFMediaTypeHandler, 0xE93DCF6C, 0x4B07, 0x4E1E, 0x81, 0x23, 0xAA, 0x16, 0xED, 0x6E, 0xAD, 0xF5);
 MIME_DEFINE_GUID(IID_IMFStreamDescriptor, 0x56C03D9C, 0x9DBB, 0x45F5, 0xAB, 0x4B, 0xD8, 0x0F, 0x47, 0xC0, 0x59, 0x38);
@@ -88,6 +179,10 @@ MIME_DEFINE_GUID(IID_IMFMediaSource, 0x279A808D, 0xAEC7, 0x40C8, 0x9C, 0x6B, 0xA
 MIME_DEFINE_GUID(IID_IMFMediaStream, 0xD182108F, 0x4EC6, 0x443F, 0xAA, 0x42, 0xA7, 0x11, 0x06, 0xEC, 0x82, 0x5F);
 MIME_DEFINE_GUID(IID_IMFMediaSourceEx, 0x3C9B2EB9, 0x86D5, 0x4514, 0xA3, 0x94, 0xF5, 0x66, 0x64, 0xF9, 0xF0, 0xD8);
 MIME_DEFINE_GUID(IID_IMFGetService, 0xFA993888, 0x4383, 0x415A, 0xA9, 0x30, 0xDD, 0x47, 0x2A, 0x8C, 0xF6, 0xF7);
+MIME_DEFINE_GUID(IID_IMFTopologyNode, 0x83CF873A, 0xF6DA, 0x4BC8, 0x82, 0x3F, 0xBA, 0xCF, 0xD5, 0x5D, 0xC4, 0x30);
+MIME_DEFINE_GUID(IID_IMFTopology, 0x83CF873A, 0xF6DA, 0x4BC8, 0x82, 0x3F, 0xBA, 0xCF, 0xD5, 0x5D, 0xC4, 0x33);
+MIME_DEFINE_GUID(IID_IMFMediaSession, 0x90377834, 0x21D0, 0x4DEE, 0x82, 0x14, 0xBA, 0x2E, 0x3E, 0x6C, 0x11, 0x27);
+MIME_DEFINE_GUID(IID_IMFSourceResolver, 0xFBE5A32D, 0xA497, 0x4B61, 0xBB, 0x85, 0x97, 0xB1, 0xA8, 0x48, 0xA6, 0xE3);
 
 MIME_DEFINE_GUID(MF_PD_DURATION, 0x6C990D33, 0xBB8E, 0x477A, 0x85, 0x98, 0x0D, 0x5D, 0x96, 0xFC, 0xD8, 0x8A);
 MIME_DEFINE_GUID(MF_SD_LANGUAGE, 0x00AF2180, 0xBDC2, 0x423C, 0xAB, 0xCA, 0xF5, 0x03, 0x59, 0x3B, 0xC1, 0x21);
@@ -116,6 +211,11 @@ MIME_DEFINE_GUID(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, 0x60D0E559, 0x52F8, 0x4FA
 MFIDLAPI HRESULT WINAPI MFEnumDeviceSources(IMFAttributes *attributes, IMFActivate ***sources, UINT32 *count);
 MFIDLAPI HRESULT WINAPI MFCreateDeviceSource(IMFAttributes *attributes, IMFMediaSource **source);
 MFIDLAPI HRESULT WINAPI MFCreateDeviceSourceActivate(IMFAttributes *attributes, IMFActivate **activate);
+MFIDLAPI HRESULT WINAPI MFCreateAudioRendererActivate(IMFActivate **activate);
+MFIDLAPI HRESULT WINAPI MFCreateVideoRendererActivate(HWND hwnd, IMFActivate **activate);
+MFIDLAPI HRESULT WINAPI MFCreateMediaSession(IMFAttributes *config, IMFMediaSession **session);
+MFIDLAPI HRESULT WINAPI MFCreateTopology(IMFTopology **topology);
+MFIDLAPI HRESULT WINAPI MFCreateTopologyNode(MF_TOPOLOGY_TYPE node_type, IMFTopologyNode **node);
 MFIDLAPI HRESULT WINAPI MFGetService(IUnknown *object, REFGUID service, REFIID riid, void **result);
 MFIDLAPI HRESULT WINAPI MFShutdownObject(IUnknown *object);
 

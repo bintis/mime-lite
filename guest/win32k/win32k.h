@@ -202,6 +202,9 @@ typedef struct PEN {
     COLORREF Color;
     UINT BrushStyle;
     ULONG_PTR Hatch;
+    ULONG StyleCount;
+    ULONG StyleTotal;
+    DWORD Styles[]; /* allocated only for PS_USERSTYLE. */
 } PEN;
 
 static inline UINT PenStyle(const PEN *p)
@@ -239,6 +242,7 @@ typedef struct DC_STATE {
     DWORD Layout; /* LAYOUT_RTL and the other flags of SetLayout, kept and not drawn yet. */
     POINT ViewportOrg;
     POINT WindowOrg;
+    POINT BrushOrigin;
     POINT CurrentPos;
     BRUSH *Brush;
     PEN *Pen;
@@ -332,6 +336,7 @@ void DcDeviceToLogical(DC *dc, LONG *x, LONG *y);
 LONG DcPenWidth(DC *dc); /* the selected pen's width in device pixels, at least 1. */
 BOOLEAN DcIsPathOpen(DC *dc);
 /* path recording, logical coordinates; used by the drawing services while a path is open. */
+BOOLEAN PathAddDevice(DC *dc, LONG x, LONG y, BYTE type);
 BOOLEAN PathMoveTo(DC *dc, LONG x, LONG y);
 BOOLEAN PathLineTo(DC *dc, LONG x, LONG y);
 BOOLEAN PathBezierTo(DC *dc, const POINT *pts, ULONG count);
@@ -344,6 +349,7 @@ BOOLEAN RgnFromPolygons(REGION *out, const POINT *pts, const ULONG *counts, ULON
 /* rectangles through a transform; rotations go through the polygon scan converter. */
 BOOLEAN RgnTransform(REGION *out, const RECT *rects, ULONG count, const XFORM *m);
 void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty);
+void DrawLineStep(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty, ULONG *step_io);
 struct FONT_INSTANCE *DcGetFont(DC *dc);
 
 /* drawing primitives. */
@@ -465,8 +471,9 @@ void DrawGlyph(SURFACE *s, const REGION *clip, LONG x, LONG y, const GLYPH *glyp
 LONG FontGlyphAdvance(FONT_INSTANCE *fi, USHORT index);
 UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG *left, LONG *top, LONG *width,
                              LONG *height);
+BOOLEAN FontRecordGlyphPath(DC *dc, FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG gx, LONG gy);
 void FontReleaseProcess(HANDLE pid);
-void FontGetFaceName(FONT_INSTANCE *fi, PWSTR name, ULONG chars);
+void FontGetFaceName(FONT_INSTANCE *fi, PCWSTR requested, PWSTR name, ULONG chars);
 LONG FontTextWidth(FONT_INSTANCE *fi, PCWSTR text, ULONG count, LONG extra);
 void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR text, ULONG count, const INT *dx);
 extern LOGFONTW W32SystemFont;  /* default GUI font for the system dpi. */

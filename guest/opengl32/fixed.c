@@ -1310,14 +1310,13 @@ GLAPI void APIENTRY glPassThrough(GLfloat token)
 static const GLenum g_stored_caps[] = {
     GL_LINE_SMOOTH,        GL_POINT_SMOOTH,       GL_POLYGON_SMOOTH,    GL_LINE_STIPPLE,      GL_POLYGON_STIPPLE,
     GL_AUTO_NORMAL,        GL_COLOR_LOGIC_OP,     GL_INDEX_LOGIC_OP,    GL_TEXTURE_GEN_S,     GL_TEXTURE_GEN_T,
-    GL_TEXTURE_GEN_R,      GL_TEXTURE_GEN_Q,      GL_CLIP_PLANE0,       GL_CLIP_PLANE1,       GL_CLIP_PLANE2,
-    GL_CLIP_PLANE3,        GL_CLIP_PLANE4,        GL_CLIP_PLANE5,       GL_COLOR_SUM,         GL_MAP1_COLOR_4,
+    GL_TEXTURE_GEN_R,      GL_TEXTURE_GEN_Q,      GL_COLOR_SUM,         GL_MAP1_COLOR_4,
     GL_MAP1_INDEX,         GL_MAP1_NORMAL,        GL_MAP1_TEXTURE_COORD_1, GL_MAP1_TEXTURE_COORD_2, GL_MAP1_TEXTURE_COORD_3,
     GL_MAP1_TEXTURE_COORD_4, GL_MAP1_VERTEX_3,    GL_MAP1_VERTEX_4,     GL_MAP2_COLOR_4,      GL_MAP2_INDEX,
     GL_MAP2_NORMAL,        GL_MAP2_TEXTURE_COORD_1, GL_MAP2_TEXTURE_COORD_2, GL_MAP2_TEXTURE_COORD_3, GL_MAP2_TEXTURE_COORD_4,
-    GL_MAP2_VERTEX_3,      GL_MAP2_VERTEX_4,      GL_TEXTURE_CUBE_MAP,  GL_POINT_SPRITE,      GL_POLYGON_OFFSET_LINE,
-    GL_POLYGON_OFFSET_POINT, GL_SAMPLE_COVERAGE,  GL_SAMPLE_ALPHA_TO_ONE, GL_TEXTURE_CUBE_MAP_SEAMLESS,
-    GL_DEBUG_OUTPUT,       GL_DEBUG_OUTPUT_SYNCHRONOUS, GL_RASTERIZER_DISCARD, GL_CLIP_DISTANCE0, GL_CLIP_DISTANCE1,
+    GL_MAP2_VERTEX_3,      GL_MAP2_VERTEX_4,      GL_TEXTURE_CUBE_MAP,  GL_POINT_SPRITE,      GL_SAMPLE_COVERAGE,
+    GL_SAMPLE_ALPHA_TO_ONE, GL_TEXTURE_CUBE_MAP_SEAMLESS,
+    GL_DEBUG_OUTPUT,       GL_DEBUG_OUTPUT_SYNCHRONOUS, GL_RASTERIZER_DISCARD,
     GL_VERTEX_PROGRAM_TWO_SIDE,
 };
 
@@ -1385,11 +1384,21 @@ BOOL gl_ff_capability(GlContext *ctx, GLenum cap, BOOL on)
             f->lights[cap - GL_LIGHT0].enabled = on;
             break;
         }
+        if (cap >= GL_CLIP_PLANE0 && cap < GL_CLIP_PLANE0 + FF_CLIP_PLANES) {
+            uint8_t bit = 1u << (cap - GL_CLIP_PLANE0);
+            uint8_t mask = on ? f->clip_mask | bit : f->clip_mask & ~bit;
+            if (mask != f->clip_mask) {
+                f->clip_mask = mask;
+                ctx->dirty |= DIRTY_RASTER;
+                DIRTY(ctx);
+            }
+            return TRUE;
+        }
         int i = stored_index(cap);
         if (i < 0)
             return FALSE;
         f->stored[i] = on;
-        if (cap == GL_POLYGON_STIPPLE || (cap >= GL_CLIP_PLANE0 && cap < GL_CLIP_PLANE0 + FF_CLIP_PLANES))
+        if (cap == GL_POLYGON_STIPPLE)
             DIRTY(ctx);
         else if (cap == GL_COLOR_LOGIC_OP)
             ctx->dirty |= DIRTY_PIPELINE;
@@ -1455,6 +1464,8 @@ BOOL gl_ff_is_enabled(GlContext *ctx, GLenum cap, BOOL *known)
         return f->unused_arrays[gl_ff_unused_array(cap)];
     if (cap >= GL_LIGHT0 && cap < GL_LIGHT0 + FF_LIGHTS)
         return f->lights[cap - GL_LIGHT0].enabled;
+    if (cap >= GL_CLIP_PLANE0 && cap < GL_CLIP_PLANE0 + FF_CLIP_PLANES)
+        return (f->clip_mask & (1u << (cap - GL_CLIP_PLANE0))) != 0;
     int i = stored_index(cap);
     if (i >= 0)
         return f->stored[i];
@@ -1885,7 +1896,7 @@ void gl_ff_pack(GlContext *ctx, GLfloat (*u)[4])
     }
     for (int i = 0; i < FF_CLIP_PLANES; i++) {
         const GLdouble *p = f->clip_plane[i];
-        if (gl_ff_stored(ctx, GL_CLIP_PLANE0 + (GLenum)i))
+        if (f->clip_mask & (1u << i))
             set4(u[FF_U_CLIP + i], (GLfloat)p[0], (GLfloat)p[1], (GLfloat)p[2], (GLfloat)p[3]);
         else
             set4(u[FF_U_CLIP + i], 0, 0, 0, 0);

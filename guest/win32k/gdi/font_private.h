@@ -26,8 +26,11 @@ typedef struct FONT_FACE {
     ULONG FaceIndex;
     ULONG DirOffset; /* table directory offset in the file. */
     WCHAR Family[LF_FACESIZE];
+    WCHAR AltFamily[LF_FACESIZE];     /* localized CJK/non-English family name when distinct. */
     WCHAR TypoFamily[LF_FACESIZE]; /* name id 16 when present, for weight variants. */
+    WCHAR AltTypoFamily[LF_FACESIZE];
     WCHAR FullName[LF_FULLFACESIZE];
+    WCHAR AltFullName[LF_FULLFACESIZE];
     WCHAR Style[LF_FACESIZE];
     LONG Weight;
     BOOLEAN Italic;

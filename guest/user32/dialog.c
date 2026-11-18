@@ -14,6 +14,7 @@ typedef struct DIALOG {
     LONG BaseY;     /* character height. */
     UINT DefId;
     HWND FocusSave;
+    HWND *ModalOwnerToEnable;
     BOOL Ended;
     INT_PTR Result;
     BOOL Ansi;
@@ -229,16 +230,30 @@ static UINT dlg_code_for(HWND hwnd, const MSG *msg)
     return hwnd ? (UINT)SendMessageW(hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg) : 0;
 }
 
+static void set_button_default(HWND c, BOOL def)
+{
+    UINT bt = (UINT)(GetWindowLongW(c, GWL_STYLE) & BS_TYPEMASK);
+    UINT next;
+    if (bt == BS_COMMANDLINK || bt == BS_DEFCOMMANDLINK)
+        next = def ? BS_DEFCOMMANDLINK : BS_COMMANDLINK;
+    else if (bt == BS_SPLITBUTTON || bt == BS_DEFSPLITBUTTON)
+        next = def ? BS_DEFSPLITBUTTON : BS_SPLITBUTTON;
+    else
+        next = def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
+    if (bt != next)
+        SendMessageW(c, BM_SETSTYLE, next, TRUE);
+}
+
 static void set_default_button(HWND dialog, HWND button)
 {
     /* the push button that has the focus is drawn as the default one. */
     for (HWND c = GetWindow(dialog, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
         UINT code = dlg_code(c);
         if (c != button && (code & DLGC_DEFPUSHBUTTON))
-            SendMessageW(c, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+            set_button_default(c, FALSE);
     }
     if (button && (dlg_code(button) & DLGC_UNDEFPUSHBUTTON))
-        SendMessageW(button, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+        set_button_default(button, TRUE);
 }
 
 static void restore_default(HWND dialog)
@@ -252,6 +267,9 @@ static void dialog_set_focus(HWND dialog, HWND control)
 {
     if (!control)
         return;
+    DIALOG *d = get_dialog(dialog);
+    if (d && IsChild(dialog, control))
+        d->FocusSave = control;
     UINT code = dlg_code(control);
     if (code & (DLGC_UNDEFPUSHBUTTON | DLGC_DEFPUSHBUTTON))
         set_default_button(dialog, control);
@@ -747,8 +765,8 @@ UINT UserDialogDpi(HWND owner, DWORD style)
     return monitor_dpi_value ? monitor_dpi_value : dpi;
 }
 
-HWND UserCreateDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGPROC proc, LPARAM param, BOOL ansi,
-                      BOOL modal)
+static HWND create_dialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGPROC proc, LPARAM param,
+                          BOOL ansi, HWND *modal_owner_to_enable)
 {
     TEMPLATE_INFO t;
     parse_template(tmpl, &t);
@@ -758,6 +776,7 @@ HWND UserCreateDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGP
     if (!d)
         return nullptr;
     d->Ansi = ansi;
+    d->ModalOwnerToEnable = modal_owner_to_enable;
     if (t.Style & (DS_SETFONT | DS_SHELLFONT)) {
         d->Font = create_dialog_font(&t, dpi);
         d->OwnsFont = d->Font != nullptr;
@@ -831,6 +850,11 @@ HWND UserCreateDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGP
     }
 
     LPCWSTR cls = t.Class ? t.Class : L"#32770";
+    /* The owner can disable its other windows from WM_ENABLE. Do this before the modal dialog exists. */
+    if (modal_owner_to_enable && owner && IsWindowEnabled(owner)) {
+        *modal_owner_to_enable = owner;
+        EnableWindow(owner, FALSE);
+    }
     HWND hwnd = CreateWindowExW(ex, cls, t.Caption, style, x, y, width, height, owner, menu, instance, (LPVOID)param);
     if (!hwnd && menu)
         DestroyMenu(menu);
@@ -876,21 +900,27 @@ HWND UserCreateDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGP
     INT_PTR init = SendMessageW(hwnd, WM_INITDIALOG, (WPARAM)focus, param);
     if (!IsWindow(hwnd))
         return nullptr;
+    if (d->Ended)
+        return hwnd;
     if (init && focus)
         dialog_set_focus(hwnd, focus);
     if (t.Style & DS_SETFOREGROUND)
         SetForegroundWindow(hwnd);
     if (t.Style & WS_VISIBLE)
         ShowWindow(hwnd, SW_SHOWNORMAL);
-    (void)modal;
     return hwnd;
 }
 
-INT_PTR UserModalLoop(HWND dialog, HWND owner)
+static void restore_modal_owner(HWND *owner_to_enable)
 {
-    BOOL owner_enabled = owner && IsWindowEnabled(owner);
-    if (owner_enabled)
-        EnableWindow(owner, FALSE);
+    HWND owner = *owner_to_enable;
+    *owner_to_enable = nullptr;
+    if (owner && IsWindow(owner))
+        EnableWindow(owner, TRUE);
+}
+
+static INT_PTR modal_loop(HWND dialog, HWND owner, HWND *owner_to_enable)
+{
     DIALOG *d = get_dialog(dialog);
     if (d && !d->Ended && !IsWindowVisible(dialog))
         ShowWindow(dialog, SW_SHOWNORMAL);
@@ -911,8 +941,7 @@ INT_PTR UserModalLoop(HWND dialog, HWND owner)
     d = IsWindow(dialog) ? get_dialog(dialog) : nullptr;
     if (d)
         result = d->Result;
-    if (owner_enabled)
-        EnableWindow(owner, TRUE);
+    restore_modal_owner(owner_to_enable);
     if (IsWindow(dialog))
         DestroyWindow(dialog);
     if (owner && IsWindow(owner))
@@ -922,6 +951,16 @@ INT_PTR UserModalLoop(HWND dialog, HWND owner)
     return result;
 }
 
+INT_PTR UserModalDialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, DLGPROC proc, LPARAM param, BOOL ansi)
+{
+    HWND owner_to_enable = nullptr;
+    HWND dialog = create_dialog(instance, tmpl, owner, proc, param, ansi, &owner_to_enable);
+    if (dialog)
+        return modal_loop(dialog, owner, &owner_to_enable);
+    restore_modal_owner(&owner_to_enable);
+    return -1;
+}
+
 WINUSERAPI BOOL WINAPI EndDialog(HWND hwnd, INT_PTR result)
 {
     DIALOG *d = get_dialog(hwnd);
@@ -929,9 +968,8 @@ WINUSERAPI BOOL WINAPI EndDialog(HWND hwnd, INT_PTR result)
         return FALSE;
     d->Result = result;
     d->Ended = TRUE;
-    HWND owner = GetWindow(hwnd, GW_OWNER);
-    if (owner)
-        EnableWindow(owner, TRUE);
+    if (d->ModalOwnerToEnable)
+        restore_modal_owner(d->ModalOwnerToEnable);
     ShowWindow(hwnd, SW_HIDE);
     /* wake the modal loop. */
     PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -950,33 +988,25 @@ static HWND find_owner(HWND parent)
 WINUSERAPI HWND WINAPI CreateDialogIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent, DLGPROC proc,
                                                   LPARAM param)
 {
-    return UserCreateDialog(instance, tmpl, parent, proc, param, FALSE, FALSE);
+    return create_dialog(instance, tmpl, parent, proc, param, FALSE, nullptr);
 }
 
 WINUSERAPI HWND WINAPI CreateDialogIndirectParamA(HINSTANCE instance, LPCDLGTEMPLATEA tmpl, HWND parent, DLGPROC proc,
                                                   LPARAM param)
 {
-    return UserCreateDialog(instance, (LPCDLGTEMPLATEW)tmpl, parent, proc, param, TRUE, FALSE);
+    return create_dialog(instance, (LPCDLGTEMPLATEW)tmpl, parent, proc, param, TRUE, nullptr);
 }
 
 WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent, DLGPROC proc,
                                                   LPARAM param)
 {
-    HWND owner = find_owner(parent);
-    HWND dialog = UserCreateDialog(instance, tmpl, owner, proc, param, FALSE, TRUE);
-    if (!dialog)
-        return -1;
-    return UserModalLoop(dialog, owner);
+    return UserModalDialog(instance, tmpl, find_owner(parent), proc, param, FALSE);
 }
 
 WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamA(HINSTANCE instance, LPCDLGTEMPLATEA tmpl, HWND parent, DLGPROC proc,
                                                   LPARAM param)
 {
-    HWND owner = find_owner(parent);
-    HWND dialog = UserCreateDialog(instance, (LPCDLGTEMPLATEW)tmpl, owner, proc, param, TRUE, TRUE);
-    if (!dialog)
-        return -1;
-    return UserModalLoop(dialog, owner);
+    return UserModalDialog(instance, (LPCDLGTEMPLATEW)tmpl, find_owner(parent), proc, param, TRUE);
 }
 
 static LPCDLGTEMPLATEW load_template(HINSTANCE instance, LPCWSTR name)
@@ -998,9 +1028,7 @@ WINUSERAPI INT_PTR WINAPI DialogBoxParamA(HINSTANCE instance, LPCSTR name, HWND 
     UserFreeConverted(w, name);
     if (!t)
         return -1;
-    HWND owner = find_owner(parent);
-    HWND dialog = UserCreateDialog(instance, t, owner, proc, param, TRUE, TRUE);
-    return dialog ? UserModalLoop(dialog, owner) : -1;
+    return UserModalDialog(instance, t, find_owner(parent), proc, param, TRUE);
 }
 
 WINUSERAPI HWND WINAPI CreateDialogParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM param)
@@ -1014,7 +1042,7 @@ WINUSERAPI HWND WINAPI CreateDialogParamA(HINSTANCE instance, LPCSTR name, HWND 
     LPWSTR w = UserAtoW(name);
     LPCDLGTEMPLATEW t = load_template(instance, w);
     UserFreeConverted(w, name);
-    return t ? UserCreateDialog(instance, t, parent, proc, param, TRUE, FALSE) : nullptr;
+    return t ? create_dialog(instance, t, parent, proc, param, TRUE, nullptr) : nullptr;
 }
 
 /* ------------------------------------------------------------------ keyboard navigation */
@@ -1160,7 +1188,7 @@ WINUSERAPI BOOL WINAPI IsDialogMessageW(HWND dialog, LPMSG msg)
                 break;
             DWORD def = (DWORD)SendMessageW(dialog, DM_GETDEFID, 0, 0);
             UINT id = HIWORD(def) == DC_HASDEFID ? LOWORD(def) : IDOK;
-            if (focus && (dlg_code(focus) & DLGC_DEFPUSHBUTTON))
+            if (focus && IsChild(dialog, focus) && (dlg_code(focus) & DLGC_DEFPUSHBUTTON))
                 id = (UINT)GetDlgCtrlID(focus);
             HWND button = GetDlgItem(dialog, (int)id);
             if (!button || IsWindowEnabled(button))

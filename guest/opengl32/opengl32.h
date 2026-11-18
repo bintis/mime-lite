@@ -427,8 +427,8 @@ typedef struct GlBlend {
 #define FF_TEXTURE_DEPTH 10
 #define FF_LIGHTS 8
 #define FF_STORED_CAPS 64
-#define FF_UNIFORM_SLOTS 112
-#define FF_CLIP_PLANES 6
+#define FF_UNIFORM_SLOTS 120
+#define FF_CLIP_PLANES 8
 
 typedef struct GlLight {
     GLfloat ambient[4], diffuse[4], specular[4];
@@ -496,6 +496,7 @@ typedef struct GlFixed {
     GLenum render_mode;
     BOOL select_buffer, feedback_buffer;
     GLint name_depth;
+    uint8_t clip_mask;
     BOOL stored[FF_STORED_CAPS]; /* capabilities that only read back what was set. */
     BOOL unused_arrays[4];
 
@@ -658,7 +659,7 @@ typedef struct GlContext {
     BOOL cull_face;
     GLenum cull_mode, front_face;
     GLenum polygon_mode;
-    BOOL polygon_offset_fill;
+    BOOL polygon_offset_fill, polygon_offset_line, polygon_offset_point;
     GLfloat offset_factor, offset_units, offset_clamp;
     BOOL dither, multisample, sample_alpha_to_coverage, program_point_size, primitive_restart, depth_clamp;
     BOOL framebuffer_srgb;

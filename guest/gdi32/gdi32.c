@@ -955,14 +955,22 @@ WINGDIAPI HBRUSH WINAPI CreateSolidBrush(COLORREF color)
 
 WINGDIAPI HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *lb)
 {
+    if (!lb)
+        return nullptr;
     if (lb->lbStyle == BS_NULL)
         return GetStockObject(NULL_BRUSH);
+    if (lb->lbStyle == BS_HATCHED)
+        return NtGdiCreateHatchBrushInternal((ULONG)lb->lbHatch, lb->lbColor, FALSE);
+    if (lb->lbStyle == BS_PATTERN)
+        return CreatePatternBrush((HBITMAP)lb->lbHatch);
     return NtGdiCreateSolidBrush(lb->lbColor, nullptr);
 }
 
 WINGDIAPI HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF color)
 {
-    return NtGdiCreateSolidBrush(color, nullptr);
+    if (hatch < 0 || hatch > HS_DIAGCROSS)
+        return nullptr;
+    return NtGdiCreateHatchBrushInternal((ULONG)hatch, color, FALSE);
 }
 
 #define PATTERN_SAMPLE 8

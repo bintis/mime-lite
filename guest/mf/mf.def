@@ -1,7 +1,12 @@
 LIBRARY mf.dll
 EXPORTS
+    MFCreateAudioRendererActivate
     MFCreateDeviceSource
     MFCreateDeviceSourceActivate
+    MFCreateMediaSession
+    MFCreateTopology
+    MFCreateTopologyNode
+    MFCreateVideoRendererActivate
     MFEnumDeviceSources
     MFGetService
     MFShutdownObject

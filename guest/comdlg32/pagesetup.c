@@ -172,9 +172,12 @@ static void fill_paper(PAGEDLG *d)
         return;
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     for (int i = 0; i < d->PaperCount; i++) {
-        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)d->Names[i]);
+        LRESULT row = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)d->Names[i]);
+        if (row < 0)
+            continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)row, d->Papers[i]);
         if (d->Devmode && d->Papers[i] == (WORD)d->Devmode->dmPaperSize)
-            SendMessageW(combo, CB_SETCURSEL, (WPARAM)i, 0);
+            SendMessageW(combo, CB_SETCURSEL, (WPARAM)row, 0);
     }
     HWND source = item(d, PSD_SOURCE);
     if (source) {
@@ -261,10 +264,14 @@ static void message(PAGEDLG *d, LPCWSTR text, int focus)
 static BOOL take_margins(PAGEDLG *d)
 {
     int ids[4] = {PSD_LEFT, PSD_TOP, PSD_RIGHT, PSD_BOTTOM};
-    int values[4];
+    int values[4] = {d->Margin.left, d->Margin.top, d->Margin.right, d->Margin.bottom};
     for (int i = 0; i < 4; i++) {
+        /* A custom template can omit the standard margin controls. */
+        HWND edit = item(d, ids[i]);
+        if (!edit)
+            continue;
         WCHAR text[32];
-        GetDlgItemTextW(d->Dialog, ids[i], text, 32);
+        GetWindowTextW(edit, text, ARRAYSIZE(text));
         if (!parse_length(d, text, &values[i])) {
             message(d, L"The margins overlap or they are off the paper.\nEnter a different margin size.", ids[i]);
             return FALSE;
@@ -282,13 +289,22 @@ static BOOL take_margins(PAGEDLG *d)
 
 static void paper_changed(PAGEDLG *d)
 {
-    LRESULT i = SendDlgItemMessageW(d->Dialog, PSD_SIZE, CB_GETCURSEL, 0, 0);
-    if (i < 0 || i >= d->PaperCount || !d->Devmode)
+    HWND combo = item(d, PSD_SIZE);
+    if (!combo || !d->Devmode)
         return;
-    d->Devmode->dmPaperSize = (short)d->Papers[i];
-    d->Devmode->dmFields |= DM_PAPERSIZE;
-    lstrcpynW(d->Devmode->dmFormName, d->Names[i], CCHFORMNAME);
-    refresh_preview(d);
+    LRESULT row = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (row == CB_ERR)
+        return;
+    LRESULT paper = SendMessageW(combo, CB_GETITEMDATA, (WPARAM)row, 0);
+    for (int i = 0; i < d->PaperCount; i++) {
+        if (d->Papers[i] != paper)
+            continue;
+        d->Devmode->dmPaperSize = (short)paper;
+        d->Devmode->dmFields |= DM_PAPERSIZE | DM_FORMNAME;
+        lstrcpynW(d->Devmode->dmFormName, d->Names[i], CCHFORMNAME);
+        refresh_preview(d);
+        break;
+    }
 }
 
 static void printer_properties(PAGEDLG *d)

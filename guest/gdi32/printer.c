@@ -650,6 +650,8 @@ WINGDIAPI HDC WINAPI ResetDCW(HDC dc, const void *mode)
         return nullptr;
     }
     p->Device = device;
+    /* ResetDC also converts a printer information context into a printer DC. */
+    p->Info = FALSE;
     surface_free(p);
     set_resolution(p);
     return dc;

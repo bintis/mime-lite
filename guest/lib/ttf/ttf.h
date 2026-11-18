@@ -32,6 +32,7 @@ typedef struct MimeTtfFont {
     uint32_t kern_count;
     uint16_t cmap_format;
     bool cmap_symbol;
+    bool cmap_cp936;
     bool has_outlines;
     uint16_t num_glyphs;
     uint16_t num_hmetrics;
@@ -121,6 +122,9 @@ void mime_ttf_metrics(const MimeTtfFont *font, MimeTtfMetrics *metrics);
  * when there is room. returns false when the record is absent.
  */
 bool mime_ttf_name(const MimeTtfFont *font, unsigned name_id, uint16_t *buffer, size_t capacity, size_t *length);
+
+/* decodes an SFNT platform=3 encoding=3 (PRC GB2312/CP936) name record into UTF-16 code units. */
+size_t mime_ttf_decode_cp936(const uint8_t *src, size_t src_len, uint16_t *dst, size_t dst_cap);
 
 /*
  * true for the regular faces of a few fixed pitch families Windows draws a sample wider in ClearType: Courier New, the

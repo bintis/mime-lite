@@ -269,7 +269,8 @@ DwStrings *DwFontDataNames(const DwFontData *d, UINT32 name_id)
             WCHAR *buffer;
             UINT32 chars;
             if (pass == 0 && (platform == 3 || platform == 0)) {
-                if (platform == 3 && encoding != 0 && encoding != 1 && encoding != 10)
+                BOOL cp936 = platform == 3 && encoding == 3;
+                if (platform == 3 && !cp936 && encoding != 0 && encoding != 1 && encoding != 10)
                     continue;
                 if (platform == 3) {
                     if (language >= 0x8000 || !LCIDToLocaleName(language, locale, LOCALE_NAME_MAX_LENGTH, 0))
@@ -277,12 +278,23 @@ DwStrings *DwFontDataNames(const DwFontData *d, UINT32 name_id)
                 } else {
                     wcscpy(locale, L"en-us");
                 }
-                chars = length / 2;
-                buffer = DwAlloc((chars + 1) * sizeof(WCHAR));
-                if (!buffer)
-                    continue;
-                for (UINT32 c = 0; c < chars; c++)
-                    buffer[c] = DwBe16(text + 2 * c);
+                if (cp936) {
+                    chars = (UINT32)mime_ttf_decode_cp936(text, length, nullptr, 0);
+                    if (!chars)
+                        continue;
+                    buffer = DwAlloc((chars + 1) * sizeof(WCHAR));
+                    if (!buffer)
+                        continue;
+                    mime_ttf_decode_cp936(text, length, (uint16_t *)buffer, chars);
+                    buffer[chars] = 0;
+                } else {
+                    chars = length / 2;
+                    buffer = DwAlloc((chars + 1) * sizeof(WCHAR));
+                    if (!buffer)
+                        continue;
+                    for (UINT32 c = 0; c < chars; c++)
+                        buffer[c] = DwBe16(text + 2 * c);
+                }
             } else if (pass == 1 && platform == 1 && encoding == 0 && language == 0) {
                 wcscpy(locale, L"en-us");
                 chars = length;

@@ -455,6 +455,7 @@ enum {
     MIME_DCPT_DCORG,
     MIME_DCPT_WINDOWEXT,
     MIME_DCPT_VIEWPORTEXT,
+    MIME_DCPT_BRUSHORG,
 };
 
 /*
@@ -977,10 +978,12 @@ W32KAPI BOOL NTAPI NtGdiGetDCPoint(HDC dc, UINT index, POINT *point);
 W32KAPI BOOL NTAPI NtGdiMoveTo(HDC dc, int x, int y, POINT *old);
 W32KAPI BOOL NTAPI NtGdiSetViewportOrgEx(HDC dc, int x, int y, LPPOINT old);
 W32KAPI BOOL NTAPI NtGdiSetWindowOrgEx(HDC dc, int x, int y, LPPOINT old);
+W32KAPI BOOL NTAPI NtGdiSetBrushOrg(HDC dc, int x, int y, LPPOINT old);
 W32KAPI BOOL NTAPI NtGdiTransformPoints(HDC dc, POINT *in, POINT *out, int count, int mode);
 W32KAPI BOOL NTAPI NtGdiFlush(void);
 
 W32KAPI HBRUSH NTAPI NtGdiCreateSolidBrush(COLORREF color, HBRUSH reuse);
+W32KAPI HBRUSH NTAPI NtGdiCreateHatchBrushInternal(ULONG style, COLORREF color, BOOL pen);
 W32KAPI HPEN NTAPI NtGdiCreatePen(int style, int width, COLORREF color, HBRUSH reuse);
 W32KAPI HFONT NTAPI NtGdiHfontCreate(const LOGFONTW *font, ULONG size, ULONG type, ULONG flags, PVOID reserved);
 W32KAPI HBITMAP NTAPI NtGdiCreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits);

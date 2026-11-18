@@ -17,6 +17,44 @@ POBJECT_TYPE *MmSectionObjectType = &MmSectionType;
 static void forget_file_image(PSECTION s);
 static void write_back_detach(PSECTION s);
 
+#define MI_GROW_CHUNK_SHIFT 9
+#define MI_GROW_CHUNK_PAGES (1u << MI_GROW_CHUNK_SHIFT)
+#define MI_GROW_DIR_SLOTS 2048
+
+static FAST_MUTEX g_section_grow_lock;
+
+static ULONG64 *section_page_slot(PSECTION s, ULONG index)
+{
+    if (index < s->InitialPageCount)
+        return s->Pages ? &s->Pages[index] : nullptr;
+    ULONG extra = index - s->InitialPageCount;
+    ULONG dir = extra >> MI_GROW_CHUNK_SHIFT;
+    ULONG64 *volatile *chunks = __atomic_load_n(&s->GrowPages, __ATOMIC_ACQUIRE);
+    if (!chunks || dir >= MI_GROW_DIR_SLOTS)
+        return nullptr;
+    ULONG64 *chunk = __atomic_load_n(&chunks[dir], __ATOMIC_ACQUIRE);
+    return chunk ? &chunk[extra & (MI_GROW_CHUNK_PAGES - 1)] : nullptr;
+}
+
+static ULONG64 *section_hash_slot(PSECTION s, ULONG index)
+{
+    if (index < s->InitialPageCount)
+        return s->PageHash ? &s->PageHash[index] : nullptr;
+    ULONG extra = index - s->InitialPageCount;
+    ULONG dir = extra >> MI_GROW_CHUNK_SHIFT;
+    ULONG64 *volatile *chunks = __atomic_load_n(&s->GrowHashes, __ATOMIC_ACQUIRE);
+    if (!chunks || dir >= MI_GROW_DIR_SLOTS)
+        return nullptr;
+    ULONG64 *chunk = __atomic_load_n(&chunks[dir], __ATOMIC_ACQUIRE);
+    return chunk ? &chunk[extra & (MI_GROW_CHUNK_PAGES - 1)] : nullptr;
+}
+
+static ULONG64 section_page_read(PSECTION s, ULONG index)
+{
+    ULONG64 *slot = section_page_slot(s, index);
+    return slot ? __atomic_load_n(slot, __ATOMIC_ACQUIRE) : 0;
+}
+
 static void section_delete(PVOID object)
 {
     PSECTION s = object;
@@ -27,6 +65,12 @@ static void section_delete(PVOID object)
     MiSectionWriteBack(s, 0, s->Size);
     if (s->PageHash)
         ExFreePool(s->PageHash);
+    if (s->GrowHashes) {
+        for (ULONG d = 0; d < MI_GROW_DIR_SLOTS; d++)
+            if (s->GrowHashes[d])
+                ExFreePool(s->GrowHashes[d]);
+        ExFreePool((PVOID)s->GrowHashes);
+    }
     if (s->SystemVa) {
         for (ULONG i = 0; i < s->PageCount; i++)
             MiUnmapPage(MiKernelRoot(), (ULONG_PTR)s->SystemVa + (ULONG_PTR)i * PAGE_SIZE, 0);
@@ -34,10 +78,22 @@ static void section_delete(PVOID object)
     }
     if (s->Pages) {
         /* rom and window pages are not ram and have no pfn. */
-        for (ULONG i = 0; i < s->PageCount && !(s->Flags & MI_SECTION_PHYSICAL); i++)
+        for (ULONG i = 0; i < s->InitialPageCount && !(s->Flags & MI_SECTION_PHYSICAL); i++)
             if (s->Pages[i] && MiGetPfn(s->Pages[i]))
                 MmFreePage(s->Pages[i]);
         ExFreePool(s->Pages);
+    }
+    if (s->GrowPages) {
+        for (ULONG d = 0; d < MI_GROW_DIR_SLOTS; d++) {
+            ULONG64 *chunk = s->GrowPages[d];
+            if (!chunk)
+                continue;
+            for (ULONG j = 0; j < MI_GROW_CHUNK_PAGES; j++)
+                if (chunk[j] && MiGetPfn(chunk[j]))
+                    MmFreePage(chunk[j]);
+            ExFreePool(chunk);
+        }
+        ExFreePool((PVOID)s->GrowPages);
     }
     if (s->RelocPages) {
         for (ULONG i = 0; i < s->PageCount; i++)
@@ -68,6 +124,7 @@ static NTSTATUS alloc_section(ULONG64 size, PSECTION *out)
     memset(s, 0, sizeof(*s));
     s->Size = size;
     s->PageCount = (ULONG)BYTES_TO_PAGES(size);
+    s->InitialPageCount = s->PageCount;
     s->Pages = ExAllocatePool2(POOL_FLAG_NON_PAGED, (s->PageCount + 1) * sizeof(ULONG64), KI_TAG('M', 'm', 'S', 'p'));
     if (!s->Pages) {
         ObDereferenceObject(s);
@@ -174,15 +231,18 @@ ULONG64 MiSectionPage(PSECTION s, ULONG index)
 {
     PSECTION copy = __atomic_load_n(&s->Redirect, __ATOMIC_ACQUIRE);
     if (copy)
-        return index < copy->PageCount ? MiSectionPage(copy, index) : 0;
-    ULONG64 pa = __atomic_load_n(&s->Pages[index], __ATOMIC_ACQUIRE);
+        return index < __atomic_load_n(&copy->PageCount, __ATOMIC_ACQUIRE) ? MiSectionPage(copy, index) : 0;
+    ULONG64 *slot = section_page_slot(s, index);
+    if (!slot)
+        return 0;
+    ULONG64 pa = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (pa)
         return pa;
     pa = build_page(s, index);
     if (!pa)
         return 0;
     ULONG64 expected = 0;
-    if (!__atomic_compare_exchange_n(&s->Pages[index], &expected, pa, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_compare_exchange_n(slot, &expected, pa, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         if (MiGetPfn(pa))
             MmFreePage(pa);
         pa = expected;
@@ -394,7 +454,7 @@ BOOLEAN MiSectionFaultPage(PMMVAD vad, ULONG_PTR page, ULONG protect, ULONG64 *p
 {
     PSECTION s = vad->Section;
     ULONG64 index = (vad->SectionOffset + (page - vad->StartVa)) >> PAGE_SHIFT;
-    if (index >= s->PageCount)
+    if (index >= __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE))
         return FALSE;
     ULONG64 source = MiSectionPage(s, (ULONG)index);
     if (!source)
@@ -439,12 +499,13 @@ BOOLEAN MiSectionFaultPage(PMMVAD vad, ULONG_PTR page, ULONG protect, ULONG64 *p
 ULONG64 MiSectionReadyPage(PMMVAD vad, ULONG64 index, ULONG protect)
 {
     PSECTION s = vad->Section;
-    if (index >= s->PageCount || ((s->Flags & SEC_IMAGE) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))))
+    if (index >= __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE) ||
+        ((s->Flags & SEC_IMAGE) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))))
         return 0;
     PSECTION copy = __atomic_load_n(&s->Redirect, __ATOMIC_ACQUIRE);
     if (copy)
-        return index < copy->PageCount ? __atomic_load_n(&copy->Pages[index], __ATOMIC_ACQUIRE) : 0;
-    ULONG64 source = __atomic_load_n(&s->Pages[index], __ATOMIC_ACQUIRE);
+        return index < __atomic_load_n(&copy->PageCount, __ATOMIC_ACQUIRE) ? section_page_read(copy, (ULONG)index) : 0;
+    ULONG64 source = section_page_read(s, (ULONG)index);
     if (source && MmWindowPageLost(s, source))
         return 0;
     if (source && (vad->Flags & MM_VAD_RELOCATED) && page_needs_relocation(s, index))
@@ -468,9 +529,10 @@ static void scatter(PSECTION s, ULONG64 offset, const void *data, SIZE_T length)
         ULONG page = (ULONG)(offset >> PAGE_SHIFT);
         ULONG in = (ULONG)(offset & (PAGE_SIZE - 1));
         SIZE_T n = PAGE_SIZE - in < length ? PAGE_SIZE - in : length;
-        if (page >= s->PageCount || !MiSectionPage(s, page))
+        ULONG64 *slot = section_page_slot(s, page);
+        if (!slot || !MiSectionPage(s, page))
             return;
-        memcpy((PUCHAR)HalPhysmap(s->Pages[page]) + in, src, n);
+        memcpy((PUCHAR)HalPhysmap(*slot) + in, src, n);
         src += n;
         offset += n;
         length -= n;
@@ -942,7 +1004,7 @@ static ULONG64 hash_page(const void *page)
 static ULONG64 hash_section_page(PSECTION s, ULONG index)
 {
     static ULONG64 empty;
-    ULONG64 pa = __atomic_load_n(&s->Pages[index], __ATOMIC_ACQUIRE);
+    ULONG64 pa = section_page_read(s, index);
     if (pa && MiGetPfn(pa))
         return hash_page(HalPhysmap(pa));
     /* a page nothing touched yet is zeros. */
@@ -990,24 +1052,27 @@ static void write_back_detach(PSECTION s)
  */
 void MiSectionWriteBack(PSECTION s, ULONG64 offset, ULONG64 length)
 {
-    if (!(s->Flags & MI_SECTION_WRITE_BACK) || !s->PageHash || !s->File || offset >= s->Size)
+    ULONG64 size = __atomic_load_n(&s->Size, __ATOMIC_ACQUIRE);
+    ULONG page_count = __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE);
+    if (!(s->Flags & MI_SECTION_WRITE_BACK) || !s->PageHash || !s->File || offset >= size)
         return;
-    if (length > s->Size - offset)
-        length = s->Size - offset;
+    if (length > size - offset)
+        length = size - offset;
     ULONG first = (ULONG)(offset >> PAGE_SHIFT), last = (ULONG)((offset + length + PAGE_SIZE - 1) >> PAGE_SHIFT);
     ExAcquireFastMutex(&g_write_back_lock);
     g_write_back_thread = PsCurrentThread();
-    for (ULONG i = first; i < last && i < s->PageCount; i++) {
-        ULONG64 pa = __atomic_load_n(&s->Pages[i], __ATOMIC_ACQUIRE);
-        if (!pa || !MiGetPfn(pa))
+    for (ULONG i = first; i < last && i < page_count; i++) {
+        ULONG64 pa = section_page_read(s, i);
+        ULONG64 *hslot = section_hash_slot(s, i);
+        if (!pa || !MiGetPfn(pa) || !hslot)
             continue;
         ULONG64 hash = hash_page(HalPhysmap(pa));
-        if (hash == s->PageHash[i])
+        if (hash == *hslot)
             continue;
         ULONG64 at = (ULONG64)i << PAGE_SHIFT;
-        ULONG bytes = s->Size - at < PAGE_SIZE ? (ULONG)(s->Size - at) : PAGE_SIZE, written = 0;
+        ULONG bytes = size - at < PAGE_SIZE ? (ULONG)(size - at) : PAGE_SIZE, written = 0;
         if (NT_SUCCESS(IoWriteFileObject(s->File, HalPhysmap(pa), bytes, at, &written)) && written == bytes)
-            s->PageHash[i] = hash;
+            *hslot = hash;
     }
     g_write_back_thread = nullptr;
     ExReleaseFastMutex(&g_write_back_lock);
@@ -1069,21 +1134,24 @@ void MmMappedFileWritten(ULONG volume, ULONG64 file_id, ULONG64 offset, const vo
     ULONG count = sections_of_file(volume, file_id, found);
     for (ULONG k = 0; k < count; k++) {
         PSECTION s = found[k];
+        ULONG64 size = __atomic_load_n(&s->Size, __ATOMIC_ACQUIRE);
+        ULONG page_count = __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE);
         const UCHAR *source = data;
-        ULONG64 at = offset, left = offset < s->Size ? length : 0;
-        if (left > s->Size - at)
-            left = s->Size - at;
+        ULONG64 at = offset, left = offset < size ? length : 0;
+        if (left > size - at)
+            left = size - at;
         while (left) {
             ULONG index = (ULONG)(at >> PAGE_SHIFT), in = (ULONG)(at & (PAGE_SIZE - 1));
             ULONG n = PAGE_SIZE - in < left ? PAGE_SIZE - in : (ULONG)left;
-            ULONG64 pa = index < s->PageCount ? MiSectionPage(s, index) : 0;
-            if (pa && MiGetPfn(pa)) {
+            ULONG64 pa = index < page_count ? MiSectionPage(s, index) : 0;
+            ULONG64 *hslot = section_hash_slot(s, index);
+            if (pa && MiGetPfn(pa) && hslot) {
                 PUCHAR page = HalPhysmap(pa);
                 /* a page a view changed since it was last written stays one to write, whole. */
-                BOOLEAN clean = hash_page(page) == s->PageHash[index];
+                BOOLEAN clean = hash_page(page) == *hslot;
                 memcpy(page + in, source, n);
                 if (clean)
-                    s->PageHash[index] = hash_page(page);
+                    *hslot = hash_page(page);
             }
             source += n;
             at += n;
@@ -1164,13 +1232,14 @@ NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULO
     if (file) {
         ULONG64 pa, file_size;
         BOOLEAN writable = (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) != 0;
-        if (writable && IoGetFileWindowEx(file, TRUE, size, &pa, &file_size, &s->SourceRef)) {
+        /* SEC_RESERVE sections can grow beyond the file's initial size, so avoid pinning a fixed host window. */
+        if (writable && !(flags & SEC_RESERVE) && IoGetFileWindowEx(file, TRUE, size, &pa, &file_size, &s->SourceRef)) {
             /* views write the file's own pages, so file reads and writes see them at once. */
             s->SourcePa = pa;
             s->SourceSize = file_size;
             s->Flags |= MI_SECTION_WRITABLE_WINDOW;
             MmWindowSectionAttach(s);
-        } else if (!writable && IoGetFileWindow(file, &pa, &file_size, &s->SourceRef)) {
+        } else if (!writable && !(flags & SEC_RESERVE) && IoGetFileWindow(file, &pa, &file_size, &s->SourceRef)) {
             /* views of a read-only section share the file's pages. */
             s->SourcePa = pa;
             s->SourceSize = file_size;
@@ -1205,6 +1274,108 @@ NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULO
         s->File = file;
     }
     *out = s;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS MiExtendSectionForView(PSECTION s, ULONG64 needed_size)
+{
+    if (!s || (s->Flags & SEC_IMAGE))
+        return STATUS_INVALID_PARAMETER;
+    if (needed_size <= __atomic_load_n(&s->Size, __ATOMIC_ACQUIRE))
+        return STATUS_SUCCESS;
+
+    ExAcquireFastMutex(&g_section_grow_lock);
+    ULONG64 old_size = s->Size;
+    ULONG old_pages = s->PageCount;
+    if (needed_size <= old_size) {
+        ExReleaseFastMutex(&g_section_grow_lock);
+        return STATUS_SUCCESS;
+    }
+    ULONG64 new_pages64 = BYTES_TO_PAGES(needed_size);
+    if (new_pages64 < s->InitialPageCount ||
+        new_pages64 - s->InitialPageCount > (ULONG64)MI_GROW_DIR_SLOTS * MI_GROW_CHUNK_PAGES) {
+        ExReleaseFastMutex(&g_section_grow_lock);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ULONG new_pages = (ULONG)new_pages64;
+    BOOLEAN has_hash = (s->Flags & MI_SECTION_WRITE_BACK) != 0;
+    ULONG need_chunks = (new_pages - s->InitialPageCount + MI_GROW_CHUNK_PAGES - 1) >> MI_GROW_CHUNK_SHIFT;
+
+    if (need_chunks && !s->GrowPages) {
+        ULONG64 *volatile *dir =
+            ExAllocatePool2(POOL_FLAG_NON_PAGED, MI_GROW_DIR_SLOTS * sizeof(ULONG64 *), KI_TAG('M', 'm', 'G', 'd'));
+        if (!dir) {
+            ExReleaseFastMutex(&g_section_grow_lock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        __atomic_store_n(&s->GrowPages, dir, __ATOMIC_RELEASE);
+    }
+    if (has_hash && need_chunks && !s->GrowHashes) {
+        ULONG64 *volatile *hdir =
+            ExAllocatePool2(POOL_FLAG_NON_PAGED, MI_GROW_DIR_SLOTS * sizeof(ULONG64 *), KI_TAG('M', 'm', 'G', 'h'));
+        if (!hdir) {
+            ExReleaseFastMutex(&g_section_grow_lock);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        __atomic_store_n(&s->GrowHashes, hdir, __ATOMIC_RELEASE);
+    }
+    for (ULONG d = 0; d < need_chunks; d++) {
+        if (!s->GrowPages[d]) {
+            ULONG64 *chunk =
+                ExAllocatePool2(POOL_FLAG_NON_PAGED, MI_GROW_CHUNK_PAGES * sizeof(ULONG64), KI_TAG('M', 'm', 'G', 'p'));
+            if (!chunk) {
+                ExReleaseFastMutex(&g_section_grow_lock);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            __atomic_store_n(&s->GrowPages[d], chunk, __ATOMIC_RELEASE);
+        }
+        if (has_hash && !s->GrowHashes[d]) {
+            ULONG64 *hchunk =
+                ExAllocatePool2(POOL_FLAG_NON_PAGED, MI_GROW_CHUNK_PAGES * sizeof(ULONG64), KI_TAG('M', 'm', 'G', 'H'));
+            if (!hchunk) {
+                ExReleaseFastMutex(&g_section_grow_lock);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            __atomic_store_n(&s->GrowHashes[d], hchunk, __ATOMIC_RELEASE);
+        }
+    }
+
+    if (s->File) {
+        ULONG64 file_size = 0;
+        if (NT_SUCCESS(IoQueryFileSize(s->File, &file_size)) && file_size > old_size) {
+            ULONG64 end_read = needed_size < file_size ? needed_size : file_size;
+            if (old_size < end_read) {
+                ULONG first_pg = (ULONG)(old_size >> PAGE_SHIFT);
+                BOOLEAN boundary_clean = TRUE;
+                ULONG64 boundary_pa = (old_size & (PAGE_SIZE - 1)) ? section_page_read(s, first_pg) : 0;
+                if (has_hash && boundary_pa && MiGetPfn(boundary_pa)) {
+                    ULONG64 *hs = section_hash_slot(s, first_pg);
+                    boundary_clean = hs && hash_page(HalPhysmap(boundary_pa)) == *hs;
+                }
+                NTSTATUS st = copy_file_into(s, s->File, old_size, old_size, end_read - old_size);
+                if (!NT_SUCCESS(st)) {
+                    ExReleaseFastMutex(&g_section_grow_lock);
+                    return st;
+                }
+                if (has_hash && (old_size & (PAGE_SIZE - 1)) && boundary_clean) {
+                    ULONG64 *hs = section_hash_slot(s, first_pg);
+                    if (hs)
+                        *hs = hash_section_page(s, first_pg);
+                }
+            }
+        }
+        if (has_hash) {
+            for (ULONG i = old_pages; i < new_pages; i++) {
+                ULONG64 *hs = section_hash_slot(s, i);
+                if (hs)
+                    *hs = hash_section_page(s, i);
+            }
+        }
+    }
+
+    __atomic_store_n(&s->PageCount, new_pages, __ATOMIC_RELEASE);
+    __atomic_store_n(&s->Size, needed_size, __ATOMIC_RELEASE);
+    ExReleaseFastMutex(&g_section_grow_lock);
     return STATUS_SUCCESS;
 }
 
@@ -1271,16 +1442,22 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
         if (!NT_SUCCESS(status))
             return status;
     }
+    ULONG avail_pages = __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE);
+    BOOLEAN reserve_view = !image && s->File && (allocation_type & MEM_RESERVE);
     ULONG64 first_page = image ? 0 : offset >> PAGE_SHIFT;
-    if (first_page >= s->PageCount)
+    if (first_page >= avail_pages && !reserve_view)
         return STATUS_INVALID_VIEW_SIZE;
-    SIZE_T pages = s->PageCount - (ULONG)first_page;
+    SIZE_T pages = first_page < avail_pages ? avail_pages - (ULONG)first_page : 0;
     if (!image && *view_size) {
+        if (*view_size > 0x7FFFFFFF0000ull)
+            return STATUS_INVALID_VIEW_SIZE;
         SIZE_T want = BYTES_TO_PAGES(*view_size + (offset & (PAGE_SIZE - 1)));
-        if (want > pages)
+        if (want > pages && !reserve_view)
             return STATUS_INVALID_VIEW_SIZE;
         pages = want;
     }
+    if (!pages)
+        return STATUS_INVALID_VIEW_SIZE;
     SIZE_T bytes = pages << PAGE_SHIFT;
 
     MiLockAddressSpace(as);
@@ -1394,6 +1571,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     }
 
     /* pages the section already holds are mapped now. the rest, and writable image pages that need a private copy, on first touch. */
+    BOOLEAN section_reserved = !image && !s->File && (s->Flags & SEC_RESERVE);
     for (SIZE_T i = 0; i < pages && NT_SUCCESS(status); i++) {
         ULONG_PTR pva = va + (i << PAGE_SHIFT);
         ULONG prot = image ? s->PageProtect[i] : protect;
@@ -1412,7 +1590,15 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
             }
             continue;
         }
-        ULONG64 pa = relocated ? private_pages[i] : __atomic_load_n(&s->Pages[first_page + i], __ATOMIC_ACQUIRE);
+        if (section_reserved || (!relocated && first_page + i >= avail_pages)) {
+            ULONG64 *pte = MiWalk(as->Root, pva, TRUE, 3);
+            if (!pte)
+                status = STATUS_INSUFFICIENT_RESOURCES;
+            else
+                *pte = MM_SWPTE_SECTION | ((ULONG64)(prot & 0x7FF) << MM_SWPTE_PROT_SHIFT);
+            continue;
+        }
+        ULONG64 pa = relocated ? private_pages[i] : section_page_read(s, (ULONG)(first_page + i));
         if (!pa || (image && !relocated && writable)) {
             ULONG64 *pte = MiWalk(as->Root, pva, TRUE, 3);
             if (!pte)
@@ -1522,6 +1708,7 @@ NTSTATUS NTAPI MmCreatePhysicalSection(ULONG64 pa, SIZE_T size, PVOID *section)
     s->Protect = PAGE_READWRITE;
     s->Size = size;
     s->PageCount = (ULONG)BYTES_TO_PAGES(size);
+    s->InitialPageCount = s->PageCount;
     s->Pages = ExAllocatePool2(POOL_FLAG_NON_PAGED, (s->PageCount + 1) * sizeof(ULONG64), KI_TAG('M', 'm', 'S', 'p'));
     if (!s->Pages) {
         ObDereferenceObject(s);
@@ -1714,6 +1901,16 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section_handle, HANDLE process_handle, 
     else
         status = MiMapViewOfSectionEx(section, process, &b, (ULONG64)off.QuadPart, &vs, protect, allocation_type,
                                       zero_bits, nullptr);
+    if (NT_SUCCESS(status) && !section->File && !(section->Flags & SEC_IMAGE) && (section->Flags & SEC_RESERVE) &&
+        commit_size) {
+        PVOID cbase = b;
+        SIZE_T csize = commit_size < vs ? commit_size : vs;
+        NTSTATUS cst = MiAllocateVirtual(process, &cbase, &csize, MEM_COMMIT, protect);
+        if (!NT_SUCCESS(cst)) {
+            MiUnmapViewOfSection(process, b);
+            status = cst;
+        }
+    }
     if (NT_SUCCESS(status)) {
         KiCopyToUser(base, &b, sizeof(b));
         if (view_size)
@@ -1900,4 +2097,5 @@ void MiInitializeSections(void)
     ObSetGenericMapping(&init, 0x20005, 0x20002, 0x20008, 0xF001F);
     MmSectionType = ObCreateObjectType(L"Section", &init);
     ExInitializeFastMutex(&g_write_back_lock);
+    ExInitializeFastMutex(&g_section_grow_lock);
 }

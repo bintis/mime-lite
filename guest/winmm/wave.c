@@ -905,7 +905,7 @@ static MMRESULT endpoint_message(BOOL capture, UINT_PTR handle, BOOL open, UINT 
         return MMSYSERR_INVALHANDLE;
     WCHAR id[ENDPOINT_ID_CHARS], path[INTERFACE_CHARS];
     MimeAudioEndpointId(capture, &e.guid, id);
-    lstrcpyW(path, L"\\?\SWD#MMDEVAPI#");
+    lstrcpyW(path, L"\\\\?\\SWD#MMDEVAPI#");
     lstrcatW(path, id);
     lstrcatW(path, capture ? L"#{2eef81be-33fa-4800-9670-1cd474972c3f}" : L"#{e6327cad-dcec-4949-ae8a-991e976a79d2}");
     const WCHAR *text = message == DRV_QUERYDEVICEINTERFACESIZE || message == DRV_QUERYDEVICEINTERFACE ? path : id;
