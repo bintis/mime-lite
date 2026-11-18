@@ -78,5 +78,9 @@ MIME_DEFINE_GUID(MF_READWRITE_DISABLE_CONVERTERS, 0x98D5B065, 0x1374, 0x4847, 0x
 
 MFREADWRITEAPI HRESULT WINAPI MFCreateSourceReaderFromMediaSource(IMFMediaSource *source, IMFAttributes *attributes,
                                                                   IMFSourceReader **reader);
+MFREADWRITEAPI HRESULT WINAPI MFCreateSourceReaderFromURL(LPCWSTR url, IMFAttributes *attributes,
+                                                          IMFSourceReader **reader);
+MFREADWRITEAPI HRESULT WINAPI MFCreateSourceReaderFromByteStream(IMFByteStream *stream, IMFAttributes *attributes,
+                                                                 IMFSourceReader **reader);
 
 #endif

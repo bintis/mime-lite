@@ -66,6 +66,9 @@ CASES = {
     "ole-typeinfo-marshal": ["kernel32", "user32", "ole32", "oleaut32"],
     "typelib-wildcard-import": ["kernel32", "advapi32", "ole32", "oleaut32"],
     "ui-pane-controls": ["kernel32", "user32", "comctl32", "ole32", "oleaut32"],
+    "threadpool-timer-ex": ["kernel32", "ntdll", "ole32", "oleaut32"],
+    "spi-menu-latency": ["kernel32", "user32", "gdi32", "ole32", "d3d11", "d2d1"],
+    "viewport-grow-hold": ["kernel32", "user32", "gdi32", "d3d11", "win32u"],
 }
 
 

@@ -1240,6 +1240,7 @@ enum {
     MIME_WIN_ACTIVE = 1u << 12, /* the frame is drawn active. */
     MIME_WIN_NOINPUT = 1u << 13, /* takes no mouse input: a transparent window, such as a tooltip. */
     MIME_WIN_BARE = 1u << 14, /* no caption and no sizing frame: only its program places it. */
+    MIME_WIN_PREPARE = 1u << 15, /* map a popup before its first present so xdg_configure runs in parallel. */
 };
 
 typedef struct MimeWinConfig {

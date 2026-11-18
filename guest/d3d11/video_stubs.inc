@@ -57,11 +57,6 @@ static HRESULT STDMETHODCALLTYPE vc_stub_ConfigureAuthenticatedChannel(ID3D11Vid
     return E_NOTIMPL;
 }
 
-static HRESULT STDMETHODCALLTYPE vc_stub_SubmitDecoderBuffers1(ID3D11VideoContext1 *This, ID3D11VideoDecoder *decoder, UINT buffer_count, const D3D11_VIDEO_DECODER_BUFFER_DESC1 *buffer_desc)
-{
-    return E_NOTIMPL;
-}
-
 static HRESULT STDMETHODCALLTYPE vc_stub_GetDataForNewHardwareKey(ID3D11VideoContext1 *This, ID3D11CryptoSession *session, UINT input_size, const void *input_data, UINT64 *output_data)
 {
     return E_NOTIMPL;

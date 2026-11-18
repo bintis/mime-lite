@@ -197,7 +197,7 @@ void CmpJournalInitialize(void)
     IO_STATUS_BLOCK io;
     CmpJournalStatus = IopCreateFile(&handle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &attributes,
                                      &io, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN_IF,
-                                     FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH,
+                                     FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
                                      KernelMode);
     if (NT_SUCCESS(CmpJournalStatus)) {
         CmpJournalStatus = ObReferenceHandle(handle, IoFileObjectTypeObject, KernelMode,

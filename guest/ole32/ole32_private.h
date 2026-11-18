@@ -69,6 +69,7 @@ typedef struct _OLE_THREAD {
     void *OrpcCall;
     /* the application's result reported by the running stub, see DcomChannelSetHResult. */
     HRESULT CallResult;
+    BOOL OrpcEventBusy;
 } OLE_THREAD;
 
 static_assert(offsetof(OLE_THREAD, CachedContext) == (sizeof(void *) == 4 ? 0x38 : 0x60));

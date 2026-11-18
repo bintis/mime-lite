@@ -115,6 +115,7 @@ void *mime_wl_window_user(const MimeWlWindow *w);
 struct wl_surface *mime_wl_window_surface(const MimeWlWindow *w);
 MimeWlWindow *mime_wl_window_of(const struct wl_surface *surface);
 void mime_wl_window_show(MimeWlWindow *w);
+void mime_wl_window_prepare(MimeWlWindow *w);
 void mime_wl_window_hide(MimeWlWindow *w);
 void mime_wl_window_title(MimeWlWindow *w, const char *title);
 void mime_wl_window_app_id(MimeWlWindow *w, const char *app_id);

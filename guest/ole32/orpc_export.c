@@ -212,14 +212,31 @@ HRESULT OrpcRunInApartment(APARTMENT *a, ORPC_RUN function, void *context)
         return RPC_E_DISCONNECTED_HR;
     OLE_THREAD *me = OleThreadState(TRUE);
     /* nested apartment callbacks must each retain their own completion event. */
-    HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!done)
-        return E_OUTOFMEMORY;
+    BOOL cached = FALSE;
+    HANDLE done = nullptr;
+    if (me && !me->OrpcEventBusy) {
+        if (!me->OrpcEvent)
+            me->OrpcEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (me->OrpcEvent) {
+            ResetEvent(me->OrpcEvent);
+            done = me->OrpcEvent;
+            me->OrpcEventBusy = TRUE;
+            cached = TRUE;
+        }
+    }
+    if (!done) {
+        done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!done)
+            return E_OUTOFMEMORY;
+    }
     APT_ITEM item = {nullptr, function, context, done, a};
     AcquireSRWLockExclusive(&g_queue_lock);
     if (a->Dead) {
         ReleaseSRWLockExclusive(&g_queue_lock);
-        CloseHandle(done);
+        if (cached)
+            me->OrpcEventBusy = FALSE;
+        else
+            CloseHandle(done);
         return RPC_E_DISCONNECTED_HR;
     }
     APT_ITEM **link = &q->Head;
@@ -233,7 +250,10 @@ HRESULT OrpcRunInApartment(APARTMENT *a, ORPC_RUN function, void *context)
     HANDLE waits[2] = {done, a->Thread};
     DWORD got = OrpcWait(2, waits, INFINITE, me ? me->Apartment : nullptr);
     if (got == WAIT_OBJECT_0) {
-        CloseHandle(done);
+        if (cached)
+            me->OrpcEventBusy = FALSE;
+        else
+            CloseHandle(done);
         return S_OK;
     }
     /* the thread went away with the call still queued. */
@@ -244,6 +264,10 @@ HRESULT OrpcRunInApartment(APARTMENT *a, ORPC_RUN function, void *context)
             break;
         }
     ReleaseSRWLockExclusive(&g_queue_lock);
+    if (cached) {
+        me->OrpcEvent = nullptr;
+        me->OrpcEventBusy = FALSE;
+    }
     CloseHandle(done);
     return RPC_E_SERVER_DIED_DNE_HR;
 }

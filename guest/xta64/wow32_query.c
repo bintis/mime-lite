@@ -170,13 +170,14 @@ NTSTATUS Mx32QueryInformationProcess(const ULONG *a)
         status = NtQueryInformationProcess(process, klass, &info, sizeof(info), nullptr);
         if (!NT_SUCCESS(status))
             return status;
+        ULONG peb32 = peb32_of(process, info.UniqueProcessId);
         if (extended) {
             out[0] = 32;
-            out[7] = 0;
+            out[7] = (peb32 ? 0x2u : 0u) | (info.ExitStatus != STATUS_PENDING ? 0x4u : 0u);
             out++;
         }
         out[0] = (ULONG)info.ExitStatus;
-        out[1] = peb32_of(process, info.UniqueProcessId);
+        out[1] = peb32;
         out[2] = (ULONG)info.AffinityMask | (ULONG)((ULONG64)info.AffinityMask >> 32);
         out[3] = (ULONG)info.BasePriority;
         out[4] = (ULONG)info.UniqueProcessId;

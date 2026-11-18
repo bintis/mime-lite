@@ -317,6 +317,8 @@ struct D3dResource {
     UINT64 last_use;
     /* the last recording command list to note its use, so each list notes it once. */
     UINT64 list_mark;
+    /* incremented whenever CPU or GPU commands modify a non-shared texture, queried by d2d1.dll. */
+    volatile LONG64 write_serial;
     /* buffer bytes live in a buffer block, or in the ring once renamed. */
     struct {
         UINT size, stride;
@@ -377,6 +379,11 @@ struct D3dResource {
 };
 
 D3dResource *D3dResourceFrom(ID3D11Resource *iface);
+static inline void D3dResourceMarkWritten(D3dResource *r)
+{
+    if (r && r->dimension != D3D11_RESOURCE_DIMENSION_BUFFER)
+        InterlockedIncrement64(&r->write_serial);
+}
 HRESULT D3dCreateBuffer(D3dDevice *device, const D3D11_BUFFER_DESC *desc, const D3D11_SUBRESOURCE_DATA *data,
                         D3dResource **out);
 HRESULT D3dCreateTexture(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimension, const void *desc,

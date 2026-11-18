@@ -863,20 +863,22 @@ static void arm_timer(TP_OBJECT *timer, ULONGLONG delay, ULONG period)
     timer_link(&timer->Timer);
 }
 
-DECLSPEC_EXPORT void WINAPI SetThreadpoolTimer(TP_OBJECT *timer, const FILETIME *due, DWORD period, DWORD window)
+DECLSPEC_EXPORT BOOL WINAPI SetThreadpoolTimerEx(TP_OBJECT *timer, const FILETIME *due, DWORD period, DWORD window)
 {
+    (void)window;
     enter();
+    BOOL was_pending = timer->Armed;
     timer_unlink(&timer->Timer);
     timer->Armed = FALSE;
     if (due)
         arm_timer(timer, delay_of(*(const LONGLONG *)due), period);
     leave();
+    return was_pending;
 }
 
-DECLSPEC_EXPORT BOOL WINAPI SetThreadpoolTimerEx(TP_OBJECT *timer, const FILETIME *due, DWORD period, DWORD window)
+DECLSPEC_EXPORT void WINAPI SetThreadpoolTimer(TP_OBJECT *timer, const FILETIME *due, DWORD period, DWORD window)
 {
-    SetThreadpoolTimer(timer, due, period, window);
-    return TRUE;
+    SetThreadpoolTimerEx(timer, due, period, window);
 }
 
 DECLSPEC_EXPORT BOOL WINAPI IsThreadpoolTimerSet(TP_OBJECT *timer)
@@ -1048,9 +1050,11 @@ static void disarm(TP_OBJECT *object)
     }
 }
 
-DECLSPEC_EXPORT void WINAPI SetThreadpoolWait(TP_OBJECT *wait, HANDLE handle, const FILETIME *timeout)
+DECLSPEC_EXPORT BOOL WINAPI SetThreadpoolWaitEx(TP_OBJECT *wait, HANDLE handle, const FILETIME *timeout, void *reserved)
 {
+    (void)reserved;
     enter();
+    BOOL was_pending = wait->Armed;
     detach_wait(wait);
     if (handle) {
         wait->Handle = handle;
@@ -1060,12 +1064,12 @@ DECLSPEC_EXPORT void WINAPI SetThreadpoolWait(TP_OBJECT *wait, HANDLE handle, co
         attach_wait(wait);
     }
     leave();
+    return was_pending;
 }
 
-DECLSPEC_EXPORT BOOL WINAPI SetThreadpoolWaitEx(TP_OBJECT *wait, HANDLE handle, const FILETIME *timeout, void *reserved)
+DECLSPEC_EXPORT void WINAPI SetThreadpoolWait(TP_OBJECT *wait, HANDLE handle, const FILETIME *timeout)
 {
-    SetThreadpoolWait(wait, handle, timeout);
-    return TRUE;
+    SetThreadpoolWaitEx(wait, handle, timeout, nullptr);
 }
 
 DECLSPEC_EXPORT void WINAPI WaitForThreadpoolWaitCallbacks(TP_OBJECT *wait, BOOL cancel)

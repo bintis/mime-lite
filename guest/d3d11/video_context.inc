@@ -56,7 +56,7 @@
     .ConfigureAuthenticatedChannel = vc_stub_ConfigureAuthenticatedChannel,
     .VideoProcessorSetStreamRotation = vc_VideoProcessorSetStreamRotation,
     .VideoProcessorGetStreamRotation = vc_VideoProcessorGetStreamRotation,
-    .SubmitDecoderBuffers1 = vc_stub_SubmitDecoderBuffers1,
+    .SubmitDecoderBuffers1 = vc_SubmitDecoderBuffers1,
     .GetDataForNewHardwareKey = vc_stub_GetDataForNewHardwareKey,
     .CheckCryptoSessionStatus = vc_stub_CheckCryptoSessionStatus,
     .DecoderEnableDownsampling = vc_stub_DecoderEnableDownsampling,

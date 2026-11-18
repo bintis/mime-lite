@@ -1240,6 +1240,7 @@ void ScreenLayer(WND *w, MIME_PRESENT_LAYER *out);
 void ScreenLayersChanged(WND *w);
 void ScreenHeldDrawn(const SURFACE *s, const RECT *drawn);
 void ScreenHeldFlush(WND *top);
+void ScreenHeldExpire(void);
 void ScreenHeldGone(const WND *w);
 extern LONG ScreenHeldCount;
 /* the count of the last ScreenLayer, see MimeGpuSurfaceConfig. */

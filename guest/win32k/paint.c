@@ -193,14 +193,16 @@ void HostConfigure(WND *w, BOOLEAN activate)
     if (w->Flags & WNDF_HOST_MOVING)
         return;
     /* a layered window shows up once it has attributes or contents from UpdateLayeredWindow. */
-    BOOLEAN visible = WndIsVisible(w) && ((w->Flags & WNDF_PRESENTED) || (w->Style & WS_MINIMIZE)) &&
-                      !(w->ExStyle & 0x80000000u) && (!(w->ExStyle & WS_EX_LAYERED) || w->LayerFlags);
+    BOOLEAN ready = WndIsVisible(w) && !(w->ExStyle & 0x80000000u) && (!(w->ExStyle & WS_EX_LAYERED) || w->LayerFlags);
+    BOOLEAN visible = ready && ((w->Flags & WNDF_PRESENTED) || (w->Style & WS_MINIMIZE));
     MimeWinConfig *c = g_config;
     memset(c, 0, offsetof(MimeWinConfig, title));
     c->window_id = window_id(w);
     c->state_request = w->HostStateRequest;
     if (visible)
         c->flags |= MIME_WIN_VISIBLE;
+    else if (ready && !(w->Flags & WNDF_PRESENTED) && !(w->Style & WS_MINIMIZE))
+        c->flags |= MIME_WIN_PREPARE;
     if (w->ExStyle & WS_EX_TOPMOST)
         c->flags |= MIME_WIN_TOPMOST;
     if (w->Style & WS_MINIMIZE)

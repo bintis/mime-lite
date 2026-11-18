@@ -13,7 +13,8 @@
 typedef struct VECTORED_HANDLER {
     LIST_ENTRY Links;
     PVECTORED_EXCEPTION_HANDLER Handler;
-    ULONG Refs;
+    LONG Refs;
+    BOOLEAN Removed;
 } VECTORED_HANDLER;
 
 static LIST_ENTRY g_vectored = {&g_vectored, &g_vectored};
@@ -28,6 +29,7 @@ static PVOID add_handler(PLIST_ENTRY list, ULONG first, PVECTORED_EXCEPTION_HAND
         return nullptr;
     h->Handler = handler;
     h->Refs = 1;
+    h->Removed = FALSE;
     RtlAcquireSRWLockExclusive(&g_vectored_lock);
     if (first)
         InsertHeadList(list, &h->Links);
@@ -40,16 +42,22 @@ static PVOID add_handler(PLIST_ENTRY list, ULONG first, PVECTORED_EXCEPTION_HAND
 static ULONG remove_handler(PLIST_ENTRY list, PVOID handle)
 {
     ULONG found = 0;
+    BOOLEAN free_now = FALSE;
     RtlAcquireSRWLockExclusive(&g_vectored_lock);
     for (PLIST_ENTRY e = list->Flink; e != list; e = e->Flink) {
-        if (e == handle) {
-            RemoveEntryList(e);
+        VECTORED_HANDLER *h = CONTAINING_RECORD(e, VECTORED_HANDLER, Links);
+        if (h == handle && !h->Removed) {
+            h->Removed = TRUE;
             found = 1;
+            if (__atomic_sub_fetch(&h->Refs, 1, __ATOMIC_SEQ_CST) == 0) {
+                RemoveEntryList(&h->Links);
+                free_now = TRUE;
+            }
             break;
         }
     }
     RtlReleaseSRWLockExclusive(&g_vectored_lock);
-    if (found)
+    if (free_now)
         RtlFreeHeap(NtCurrentPeb()->ProcessHeap, 0, handle);
     return found;
 }
@@ -97,20 +105,50 @@ NTDLL_EXPORT void NTAPI RtlSetUnhandledExceptionFilter(PVOID filter)
     g_unhandled_filter = filter;
 }
 
+static VECTORED_HANDLER *pin_next_handler(PLIST_ENTRY list, PLIST_ENTRY start)
+{
+    for (PLIST_ENTRY e = start; e != list; e = e->Flink) {
+        VECTORED_HANDLER *cand = CONTAINING_RECORD(e, VECTORED_HANDLER, Links);
+        if (!cand->Removed) {
+            __atomic_add_fetch(&cand->Refs, 1, __ATOMIC_SEQ_CST);
+            return cand;
+        }
+    }
+    return nullptr;
+}
+
 static LONG call_handlers(PLIST_ENTRY list, PEXCEPTION_RECORD record, PCONTEXT context)
 {
     EXCEPTION_POINTERS info = {record, context};
     LONG result = EXCEPTION_CONTINUE_SEARCH;
     RtlAcquireSRWLockShared(&g_vectored_lock);
-    for (PLIST_ENTRY e = list->Flink; e != list; e = e->Flink) {
-        VECTORED_HANDLER *h = CONTAINING_RECORD(e, VECTORED_HANDLER, Links);
-        RtlReleaseSRWLockShared(&g_vectored_lock);
-        result = h->Handler(&info);
-        RtlAcquireSRWLockShared(&g_vectored_lock);
-        if (result == EXCEPTION_CONTINUE_EXECUTION)
-            break;
-    }
+    VECTORED_HANDLER *h = pin_next_handler(list, list->Flink);
     RtlReleaseSRWLockShared(&g_vectored_lock);
+    while (h) {
+        result = h->Handler(&info);
+        VECTORED_HANDLER *next = nullptr;
+        RtlAcquireSRWLockShared(&g_vectored_lock);
+        if (!h->Removed) {
+            if (result != EXCEPTION_CONTINUE_EXECUTION)
+                next = pin_next_handler(list, h->Links.Flink);
+            __atomic_sub_fetch(&h->Refs, 1, __ATOMIC_SEQ_CST);
+            RtlReleaseSRWLockShared(&g_vectored_lock);
+        } else {
+            RtlReleaseSRWLockShared(&g_vectored_lock);
+            BOOLEAN free_h = FALSE;
+            RtlAcquireSRWLockExclusive(&g_vectored_lock);
+            if (result != EXCEPTION_CONTINUE_EXECUTION)
+                next = pin_next_handler(list, h->Links.Flink);
+            if (__atomic_sub_fetch(&h->Refs, 1, __ATOMIC_SEQ_CST) == 0) {
+                RemoveEntryList(&h->Links);
+                free_h = TRUE;
+            }
+            RtlReleaseSRWLockExclusive(&g_vectored_lock);
+            if (free_h)
+                RtlFreeHeap(NtCurrentPeb()->ProcessHeap, 0, h);
+        }
+        h = next;
+    }
     return result;
 }
 

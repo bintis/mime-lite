@@ -1793,6 +1793,15 @@ static BOOL prepare_draw(D3dContext *c)
     for (UINT i = 0; i < c->vb_high; i++)
         D3dContextUse(c, c->vb[i]);
     D3dContextUse(c, c->ib);
+    for (UINT i = 0; i < c->rtv_count; i++)
+        if (c->rtv[i])
+            D3dResourceMarkWritten(c->rtv[i]->resource);
+    if (c->dsv)
+        D3dResourceMarkWritten(c->dsv->resource);
+    if (writes_views(c))
+        for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; i++)
+            if (c->om_uav[i])
+                D3dResourceMarkWritten(c->om_uav[i]->resource);
     return TRUE;
 }
 
@@ -1905,6 +1914,9 @@ static BOOL prepare_dispatch(D3dContext *c)
         D3dQueriesOpen(c, cmd, FALSE);
     VkShaderStageFlagBits stage = VK_SHADER_STAGE_COMPUTE_BIT;
     device->vk.vkCmdBindShadersEXT(cmd, 1, &stage, &c->stages[D3D_CS].shader->shader);
+    for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; i++)
+        if (c->stages[D3D_CS].uav[i])
+            D3dResourceMarkWritten(c->stages[D3D_CS].uav[i]->resource);
     return TRUE;
 }
 
@@ -2203,9 +2215,11 @@ static void STDMETHODCALLTYPE execute_command_list(ID3D11DeviceContext4 *iface, 
     D3dContextFlush(c);
     UINT64 serial = D3dSubmit(c->child.device, list->cmd, nullptr, nullptr);
     list->last_serial = serial;
-    for (UINT i = 0; i < list->resource_count; i++)
+    for (UINT i = 0; i < list->resource_count; i++) {
         if (list->resources[i]->last_use < serial)
             list->resources[i]->last_use = serial;
+        D3dResourceMarkWritten(list->resources[i]);
+    }
     if (!restore)
         clear_state(c);
 }

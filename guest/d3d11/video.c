@@ -673,7 +673,7 @@ void *D3dVideoDeviceInterface(D3dDevice *device, REFIID riid)
     if (!IsEqualGUID(riid, &IID_ID3D11VideoDevice) && !IsEqualGUID(riid, &IID_ID3D11VideoDevice1))
         return nullptr;
     D3dVideoProbe(device);
-    return device->video_count ? &device->video : nullptr;
+    return &device->video;
 }
 
 /* ------------------------------------------------------------------ the context */
@@ -900,6 +900,35 @@ static HRESULT STDMETHODCALLTYPE vc_SubmitDecoderBuffers(ID3D11VideoContext1 *if
     return S_OK;
 }
 
+static HRESULT STDMETHODCALLTYPE vc_SubmitDecoderBuffers1(ID3D11VideoContext1 *iface, ID3D11VideoDecoder *decoder,
+                                                          UINT count, const D3D11_VIDEO_DECODER_BUFFER_DESC1 *descs)
+{
+    if (!count || !descs)
+        return E_INVALIDARG;
+    D3D11_VIDEO_DECODER_BUFFER_DESC stack_descs[16];
+    D3D11_VIDEO_DECODER_BUFFER_DESC *mapped =
+        count <= RTL_NUMBER_OF(stack_descs)
+            ? stack_descs
+            : HeapAlloc(GetProcessHeap(), 0, (SIZE_T)count * sizeof(*mapped));
+    if (!mapped)
+        return E_OUTOFMEMORY;
+    memset(mapped, 0, (SIZE_T)count * sizeof(*mapped));
+    for (UINT i = 0; i < count; i++) {
+        if (descs[i].IVSize || descs[i].SubSampleMappingCount) {
+            if (mapped != stack_descs)
+                HeapFree(GetProcessHeap(), 0, mapped);
+            return E_INVALIDARG;
+        }
+        mapped[i].BufferType = descs[i].BufferType;
+        mapped[i].DataOffset = descs[i].DataOffset;
+        mapped[i].DataSize = descs[i].DataSize;
+    }
+    HRESULT hr = vc_SubmitDecoderBuffers(iface, decoder, count, mapped);
+    if (mapped != stack_descs)
+        HeapFree(GetProcessHeap(), 0, mapped);
+    return hr;
+}
+
 /* the host decodes once previously submitted graphics work is done, since it may touch the texture. */
 static HRESULT STDMETHODCALLTYPE vc_DecoderEndFrame(ID3D11VideoContext1 *iface, ID3D11VideoDecoder *decoder)
 {
@@ -945,10 +974,12 @@ static HRESULT STDMETHODCALLTYPE vc_DecoderEndFrame(ID3D11VideoContext1 *iface, 
             info.bitstream_size = d->bits_size;
             if (device->vk.vkMxVideoDecode(device->vk.device, &info, (UINT64)v->resource->tex.image,
                                              v->desc.Texture2D.ArraySlice) != VK_SUCCESS) {
+                --device->video_value;
                 D3dLog("d3d11: a video frame was not sent to the host");
                 hr = E_FAIL;
             }
             D3dContextUse(c, v->resource);
+            D3dResourceMarkWritten(v->resource);
         }
     }
     v->iface.lpVtbl->Release(&v->iface);
@@ -985,5 +1016,5 @@ void *D3dVideoContextInterface(D3dContext *c, REFIID riid)
         (!IsEqualGUID(riid, &IID_ID3D11VideoContext) && !IsEqualGUID(riid, &IID_ID3D11VideoContext1)))
         return nullptr;
     D3dVideoProbe(c->child.device);
-    return c->child.device->video_count ? &c->video : nullptr;
+    return &c->video;
 }

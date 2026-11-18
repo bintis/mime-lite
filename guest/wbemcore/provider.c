@@ -264,9 +264,27 @@ static BOOL os_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_str(o, L"Organization", org);
     wb_free(owner);
     wb_free(org);
-    ULONG needed = 0;
+    ULONG needed = 0, procs = 1;
     NtQuerySystemInformation(SystemProcessInformation, nullptr, 0, &needed);
-    put_uint(o, L"NumberOfProcesses", 0);
+    if (needed) {
+        ULONG cap = needed + 4096;
+        BYTE *buf = wb_alloc(cap);
+        if (buf && NT_SUCCESS(NtQuerySystemInformation(SystemProcessInformation, buf, cap, &needed))) {
+            procs = 0;
+            SIZE_T off = 0;
+            while (off + sizeof(ULONG) <= needed) {
+                procs++;
+                ULONG step = *(const ULONG *)(buf + off);
+                if (!step || off + step > needed)
+                    break;
+                off += step;
+            }
+            if (!procs)
+                procs = 1;
+        }
+        wb_free(buf);
+    }
+    put_uint(o, L"NumberOfProcesses", procs);
     BOOL more = emit(context, o);
     wo_free(o);
     wb_free(name);
@@ -942,6 +960,287 @@ static BOOL partition_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     return TRUE;
 }
 
+/* ------------------------------------------------------------------ SMBIOS hardware classes */
+
+#define RSMB_SIGNATURE 0x52534D42u
+
+typedef struct SmbiosRaw {
+    BYTE *buf;
+    UINT len;
+    BYTE major, minor;
+    const BYTE *table;
+    UINT table_len;
+} SmbiosRaw;
+
+static BOOL smbios_load(SmbiosRaw *out)
+{
+    memset(out, 0, sizeof(*out));
+    UINT n = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, nullptr, 0);
+    if (n < 8)
+        return FALSE;
+    BYTE *buf = wb_alloc(n);
+    if (!buf)
+        return FALSE;
+    if (GetSystemFirmwareTable(RSMB_SIGNATURE, 0, buf, n) != n) {
+        wb_free(buf);
+        return FALSE;
+    }
+    DWORD tlen = 0;
+    memcpy(&tlen, buf + 4, 4);
+    if (tlen > n - 8)
+        tlen = n - 8;
+    out->buf = buf;
+    out->len = n;
+    out->major = buf[1];
+    out->minor = buf[2];
+    out->table = buf + 8;
+    out->table_len = tlen;
+    return TRUE;
+}
+
+static const BYTE *smbios_find(const SmbiosRaw *s, BYTE type, UINT *formatted_len, const BYTE **strings_end)
+{
+    UINT at = 0;
+    while (at + 4 <= s->table_len) {
+        BYTE t = s->table[at];
+        BYTE flen = s->table[at + 1];
+        if (flen < 4 || at + flen > s->table_len)
+            break;
+        UINT str = at + flen;
+        while (str + 1 < s->table_len && (s->table[str] != 0 || s->table[str + 1] != 0))
+            str++;
+        if (str + 2 > s->table_len)
+            break;
+        if (t == type) {
+            if (formatted_len)
+                *formatted_len = flen;
+            if (strings_end)
+                *strings_end = s->table + str + 2;
+            return s->table + at;
+        }
+        if (t == 127)
+            break;
+        at = str + 2;
+    }
+    return nullptr;
+}
+
+static WCHAR *smbios_str(const BYTE *entry, UINT flen, const BYTE *end, UINT field_offset)
+{
+    if (!entry || field_offset >= flen)
+        return nullptr;
+    BYTE index = entry[field_offset];
+    if (!index)
+        return nullptr;
+    const BYTE *p = entry + flen;
+    for (BYTE cur = 1; p < end && *p; cur++) {
+        const BYTE *q = p;
+        while (q < end && *q)
+            q++;
+        if (cur == index) {
+            int chars = MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)(q - p), nullptr, 0);
+            if (chars <= 0)
+                return nullptr;
+            WCHAR *w = wb_alloc((SIZE_T)(chars + 1) * sizeof(WCHAR));
+            if (!w)
+                return nullptr;
+            MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)(q - p), w, chars);
+            w[chars] = 0;
+            return w;
+        }
+        p = q + 1;
+    }
+    return nullptr;
+}
+
+/* MM/DD/YYYY or MM/DD/YY -> YYYYMMDD000000.000000+000 */
+static WCHAR *smbios_bios_date(const WCHAR *src)
+{
+    if (!src)
+        return nullptr;
+    while (*src == ' ' || *src == '\t')
+        src++;
+    UINT parts[3] = {}, digits[3] = {};
+    for (int i = 0; i < 3; i++) {
+        while (*src >= '0' && *src <= '9') {
+            parts[i] = parts[i] * 10 + (UINT)(*src++ - '0');
+            digits[i]++;
+        }
+        if (i < 2) {
+            if (*src != '/' && *src != '-')
+                return nullptr;
+            src++;
+        }
+    }
+    if (digits[0] != 2 || digits[1] != 2 || (digits[2] != 4 && digits[2] != 2))
+        return nullptr;
+    UINT year = digits[2] == 2 ? (parts[2] >= 70 ? 1900 + parts[2] : 2000 + parts[2]) : parts[2];
+    if (parts[0] < 1 || parts[0] > 12 || parts[1] < 1 || parts[1] > 31)
+        return nullptr;
+    return wb_format(L"%04u%02u%02u000000.000000+000", year, parts[0], parts[1]);
+}
+
+static BOOL bios_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    (void)ns;
+    SmbiosRaw raw;
+    BOOL ok = smbios_load(&raw);
+    UINT flen0 = 0, flen1 = 0;
+    const BYTE *end0 = nullptr, *end1 = nullptr;
+    const BYTE *e0 = ok ? smbios_find(&raw, 0, &flen0, &end0) : nullptr;
+    const BYTE *e1 = ok ? smbios_find(&raw, 1, &flen1, &end1) : nullptr;
+    WCHAR *vendor = smbios_str(e0, flen0, end0, 4);
+    WCHAR *bver = smbios_str(e0, flen0, end0, 5);
+    WCHAR *bdate_raw = smbios_str(e0, flen0, end0, 8);
+    WCHAR *bdate = smbios_bios_date(bdate_raw);
+    WCHAR *serial = smbios_str(e1, flen1, end1, 7);
+    if (!vendor)
+        vendor = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"BIOSVendor");
+    if (!bver)
+        bver = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"BIOSVersion");
+
+    WObj *o = wo_spawn(c);
+    const WCHAR *ver_str = bver ? bver : L"MIME - 1";
+    const WCHAR *mfg_str = vendor ? vendor : L"American Megatrends Inc.";
+    put_str(o, L"Name", ver_str);
+    put_str(o, L"Caption", ver_str);
+    put_str(o, L"Description", ver_str);
+    put_str(o, L"Version", ver_str);
+    put_str(o, L"SMBIOSBIOSVersion", ver_str);
+    put_str(o, L"SoftwareElementID", ver_str);
+    put_str(o, L"Manufacturer", mfg_str);
+    put_str(o, L"SerialNumber", serial ? serial : L"0");
+    put_str(o, L"ReleaseDate", bdate ? bdate : L"20240101000000.000000+000");
+    put_str(o, L"Status", L"OK");
+    put_str(o, L"CurrentLanguage", L"en|US|iso8859-1");
+    put_bool(o, L"PrimaryBIOS", TRUE);
+    put_bool(o, L"SMBIOSPresent", TRUE);
+    put_uint(o, L"SMBIOSMajorVersion", ok ? raw.major : 3);
+    put_uint(o, L"SMBIOSMinorVersion", ok ? raw.minor : 0);
+    put_uint(o, L"SystemBiosMajorVersion", e0 && flen0 >= 0x16 ? e0[0x14] : 0xFF);
+    put_uint(o, L"SystemBiosMinorVersion", e0 && flen0 >= 0x16 ? e0[0x15] : 0xFF);
+    put_uint(o, L"EmbeddedControllerMajorVersion", e0 && flen0 >= 0x18 ? e0[0x16] : 0xFF);
+    put_uint(o, L"EmbeddedControllerMinorVersion", e0 && flen0 >= 0x18 ? e0[0x17] : 0xFF);
+    put_uint(o, L"SoftwareElementState", 3);
+    put_uint(o, L"TargetOperatingSystem", 0);
+    const WCHAR *bvers[1] = {ver_str};
+    put_strings(o, L"BIOSVersion", bvers, 1);
+
+    BOOL more = emit(context, o);
+    wo_free(o);
+    wb_free(vendor);
+    wb_free(bver);
+    wb_free(bdate_raw);
+    wb_free(bdate);
+    wb_free(serial);
+    wb_free(raw.buf);
+    return more;
+}
+
+static BOOL baseboard_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    (void)ns;
+    SmbiosRaw raw;
+    BOOL ok = smbios_load(&raw);
+    UINT flen2 = 0, flen1 = 0;
+    const BYTE *end2 = nullptr, *end1 = nullptr;
+    const BYTE *e2 = ok ? smbios_find(&raw, 2, &flen2, &end2) : nullptr;
+    const BYTE *e1 = ok ? smbios_find(&raw, 1, &flen1, &end1) : nullptr;
+    WCHAR *mfg = smbios_str(e2, flen2, end2, 4);
+    WCHAR *prod = smbios_str(e2, flen2, end2, 5);
+    WCHAR *ver = smbios_str(e2, flen2, end2, 6);
+    WCHAR *ser = smbios_str(e2, flen2, end2, 7);
+    if (!mfg)
+        mfg = smbios_str(e1, flen1, end1, 4);
+    if (!prod)
+        prod = smbios_str(e1, flen1, end1, 5);
+    if (!ser)
+        ser = smbios_str(e1, flen1, end1, 7);
+    if (!mfg)
+        mfg = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"BaseBoardManufacturer");
+    if (!prod)
+        prod = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"BaseBoardProduct");
+
+    WObj *o = wo_spawn(c);
+    put_str(o, L"Tag", L"Base Board");
+    put_str(o, L"Name", L"Base Board");
+    put_str(o, L"Caption", L"Base Board");
+    put_str(o, L"Description", L"Base Board");
+    put_str(o, L"CreationClassName", L"Win32_BaseBoard");
+    put_str(o, L"Manufacturer", mfg ? mfg : L"Microsoft Corporation");
+    put_str(o, L"Product", prod ? prod : L"Base Board");
+    put_str(o, L"Model", L"Base Board");
+    put_str(o, L"Version", ver ? ver : L"1.0");
+    put_str(o, L"SerialNumber", ser ? ser : L"0");
+    put_str(o, L"Status", L"OK");
+    put_bool(o, L"HostingBoard", TRUE);
+    put_bool(o, L"PoweredOn", TRUE);
+    put_bool(o, L"HotSwappable", FALSE);
+    put_bool(o, L"Removable", FALSE);
+    put_bool(o, L"Replaceable", TRUE);
+    put_bool(o, L"RequiresDaughterBoard", FALSE);
+    put_bool(o, L"SpecialRequirements", FALSE);
+
+    BOOL more = emit(context, o);
+    wo_free(o);
+    wb_free(mfg);
+    wb_free(prod);
+    wb_free(ver);
+    wb_free(ser);
+    wb_free(raw.buf);
+    return more;
+}
+
+static BOOL csproduct_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    (void)ns;
+    SmbiosRaw raw;
+    BOOL ok = smbios_load(&raw);
+    UINT flen1 = 0;
+    const BYTE *end1 = nullptr;
+    const BYTE *e1 = ok ? smbios_find(&raw, 1, &flen1, &end1) : nullptr;
+    WCHAR *vendor = smbios_str(e1, flen1, end1, 4);
+    WCHAR *name = smbios_str(e1, flen1, end1, 5);
+    WCHAR *ver = smbios_str(e1, flen1, end1, 6);
+    WCHAR *serial = smbios_str(e1, flen1, end1, 7);
+    WCHAR *sku = smbios_str(e1, flen1, end1, 25);
+    if (!vendor)
+        vendor = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemManufacturer");
+    if (!name)
+        name = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemProductName");
+    WCHAR uuid[40] = L"00000000-0000-0000-0000-000000000000";
+    if (e1 && flen1 >= 24) {
+        const BYTE *u = e1 + 8;
+        _snwprintf(uuid, RTL_NUMBER_OF(uuid),
+                   L"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+                   u[3], u[2], u[1], u[0], u[5], u[4], u[7], u[6],
+                   u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+        uuid[RTL_NUMBER_OF(uuid) - 1] = 0;
+    }
+
+    WObj *o = wo_spawn(c);
+    const WCHAR *prod_name = name ? name : L"Microsoft Surface";
+    put_str(o, L"Name", prod_name);
+    put_str(o, L"Caption", L"Computer System Product");
+    put_str(o, L"Description", L"Computer System Product");
+    put_str(o, L"Vendor", vendor ? vendor : L"Microsoft Corporation");
+    put_str(o, L"Version", ver ? ver : L"1.0");
+    put_str(o, L"IdentifyingNumber", serial ? serial : L"0");
+    if (sku)
+        put_str(o, L"SKUNumber", sku);
+    put_str(o, L"UUID", uuid);
+
+    BOOL more = emit(context, o);
+    wo_free(o);
+    wb_free(vendor);
+    wb_free(name);
+    wb_free(ver);
+    wb_free(serial);
+    wb_free(sku);
+    wb_free(raw.buf);
+    return more;
+}
+
 /* ------------------------------------------------------------------ the table */
 
 typedef struct Native {
@@ -951,11 +1250,12 @@ typedef struct Native {
 } Native;
 
 static const Native NATIVES[] = {
-    {L"Win32_OperatingSystem", os_enum, nullptr}, {L"Win32_ComputerSystem", computer_enum, nullptr},
-    {L"Win32_Processor", processor_enum, nullptr}, {L"Win32_PhysicalMemory", memory_enum, nullptr},
-    {L"Win32_LogicalDisk", disk_enum, nullptr},    {L"Win32_VideoController", video_enum, nullptr},
-    {L"Win32_Battery", battery_enum, nullptr},    {L"Win32_DiskDrive", diskdrive_enum, nullptr},
-    {L"Win32_DiskPartition", partition_enum, nullptr},
+    {L"Win32_OperatingSystem", os_enum, nullptr},     {L"Win32_ComputerSystem", computer_enum, nullptr},
+    {L"Win32_Processor", processor_enum, nullptr},    {L"Win32_PhysicalMemory", memory_enum, nullptr},
+    {L"Win32_LogicalDisk", disk_enum, nullptr},       {L"Win32_VideoController", video_enum, nullptr},
+    {L"Win32_Battery", battery_enum, nullptr},        {L"Win32_DiskDrive", diskdrive_enum, nullptr},
+    {L"Win32_DiskPartition", partition_enum, nullptr}, {L"Win32_BIOS", bios_enum, nullptr},
+    {L"Win32_BaseBoard", baseboard_enum, nullptr},    {L"Win32_ComputerSystemProduct", csproduct_enum, nullptr},
     {L"Win32_Service", service_enum, service_method},
 };
 

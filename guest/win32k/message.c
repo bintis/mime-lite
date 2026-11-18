@@ -987,6 +987,8 @@ static void get_message_hook(W32THREAD *t, MSG *m, UINT flags)
 BOOL NTAPI NtUserGetMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max)
 {
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     MSG m;
     memset(&m, 0, sizeof(m));
@@ -1006,6 +1008,8 @@ BOOL NTAPI NtUserGetMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max)
 BOOL NTAPI NtUserPeekMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max, UINT flags)
 {
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     MSG m;
     memset(&m, 0, sizeof(m));
@@ -1025,6 +1029,8 @@ BOOL NTAPI NtUserPeekMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max, UINT 
 BOOL NTAPI NtUserWaitMessage(void)
 {
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     if (t) {
         t->LastRead = W32TickCount();
@@ -1134,6 +1140,8 @@ DWORD NTAPI NtUserMsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *user_ha
     }
     resolve_standard_handles(handles, count);
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     LONG64 deadline = timeout == WAIT_FOREVER ? -1 : (LONG64)now_ms() + timeout;
     DWORD result = WAIT_FAILED_VALUE;

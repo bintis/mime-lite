@@ -986,6 +986,29 @@ HRESULT WINAPI MFCreateSourceReaderFromMediaSource(IMFMediaSource *source, IMFAt
     return S_OK;
 }
 
+HRESULT WINAPI MFCreateSourceReaderFromURL(LPCWSTR url, IMFAttributes *attributes, IMFSourceReader **out)
+{
+    (void)attributes;
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!url)
+        return E_INVALIDARG;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE_;
+}
+
+HRESULT WINAPI MFCreateSourceReaderFromByteStream(IMFByteStream *stream, IMFAttributes *attributes,
+                                                  IMFSourceReader **out)
+{
+    (void)attributes;
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!stream)
+        return E_INVALIDARG;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE_;
+}
+
 /*
  * a sink writer encodes samples into a container, which needs the media sinks for the containers and the encoders for
  * the streams, and none of them is here. a url or byte stream names a container no sink is known for, and a media

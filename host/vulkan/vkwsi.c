@@ -40,6 +40,7 @@ typedef unsigned long VisualID;
 #define OWNER_IDLE_NS 500000000ull
 /* how long a presenter outlives its last swapchain, for the one a resize makes next. */
 #define PARK_NS 500000000ull
+#define HIDE_NS 1000000000ull
 #define MAX_PARKED 16
 /* a capture keeps a copy of each frame this long, for the captures that follow it. */
 #define LAST_KEEP_NS 5000000000ull
@@ -162,12 +163,18 @@ struct Presenter {
     uint32_t window;
     uint32_t source; /* the window of the guest it presents for, 0 when a window has one presenter. */
     uint32_t last_source; /* the window the last image was made for. */
+    MvkTarget last_target;
     MvkTarget placed; /* the last the guest told of its layer, under g_presenters_lock. */
     MvkConnection *conn;
     int refs;
     pthread_mutex_t lock;
     uint32_t generation;
     bool attached;
+    bool hidden;
+    bool needs_reshow;
+    bool reshow_queued;
+    bool hide_scheduled;
+    uint64_t hide_until;
 
     VkSurfaceKHR surface;
     uint32_t checked_family;
@@ -237,6 +244,7 @@ struct Presenter {
     MimeRect info_client;
     uint64_t info_serial;
     VkQueue last_queue;
+    uint32_t last_family;
     VkBuffer readback;
     VkDeviceMemory readback_memory;
     uint8_t *readback_map;
@@ -255,6 +263,8 @@ typedef struct PresentJob {
     VkQueue queue;
     uint32_t family;
     uint64_t ready; /* the value of the ready timeline the guest's semaphores signal, 0 for none. */
+    Presenter *reshow_presenter;
+    uint64_t reshow_serial;
 } PresentJob;
 
 typedef struct MvkWsi {
@@ -276,6 +286,7 @@ typedef struct MvkWsi {
         Presenter *presenter;
         uint64_t until;
     } parked[MAX_PARKED];
+    Presenter *hide_parked[MAX_PARKED];
     PFN_vkDestroySurfaceKHR DestroySurface;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR SurfaceSupport;
     PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR SurfaceCapabilities;
@@ -789,6 +800,8 @@ static void presenter_put(MvkConnection *c, Presenter *p)
     }
 }
 
+static void presenter_hide_park(MvkConnection *c, Presenter *p);
+
 static void *parking_main(void *arg)
 {
     MvkConnection *c = arg;
@@ -797,7 +810,7 @@ static void *parking_main(void *arg)
     pthread_mutex_lock(&w->park_lock);
     while (!w->park_stop) {
         uint64_t now = mime_now_ns(), next = 0;
-        Presenter *gone = nullptr;
+        Presenter *gone = nullptr, *hide_gone = nullptr;
         for (int i = 0; i < MAX_PARKED && !gone; i++) {
             if (!w->parked[i].presenter)
                 continue;
@@ -808,9 +821,45 @@ static void *parking_main(void *arg)
                 next = w->parked[i].until;
             }
         }
+        for (int i = 0; i < MAX_PARKED && !gone && !hide_gone; i++) {
+            Presenter *hp = w->hide_parked[i];
+            if (!hp)
+                continue;
+            uint64_t due = __atomic_load_n(&hp->hide_until, __ATOMIC_ACQUIRE);
+            if (due <= now) {
+                hide_gone = hp;
+                w->hide_parked[i] = nullptr;
+            } else if (!next || due < next) {
+                next = due;
+            }
+        }
         if (gone) {
             pthread_mutex_unlock(&w->park_lock);
             presenter_put(c, gone);
+            pthread_mutex_lock(&w->park_lock);
+        } else if (hide_gone) {
+            pthread_mutex_unlock(&w->park_lock);
+            bool re_park = false;
+            pthread_mutex_lock(&hide_gone->lock);
+            hide_gone->hide_scheduled = false;
+            uint64_t cur = mime_now_ns();
+            if (hide_gone->hidden && hide_gone->hide_until <= cur && has_window_images(hide_gone)) {
+                pthread_mutex_lock(&c->queue_lock);
+                if (hide_gone->last_queue)
+                    c->fn.vkQueueWaitIdle(hide_gone->last_queue);
+                else
+                    c->fn.vkDeviceWaitIdle(c->device);
+                pthread_mutex_unlock(&c->queue_lock);
+                drop_window_images(c, hide_gone);
+            } else if (hide_gone->hidden && hide_gone->hide_until > cur && has_window_images(hide_gone)) {
+                hide_gone->hide_scheduled = true;
+                hide_gone->refs++;
+                re_park = true;
+            }
+            pthread_mutex_unlock(&hide_gone->lock);
+            if (re_park)
+                presenter_hide_park(c, hide_gone);
+            presenter_put(c, hide_gone);
             pthread_mutex_lock(&w->park_lock);
         } else if (next) {
             struct timespec ts;
@@ -824,6 +873,47 @@ static void *parking_main(void *arg)
     }
     pthread_mutex_unlock(&w->park_lock);
     return nullptr;
+}
+
+static void presenter_hide_park(MvkConnection *c, Presenter *p)
+{
+    MvkWsi *w = c->wsi;
+    if (!w) {
+        pthread_mutex_lock(&p->lock);
+        p->hide_scheduled = false;
+        pthread_mutex_unlock(&p->lock);
+        presenter_put(c, p);
+        return;
+    }
+    pthread_mutex_lock(&w->park_lock);
+    if (!w->park_running && !w->park_stop)
+        w->park_running = !pthread_create(&w->park_thread, nullptr, parking_main, c);
+    int slot = -1;
+    bool held = false;
+    for (int i = 0; i < MAX_PARKED && w->park_running && !w->park_stop; i++) {
+        if (w->hide_parked[i] == p) {
+            slot = i;
+            held = true;
+            break;
+        }
+        if (!w->hide_parked[i] && slot < 0)
+            slot = i;
+    }
+    if (slot >= 0 && !held) {
+        w->hide_parked[slot] = p;
+        pthread_cond_broadcast(&w->park_cond);
+    } else if (held) {
+        pthread_cond_broadcast(&w->park_cond);
+    }
+    pthread_mutex_unlock(&w->park_lock);
+    if (slot < 0 || held) {
+        if (slot < 0) {
+            pthread_mutex_lock(&p->lock);
+            p->hide_scheduled = false;
+            pthread_mutex_unlock(&p->lock);
+        }
+        presenter_put(c, p);
+    }
 }
 
 /*
@@ -872,8 +962,13 @@ static void stop_parking(MvkConnection *c)
         if (w->parked[i].presenter)
             presenter_put(c, w->parked[i].presenter);
         w->parked[i].presenter = nullptr;
+        if (w->hide_parked[i])
+            presenter_put(c, w->hide_parked[i]);
+        w->hide_parked[i] = nullptr;
     }
 }
+
+static void presenter_try_reshow(Presenter *p);
 
 void mime_vk_window_lost(uint32_t id)
 {
@@ -885,6 +980,8 @@ void mime_vk_window_lost(uint32_t id)
         pthread_mutex_lock(&p->lock);
         p->generation++;
         p->attached = false;
+        p->hidden = false;
+        p->needs_reshow = false;
         /* the presenting thread's last present may still use the host swapchain: the queues go idle first. */
         if (p->surface || has_window_images(p)) {
             MvkConnection *c = p->conn;
@@ -900,22 +997,52 @@ void mime_vk_window_lost(uint32_t id)
 
 void mime_vk_window_hidden(uint32_t id)
 {
+    Presenter *to_hide[MAX_PRESENTERS];
+    int count = 0;
+    uint64_t until = mime_now_ns() + HIDE_NS;
     pthread_mutex_lock(&g_presenters_lock);
     for (int i = 0; i < MAX_PRESENTERS; i++) {
         Presenter *p = g_presenters[i];
         if (!p || p->window != id)
             continue;
         pthread_mutex_lock(&p->lock);
-        if (has_window_images(p)) {
-            MvkConnection *c = p->conn;
-            pthread_mutex_lock(&c->queue_lock);
-            c->fn.vkDeviceWaitIdle(c->device);
-            pthread_mutex_unlock(&c->queue_lock);
-            drop_window_images(c, p);
+        p->hidden = true;
+        p->needs_reshow = true;
+        __atomic_store_n(&p->hide_until, until, __ATOMIC_RELEASE);
+        if (has_window_images(p) && !p->hide_scheduled) {
+            p->hide_scheduled = true;
+            p->refs++;
+            to_hide[count++] = p;
         }
         pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_presenters_lock);
+    for (int i = 0; i < count; i++)
+        presenter_hide_park(to_hide[i]->conn, to_hide[i]);
+}
+
+void mime_vk_window_shown(uint32_t id)
+{
+    Presenter *to_show[MAX_PRESENTERS];
+    int count = 0;
+    pthread_mutex_lock(&g_presenters_lock);
+    for (int i = 0; i < MAX_PRESENTERS; i++) {
+        Presenter *p = g_presenters[i];
+        if (!p || p->window != id)
+            continue;
+        pthread_mutex_lock(&p->lock);
+        p->hidden = false;
+        if (p->needs_reshow && p->shown_from && p->last_queue) {
+            p->refs++;
+            to_show[count++] = p;
+        }
+        pthread_mutex_unlock(&p->lock);
+    }
+    pthread_mutex_unlock(&g_presenters_lock);
+    for (int i = 0; i < count; i++) {
+        presenter_try_reshow(to_show[i]);
+        presenter_put(to_show[i]->conn, to_show[i]);
+    }
 }
 
 /* takes the host window from the ui and makes the surface, outside the presenter's lock. */
@@ -2283,8 +2410,8 @@ static void refresh_shadow(Presenter *p, const MimeUiFrame *frame)
 }
 
 /* under the presenter lock: returns false if the window will show nothing. */
-static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family, const Waits *waits, Swapchain *s,
-                 uint32_t index, const MimeUiFrame *frame, MimeRect client)
+static bool show_ex(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family, const Waits *waits, Swapchain *s,
+                    uint32_t index, const MimeUiFrame *frame, MimeRect client, bool re_show)
 {
     MvkWsi *w = c->wsi;
     if (!p->surface)
@@ -2374,6 +2501,7 @@ static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family,
             drop_last(c, p);
         }
         p->last_queue = queue;
+        p->last_family = family;
         p->tone = (Tone){};
         if (s->space && convert_target(c, p, &p->convert, s->extent, p->space)) {
             p->tone = tone_of(s, told);
@@ -2401,10 +2529,11 @@ static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family,
         all.stages[all.count++] = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSemaphore signals[2] = {p->done[target], s->released[index]};
         uint64_t signal_values[2] = {0, 0};
+        uint32_t sig_count = re_show ? 1u : 2u;
         VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, all.count,
-                                                all.values, 2, signal_values};
+                                                all.values, sig_count, signal_values};
         VkSubmitInfo submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO, c->timelines ? &values : nullptr, all.count, all.semaphores,
-                               all.stages, 1, &f->cmd, 2, signals};
+                               all.stages, 1, &f->cmd, sig_count, signals};
         c->fn.vkResetFences(c->device, 1, &f->fence);
         pthread_mutex_lock(&c->queue_lock);
         if (c->fn.vkQueueSubmit(queue, 1, &submit, f->fence) != VK_SUCCESS) {
@@ -2414,7 +2543,8 @@ static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family,
             pthread_mutex_unlock(&c->queue_lock);
             return false;
         }
-        s->pending[index] = true;
+        if (!re_show)
+            s->pending[index] = true;
         VkPresentInfoKHR info = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, nullptr, 1, &p->done[target], 1, &p->swapchain,
                                  &target, nullptr};
         pthread_rwlock_rdlock(&g_swapchain_lock);
@@ -2423,9 +2553,16 @@ static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family,
         pthread_mutex_unlock(&c->queue_lock);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
             p->stale = true;
+        p->needs_reshow = false;
         return true;
     }
     return false;
+}
+
+static bool show(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t family, const Waits *waits, Swapchain *s,
+                 uint32_t index, const MimeUiFrame *frame, MimeRect client)
+{
+    return show_ex(c, p, queue, family, waits, s, index, frame, client, false);
 }
 
 /* the part of the client area that shows, empty when none does. */
@@ -2483,6 +2620,7 @@ static void present_one(MvkConnection *c, VkQueue queue, uint32_t family, const 
                 refresh_shadow(p, &frame);
             pthread_mutex_lock(&p->lock);
             p->last_source = t->source;
+            p->last_target = *t;
             shown = show(c, p, queue, family, waits, s, index, &frame, t->client);
             pthread_mutex_unlock(&p->lock);
             if (frame.subsurface)
@@ -2491,6 +2629,129 @@ static void present_one(MvkConnection *c, VkQueue queue, uint32_t family, const 
     }
     if (!shown)
         release_only(c, queue, waits, s, index);
+}
+
+static bool start_presenting(MvkConnection *c, MvkWsi *w);
+
+static void presenter_try_reshow(Presenter *p)
+{
+    pthread_mutex_lock(&g_presenters_lock);
+    MvkTarget placed = p->placed;
+    pthread_mutex_lock(&p->lock);
+    if (p->hidden || !p->needs_reshow || p->reshow_queued || !p->shown_from || !p->last_queue) {
+        pthread_mutex_unlock(&p->lock);
+        pthread_mutex_unlock(&g_presenters_lock);
+        return;
+    }
+    MvkTarget t = p->last_target;
+    if (placed.stamp && (!t.stamp || (int32_t)(placed.stamp - t.stamp) >= 0)) {
+        t.client = placed.client;
+        t.visible = placed.visible;
+        t.order = placed.order;
+        t.stamp = placed.stamp;
+    }
+    MimeRect area = shown_area(&t);
+    MvkConnection *c = p->conn;
+    MvkWsi *w = c->wsi;
+    if (area.right <= area.left || !w || !start_presenting(c, w)) {
+        pthread_mutex_unlock(&p->lock);
+        pthread_mutex_unlock(&g_presenters_lock);
+        return;
+    }
+    PresentJob *job = calloc(1, sizeof(*job));
+    if (!job) {
+        pthread_mutex_unlock(&p->lock);
+        pthread_mutex_unlock(&g_presenters_lock);
+        return;
+    }
+    p->stale = true;
+    p->reshow_queued = true;
+    p->refs++;
+    *job = (PresentJob){.s = p->shown_from,
+                        .index = p->shown_index,
+                        .target = t,
+                        .queue = p->last_queue,
+                        .family = p->last_family,
+                        .reshow_presenter = p,
+                        .reshow_serial = p->last_serial};
+    pthread_mutex_unlock(&p->lock);
+    pthread_mutex_unlock(&g_presenters_lock);
+
+    pthread_mutex_lock(&w->lock);
+    if (w->stop) {
+        pthread_mutex_unlock(&w->lock);
+        pthread_mutex_lock(&p->lock);
+        p->reshow_queued = false;
+        pthread_mutex_unlock(&p->lock);
+        presenter_put(c, p);
+        free(job);
+        return;
+    }
+    if (w->last)
+        w->last->next = job;
+    else
+        w->first = job;
+    w->last = job;
+    pthread_cond_broadcast(&w->cond);
+    pthread_mutex_unlock(&w->lock);
+}
+
+static void present_reshow(MvkConnection *c, PresentJob *job)
+{
+    Presenter *p = job->reshow_presenter;
+    pthread_mutex_lock(&g_presenters_lock);
+    MvkTarget placed = p->placed;
+    pthread_mutex_lock(&p->lock);
+    p->reshow_queued = false;
+    if (p->hidden || !p->needs_reshow || !p->shown_from || p->last_serial != job->reshow_serial) {
+        pthread_mutex_unlock(&p->lock);
+        pthread_mutex_unlock(&g_presenters_lock);
+        presenter_put(c, p);
+        return;
+    }
+    MvkTarget t = job->target;
+    if (placed.stamp && (!t.stamp || (int32_t)(placed.stamp - t.stamp) >= 0)) {
+        t.client = placed.client;
+        t.visible = placed.visible;
+        t.order = placed.order;
+        t.stamp = placed.stamp;
+    }
+    Swapchain *s = p->shown_from;
+    uint32_t index = p->shown_index;
+    MimeRect last_client = p->last_client;
+    pthread_mutex_unlock(&p->lock);
+    pthread_mutex_unlock(&g_presenters_lock);
+
+    MimeRect area = shown_area(&t);
+    if (area.right <= area.left) {
+        presenter_put(c, p);
+        return;
+    }
+    presenter_attach(c, p, area, t.order);
+    MimeUiFrame frame = {};
+    MimeUiPlace place = {t.client, t.visible, t.order, t.stamp, false};
+    int32_t width = last_client.right - last_client.left, height = last_client.bottom - last_client.top;
+    if (width <= 0 || height <= 0) {
+        width = t.client.right - t.client.left;
+        height = t.client.bottom - t.client.top;
+    }
+    MimeRect image = {t.client.left, t.client.top, t.client.left + width, t.client.top + height};
+    if (mime_ui_vk_frame(t.window, p->source, &place, image, &frame)) {
+        if (!frame.subsurface)
+            refresh_shadow(p, &frame);
+        bool shown = false;
+        pthread_mutex_lock(&p->lock);
+        if (!p->hidden && p->needs_reshow && p->shown_from == s && p->shown_index == index &&
+            p->last_serial == job->reshow_serial) {
+            Waits waits = {};
+            p->last_target = t;
+            shown = show_ex(c, p, job->queue, job->family, &waits, s, index, &frame, image, true);
+        }
+        pthread_mutex_unlock(&p->lock);
+        if (frame.subsurface)
+            mime_ui_vk_shown(t.window, p->source, frame.serial, shown);
+    }
+    presenter_put(c, p);
 }
 
 static void *presenting_main(void *arg)
@@ -2510,6 +2771,14 @@ static void *presenting_main(void *arg)
             w->last = nullptr;
         w->busy = true;
         pthread_mutex_unlock(&w->lock);
+        if (job->reshow_presenter) {
+            present_reshow(c, job);
+            pthread_mutex_lock(&w->lock);
+            w->busy = false;
+            pthread_cond_broadcast(&w->cond);
+            free(job);
+            continue;
+        }
         Waits waits = {};
         if (job->ready) {
             waits.semaphores[0] = w->ready;
@@ -3091,9 +3360,21 @@ void mime_vk_layer(const MimeWinLayer *layer)
         if (g_presenters[i] && g_presenters[i]->window == layer->window_id && g_presenters[i]->source == layer->source)
             p = g_presenters[i];
     MvkTarget t = {layer->window_id, layer->source, layer->order, layer->client, layer->visible, layer->stamp};
+    MimeRect area = shown_area(&t);
+    bool visible = area.right > area.left;
     if (p) {
         p->refs++;
         p->placed = t;
+        pthread_mutex_lock(&p->lock);
+        if (!visible) {
+            p->needs_reshow = true;
+        } else if (p->shown_from) {
+            MimeRect last = shown_area(&p->last_target);
+            if (last.right <= last.left || area.left < last.left || area.top < last.top ||
+                area.right > last.right || area.bottom > last.bottom)
+                p->needs_reshow = true;
+        }
+        pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_presenters_lock);
     if (!p)
@@ -3101,5 +3382,7 @@ void mime_vk_layer(const MimeWinLayer *layer)
     MimeUiPlace place = {t.client, t.visible, t.order, t.stamp, layer->follows != 0, layer->hidden,
                          MIME_MIN(layer->hidden_count, MIME_LAYER_HIDDEN_MAX)};
     mime_ui_vk_place(t.window, t.source, &place);
+    if (visible)
+        presenter_try_reshow(p);
     presenter_put(p->conn, p);
 }

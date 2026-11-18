@@ -83,6 +83,7 @@ typedef struct LOOP {
     BOOL ByMouse;       /* the last selection came from the mouse. */
     UINT Dpi;
     HFONT Font, BoldFont;
+    BOOL OwnBoldFont;
     LEVEL Levels[MAX_LEVELS];
     int Depth;
     UINT ResultId;
@@ -1664,6 +1665,49 @@ static void run(LOOP *l)
 
 /* ------------------------------------------------------------------ starting */
 
+static SRWLOCK g_bold_lock = SRWLOCK_INIT;
+static struct {
+    LOGFONTW lf;
+    HFONT font;
+} g_bold_cache[4];
+static UINT g_bold_count;
+
+static HFONT get_bold_font(const LOGFONTW *lf, BOOL *own)
+{
+    *own = FALSE;
+    AcquireSRWLockShared(&g_bold_lock);
+    for (UINT i = 0; i < g_bold_count; i++) {
+        if (memcmp(&g_bold_cache[i].lf, lf, sizeof(*lf)) == 0) {
+            HFONT f = g_bold_cache[i].font;
+            ReleaseSRWLockShared(&g_bold_lock);
+            return f;
+        }
+    }
+    ReleaseSRWLockShared(&g_bold_lock);
+
+    HFONT created = CreateFontIndirectW(lf);
+    if (!created)
+        return nullptr;
+    AcquireSRWLockExclusive(&g_bold_lock);
+    for (UINT i = 0; i < g_bold_count; i++) {
+        if (memcmp(&g_bold_cache[i].lf, lf, sizeof(*lf)) == 0) {
+            HFONT f = g_bold_cache[i].font;
+            ReleaseSRWLockExclusive(&g_bold_lock);
+            DeleteObject(created);
+            return f;
+        }
+    }
+    if (g_bold_count < RTL_NUMBER_OF(g_bold_cache)) {
+        g_bold_cache[g_bold_count].lf = *lf;
+        g_bold_cache[g_bold_count].font = created;
+        g_bold_count++;
+    } else {
+        *own = TRUE;
+    }
+    ReleaseSRWLockExclusive(&g_bold_lock);
+    return created;
+}
+
 static BOOL start_common(LOOP *l, HWND owner)
 {
     memset(l, 0, sizeof(*l));
@@ -1671,10 +1715,10 @@ static BOOL start_common(LOOP *l, HWND owner)
     l->BarSel = NO_ITEM;
     l->Dpi = UserWindowDpi(owner);
     l->Font = UserGetMessageFont(l->Dpi);
-    LOGFONTW lf;
+    LOGFONTW lf = {};
     if (GetObjectW(l->Font, sizeof(lf), &lf)) {
         lf.lfWeight = FW_BOLD;
-        l->BoldFont = CreateFontIndirectW(&lf);
+        l->BoldFont = get_bold_font(&lf, &l->OwnBoldFont);
     }
     LRESULT ui = SendMessageW(owner, WM_QUERYUISTATE, 0, 0);
     l->Cues = !(ui & UISF_HIDEACCEL);
@@ -1703,7 +1747,7 @@ static void finish(LOOP *l)
     }
     UserFree(l->BarItems);
     l->BarItems = nullptr;
-    if (l->BoldFont)
+    if (l->OwnBoldFont && l->BoldFont)
         DeleteObject(l->BoldFont);
 }
 
