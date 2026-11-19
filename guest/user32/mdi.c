@@ -119,7 +119,24 @@ static void refresh_window_menu(HWND client)
 
 static void maximized_fill(HWND client, HWND child)
 {
-    ShowWindow(child, SW_SHOWMAXIMIZED);
+    if (!(GetWindowLongW(child, GWL_STYLE) & WS_MAXIMIZE)) {
+        ShowWindow(child, SW_SHOWMAXIMIZED);
+        return;
+    }
+    RECT cr;
+    if (!GetClientRect(client, &cr))
+        return;
+    RECT mr = cr;
+    DWORD style = (DWORD)GetWindowLongW(child, GWL_STYLE);
+    DWORD ex = (DWORD)GetWindowLongW(child, GWL_EXSTYLE);
+    AdjustWindowRectEx(&mr, style & ~WS_MAXIMIZE, FALSE, ex);
+    MINMAXINFO mmi = {
+        .ptMaxSize = {mr.right - mr.left, mr.bottom - mr.top},
+        .ptMaxPosition = {mr.left - cr.left, mr.top - cr.top},
+    };
+    SendMessageW(child, WM_GETMINMAXINFO, 0, (LPARAM)&mmi);
+    SetWindowPos(child, nullptr, mmi.ptMaxPosition.x, mmi.ptMaxPosition.y, mmi.ptMaxSize.x, mmi.ptMaxSize.y,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static void activate(HWND client, HWND child)
