@@ -486,41 +486,220 @@ static void TraceSlow(const char *what, ULONGLONG began, DWORD error)
     OutputDebugStringA(text);
 }
 
-static DWORD DetectUrl(DWORD flags, PWSTR *url)
+#define WH_SCRIPT_CACHE_MAX 16
+#define WH_AUTOPROXY_CACHE_MS 300000ULL
+
+enum { WH_WPAD_EMPTY, WH_WPAD_FOUND, WH_WPAD_FAILED };
+
+typedef struct {
+    PWSTR Url;
+    char *Script;
+    DWORD Length;
+    DWORD Error;
+    ULONGLONG At;
+    ULONGLONG Gen;
+    BOOL InFlight;
+    BOOL Valid;
+} WH_SCRIPT_CACHE;
+
+static SRWLOCK AutoProxyLock = SRWLOCK_INIT;
+static CONDITION_VARIABLE AutoProxyCond = CONDITION_VARIABLE_INIT;
+static ULONGLONG AutoProxyGen = 1;
+static BOOL WpadInFlight;
+static DWORD WpadState;
+static ULONGLONG WpadAt;
+static ULONGLONG WpadGen;
+static WH_SCRIPT_CACHE ScriptCache[WH_SCRIPT_CACHE_MAX];
+
+static void ResetAutoProxyCache(void)
 {
-    static volatile ULONGLONG wpad_failed_ms;
+    AcquireSRWLockExclusive(&AutoProxyLock);
+    AutoProxyGen++;
+    if (!WpadInFlight)
+        WpadState = WH_WPAD_EMPTY;
+    for (DWORD i = 0; i < WH_SCRIPT_CACHE_MAX; i++) {
+        WH_SCRIPT_CACHE *e = &ScriptCache[i];
+        if (e->InFlight)
+            continue;
+        WhFree(e->Url);
+        WhFree(e->Script);
+        memset(e, 0, sizeof(*e));
+    }
+    WakeAllConditionVariable(&AutoProxyCond);
+    ReleaseSRWLockExclusive(&AutoProxyLock);
+}
+
+static DWORD DetectUrl(DWORD flags, BOOL no_cache, PWSTR *url)
+{
     *url = nullptr;
     if (!(flags & WINHTTP_AUTO_DETECT_TYPE_DNS_A))
         return ERROR_WINHTTP_AUTODETECTION_FAILED;
-    ULONGLONG now = GetTickCount64();
-    ULONGLONG failed = __atomic_load_n(&wpad_failed_ms, __ATOMIC_RELAXED);
-    if (failed && now - failed < 60000)
-        return ERROR_WINHTTP_AUTODETECTION_FAILED;
+    ULONGLONG my_gen = 0;
+    if (!no_cache) {
+        AcquireSRWLockExclusive(&AutoProxyLock);
+        for (;;) {
+            if (WpadInFlight) {
+                SleepConditionVariableSRW(&AutoProxyCond, &AutoProxyLock, INFINITE, 0);
+                continue;
+            }
+            ULONGLONG now = GetTickCount64();
+            if (WpadState != WH_WPAD_EMPTY && WpadGen == AutoProxyGen && now - WpadAt < WH_AUTOPROXY_CACHE_MS) {
+                DWORD state = WpadState;
+                ReleaseSRWLockExclusive(&AutoProxyLock);
+                if (state == WH_WPAD_FAILED)
+                    return ERROR_WINHTTP_AUTODETECTION_FAILED;
+                *url = WhDupW(L"http://wpad/wpad.dat");
+                return *url ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
+            }
+            WpadInFlight = TRUE;
+            my_gen = AutoProxyGen;
+            break;
+        }
+        ReleaseSRWLockExclusive(&AutoProxyLock);
+    }
     WhStartup();
     ADDRINFOW hints = {0}, *addresses = nullptr;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     /* DHCP option 252 is unavailable; try only the WPAD DNS name. */
     ULONGLONG began = GetTickCount64();
-    if (GetAddrInfoW(L"wpad", L"80", &hints, &addresses) || !addresses) {
-        __atomic_store_n(&wpad_failed_ms, GetTickCount64(), __ATOMIC_RELAXED);
-        TraceSlow("the lookup of wpad", began, ERROR_WINHTTP_AUTODETECTION_FAILED);
-        return ERROR_WINHTTP_AUTODETECTION_FAILED;
+    BOOL found = !GetAddrInfoW(L"wpad", L"80", &hints, &addresses) && addresses;
+    if (found)
+        FreeAddrInfoW(addresses);
+    TraceSlow("the lookup of wpad", began, found ? 0 : ERROR_WINHTTP_AUTODETECTION_FAILED);
+    if (!no_cache) {
+        AcquireSRWLockExclusive(&AutoProxyLock);
+        if (AutoProxyGen == my_gen) {
+            WpadState = found ? WH_WPAD_FOUND : WH_WPAD_FAILED;
+            WpadAt = GetTickCount64();
+            WpadGen = my_gen;
+        }
+        WpadInFlight = FALSE;
+        WakeAllConditionVariable(&AutoProxyCond);
+        ReleaseSRWLockExclusive(&AutoProxyLock);
     }
-    __atomic_store_n(&wpad_failed_ms, 0, __ATOMIC_RELAXED);
-    TraceSlow("the lookup of wpad", began, 0);
-    FreeAddrInfoW(addresses);
+    if (!found)
+        return ERROR_WINHTTP_AUTODETECTION_FAILED;
     *url = WhDupW(L"http://wpad/wpad.dat");
     return *url ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
+}
+
+static DWORD DownloadCached(LPCWSTR url, BOOL no_cache, char **script, DWORD *length)
+{
+    *script = nullptr;
+    *length = 0;
+    WH_SCRIPT_CACHE *slot = nullptr;
+    if (!no_cache) {
+        AcquireSRWLockExclusive(&AutoProxyLock);
+        for (;;) {
+            ULONGLONG now = GetTickCount64();
+            if (!_wcsicmp(url, L"http://wpad/wpad.dat")) {
+                if (WpadInFlight) {
+                    SleepConditionVariableSRW(&AutoProxyCond, &AutoProxyLock, INFINITE, 0);
+                    continue;
+                }
+                if (WpadState == WH_WPAD_FAILED && WpadGen == AutoProxyGen && now - WpadAt < WH_AUTOPROXY_CACHE_MS) {
+                    ReleaseSRWLockExclusive(&AutoProxyLock);
+                    return ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT;
+                }
+            }
+            WH_SCRIPT_CACHE *match = nullptr, *free_slot = nullptr, *oldest = nullptr;
+            for (DWORD i = 0; i < WH_SCRIPT_CACHE_MAX; i++) {
+                WH_SCRIPT_CACHE *e = &ScriptCache[i];
+                if (e->Url && e->Gen == AutoProxyGen && !_wcsicmp(e->Url, url)) {
+                    match = e;
+                    break;
+                }
+                if (!e->InFlight) {
+                    if (!e->Url && !free_slot)
+                        free_slot = e;
+                    else if (!oldest || e->At < oldest->At)
+                        oldest = e;
+                }
+            }
+            if (match) {
+                if (match->InFlight) {
+                    SleepConditionVariableSRW(&AutoProxyCond, &AutoProxyLock, INFINITE, 0);
+                    continue;
+                }
+                if (match->Valid && now - match->At < WH_AUTOPROXY_CACHE_MS) {
+                    DWORD cached_error = match->Error;
+                    if (cached_error) {
+                        ReleaseSRWLockExclusive(&AutoProxyLock);
+                        return cached_error;
+                    }
+                    char *copy = WhDupAn(match->Script, match->Length);
+                    DWORD copy_length = match->Length;
+                    ReleaseSRWLockExclusive(&AutoProxyLock);
+                    if (!copy)
+                        return ERROR_NOT_ENOUGH_MEMORY;
+                    *script = copy;
+                    *length = copy_length;
+                    return ERROR_SUCCESS;
+                }
+                slot = match;
+            } else {
+                slot = free_slot ? free_slot : oldest;
+            }
+            if (slot) {
+                PWSTR dup_url = WhDupW(url);
+                if (!dup_url) {
+                    ReleaseSRWLockExclusive(&AutoProxyLock);
+                    return ERROR_NOT_ENOUGH_MEMORY;
+                }
+                WhFree(slot->Url);
+                WhFree(slot->Script);
+                memset(slot, 0, sizeof(*slot));
+                slot->Url = dup_url;
+                slot->Gen = AutoProxyGen;
+                slot->InFlight = TRUE;
+            }
+            break;
+        }
+        ReleaseSRWLockExclusive(&AutoProxyLock);
+    }
+    ULONGLONG began = GetTickCount64();
+    DWORD error = Download(url, script, length);
+    TraceSlow("the download of the proxy script", began, error);
+    if (slot) {
+        char *cached_copy = !error ? WhDupAn(*script, *length) : nullptr;
+        AcquireSRWLockExclusive(&AutoProxyLock);
+        if (slot->Gen == AutoProxyGen && error != ERROR_NOT_ENOUGH_MEMORY) {
+            if (!error && cached_copy) {
+                slot->Script = cached_copy;
+                cached_copy = nullptr;
+                slot->Length = *length;
+                slot->Error = ERROR_SUCCESS;
+                slot->At = GetTickCount64();
+                slot->Valid = TRUE;
+            } else if (error) {
+                slot->Error = error;
+                slot->At = GetTickCount64();
+                slot->Valid = TRUE;
+            } else {
+                WhFree(slot->Url);
+                slot->Url = nullptr;
+            }
+        } else {
+            WhFree(slot->Url);
+            slot->Url = nullptr;
+        }
+        slot->InFlight = FALSE;
+        WakeAllConditionVariable(&AutoProxyCond);
+        ReleaseSRWLockExclusive(&AutoProxyLock);
+        WhFree(cached_copy);
+    }
+    return error;
 }
 
 static DWORD Resolve(LPCWSTR url, const WINHTTP_AUTOPROXY_OPTIONS *options, WINHTTP_PROXY_RESULT *result)
 {
     memset(result, 0, sizeof(*result));
+    BOOL no_cache = (options->dwFlags & (WINHTTP_AUTOPROXY_NO_CACHE_CLIENT | WINHTTP_AUTOPROXY_NO_CACHE_SVC)) != 0;
     PWSTR script_url = nullptr;
     DWORD error = ERROR_WINHTTP_AUTODETECTION_FAILED;
     if (options->dwFlags & WINHTTP_AUTOPROXY_AUTO_DETECT)
-        error = DetectUrl(options->dwAutoDetectFlags, &script_url);
+        error = DetectUrl(options->dwAutoDetectFlags, no_cache, &script_url);
     if (!script_url && options->dwFlags & WINHTTP_AUTOPROXY_CONFIG_URL) {
         script_url = WhDupW(options->lpszAutoConfigUrl);
         error = script_url ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
@@ -529,9 +708,7 @@ static DWORD Resolve(LPCWSTR url, const WINHTTP_AUTOPROXY_OPTIONS *options, WINH
         return error;
     char *script;
     DWORD length;
-    ULONGLONG began = GetTickCount64();
-    error = Download(script_url, &script, &length);
-    TraceSlow("the download of the proxy script", began, error);
+    error = DownloadCached(script_url, no_cache, &script, &length);
     WhFree(script_url);
     if (error)
         return error;
@@ -619,7 +796,7 @@ BOOL WINAPI WinHttpDetectAutoProxyConfigUrl(DWORD flags, LPWSTR *url)
     if (flags & ~3u || !(flags & 3))
         return WhFail(ERROR_INVALID_PARAMETER);
     PWSTR found;
-    DWORD error = DetectUrl(flags, &found);
+    DWORD error = DetectUrl(flags, FALSE, &found);
     if (error)
         return WhFail(ERROR_WINHTTP_AUTODETECTION_FAILED);
     *url = GlobalDupW(found, (DWORD)wcslen(found));
@@ -813,7 +990,10 @@ DWORD WINAPI WinHttpResetAutoProxy(HINTERNET handle, DWORD flags)
         return ERROR_INVALID_HANDLE;
     DWORD type = session->Type;
     WhRelease(session);
-    return type == WH_SESSION ? ERROR_SUCCESS : ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
+    if (type != WH_SESSION)
+        return ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
+    ResetAutoProxyCache();
+    return ERROR_SUCCESS;
 }
 
 DWORD WINAPI Private1(const WINHTTP_PROXY_INFO *info, PCWSTR host, INTERNET_SCHEME scheme, INTERNET_PORT port,

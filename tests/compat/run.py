@@ -81,6 +81,7 @@ CASES = {
     "rtl-get-version": ["kernel32", "ntdll"],
     "x86-large-va": ["kernel32"],
     "section-reserve-view": ["kernel32", "ntdll"],
+    "winhttp-autoproxy-cache": ["kernel32", "ws2_32", "winhttp"],
 }
 
 
