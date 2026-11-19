@@ -1080,13 +1080,15 @@ static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
         w->tiled = w->pending_tiled;
         if (!w->resizable && !w->want_fullscreen && was_maximized != w->maximized)
             apply_limits(w);
-        if (w->want_maximized && w->maximized && !w->fullscreen && !w->tiled && w->pending_w > 0 &&
-            w->pending_h > 0 && w->output) {
+        if (!w->fullscreen && w->pending_w > 0 && w->pending_h > 0 && w->output &&
+            (w->maximized || (w->want_maximized && w->tiled))) {
             Output *o = output_by_id(w->output);
             if (o) {
                 MimeWlOutput info;
                 output_info(o, &info);
-                if (valid_work_size(w->pending_w, w->pending_h, info.width, info.height) &&
+                /* tiling compositors may set TILED_* alongside MAXIMIZED, or instead of it for a full-width tile. */
+                bool full_work = w->maximized || w->pending_w >= info.width * 3 / 4;
+                if (full_work && valid_work_size(w->pending_w, w->pending_h, info.width, info.height) &&
                     (o->work_w != w->pending_w || o->work_h != w->pending_h)) {
                     o->work_w = w->pending_w;
                     o->work_h = w->pending_h;
