@@ -1338,6 +1338,7 @@ typedef struct _EPROCESS {
     KPROCESS Pcb;
     HANDLE UniqueProcessId;
     HANDLE InheritedFromUniqueProcessId;
+    ULONG64 SequenceNumber; /* how many processes were made before this one, plus one. */
     LIST_ENTRY ActiveProcessLinks;
     LIST_ENTRY ThreadListHead;
     volatile LONG ThreadCount;

@@ -224,6 +224,8 @@ NTSTATUS PspCreateProcessObject(PEPROCESS parent, PEPROCESS *out)
     process->Pcb.PageDirectory = process->AddressSpace.Root;
     process->Pcb.DirectoryTableBase = MiDirectoryTableBase(&process->AddressSpace);
     process->InheritedFromUniqueProcessId = parent ? parent->UniqueProcessId : 0;
+    static volatile LONG64 made;
+    process->SequenceNumber = (ULONG64)__atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
     KeQuerySystemTime((PLARGE_INTEGER)&process->CreateTime);
     ULONG64 s = KiAcquireDispatcherLock();
     InsertTailList(&PsActiveProcessHead, &process->ActiveProcessLinks);
