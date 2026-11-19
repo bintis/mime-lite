@@ -488,17 +488,26 @@ static void TraceSlow(const char *what, ULONGLONG began, DWORD error)
 
 static DWORD DetectUrl(DWORD flags, PWSTR *url)
 {
+    static volatile ULONGLONG wpad_failed_ms;
     *url = nullptr;
+    if (!(flags & WINHTTP_AUTO_DETECT_TYPE_DNS_A))
+        return ERROR_WINHTTP_AUTODETECTION_FAILED;
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG failed = __atomic_load_n(&wpad_failed_ms, __ATOMIC_RELAXED);
+    if (failed && now - failed < 60000)
+        return ERROR_WINHTTP_AUTODETECTION_FAILED;
     WhStartup();
     ADDRINFOW hints = {0}, *addresses = nullptr;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     /* DHCP option 252 is unavailable; try only the WPAD DNS name. */
     ULONGLONG began = GetTickCount64();
-    if (!(flags & WINHTTP_AUTO_DETECT_TYPE_DNS_A) || GetAddrInfoW(L"wpad", L"80", &hints, &addresses) || !addresses) {
+    if (GetAddrInfoW(L"wpad", L"80", &hints, &addresses) || !addresses) {
+        __atomic_store_n(&wpad_failed_ms, GetTickCount64(), __ATOMIC_RELAXED);
         TraceSlow("the lookup of wpad", began, ERROR_WINHTTP_AUTODETECTION_FAILED);
         return ERROR_WINHTTP_AUTODETECTION_FAILED;
     }
+    __atomic_store_n(&wpad_failed_ms, 0, __ATOMIC_RELAXED);
     TraceSlow("the lookup of wpad", began, 0);
     FreeAddrInfoW(addresses);
     *url = WhDupW(L"http://wpad/wpad.dat");
