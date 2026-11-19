@@ -139,24 +139,27 @@ static void take_out_everywhere(ULONG64 begin, ULONG64 end, PSECTION only)
 
 void MmWindowRedirect(ULONG volume, ULONG64 file_id, PSECTION copy)
 {
-    PSECTION found[BATCH];
-    ULONG count = 0;
-    ULONG64 state = KiAcquireDispatcherLock();
-    for (PLIST_ENTRY e = g_sections.Flink; e != &g_sections && count < BATCH; e = e->Flink) {
-        PSECTION s = CONTAINING_RECORD(e, SECTION, WindowLinks);
-        if (s == copy || (s->Flags & SEC_IMAGE) || s->Redirect || s->FileVolume != volume || s->FileId != file_id || !s->FileId)
-            continue;
-        ObReferenceObject(copy);
-        __atomic_store_n(&s->Redirect, copy, __ATOMIC_RELEASE);
-        ObReferenceObject(s);
-        found[count++] = s;
-    }
-    KiReleaseDispatcherLock(state);
-    /* what the views already show of the file's pages is touched again, and finds the copy. */
-    for (ULONG i = 0; i < count; i++) {
-        take_out_everywhere(found[i]->SourcePa, found[i]->SourcePa + ROUND_TO_PAGES(found[i]->SourceSize), found[i]);
-        ObDereferenceObject(found[i]);
-    }
+    ULONG count;
+    do {
+        PSECTION found[BATCH];
+        count = 0;
+        ULONG64 state = KiAcquireDispatcherLock();
+        for (PLIST_ENTRY e = g_sections.Flink; e != &g_sections && count < BATCH; e = e->Flink) {
+            PSECTION s = CONTAINING_RECORD(e, SECTION, WindowLinks);
+            if (s == copy || (s->Flags & SEC_IMAGE) || s->Redirect || s->FileVolume != volume || s->FileId != file_id)
+                continue;
+            ObReferenceObject(copy);
+            __atomic_store_n(&s->Redirect, copy, __ATOMIC_RELEASE);
+            ObReferenceObject(s);
+            found[count++] = s;
+        }
+        KiReleaseDispatcherLock(state);
+        /* The next access to an old view finds the copy. */
+        for (ULONG i = 0; i < count; i++) {
+            take_out_everywhere(found[i]->SourcePa, found[i]->SourcePa + ROUND_TO_PAGES(found[i]->SourceSize), found[i]);
+            ObDereferenceObject(found[i]);
+        }
+    } while (count == BATCH);
 }
 
 static void worker(PVOID context)

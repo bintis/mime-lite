@@ -55,6 +55,12 @@ static ULONG64 section_page_read(PSECTION s, ULONG index)
     return slot ? __atomic_load_n(slot, __ATOMIC_ACQUIRE) : 0;
 }
 
+static PSECTION section_backing(PSECTION s)
+{
+    PSECTION copy = __atomic_load_n(&s->Redirect, __ATOMIC_ACQUIRE);
+    return copy ? copy : s;
+}
+
 static void section_delete(PVOID object)
 {
     PSECTION s = object;
@@ -1052,6 +1058,8 @@ static void write_back_detach(PSECTION s)
  */
 void MiSectionWriteBack(PSECTION s, ULONG64 offset, ULONG64 length)
 {
+    if (s->Flags & MI_SECTION_WRITABLE_WINDOW)
+        s = section_backing(s);
     ULONG64 size = __atomic_load_n(&s->Size, __ATOMIC_ACQUIRE);
     ULONG page_count = __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE);
     if (!(s->Flags & MI_SECTION_WRITE_BACK) || !s->PageHash || !s->File || offset >= size)
@@ -1212,7 +1220,8 @@ NTSTATUS NTAPI NtFlushVirtualMemory(HANDLE process_handle, PVOID *base, PSIZE_T 
     return STATUS_SUCCESS;
 }
 
-NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULONG flags, PSECTION *out)
+static NTSTATUS create_data_section(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULONG flags,
+                                    BOOLEAN allow_window, PSECTION *out)
 {
     if (file && size == 0) {
         NTSTATUS status = IoQueryFileSize(file, &size);
@@ -1232,19 +1241,22 @@ NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULO
     if (file) {
         ULONG64 pa, file_size;
         BOOLEAN writable = (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) != 0;
+        ObReferenceObject(file);
+        s->File = file;
+        IoFileIdentity(file, &s->FileVolume, &s->FileId);
         /* SEC_RESERVE sections can grow beyond the file's initial size, so avoid pinning a fixed host window. */
-        if (writable && !(flags & SEC_RESERVE) && IoGetFileWindowEx(file, TRUE, size, &pa, &file_size, &s->SourceRef)) {
+        allow_window = allow_window && !(flags & SEC_RESERVE);
+        if (allow_window && writable && IoGetFileWindowEx(file, TRUE, size, &pa, &file_size, &s->SourceRef)) {
             /* views write the file's own pages, so file reads and writes see them at once. */
             s->SourcePa = pa;
             s->SourceSize = file_size;
             s->Flags |= MI_SECTION_WRITABLE_WINDOW;
             MmWindowSectionAttach(s);
-        } else if (!writable && !(flags & SEC_RESERVE) && IoGetFileWindow(file, &pa, &file_size, &s->SourceRef)) {
+        } else if (allow_window && !writable && IoGetFileWindow(file, &pa, &file_size, &s->SourceRef)) {
             /* views of a read-only section share the file's pages. */
             s->SourcePa = pa;
             s->SourceSize = file_size;
             s->Flags |= MI_SECTION_SHARE_SOURCE;
-            IoFileIdentity(file, &s->FileVolume, &s->FileId);
             MmWindowSectionAttach(s);
         } else {
             status = copy_file_into(s, file, 0, 0, size);
@@ -1255,13 +1267,8 @@ NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULO
                     status = STATUS_INSUFFICIENT_RESOURCES;
                 for (ULONG i = 0; s->PageHash && i < s->PageCount; i++)
                     s->PageHash[i] = hash_section_page(s, i);
-                if (s->PageHash) {
+                if (s->PageHash)
                     s->Flags |= MI_SECTION_WRITE_BACK;
-                    if (IoFileIdentity(file, &s->FileVolume, &s->FileId)) {
-                        write_back_attach(s);
-                        MmWindowRedirect(s->FileVolume, s->FileId, s);
-                    }
-                }
             }
         }
         if (NT_SUCCESS(status))
@@ -1270,11 +1277,36 @@ NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULO
             ObDereferenceObject(s);
             return status;
         }
-        ObReferenceObject(file);
-        s->File = file;
+        if ((s->Flags & MI_SECTION_WRITE_BACK) && s->FileId) {
+            write_back_attach(s);
+            MmWindowRedirect(s->FileVolume, s->FileId, s);
+        }
     }
     *out = s;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULONG flags, PSECTION *out)
+{
+    return create_data_section(file, size, protect, flags, TRUE, out);
+}
+
+/* A reserved view can commit past EOF. A fixed host window cannot write those bytes back. */
+static NTSTATUS prepare_reserve_backing(PSECTION s)
+{
+    ExAcquireFastMutex(&g_section_grow_lock);
+    NTSTATUS status = STATUS_SUCCESS;
+    if (section_backing(s) == s) {
+        PSECTION copy;
+        status = create_data_section(s->File, s->Size, s->Protect, s->Flags & ~MI_SECTION_WRITABLE_WINDOW, FALSE, &copy);
+        if (NT_SUCCESS(status)) {
+            if (section_backing(s) == s)
+                status = STATUS_NOT_SUPPORTED;
+            ObDereferenceObject(copy);
+        }
+    }
+    ExReleaseFastMutex(&g_section_grow_lock);
+    return status;
 }
 
 NTSTATUS MiExtendSectionForView(PSECTION s, ULONG64 needed_size)
@@ -1441,6 +1473,14 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
         NTSTATUS status = MiZeroBitsHighest(zero_bits, &probe);
         if (!NT_SUCCESS(status))
             return status;
+    }
+    if (s->Flags & MI_SECTION_WRITABLE_WINDOW) {
+        if ((allocation_type & MEM_RESERVE) && section_backing(s) == s) {
+            NTSTATUS status = prepare_reserve_backing(s);
+            if (!NT_SUCCESS(status))
+                return status;
+        }
+        s = section_backing(s);
     }
     ULONG avail_pages = __atomic_load_n(&s->PageCount, __ATOMIC_ACQUIRE);
     BOOLEAN reserve_view = !image && s->File && (allocation_type & MEM_RESERVE);
@@ -2070,7 +2110,8 @@ NTSTATUS NTAPI NtQuerySection(HANDLE handle, ULONG klass, PVOID info, SIZE_T len
     if (klass == 0) {
         out.basic.AllocationAttributes = s->Flags & ~(MI_SECTION_PHYSICAL | MI_SECTION_SHARE_SOURCE | MI_SECTION_WRITABLE_WINDOW |
                                                      MI_SECTION_WRITE_BACK);
-        out.basic.MaximumSize.QuadPart = (LONGLONG)s->Size;
+        PSECTION backing = (s->Flags & MI_SECTION_WRITABLE_WINDOW) ? section_backing(s) : s;
+        out.basic.MaximumSize.QuadPart = (LONGLONG)__atomic_load_n(&backing->Size, __ATOMIC_ACQUIRE);
         size = sizeof(out.basic);
     } else if (klass == 1 && (s->Flags & SEC_IMAGE)) {
         MmGetSectionImageInformation(s, &out.image);
