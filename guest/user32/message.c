@@ -424,6 +424,12 @@ WINUSERAPI LRESULT WINAPI DefWindowProcW(HWND hwnd, UINT msg, WPARAM wparam, LPA
     if (UserDefMoveSize(hwnd, msg, wparam, lparam, &result) || UserDefScrollBars(hwnd, msg, wparam, lparam, &result) ||
         UserDefMenu(hwnd, msg, wparam, lparam, &result) || UserDefSystemMenu(hwnd, msg, wparam, lparam, &result))
         return result;
+    if (msg == WM_RBUTTONUP) {
+        POINT pt = {(SHORT)LOWORD(lparam), (SHORT)HIWORD(lparam)};
+        ClientToScreen(hwnd, &pt);
+        SendMessageW(hwnd, WM_CONTEXTMENU, (WPARAM)hwnd, MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
     if (msg == WM_SYSTIMER && UserCaretTimer(hwnd, wparam))
         return 0;
     if (msg == WM_PRINT) {

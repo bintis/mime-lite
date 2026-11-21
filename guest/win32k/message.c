@@ -2207,7 +2207,8 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_APPCOMMAND:
     case WM_HELP:
         if ((w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop())
-            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (WPARAM)WndHandle(w) : wparam, lparam);
+            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (wparam ? wparam : (WPARAM)WndHandle(w)) : wparam,
+                           lparam);
         return 0;
     }
     return 0;
