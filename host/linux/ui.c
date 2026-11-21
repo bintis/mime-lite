@@ -562,6 +562,7 @@ static void update_display(void)
     g_display.work_height = (uint32_t)(p->work.bottom - p->work.top);
     g_display.dpi = p->dpi;
     g_display.refresh_hz = p->refresh_hz;
+    g_display.flags = MIME_DISPLAY_STRETCH | (mime_wl_can_minimize() ? 0 : MIME_DISPLAY_NO_MINIMIZE);
 }
 
 void mime_ui_get_display(MimeDisplayInfo *info)
@@ -574,8 +575,12 @@ void mime_ui_get_display(MimeDisplayInfo *info)
     }
     *info = g_display;
     info->flags |= MIME_DISPLAY_STRETCH;
-    if (g_video && !mime_wl_can_minimize())
-        info->flags |= MIME_DISPLAY_NO_MINIMIZE;
+    if (g_video) {
+        if (!mime_wl_can_minimize())
+            info->flags |= MIME_DISPLAY_NO_MINIMIZE;
+        else
+            info->flags &= ~(uint32_t)MIME_DISPLAY_NO_MINIMIZE;
+    }
 }
 
 uint32_t mime_ui_get_monitors(MimeMonitor *monitors, uint32_t capacity)

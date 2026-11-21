@@ -857,6 +857,7 @@ WND *WndFromPoint(WND *top, POINT pt);
 WND *WndChildFromPoint(WND *parent, POINT pt, BOOLEAN skip_disabled);
 void WndSetPos(WND *w, WND *after, LONG x, LONG y, LONG cx, LONG cy, UINT flags);
 void WndDisplayChanged(void);
+void WndMinimizeCapabilityChanged(void);
 void WndShow(WND *w, int cmd);
 void WndGetMinMaxInfo(WND *w, MINMAXINFO *info);
 void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect);

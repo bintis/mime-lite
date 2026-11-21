@@ -105,6 +105,7 @@ static void read_display(void)
     if (RectEmpty(&W32Display.Work))
         W32Display.Work = (RECT){0, 0, W32Display.Width, W32Display.Height};
     W32Display.RefreshHz = boot->display.refresh_hz ? boot->display.refresh_hz : 60;
+    W32Display.NoMinimize = (boot->display.flags & MIME_DISPLAY_NO_MINIMIZE) != 0;
     DisplayApplyMode();
     MonitorsRefresh();
 }
@@ -132,7 +133,6 @@ void MetricsInitialize(void)
     MonitorsTakeChanged();
     W32Display.Dpi = boot->display.dpi ? boot->display.dpi : 96;
     W32Display.Stretch = (boot->display.flags & MIME_DISPLAY_STRETCH) != 0;
-    W32Display.NoMinimize = (boot->display.flags & MIME_DISPLAY_NO_MINIMIZE) != 0;
     for (int i = 0; i < NUM_SYSCOLORS; i++) {
         g_colors[i] = g_default_colors[i];
         g_brushes[i] = GdiCreateSystemBrush(g_colors[i], i);
@@ -153,12 +153,15 @@ void MetricsDisplayChanged(void)
     LONG width = W32Display.Width, height = W32Display.Height;
     RECT work = W32Display.Work;
     DWORD bits = W32Display.Bits;
+    BOOLEAN no_minimize = W32Display.NoMinimize;
     read_display();
     if (MonitorsTakeChanged() || width != W32Display.Width || height != W32Display.Height ||
         bits != W32Display.Bits || memcmp(&work, &W32Display.Work, sizeof(work))) {
         g_display_uniqueness++;
         WndDisplayChanged();
     }
+    if (no_minimize != W32Display.NoMinimize)
+        WndMinimizeCapabilityChanged();
 }
 
 UINT W32SystemDpi(void)

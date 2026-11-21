@@ -90,6 +90,7 @@ struct MimeWlWindow {
     bool scale_told; /* by the compositor, for this surface. */
     bool shown, configured;
     bool minimized, maximized, fullscreen, tiled;
+    bool no_minimize; /* per-window: this toplevel's wm_capabilities omits MINIMIZE. */
     bool want_maximized, want_fullscreen;
     uint32_t want_output;
     int min_w, min_h, max_w, max_h;
@@ -180,7 +181,8 @@ static struct {
     uint32_t repeat_key;
     uint64_t repeat_due;
     uint32_t serial, focus_serial;
-    bool no_minimize; /* the compositor said what it can do with a window, and minimizing is not of it. */
+    bool no_minimize;   /* the compositor said what it can do with a window, and minimizing is not of it. */
+    bool seen_minimize; /* at least one toplevel advertised XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE. */
     int probe_bounds_w, probe_bounds_h;
 
     struct zwp_text_input_v3 *text_input;
@@ -1041,7 +1043,18 @@ static void toplevel_capabilities(void *data, struct xdg_toplevel *toplevel, str
     const uint32_t *capability;
     wl_array_for_each(capability, capabilities)
         minimize = minimize || *capability == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
-    g.no_minimize = !minimize;
+    MimeWlWindow *w = data;
+    if (w)
+        w->no_minimize = !minimize;
+    if (minimize) {
+        g.seen_minimize = true;
+        if (g.no_minimize) {
+            g.no_minimize = false;
+            outputs_changed(false);
+        }
+    } else if (!g.seen_minimize) {
+        g.no_minimize = true;
+    }
 }
 
 static const struct xdg_toplevel_listener toplevel_listener = {toplevel_configure, toplevel_close, toplevel_bounds,

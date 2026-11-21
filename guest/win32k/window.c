@@ -1043,6 +1043,22 @@ void WndDisplayChanged(void)
     }
 }
 
+void WndMinimizeCapabilityChanged(void)
+{
+    if (!g_desktop)
+        return;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next) {
+        if (c->Flags & WNDF_DESTROYING)
+            continue;
+        MenuRefreshWindowState(c);
+        if (FrameHasCaption(c->Style, c->ExStyle)) {
+            c->Flags |= WNDF_FRAME_DIRTY;
+            if (c->Thread)
+                QueueWake(c->Thread, QS_PAINT);
+        }
+    }
+}
+
 /* per-monitor-aware windows use their own DPI; others use system DPI. */
 UINT WndHostDpi(WND *w)
 {
