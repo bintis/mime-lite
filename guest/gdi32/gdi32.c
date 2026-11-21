@@ -1216,10 +1216,47 @@ WINGDIAPI BOOL WINAPI GetTextExtentExPointW(HDC dc, LPCWSTR text, int count, int
     return NtGdiGetTextExtentExW(dc, text, (ULONG)count, (ULONG)max_extent, (ULONG *)fit, (ULONG *)dx, size, 0);
 }
 
+#if defined(__x86_64__)
+/*
+ * AutoCAD 2026 (acad.exe file version 31.1.60.0) uses the width of "Ml" as padding for dynamic
+ * input. At the default font this is narrower than the lock icon and insets it subtracts after Tab.
+ * Match the exact executable and both call sites so typed text and other layout measurements
+ * keep their normal GDI widths. The lock and insets need about 22 pixels at 96 dpi.
+ */
+static void autocad_dynamic_input_padding(HDC dc, LPCWSTR text, SIZE *size, PVOID caller)
+{
+    PVOID image = NtCurrentPeb()->ImageBaseAddress;
+    ULONG_PTR base = (ULONG_PTR)image;
+    if ((ULONG_PTR)caller != base + 0x67faf || text[0] != L'M' || text[1] != L'l')
+        return;
+    const IMAGE_NT_HEADERS *nt = RtlImageNtHeader(image);
+    if (!nt || nt->FileHeader.TimeDateStamp != 0x67a2cfdc ||
+        nt->OptionalHeader.SizeOfImage != 0x5ac000 || nt->OptionalHeader.CheckSum != 0x5a6d57)
+        return;
+
+    PVOID frames[4];
+    USHORT count = RtlCaptureStackBackTrace(0, RTL_NUMBER_OF(frames), frames, nullptr);
+    for (USHORT i = 0; i + 1 < count; i++) {
+        if (frames[i] == caller && (ULONG_PTR)frames[i + 1] == base + 0x67e66) {
+            int dpi = NtGdiGetDeviceCaps(dc, LOGPIXELSX);
+            int minimum = MulDiv(24, dpi, 96);
+            if (size->cx < minimum)
+                size->cx = minimum;
+            return;
+        }
+    }
+}
+#endif
+
 WINGDIAPI BOOL WINAPI GetTextExtentPoint32W(HDC dc, LPCWSTR text, int count, LPSIZE size)
 {
     GdiAskForText(text, count);
-    return NtGdiGetTextExtentExW(dc, text, (ULONG)count, 0, nullptr, nullptr, size, 0);
+    BOOL ok = NtGdiGetTextExtentExW(dc, text, (ULONG)count, 0, nullptr, nullptr, size, 0);
+#if defined(__x86_64__)
+    if (ok && count == 2 && size)
+        autocad_dynamic_input_padding(dc, text, size, __builtin_return_address(0));
+#endif
+    return ok;
 }
 
 WINGDIAPI BOOL WINAPI GetTextExtentPointW(HDC dc, LPCWSTR text, int count, LPSIZE size)
