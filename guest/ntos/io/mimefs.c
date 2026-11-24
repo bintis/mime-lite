@@ -2496,6 +2496,10 @@ static NTSTATUS NTAPI mimefs_query_volume(PDEVICE_OBJECT device, PIRP irp)
         ((PULONG)out)[0] = 0x00000003 | 0x00000004 | 0x00000002; /* case preserved, unicode names. */
         if (vol->DriveFlags & MIME_FS_DRIVE_READ_ONLY)
             ((PULONG)out)[0] |= FILE_READ_ONLY_VOLUME;
+#if defined(__x86_64__)
+        else
+            ((PULONG)out)[0] |= FILE_SUPPORTS_SPARSE_FILES;
+#endif
         ((PULONG)out)[1] = 255;
         ((PULONG)out)[2] = sizeof(fs) - sizeof(WCHAR);
         ULONG copy = length - 12 < sizeof(fs) - sizeof(WCHAR) ? length - 12 : (ULONG)(sizeof(fs) - sizeof(WCHAR));
