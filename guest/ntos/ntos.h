@@ -601,6 +601,7 @@ void KiIdentifyToHypervisor(void);
 void KiPrepareHypervisor(void);
 void KiSetProcessorFeatures(BOOLEAN *features);
 PCSTR KiProcessorVendor(void);
+ULONG KiProcessorMhz(void);
 USHORT KiProcessorModel(void);
 USHORT KiProcessorLevel(void);
 USHORT KiProcessorRevision(void);

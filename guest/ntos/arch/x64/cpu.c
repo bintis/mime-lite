@@ -109,6 +109,13 @@ void KiSetProcessorFeatures(BOOLEAN *features)
     features[42] = bit(l7, 1, 29);             /* PF_ERMS_AVAILABLE */
 }
 
+ULONG KiProcessorMhz(void)
+{
+    /* TSC frequency describes the nominal speed seen by programs using RDTSC. */
+    ULONG64 rate = HalBootInfo->timer_frequency;
+    return rate > 100000000 ? (ULONG)((rate + 500000) / 1000000) : HalBootInfo->cpu_mhz;
+}
+
 PCSTR KiProcessorVendor(void)
 {
     return g_vendor;

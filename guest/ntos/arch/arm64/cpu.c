@@ -57,6 +57,12 @@ void KiSetProcessorFeatures(BOOLEAN *features)
 }
 
 /* the vendor name windows shows for the implementer code. */
+ULONG KiProcessorMhz(void)
+{
+    /* The architected timer runs independently of the CPU clock. */
+    return HalBootInfo->cpu_mhz;
+}
+
 PCSTR KiProcessorVendor(void)
 {
     switch ((KiProcessorIds.Midr >> 24) & 0xFF) {

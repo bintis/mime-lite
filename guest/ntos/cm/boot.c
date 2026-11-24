@@ -234,6 +234,7 @@ static void shell_state(PCWSTR sid)
 static void hardware(void)
 {
     WCHAR identifier[96] = {}, vendor[48], name[64];
+    ULONG mhz = KiProcessorMhz();
     widen(vendor, RTL_NUMBER_OF(vendor), KiProcessorVendor());
     widen(name, RTL_NUMBER_OF(name), HalBootInfo->cpu_name);
     KiFormatProcessorIdentifier(identifier, RTL_NUMBER_OF(identifier) - 1);
@@ -246,8 +247,8 @@ static void hardware(void)
         set_sz(path, L"Identifier", REG_SZ, identifier);
         set_sz(path, L"VendorIdentifier", REG_SZ, vendor);
         set_sz(path, L"ProcessorNameString", REG_SZ, name);
-        if (HalBootInfo->cpu_mhz)
-            set_dword(path, L"~MHz", HalBootInfo->cpu_mhz);
+        if (mhz)
+            set_dword(path, L"~MHz", mhz);
         KiSetProcessorRegistryValues(path, set);
     }
 }
