@@ -631,8 +631,13 @@ void D3dRingChunkRelease(D3dDevice *device, D3dRingChunk *chunk, UINT64 serial)
 /* binding tables: one dynamic uniform buffer per stage. */
 VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
 {
-    if (chunk->table_set)
-        return chunk->table_set;
+    /* the ring lock also serializes descriptor-pool allocation and reclamation. */
+    AcquireSRWLockExclusive(&device->ring_lock);
+    if (chunk->table_set) {
+        VkDescriptorSet set = chunk->table_set;
+        ReleaseSRWLockExclusive(&device->ring_lock);
+        return set;
+    }
     D3dVk *vk = &device->vk;
     VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     info.descriptorPool = device->table_pool;
@@ -640,6 +645,7 @@ VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
     info.pSetLayouts = &device->table_layout;
     if (vk->vkAllocateDescriptorSets(vk->device, &info, &chunk->table_set) != VK_SUCCESS) {
         chunk->table_set = VK_NULL_HANDLE;
+        ReleaseSRWLockExclusive(&device->ring_lock);
         D3dLog("d3d11: no descriptor set for a binding table chunk");
         return VK_NULL_HANDLE;
     }
@@ -655,7 +661,9 @@ VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
         writes[i].pBufferInfo = &buffers[i];
     }
     vk->vkUpdateDescriptorSets(vk->device, D3D_STAGES, writes, 0, nullptr);
-    return chunk->table_set;
+    VkDescriptorSet set = chunk->table_set;
+    ReleaseSRWLockExclusive(&device->ring_lock);
+    return set;
 }
 
 void D3dMemoryDestroy(D3dDevice *device)

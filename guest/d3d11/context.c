@@ -296,6 +296,7 @@ fresh:
     c->tables_bound[0] = c->tables_bound[1] = FALSE;
     c->compute_bound = FALSE;
     c->table_chunk = nullptr;
+    c->table_set = VK_NULL_HANDLE;
     for (UINT i = 0; i < D3D_STAGES; i++)
         c->stages[i].table_valid = FALSE;
 }
@@ -1513,13 +1514,19 @@ static BOOL emit_tables(D3dContext *c, VkCommandBuffer cmd, BOOL compute)
             return FALSE;
         memcpy(slice.mapped, table.entries, count * sizeof(UINT));
         D3dRingTrim(device, &slice, sizeof(table), D3D_ALIGN(count * sizeof(UINT), 16));
+        VkDescriptorSet set = c->table_set;
+        if (slice.chunk != c->table_chunk) {
+            set = D3dRingTableSet(device, slice.chunk);
+            if (!set)
+                return FALSE;
+        }
         s->table_valid = TRUE;
-        /* before the restart below, which keeps this stage's table and must bind it where it is. */
+        /* the restart below keeps this stage's table and must bind its offset. */
         c->table_offsets[stage] = (UINT)slice.chunk_offset;
         if (slice.chunk != c->table_chunk) {
             /* a new chunk needs its own set, and the other stages' tables uploaded into it again. */
             c->table_chunk = slice.chunk;
-            c->table_set = D3dRingTableSet(device, slice.chunk);
+            c->table_set = set;
             for (UINT k = 0; k < D3D_STAGES; k++)
                 if (k != stage)
                     c->stages[k].table_valid = FALSE;
