@@ -16,29 +16,32 @@
 #define SCH_CRED_IGNORE_NO_REVOCATION_CHECK 0x00000800
 #define SCH_CRED_IGNORE_REVOCATION_OFFLINE 0x00001000
 
-#define SP_PROT_TLS1_CLIENT 0x00000080
-#define SP_PROT_TLS1_1_CLIENT 0x00000200
-#define SP_PROT_TLS1_2_CLIENT 0x00000800
-#define SP_PROT_TLS1_3_CLIENT 0x00002000
-
 #define WH_TLS_RAW 65536
+#define SCH_CREDENTIALS_VERSION_ 5
+
+/* SCH_CREDENTIALS selects the TLS versions through an explicit disabled-protocol mask. */
+typedef struct {
+    DWORD cAlpnIds;
+    void *rgstrAlpnIds;
+    DWORD grbitDisabledProtocols;
+    DWORD cDisabledCrypto;
+    void *pDisabledCrypto;
+    DWORD dwFlags;
+} WH_TLS_PARAMETERS;
 
 typedef struct {
     DWORD dwVersion;
+    DWORD dwCredFormat;
     DWORD cCreds;
     void *paCred;
     void *hRootStore;
     DWORD cMappers;
     void *aphMappers;
-    DWORD cSupportedAlgs;
-    void *palgSupportedAlgs;
-    DWORD grbitEnabledProtocols;
-    DWORD dwMinimumCipherStrength;
-    DWORD dwMaximumCipherStrength;
     DWORD dwSessionLifespan;
     DWORD dwFlags;
-    DWORD dwCredFormat;
-} WH_SCHANNEL_CRED;
+    DWORD cTlsParameters;
+    WH_TLS_PARAMETERS *pTlsParameters;
+} WH_SCH_CREDENTIALS;
 
 typedef struct {
     ULONG cbHeader;
@@ -284,9 +287,14 @@ DWORD WhTlsServerChain(WH_CONN *conn, const void **out)
     return error;
 }
 
-DWORD WhTlsHandshake(WH_CONN *conn, LPCWSTR host, DWORD security_flags, int timeout, DWORD *failure)
+DWORD WhTlsHandshake(WH_CONN *conn, LPCWSTR host, int timeout, DWORD *failure)
 {
     *failure = 0;
+    if (!conn->TlsProtocols) {
+        *failure = WINHTTP_CALLBACK_STATUS_FLAG_SECURITY_CHANNEL_ERROR;
+        return ERROR_WINHTTP_SECURE_CHANNEL_ERROR;
+    }
+    DWORD security_flags = conn->TlsSecurityFlags;
     InitOnceExecuteOnce(&TableOnce, LoadTable, nullptr, nullptr);
     if (!Table) {
         *failure = WINHTTP_CALLBACK_STATUS_FLAG_SECURITY_CHANNEL_ERROR;
@@ -297,9 +305,12 @@ DWORD WhTlsHandshake(WH_CONN *conn, LPCWSTR host, DWORD security_flags, int time
         return ERROR_NOT_ENOUGH_MEMORY;
     conn->RawSize = WH_TLS_RAW;
     conn->RawUsed = 0;
-    WH_SCHANNEL_CRED credentials = {0};
-    credentials.dwVersion = SCHANNEL_CRED_VERSION;
-    credentials.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_3_CLIENT;
+    WH_TLS_PARAMETERS parameters = {.grbitDisabledProtocols = ~conn->TlsProtocols};
+    WH_SCH_CREDENTIALS credentials = {
+        .dwVersion = SCH_CREDENTIALS_VERSION_,
+        .cTlsParameters = 1,
+        .pTlsParameters = &parameters,
+    };
     credentials.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_IGNORE_NO_REVOCATION_CHECK |
                           SCH_CRED_IGNORE_REVOCATION_OFFLINE |
                           ((security_flags & SECURITY_FLAG_IGNORE_ALL_CERT_ERRORS) ? SCH_CRED_MANUAL_CRED_VALIDATION

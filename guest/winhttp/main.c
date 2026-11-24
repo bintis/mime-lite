@@ -1025,7 +1025,9 @@ static DWORD SetOption(WH_OBJECT *object, DWORD option, LPVOID buffer, DWORD len
             return ERROR_INSUFFICIENT_BUFFER;
         if (value & ~0x2AA8u)
             return ERROR_INVALID_PARAMETER;
+        EnterCriticalSection(&object->Lock);
         object->SecureProtocols = value;
+        LeaveCriticalSection(&object->Lock);
         return ERROR_SUCCESS;
     case WINHTTP_OPTION_SPN:
         if (!request)
@@ -1325,7 +1327,10 @@ static DWORD QueryOption(WH_OBJECT *object, DWORD option, LPVOID buffer, LPDWORD
     case WINHTTP_OPTION_SECURE_PROTOCOLS:
         if (!session)
             return ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
-        return CopyOut(&object->SecureProtocols, 4, buffer, length);
+        EnterCriticalSection(&object->Lock);
+        DWORD protocols = object->SecureProtocols;
+        LeaveCriticalSection(&object->Lock);
+        return CopyOut(&protocols, sizeof(protocols), buffer, length);
     case WINHTTP_OPTION_CONNECTION_INFO: {
         if (!request)
             return ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;

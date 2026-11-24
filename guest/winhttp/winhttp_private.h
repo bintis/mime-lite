@@ -61,6 +61,8 @@ typedef struct WH_CONN {
     DWORD Size;
     /* tls. */
     BOOL Tls;
+    DWORD TlsProtocols;
+    DWORD TlsSecurityFlags;
     CredHandle Credentials;
     CtxtHandle Context;
     DWORD HeaderSize;
@@ -243,7 +245,7 @@ BOOL WhConnAppend(WH_CONN *conn, const void *data, DWORD size);
 DWORD WhConnRecv(WH_CONN *conn, void *data, DWORD size, DWORD *got, int timeout);
 
 /* tls.c. */
-DWORD WhTlsHandshake(WH_CONN *conn, LPCWSTR host, DWORD security_flags, int timeout, DWORD *failure);
+DWORD WhTlsHandshake(WH_CONN *conn, LPCWSTR host, int timeout, DWORD *failure);
 DWORD WhTlsSend(WH_CONN *conn, const void *data, DWORD size, int timeout);
 DWORD WhTlsFill(WH_CONN *conn, int timeout);
 void WhTlsClose(WH_CONN *conn);

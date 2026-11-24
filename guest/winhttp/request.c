@@ -155,13 +155,15 @@ void WhConnClose(WH_OBJECT *notify, WH_CONN *conn)
 
 /* the pool. */
 
-static WH_CONN *TakeIdle(WH_OBJECT *session, LPCWSTR host, INTERNET_PORT port, BOOL secure, BOOL proxy)
+static WH_CONN *TakeIdle(WH_OBJECT *session, LPCWSTR host, INTERNET_PORT port, BOOL secure, BOOL proxy,
+                         DWORD protocols, DWORD security_flags)
 {
     EnterCriticalSection(&session->Lock);
     WH_CONN **link = &session->Idle, *conn = nullptr;
     while (*link) {
         WH_CONN *candidate = *link;
         if (candidate->Port == port && candidate->Secure == secure && candidate->ViaProxy == proxy &&
+            (!secure || (candidate->TlsProtocols == protocols && candidate->TlsSecurityFlags == security_flags)) &&
             !_wcsicmp(candidate->Host, host)) {
             *link = candidate->Next;
             session->IdleCount--;
@@ -369,8 +371,14 @@ static DWORD Connect(WH_OBJECT *request, BOOL allow_reuse)
     WCHAR proxy[INTERNET_MAX_HOST_NAME_LENGTH];
     INTERNET_PORT proxy_port = 0;
     BOOL via_proxy = WhPickProxy(request, request->Host, request->Secure, proxy, ARRAYSIZE(proxy), &proxy_port);
-    WH_CONN *conn = allow_reuse ? TakeIdle(session, request->Host, request->HostPort, request->Secure, via_proxy)
-                                : nullptr;
+    EnterCriticalSection(&session->Lock);
+    DWORD protocols = session->SecureProtocols;
+    LeaveCriticalSection(&session->Lock);
+    const DWORD supported = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    protocols = protocols ? protocols & supported : supported;
+    DWORD security_flags = request->SecurityFlags;
+    WH_CONN *conn = allow_reuse ? TakeIdle(session, request->Host, request->HostPort, request->Secure, via_proxy,
+                                         protocols, security_flags) : nullptr;
     if (conn) {
         request->ConnReused = TRUE;
         SetConn(request, conn);
@@ -390,7 +398,9 @@ static DWORD Connect(WH_OBJECT *request, BOOL allow_reuse)
         if (via_proxy && (error = Tunnel(request, conn)))
             return error;
         DWORD failure = 0;
-        error = WhTlsHandshake(conn, request->Host, request->SecurityFlags, request->Timeouts.Connect, &failure);
+        conn->TlsProtocols = protocols;
+        conn->TlsSecurityFlags = security_flags;
+        error = WhTlsHandshake(conn, request->Host, request->Timeouts.Connect, &failure);
         if (error) {
             if (failure)
                 WhNotify(request, WINHTTP_CALLBACK_STATUS_SECURE_FAILURE, &failure, sizeof(failure));
