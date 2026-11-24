@@ -592,6 +592,7 @@ enum {
     MIME_HC_FS_SET_REPARSE = 0x69, /* handle and MimeFsReparse pa: makes the empty file or directory a symbolic link or a junction. */
     MIME_HC_FS_GET_REPARSE = 0x6A, /* handle and MimeFsReparse pa: what the link the handle was opened as says, MIME_HC_STATUS_NOT_REPARSE for any other. */
     MIME_HC_FS_DELETE_REPARSE = 0x6B, /* handle and the tag the guest expects: the link becomes the empty file or directory it was made from. */
+    MIME_HC_FS_SPARSE = 0x71,   /* handle, operation, start, end, output address and capacity; returns range count. */
     MIME_HC_FS_WINDOW_LOST = 0xA0, /* (pa of MimeWindowLost) the next range of window pages whose file lost them, after MIME_IRQ_WINDOW */
 
     MIME_HC_WIN_CREATE = 0x20,  /* (window_id) */
@@ -1072,6 +1073,19 @@ typedef struct MimeWindowLost {
 #define MIME_FS_MAX_LINKS 1024u
 
 /* what MIME_HC_FS_LINKS writes: one record per name, each size bytes long, a multiple of 8. */
+#define MIME_FS_SPARSE_MARK 0u
+#define MIME_FS_SPARSE_ZERO 1u
+#define MIME_FS_SPARSE_PUNCH 2u
+#define MIME_FS_SPARSE_RANGES 3u
+#define MIME_FS_SPARSE_CLEAR 4u
+#define MIME_FS_SPARSE_UNIT 65536ull
+#define MIME_FS_SPARSE_BATCH 64u
+
+typedef struct MimeFsRange {
+    uint64_t offset;
+    uint64_t length;
+} MimeFsRange;
+
 typedef struct MimeFsLinkName {
     uint32_t size;
     uint32_t name_chars;

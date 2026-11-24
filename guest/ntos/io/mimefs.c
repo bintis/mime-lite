@@ -3222,12 +3222,218 @@ static NTSTATUS query_usn_journal(PIRP irp, MIMEFS_VOLUME *vol, ULONG length)
     return complete(irp, STATUS_SUCCESS, size);
 }
 
+#define FSCTL_SET_SPARSE_ 0x000900C4
+
+typedef struct FILE_ALLOCATED_RANGE_BUFFER {
+    LARGE_INTEGER FileOffset;
+    LARGE_INTEGER Length;
+} FILE_ALLOCATED_RANGE_BUFFER;
+#define FSCTL_SET_ZERO_DATA_ 0x000980C8
+#define FSCTL_QUERY_ALLOCATED_RANGES_ 0x000940CF
+
+static ULONG64 sparse_call(MIMEFS_FCB *fcb, ULONG64 op, ULONG64 start, ULONG64 end, PVOID out, ULONG64 capacity,
+                           ULONG64 *count)
+{
+    return HalHypercallUnlocked(MIME_HC_FS_SPARSE, fcb->HostHandle, op, start, end, out ? HalPhysicalOf(out) : 0,
+                                capacity, count);
+}
+
+/* the attributes of the file as the host keeps them now. */
+static NTSTATUS current_attributes(MIMEFS_FCB *fcb, ULONG *attributes)
+{
+    MimeFsInfo *info = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*info), KI_TAG('M', 'f', 'S', 'p'));
+    if (!info)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    NTSTATUS status = query(fcb, info);
+    if (NT_SUCCESS(status))
+        *attributes = info->attributes;
+    ExFreePool(info);
+    return status;
+}
+
+/* The host stores the sparse bit alongside its other file attributes. */
+static NTSTATUS set_sparse(PIRP irp, PFILE_OBJECT file, MIMEFS_FCB *fcb, ULONG in_length)
+{
+    if (KeGetPreviousMode() == UserMode && !(fcb->Access & (FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES)))
+        return STATUS_ACCESS_DENIED;
+    if (fcb->Directory)
+        return STATUS_INVALID_PARAMETER;
+    if (fcb->Rom || fcb->StatOnly || !fcb->HostHandle)
+        return STATUS_ACCESS_DENIED;
+    BOOLEAN sparse = !in_length || *(const BOOLEAN *)irp->AssociatedIrp.SystemBuffer != FALSE;
+    FsWbSyncOthers(&fcb->Wb);
+    NTSTATUS status = FsWbSync(&fcb->Wb);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = host_status(sparse_call(fcb, sparse ? MIME_FS_SPARSE_MARK : MIME_FS_SPARSE_CLEAR, 0, 0,
+                                     nullptr, 0, nullptr), FALSE);
+    if (NT_SUCCESS(status))
+        FsNotifyReport(fcb->Volume, &file->FileName, FILE_ACTION_MODIFIED, FILE_NOTIFY_CHANGE_ATTRIBUTES);
+    return status;
+}
+
+/* FSCTL_SET_ZERO_DATA: zeroes up to the end of the file and no further; a sparse file gives back its whole pieces. */
+static NTSTATUS set_zero_data(PIRP irp, PFILE_OBJECT file, MIMEFS_FCB *fcb, ULONG in_length)
+{
+    if (in_length < sizeof(LARGE_INTEGER) * 2)
+        return STATUS_INVALID_PARAMETER;
+    const LARGE_INTEGER *z = irp->AssociatedIrp.SystemBuffer;
+    if (z[0].QuadPart < 0 || z[1].QuadPart < z[0].QuadPart)
+        return STATUS_INVALID_PARAMETER;
+    if (fcb->Directory)
+        return STATUS_INVALID_PARAMETER;
+    if (fcb->Rom || fcb->StatOnly || !fcb->HostHandle)
+        return STATUS_ACCESS_DENIED;
+    ULONG attributes;
+    NTSTATUS status = current_attributes(fcb, &attributes);
+    if (!NT_SUCCESS(status))
+        return status;
+    FsWbSyncOthers(&fcb->Wb);
+    status = FsWbSync(&fcb->Wb);
+    if (!NT_SUCCESS(status))
+        return status;
+    ULONG64 op = attributes & FILE_ATTRIBUTE_SPARSE_FILE ? MIME_FS_SPARSE_PUNCH : MIME_FS_SPARSE_ZERO;
+    status = host_status(sparse_call(fcb, op, (ULONG64)z[0].QuadPart, (ULONG64)z[1].QuadPart, nullptr, 0, nullptr),
+                         FALSE);
+    if (NT_SUCCESS(status))
+        FsNotifyReport(fcb->Volume, &file->FileName, FILE_ACTION_MODIFIED, FILE_NOTIFY_CHANGE_LAST_WRITE);
+    return status;
+}
+
+/*
+ * the ranges of a sparse file that hold data, in the pieces of 64 KiB ntfs allocates and cut at the end of the file; a
+ * file that is not sparse is one range. the answer is within the asked range, and an output too small for all of them
+ * is a partial one.
+ */
+static NTSTATUS sparse_ranges(MIMEFS_FCB *fcb, ULONG64 start, ULONG64 end, ULONG64 size, BOOLEAN sparse,
+                              FILE_ALLOCATED_RANGE_BUFFER *out, ULONG room, ULONG *written)
+{
+    *written = 0;
+    if (end > size)
+        end = size;
+    if (start >= end)
+        return STATUS_SUCCESS;
+    if (!sparse) {
+        out[0].FileOffset.QuadPart = (LONGLONG)start;
+        out[0].Length.QuadPart = (LONGLONG)(end - start);
+        *written = 1;
+        return STATUS_SUCCESS;
+    }
+    enum { BATCH = MIME_FS_SPARSE_BATCH };
+    MimeFsRange *host = ExAllocatePool2(POOL_FLAG_NON_PAGED, BATCH * sizeof(MimeFsRange), KI_TAG('M', 'f', 'S', 'r'));
+    if (!host)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    ULONG64 unit = MIME_FS_SPARSE_UNIT, at = start & ~(unit - 1);
+    ULONG n = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+    LONGLONG open_start = -1, open_end = -1;
+    while (at < end && NT_SUCCESS(status)) {
+        ULONG64 count = 0;
+        status = host_status(sparse_call(fcb, MIME_FS_SPARSE_RANGES, at, end, host, BATCH, &count), FALSE);
+        if (!NT_SUCCESS(status) || !count)
+            break;
+        ULONG64 got = count < BATCH ? count : BATCH;
+        for (ULONG64 i = 0; i < got; i++) {
+            ULONG64 a = host[i].offset & ~(unit - 1), b = (host[i].offset + host[i].length + unit - 1) & ~(unit - 1);
+            if (b > size)
+                b = size;
+            if (open_end >= 0 && (LONGLONG)a <= open_end) {
+                if ((LONGLONG)b > open_end)
+                    open_end = (LONGLONG)b;
+                continue;
+            }
+            if (open_end >= 0) {
+                ULONG64 s = (ULONG64)open_start < start ? start : (ULONG64)open_start;
+                ULONG64 e = (ULONG64)open_end > end ? end : (ULONG64)open_end;
+                if (s < e) {
+                    if (n == room) {
+                        status = STATUS_BUFFER_OVERFLOW;
+                        break;
+                    }
+                    out[n].FileOffset.QuadPart = (LONGLONG)s;
+                    out[n++].Length.QuadPart = (LONGLONG)(e - s);
+                }
+            }
+            open_start = (LONGLONG)a;
+            open_end = (LONGLONG)b;
+        }
+        ULONG64 next = host[got - 1].offset + host[got - 1].length;
+        if (next <= at) {
+            status = STATUS_UNSUCCESSFUL;
+            break;
+        }
+        at = next;
+        if (count <= BATCH)
+            break;
+    }
+    if (NT_SUCCESS(status) && open_end >= 0) {
+        ULONG64 s = (ULONG64)open_start < start ? start : (ULONG64)open_start;
+        ULONG64 e = (ULONG64)open_end > end ? end : (ULONG64)open_end;
+        if (s < e) {
+            if (n == room)
+                status = STATUS_BUFFER_OVERFLOW;
+            else {
+                out[n].FileOffset.QuadPart = (LONGLONG)s;
+                out[n++].Length.QuadPart = (LONGLONG)(e - s);
+            }
+        }
+    }
+    ExFreePool(host);
+    *written = n;
+    return status;
+}
+
+static NTSTATUS query_allocated_ranges(PIRP irp, MIMEFS_FCB *fcb, ULONG in_length, ULONG length)
+{
+    if (in_length < sizeof(FILE_ALLOCATED_RANGE_BUFFER))
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    FILE_ALLOCATED_RANGE_BUFFER *buffer = irp->AssociatedIrp.SystemBuffer;
+    LONGLONG offset = buffer->FileOffset.QuadPart, span = buffer->Length.QuadPart;
+    if (offset < 0 || span < 0 || (ULONG64)span > 0x7fffffffffffffffull - (ULONG64)offset)
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    if (length < sizeof(FILE_ALLOCATED_RANGE_BUFFER))
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, 0);
+    if (fcb->Directory)
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    MimeFsInfo *info = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*info), KI_TAG('M', 'f', 'S', 'q'));
+    if (!info)
+        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+    NTSTATUS status = query(fcb, info);
+    if (!NT_SUCCESS(status)) {
+        ExFreePool(info);
+        return complete(irp, status, 0);
+    }
+    ULONG64 size = info->size;
+    BOOLEAN sparse = (info->attributes & FILE_ATTRIBUTE_SPARSE_FILE) != 0 && !fcb->Rom;
+    ExFreePool(info);
+    if (sparse && fcb->HostHandle) {
+        status = FsWbSync(&fcb->Wb);
+        if (!NT_SUCCESS(status))
+            return complete(irp, status, 0);
+    }
+    ULONG room = length / sizeof(FILE_ALLOCATED_RANGE_BUFFER), n = 0;
+    status = sparse_ranges(fcb, (ULONG64)offset, (ULONG64)offset + (ULONG64)span, size, sparse, buffer, room, &n);
+    return complete(irp, status, n * sizeof(*buffer));
+}
+
 static NTSTATUS NTAPI mimefs_fs_control(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     ULONG length = stack->Parameters.DeviceIoControl.OutputBufferLength;
     ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
+    if (code == FSCTL_SET_SPARSE_ || code == FSCTL_SET_ZERO_DATA_ || code == FSCTL_QUERY_ALLOCATED_RANGES_) {
+        PFILE_OBJECT file = stack->FileObject;
+        MIMEFS_FCB *fcb = file->FsContext;
+        if (!fcb)
+            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+        ULONG input = stack->Parameters.DeviceIoControl.InputBufferLength;
+        if (code == FSCTL_QUERY_ALLOCATED_RANGES_)
+            return query_allocated_ranges(irp, fcb, input, length);
+        if (code == FSCTL_SET_SPARSE_)
+            return complete(irp, set_sparse(irp, file, fcb, input), 0);
+        return complete(irp, set_zero_data(irp, file, fcb, input), 0);
+    }
     if (code == FSCTL_SET_REPARSE_POINT || code == FSCTL_GET_REPARSE_POINT || code == FSCTL_DELETE_REPARSE_POINT) {
         PFILE_OBJECT file = stack->FileObject;
         MIMEFS_FCB *fcb = file->FsContext;

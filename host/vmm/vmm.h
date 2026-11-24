@@ -315,7 +315,7 @@ typedef struct MimeFsTimes {
  * hidden, system, archive, temporary, offline, not content indexed and no scrub data, which are the ones windows lets
  * a program set, and read only for a directory. the read only of a file is the host's permission to write it.
  */
-#define MIME_FS_KEPT_ATTRIBUTES 0x23127u
+#define MIME_FS_KEPT_ATTRIBUTES 0x23327u /* Includes the sparse bit controlled by FSCTL_SET_SPARSE. */
 uint64_t mime_fs_now(void);
 int mime_fs_stat(const char *path, MimeFsStat *out);
 int mime_fs_fstat(int fd, MimeFsStat *out);
