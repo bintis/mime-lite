@@ -71,12 +71,15 @@ static int load_solid(MimeWim *w, MimeWimSolid *s)
     error = w->io.read(w->io.context, s->offset + 16, (size_t)count * 4, table);
     uint64_t at = s->offset + 16 + count * 4;
     for (uint64_t c = 0; !error && c < count; c++) {
+        uint32_t stored = le32(table + c * 4);
+        if (!stored || stored > s->offset + s->stored - at) {
+            error = MIME_WIM_BAD_FORMAT;
+            break;
+        }
         s->start[c] = at;
-        at += le32(table + c * 4);
+        at += stored;
     }
     s->start[count] = at;
-    if (!error && at > s->offset + s->stored)
-        error = MIME_WIM_BAD_FORMAT;
     w->io.free(w->io.context, table);
     return error;
 }
@@ -105,7 +108,8 @@ int mime_wim_open(MimeWim *w, const MimeWimIo *io, MimeWimStream *streams, size_
              table_offset = le64(header + 0x38), table_original = le64(header + 0x40);
     if ((table_flags & WIM_FLAG_COMPRESSED) && table_size != table_original)
         return MIME_WIM_UNSUPPORTED;
-    if (!table_size || table_size > MAX_TABLE || table_size % WIM_ENTRY || !w->total || table_offset + table_size > w->total)
+    if (!table_size || table_size > MAX_TABLE || table_size % WIM_ENTRY ||
+        table_offset > w->total || table_size > w->total - table_offset)
         return MIME_WIM_BAD_FORMAT;
     uint8_t *table = w->io.alloc(w->io.context, (size_t)table_size);
     if (!table)
@@ -134,7 +138,10 @@ int mime_wim_open(MimeWim *w, const MimeWimIo *io, MimeWimStream *streams, size_
             MimeWimSolid *s = &w->solids[w->solid_count++];
             s->stored = le64(entry) & WIM_SIZE_MASK;
             s->offset = le64(entry + 8);
-            error = s->offset + s->stored > w->total ? MIME_WIM_BAD_FORMAT : load_solid(w, s);
+            if (s->offset > w->total || s->stored < 16 || s->stored > w->total - s->offset)
+                error = MIME_WIM_BAD_FORMAT;
+            else
+                error = load_solid(w, s);
         }
         for (size_t e = i; !error && e < end; e++) {
             const uint8_t *entry = table + e * WIM_ENTRY;
@@ -145,11 +152,11 @@ int mime_wim_open(MimeWim *w, const MimeWimIo *io, MimeWimStream *streams, size_
                     continue;
                 uint64_t offset = le64(entry + 8), size = le64(entry) & WIM_SIZE_MASK;
                 int s = base;
-                while (s < w->solid_count && (offset > w->solids[s].size || size > w->solids[s].size - offset)) {
+                while (s < w->solid_count && offset >= w->solids[s].size) {
                     offset -= w->solids[s].size;
                     s++;
                 }
-                if (s == w->solid_count || size != streams[k].size)
+                if (s == w->solid_count || !size || size != streams[k].size || size > w->solids[s].size - offset)
                     continue;
                 streams[k].found = true;
                 streams[k].solid = s;
@@ -204,12 +211,26 @@ static int decode_chunk(MimeWim *w, int solid, uint32_t chunk)
     if (w->cached_solid == solid && w->cached_chunk == chunk)
         return MIME_WIM_OK;
     if (!w->lzms) {
-        w->lzms = w->io.alloc(w->io.context, mime_lzms_size());
-        w->chunk = w->io.alloc(w->io.context, MIME_WIM_MAX_CHUNK);
-        w->compressed = w->io.alloc(w->io.context, MIME_WIM_MAX_CHUNK);
-        if (!w->lzms || !w->chunk || !w->compressed)
+        size_t capacity = 0;
+        for (int i = 0; i < w->solid_count; i++)
+            if (w->solids[i].chunk_size > capacity)
+                capacity = w->solids[i].chunk_size;
+        MimeLzms *lzms = w->io.alloc(w->io.context, mime_lzms_size());
+        uint8_t *decoded = w->io.alloc(w->io.context, capacity);
+        uint8_t *compressed = w->io.alloc(w->io.context, capacity);
+        if (!lzms || !decoded || !compressed) {
+            if (lzms)
+                w->io.free(w->io.context, lzms);
+            if (decoded)
+                w->io.free(w->io.context, decoded);
+            if (compressed)
+                w->io.free(w->io.context, compressed);
             return MIME_WIM_NO_MEMORY;
-        mime_lzms_init(w->lzms);
+        }
+        mime_lzms_init(lzms);
+        w->lzms = lzms;
+        w->chunk = decoded;
+        w->compressed = compressed;
     }
     const MimeWimSolid *s = &w->solids[solid];
     w->cached_solid = -1;
