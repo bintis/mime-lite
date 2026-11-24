@@ -87,6 +87,7 @@
     X(vkCreatePipelineLayout)                                                                                          \
     X(vkCreateDescriptorPool)                                                                                          \
     X(vkAllocateDescriptorSets)                                                                                        \
+    X(vkFreeDescriptorSets)                                                                                            \
     X(vkUpdateDescriptorSets)                                                                                          \
     X(vkCreateShadersEXT)                                                                                              \
     X(vkDestroyShaderEXT)                                                                                              \
@@ -616,6 +617,8 @@ typedef enum D3dGarbageType {
     D3D_GARBAGE_MEMORY,
     D3D_GARBAGE_HEAP,
     D3D_GARBAGE_COMMAND_POOL,
+    D3D_GARBAGE_SEMAPHORE,
+    D3D_GARBAGE_SHARED_SEMAPHORE,
 } D3dGarbageType;
 
 typedef struct D3dGarbage {
