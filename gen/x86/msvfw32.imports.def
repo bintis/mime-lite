@@ -29,3 +29,6 @@ EXPORTS
     ICOpenFunction@16 @38
     ICSendMessage@16 @40
     VideoForWindowsVersion@0 @2
+    ICSeqCompressFrame@20 @41
+    ICSeqCompressFrameEnd@4 @42
+    ICSeqCompressFrameStart@8 @43

@@ -754,7 +754,7 @@ set(MIME_EXTRA_DLLS msvcrt:0x7FF6F0000000 advapi32:0x7FF6E0000000 sechost:0x7FF0
     onecorecommonproxystub:0x7FEFF0000000 onecoreuapcommonproxystub:0x7FEFE0000000
     rpcss:0x7FEFD0000000 rpcepmap:0x7FEFC0000000 wkscli:0x7FEE70000000 wkssvc:0x7FEE00000000 httpapi:0x7FEDE0000000 wbemcore:0x7FEDD0000000 loadperf:0x7FEDC0000000 webservices:0x7FEDA0000000 xolehlp:0x7FED90000000 vssapi:0x7FED80000000 xmllite:0x7FED70000000 d2d1:0x7FED20000000 mstask:0x7FED10000000 msado15:0x7FED00000000 scrrun:0x7FECF0000000 wshom:0x7FECE0000000 security:0x7FED60000000 sspicli:0x7FECC0000000 rsaenh:0x7FEC90000000 profapi:0x7FEC80000000 clusapi:0x7FED50000000 resutils:0x7FED40000000 nsisvc:0x7FEDF0000000 keyiso:0x7FEDB0000000 feclient:0x7FEFB0000000 zipfldr:0x7FEFA0000000 avifil32:0x7FEF90000000 glu32:0x7FEF80000000 odbccp32:0x7FEE10000000 mscms:0x7FEE20000000 mapi32:0x7FEE30000000 hlink:0x7FEE40000000 authz:0x7FEE50000000 wldap32:0x7FEE60000000 ntdsapi:0x7FEE80000000 mlang:0x7FED30000000 query:0x7FEE90000000 fontsub:0x7FEEA0000000 tdh:0x7FEEB0000000 windows.networking:0x7FEEC0000000 dbgeng:0x7FEED0000000 wmvcore:0x7FEEE0000000 avicap32:0x7FEEF0000000 rstrtmgr:0x7FEF00000000 wlanapi:0x7FEF10000000 snmpapi:0x7FEF20000000 ktmw32:0x7FEF30000000 msvfw32:0x7FEF40000000 normaliz:0x7FEF50000000 cryptsp:0x7FEF60000000 shfolder:0x7FEF70000000 srvcli:0x7FEC40000000 netutils:0x7FEC30000000)
 list(APPEND MIME_EXTRA_DLLS newdev:0x7FEBF0000000 windowscodecsext:0x7FEBE0000000 sensapi:0x7FEBD0000000 wldp:0x7FECD0000000 rasapi32:0x7FEC10000000 uianimation:0x7FECB0000000
-    windows.graphics:0x7FECA0000000 cryptnet:0x7FEC20000000 msdmo:0x7FEC30000000 dxva2:0x7FEC40000000)
+    windows.graphics:0x7FECA0000000 cryptnet:0x7FEC20000000 msdmo:0x7FEC30000000 dxva2:0x7FEC40000000 evr:0x7FEBC0000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msi ${arch}-lib-compound ${arch}-lib-cabinet ${arch}-lib-crypto:guest/lib/crypto/hash.c)
@@ -890,6 +890,9 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_windows_storage ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/shell32.lib
         ${MIME_LIB_${arch}}/shlwapi.lib ${MIME_LIB_${arch}}/propsys.lib)
     set(libs_mfplat ${MIME_LIB_${arch}}/ole32.lib)
+    set(libs_dxva2 ${MIME_LIB_${arch}}/ole32.lib)
+    set(libs_evr ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/gdi32.lib
+        ${MIME_LIB_${arch}}/user32.lib ${MIME_LIB_${arch}}/dxva2.lib ${MIME_LIB_${arch}}/d3d9.lib)
     set(libs_mfreadwrite ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_mf ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/cfgmgr32.lib ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_mfcaptureengine ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/mf.lib ${MIME_LIB_${arch}}/ole32.lib)
@@ -1306,7 +1309,7 @@ set(MIME_X86_DLLS
     imagehlp:0x6cc00000:base cabinet:0x6cb80000:base sfc:0x6cb00000:base sfc_os:0x6ca80000:sfc_os_imports
     dnsapi:0x6c980000:dnsapi_imports msxml3:0x6c780000:msxml_imports msxml6:0x6c580000:msxml_imports windowscodecs:0x6c200000:wic_imports
     onecorecommonproxystub:0x6c180000:proxy_imports onecoreuapcommonproxystub:0x6c100000:proxy_imports
-    feclient:0x6c080000:base wkscli:0x6c000000:wkscli_imports zipfldr:0x6bf80000:explorerframe_imports mstask:0x6bf00000:mstask_imports msado15:0x6be80000:msado15_imports vbscript:0x6bd00000:vbscript_imports jscript:0x6bb80000:jscript_imports scrrun:0x6ba80000:scrrun_imports wshom:0x6b980000:wshom_imports avifil32:0x6b880000:avifil32_imports glu32:0x6b800000:base dbghelp:0x6b780000:base odbccp32:0x6b700000:base mscms:0x6b600000:mscms_imports mapi32:0x6b580000:mapi32_imports hlink:0x6b500000:hlink_imports atl:0x6b480000:base authz:0x6b400000:authz_imports wldap32:0x6b380000:base ntdsapi:0x6b300000:base mlang:0x6b280000:mlang_imports query:0x6b200000:all_five fontsub:0x6b180000:base tdh:0x6b100000:base windows.networking:0x6b080000:base dbgeng:0x6b000000:base wmvcore:0x6af80000:base atmlib:0x6af00000:base avicap32:0x6ae80000:all_five rstrtmgr:0x6ae00000:base wlanapi:0x6ad80000:base snmpapi:0x6ad00000:base ktmw32:0x6ac80000:base httpapi:0x6ac00000:base wbemcore:0x6ab00000:wbem_imports loadperf:0x6aa80000:loadperf_imports xmllite:0x6aa00000:xmllite_imports security:0x6a980000:base sspicli:0x6a900000:base rsaenh:0x6a880000:mscms_imports msvfw32:0x6a800000:msvfw32_imports normaliz:0x6a780000:base cryptsp:0x6a700000:base shfolder:0x6a680000:base msdmo:0x6a600000:mstask_imports dxva2:0x6a580000:user srvcli:0x6a500000:base netutils:0x6a480000:base)
+    feclient:0x6c080000:base wkscli:0x6c000000:wkscli_imports zipfldr:0x6bf80000:explorerframe_imports mstask:0x6bf00000:mstask_imports msado15:0x6be80000:msado15_imports vbscript:0x6bd00000:vbscript_imports jscript:0x6bb80000:jscript_imports scrrun:0x6ba80000:scrrun_imports wshom:0x6b980000:wshom_imports avifil32:0x6b880000:avifil32_imports glu32:0x6b800000:base dbghelp:0x6b780000:base odbccp32:0x6b700000:base mscms:0x6b600000:mscms_imports mapi32:0x6b580000:mapi32_imports hlink:0x6b500000:hlink_imports atl:0x6b480000:base authz:0x6b400000:authz_imports wldap32:0x6b380000:base ntdsapi:0x6b300000:base mlang:0x6b280000:mlang_imports query:0x6b200000:all_five fontsub:0x6b180000:base tdh:0x6b100000:base windows.networking:0x6b080000:base dbgeng:0x6b000000:base wmvcore:0x6af80000:base atmlib:0x6af00000:base avicap32:0x6ae80000:all_five rstrtmgr:0x6ae00000:base wlanapi:0x6ad80000:base snmpapi:0x6ad00000:base ktmw32:0x6ac80000:base httpapi:0x6ac00000:base wbemcore:0x6ab00000:wbem_imports loadperf:0x6aa80000:loadperf_imports xmllite:0x6aa00000:xmllite_imports security:0x6a980000:base sspicli:0x6a900000:base rsaenh:0x6a880000:mscms_imports msvfw32:0x6a800000:msvfw32_imports normaliz:0x6a780000:base cryptsp:0x6a700000:base shfolder:0x6a680000:base msdmo:0x6a600000:mstask_imports dxva2:0x6a580000:dxva2_imports srvcli:0x6a500000:base netutils:0x6a480000:base)
 set(base ntdll kernel32)
 set(mscms_imports ntdll kernel32 advapi32)
 set(wbem_imports ntdll kernel32 advapi32 ole32 oleaut32)
@@ -1352,6 +1355,9 @@ set(dialog_imports ntdll kernel32 user32 gdi32 win32u comctl32 shell32 shlwapi o
 set(storage_imports ntdll kernel32 user32 gdi32 win32u ole32 shell32 shlwapi propsys)
 set(comctl ntdll kernel32 user32 gdi32 win32u uxtheme)
 set(mfplat_imports ntdll kernel32 ole32)
+set(dxva2_imports ntdll kernel32 user32 ole32)
+set(evr_imports ntdll kernel32 mfplat ole32 gdi32 user32 dxva2 d3d9)
+list(APPEND MIME_X86_DLLS evr:0x69f80000:evr_imports)
 set(mfreadwrite_imports ntdll kernel32 mfplat ole32)
 set(mf_imports ntdll kernel32 mfplat cfgmgr32 ole32)
 set(mfce_imports ntdll kernel32 mfplat mf ole32)
