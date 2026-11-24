@@ -15,3 +15,6 @@ EXPORTS
     WTSEnumerateProcessesW@20
     WTSLogoffSession@12
     WTSDisconnectSession@12
+    WTSOpenServerA@4
+    WTSOpenServerExA@4
+    WTSOpenServerExW@4

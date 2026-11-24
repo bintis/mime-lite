@@ -21,6 +21,7 @@ EXPORTS
     SetupDiEnumDeviceInterfaces
     SetupDiEnumDriverInfoA
     SetupDiEnumDriverInfoW
+    SetupDiGetClassDescriptionA
     SetupDiGetClassDevsA
     SetupDiGetClassDevsExW
     SetupDiGetClassDevsExA

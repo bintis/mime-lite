@@ -429,6 +429,7 @@ WINSETUPAPI BOOL WINAPI SetupCopyOEMInfW(PCWSTR source, PCWSTR location, DWORD m
                                          DWORD size, PDWORD required, PWSTR *component);
 WINSETUPAPI BOOL WINAPI SetupCopyOEMInfA(PCSTR source, PCSTR location, DWORD media_type, DWORD style, PSTR dest,
                                          DWORD size, PDWORD required, PSTR *component);
+WINSETUPAPI BOOL WINAPI SetupDiGetClassDescriptionA(const GUID *guid, PSTR description, DWORD size, PDWORD required);
 WINSETUPAPI DWORD WINAPI SetupDecompressOrCopyFileW(PCWSTR source, PCWSTR target, PUINT compression);
 WINSETUPAPI DWORD WINAPI SetupDecompressOrCopyFileA(PCSTR source, PCSTR target, PUINT compression);
 

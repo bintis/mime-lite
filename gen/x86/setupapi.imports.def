@@ -141,3 +141,4 @@ EXPORTS
     SetupDiCreateDeviceInfoListExW@16
     SetupDiSetClassInstallParamsW@16
     SetupDiSetClassInstallParamsA@16
+    SetupDiGetClassDescriptionA@16

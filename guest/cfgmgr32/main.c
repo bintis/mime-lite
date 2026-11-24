@@ -463,6 +463,36 @@ BOOL parse_guid(PCWSTR text, GUID *out)
     return TRUE;
 }
 
+/* the classes are the keys of the registry that are named by a guid: setup classes, or interface classes with flag 1. */
+CMAPI CONFIGRET WINAPI CM_Enumerate_Classes(ULONG index, GUID *guid, ULONG flags)
+{
+    if (!guid)
+        return CR_INVALID_POINTER;
+    if (flags > 1)
+        return CR_INVALID_FLAG;
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      flags ? L"SYSTEM\\CurrentControlSet\\Control\\DeviceClasses"
+                            : L"SYSTEM\\CurrentControlSet\\Control\\Class",
+                      0, KEY_ENUMERATE_SUB_KEYS, &key))
+        return CR_REGISTRY_ERROR;
+    WCHAR name[64];
+    DWORD length = RTL_NUMBER_OF(name);
+    LONG error = RegEnumKeyExW(key, index, name, &length, nullptr, nullptr, nullptr, nullptr);
+    RegCloseKey(key);
+    if (error == ERROR_NO_MORE_ITEMS)
+        return CR_NO_SUCH_VALUE;
+    if (error == ERROR_MORE_DATA)
+        return CR_INVALID_DATA;
+    if (error)
+        return CR_REGISTRY_ERROR;
+    GUID parsed;
+    if (!parse_guid(name, &parsed))
+        return CR_INVALID_DATA;
+    *guid = parsed;
+    return CR_SUCCESS;
+}
+
 CMAPI CONFIGRET WINAPI CM_Get_DevNode_PropertyW(DEVINST devinst, const DEVPROPKEY *key, DEVPROPTYPE *type,
                                                 PBYTE buffer, PULONG size, ULONG flags)
 {

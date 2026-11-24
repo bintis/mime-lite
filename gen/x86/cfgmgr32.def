@@ -65,3 +65,4 @@ EXPORTS
     CM_Setup_DevNode=_CM_Setup_DevNode@8
     CM_Uninstall_DevNode=_CM_Uninstall_DevNode@8
     CM_Unregister_Notification=_CM_Unregister_Notification@4
+    CM_Enumerate_Classes=_CM_Enumerate_Classes@12

@@ -157,6 +157,7 @@ CMAPI CONFIGRET WINAPI CM_Get_Sibling(PDEVINST out, DEVINST devinst, ULONG flags
 CMAPI CONFIGRET WINAPI CM_Get_Device_IDW(DEVINST devinst, PWSTR buffer, ULONG length, ULONG flags);
 CMAPI CONFIGRET WINAPI CM_Get_Device_IDA(DEVINST devinst, PSTR buffer, ULONG length, ULONG flags);
 CMAPI CONFIGRET WINAPI CM_Get_Device_ID_Size(PULONG length, DEVINST devinst, ULONG flags);
+CMAPI CONFIGRET WINAPI CM_Enumerate_Classes(ULONG index, GUID *guid, ULONG flags);
 CMAPI CONFIGRET WINAPI CM_Get_Device_ID_ExW(DEVINST devinst, PWSTR buffer, ULONG length, ULONG flags, HMACHINE machine);
 CMAPI CONFIGRET WINAPI CM_Get_Device_ID_ExA(DEVINST devinst, PSTR buffer, ULONG length, ULONG flags, HMACHINE machine);
 CMAPI CONFIGRET WINAPI CM_Get_DevNode_Status(PULONG status, PULONG problem, DEVINST devinst, ULONG flags);

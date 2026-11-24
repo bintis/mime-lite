@@ -154,3 +154,4 @@ EXPORTS
     SetupDiCreateDeviceInfoListExW=_SetupDiCreateDeviceInfoListExW@16
     SetupDiSetClassInstallParamsW=_SetupDiSetClassInstallParamsW@16
     SetupDiSetClassInstallParamsA=_SetupDiSetClassInstallParamsA@16
+    SetupDiGetClassDescriptionA=_SetupDiGetClassDescriptionA@16

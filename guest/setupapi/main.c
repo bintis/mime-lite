@@ -1097,6 +1097,36 @@ WINSETUPAPI BOOL WINAPI SetupDiClassNameFromGuidExA(const GUID *guid, PSTR name,
     return TRUE;
 }
 
+WINSETUPAPI BOOL WINAPI SetupDiGetClassDescriptionA(const GUID *guid, PSTR description, DWORD size, PDWORD required)
+{
+    if (!guid || (size && !description)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    HKEY key = SetupDiOpenClassRegKey(guid, KEY_QUERY_VALUE);
+    if (key == INVALID_HANDLE_VALUE)
+        return FALSE;
+    WCHAR text[256];
+    DWORD bytes = sizeof(text) - sizeof(WCHAR), type = 0;
+    LSTATUS status = RegQueryValueExW(key, nullptr, nullptr, &type, (LPBYTE)text, &bytes);
+    RegCloseKey(key);
+    if (status || type != REG_SZ || bytes % sizeof(WCHAR)) {
+        SetLastError(status ? status : ERROR_INVALID_DATA);
+        return FALSE;
+    }
+    text[bytes / sizeof(WCHAR)] = 0;
+    int needed = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    if (!needed)
+        return FALSE;
+    if (required)
+        *required = (DWORD)needed;
+    if (size < (DWORD)needed) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    return WideCharToMultiByte(CP_ACP, 0, text, -1, description, needed, nullptr, nullptr) != 0;
+}
+
 WINSETUPAPI BOOL WINAPI SetupDiClassNameFromGuidA(const GUID *guid, PSTR name, DWORD size, PDWORD required)
 {
     return SetupDiClassNameFromGuidExA(guid, name, size, required, nullptr, nullptr);

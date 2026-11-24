@@ -56,6 +56,30 @@ DECLSPEC_EXPORT HANDLE WINAPI WTSOpenServerW(LPWSTR name)
     return result;
 }
 
+DECLSPEC_EXPORT HANDLE WINAPI WTSOpenServerA(LPSTR name)
+{
+    if (!name)
+        return WTSOpenServerW(nullptr);
+    while (*name == '\\')
+        name++;
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
+    if (!MultiByteToWideChar(CP_ACP, 0, name, -1, computer, RTL_NUMBER_OF(computer))) {
+        SetLastError(ERROR_BAD_NETPATH);
+        return INVALID_HANDLE_VALUE;
+    }
+    return WTSOpenServerW(computer);
+}
+
+DECLSPEC_EXPORT HANDLE WINAPI WTSOpenServerExA(LPSTR name)
+{
+    return WTSOpenServerA(name);
+}
+
+DECLSPEC_EXPORT HANDLE WINAPI WTSOpenServerExW(LPWSTR name)
+{
+    return WTSOpenServerW(name);
+}
+
 DECLSPEC_EXPORT void WINAPI WTSCloseServer(HANDLE server)
 {
     AcquireSRWLockExclusive(&server_lock);
