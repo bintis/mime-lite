@@ -53,3 +53,25 @@ EXPORTS
     MFUnlockPlatform@0
     MFUnlockWorkQueue@4
     MFllMulDiv@32
+    MFCalculateImageSize@16
+    MFConvertColorInfoFromDXVA@8
+    MFConvertColorInfoToDXVA@8
+    MFConvertFromFP16Array@12
+    MFConvertToFP16Array@12
+    MFCopyImage@24
+    MFCreate2DMediaBuffer@20
+    MFCreateDXSurfaceBuffer@16
+    MFCreateMFVideoFormatFromMFMediaType@12
+    MFCreateVideoMediaType@8
+    MFCreateVideoMediaTypeFromBitMapInfoHeaderEx@44
+    MFCreateVideoMediaTypeFromSubtype@8
+    MFCreateVideoMediaTypeFromVideoInfoHeader@36
+    MFCreateVideoMediaTypeFromVideoInfoHeader2@24
+    MFGetPlaneSize@16
+    MFGetStrideForBitmapInfoHeader@12
+    MFGetUncompressedVideoFormat@4
+    MFInitMediaTypeFromMFVideoFormat@12
+    MFInitMediaTypeFromVideoInfoHeader@16
+    MFInitMediaTypeFromVideoInfoHeader2@16
+    MFInitVideoFormat@8
+    MFInitVideoFormat_RGB@16
