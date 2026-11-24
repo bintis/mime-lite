@@ -2,6 +2,7 @@
 #include <mime/win32/winbase.h>
 #include <mime/win32/winuser.h>
 #include <mime/win32/objbase.h>
+#define MIME_BUILD_DXVA2
 #include <mime/win32/dxva2api.h>
 #include <rtl.h>
 
@@ -788,7 +789,7 @@ static HRESULT software_blit(Processor *p, IDirect3DSurface9 *target, const DXVA
     for (UINT i = 0; i < count; i++)
         if (st[i].active && st[i].format != D3DFMT_A8R8G8B8 && st[i].format != D3DFMT_AYUV_ && !st[i].translucent &&
             (cover.bottom - cover.top) * (cover.right - cover.left) <
-                (UINT)((st[i].dst.right - st[i].dst.left) * (st[i].dst.bottom - st[i].dst.top)))
+                ((st[i].dst.right - st[i].dst.left) * (st[i].dst.bottom - st[i].dst.top)))
             cover = st[i].dst;
     const RECT *t = &params->TargetRect;
     if (memcmp(&cover, t, sizeof(cover))) {
