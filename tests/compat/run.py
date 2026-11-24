@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
     "d3d11-fence-vblank": ["kernel32", "d3d11", "dcomp", "dwmapi"],
-    "evr-video-buffer": ["kernel32", "mfplat", "evr", "ole32"],
+    "evr-video-buffer": ["kernel32", "mfplat", "evr", "ole32", "dxva2", "d3d9", "user32"],
     "device-class-session": ["kernel32", "cfgmgr32", "setupapi", "wtsapi32"],
     "hlsl-literal-swizzle": ["kernel32", "d3dcompiler_47"],
     "orpc-sent-message": ["kernel32", "user32", "ole32"],

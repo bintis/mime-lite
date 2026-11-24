@@ -1,6 +1,7 @@
 #include <mime/win32/evr.h>
 #include <mime/win32/mfapi.h>
 #include <mime/win32/objbase.h>
+#include <mime/win32/winuser.h>
 
 DECLSPEC_IMPORT HRESULT WINAPI MFCreateVideoSampleAllocator(REFIID iid, void **allocator);
 DECLSPEC_IMPORT HRESULT WINAPI MFCreateVideoMixer(IUnknown *owner, REFIID device, REFIID iid, void **mixer);
@@ -16,6 +17,43 @@ static void check(BOOL passed, PCSTR message)
     WriteFile(out, message, lstrlenA(message), &written, nullptr);
     WriteFile(out, "\r\n", 2, &written, nullptr);
     failures += !passed;
+}
+
+static void test_dxva2(void)
+{
+    HWND window = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, nullptr, nullptr);
+    IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    check(window && d3d, "create a window and Direct3D 9 interface for DXVA2");
+    if (window && d3d) {
+        D3DPRESENT_PARAMETERS params = {
+            .BackBufferWidth = 16, .BackBufferHeight = 16, .BackBufferFormat = D3DFMT_X8R8G8B8,
+            .SwapEffect = D3DSWAPEFFECT_DISCARD, .hDeviceWindow = window, .Windowed = TRUE,
+        };
+        IDirect3DDevice9 *device = nullptr;
+        check(SUCCEEDED(d3d->lpVtbl->CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                                  D3DCREATE_SOFTWARE_VERTEXPROCESSING, &params, &device)) && device,
+              "create a Direct3D 9 device");
+        if (device) {
+            IDirectXVideoProcessorService *service = nullptr;
+            check(SUCCEEDED(DXVA2CreateVideoService(device, &IID_IDirectXVideoProcessorService, (void **)&service)) &&
+                      service, "DXVA2 creates a video processor service");
+            if (service) {
+                const DXVA2_VideoDesc desc = {.SampleWidth = 16, .SampleHeight = 8, .Format = D3DFMT_X8R8G8B8};
+                UINT count = 0;
+                GUID *processors = nullptr;
+                check(SUCCEEDED(service->lpVtbl->GetVideoProcessorDeviceGuids(service, &desc, &count, &processors)) &&
+                          count == 1 && processors && IsEqualGUID(processors, &DXVA2_VideoProcSoftwareDevice),
+                      "DXVA2 enumerates the RGB software processor");
+                CoTaskMemFree(processors);
+                service->lpVtbl->Release(service);
+            }
+            device->lpVtbl->Release(device);
+        }
+    }
+    if (d3d)
+        d3d->lpVtbl->Release(d3d);
+    if (window)
+        DestroyWindow(window);
 }
 
 void mainCRTStartup(void)
@@ -55,8 +93,15 @@ void mainCRTStartup(void)
         presenter->lpVtbl->Release(presenter);
     if (mixer)
         mixer->lpVtbl->Release(mixer);
-    if (SUCCEEDED(mf))
+    test_dxva2();
+    if (SUCCEEDED(mf)) {
+        DWORD queue = 0;
+        HRESULT serial = MFAllocateSerialWorkQueue(MFASYNC_CALLBACK_QUEUE_STANDARD, &queue);
+        check(SUCCEEDED(serial), "existing MFPlat serial work queue still works");
+        if (SUCCEEDED(serial))
+            MFUnlockWorkQueue(queue);
         MFShutdown();
+    }
     if (SUCCEEDED(com))
         CoUninitialize();
     if (!failures)
