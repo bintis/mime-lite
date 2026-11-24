@@ -2,7 +2,6 @@
 #include <mime/win32/winbase.h>
 #include <mime/win32/winuser.h>
 #include <mime/win32/objbase.h>
-#define MIME_BUILD_DXVA2
 #include <mime/win32/dxva2api.h>
 #include <rtl.h>
 
