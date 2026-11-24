@@ -168,6 +168,8 @@ BOOL KbInheritActivationContext(HANDLE process, PACTIVATION_CONTEXT *context);
 void KbFileTimeToSystemTime(LONGLONG t, LPSYSTEMTIME st);
 BOOL KbSystemTimeToFileTime(const SYSTEMTIME *st, LONGLONG *t);
 LONG KbTimeZoneBiasMinutes(void);
+HANDLE KbOpenMailslot(LPCWSTR name);
+void KbCloseMailslot(HANDLE handle);
 
 /* tool help's module entry, which the process status api shares for other processes, see toolhelp.c. */
 #define MAX_MODULE_NAME32 255

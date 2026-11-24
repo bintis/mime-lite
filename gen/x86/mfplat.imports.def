@@ -1,5 +1,6 @@
 LIBRARY mfplat.dll
 EXPORTS
+    MFAllocateSerialWorkQueue@8
     MFAllocateWorkQueue@4
     MFAllocateWorkQueueEx@8
     MFAverageTimePerFrameToFrameRate@16

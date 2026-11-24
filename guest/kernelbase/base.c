@@ -255,6 +255,7 @@ DWORD WINAPI GetThreadErrorMode(void)
 
 BOOL WINAPI CloseHandle(HANDLE handle)
 {
+    KbCloseMailslot(handle);
     NTSTATUS status = NtClose(handle);
     if (!NT_SUCCESS(status))
         return KbSetStatus(status);

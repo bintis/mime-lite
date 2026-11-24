@@ -106,6 +106,13 @@ HANDLE WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_AT
         KbSetError(ERROR_SUCCESS);
         return device;
     }
+    HANDLE mailslot = KbOpenMailslot(name);
+    if (mailslot == INVALID_HANDLE_VALUE)
+        return mailslot;
+    if (mailslot) {
+        KbSetError(ERROR_SUCCESS);
+        return mailslot;
+    }
     ULONG nt_disposition;
     switch (disposition) {
     case CREATE_NEW:

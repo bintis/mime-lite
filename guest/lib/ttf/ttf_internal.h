@@ -20,4 +20,8 @@ bool mime_ttf_glyph_data(const MimeTtfFont *font, uint16_t glyph, MimeTtfTable *
 /* walks the hinted outline: points in pixels, y up, relative to the glyph origin. false when hinting failed. */
 bool mime_ttf_hint_walk(const MimeTtfHinter *hinter, uint16_t glyph, const MimeTtfSink *sink);
 
+/* CFF v1.0 outline parsing and Type 2 CharString walker. */
+bool mime_ttf_cff_init(MimeTtfFont *font);
+bool mime_ttf_cff_walk(const MimeTtfFont *font, uint16_t glyph, const MimeTtfSink *sink);
+
 #endif

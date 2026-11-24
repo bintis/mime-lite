@@ -781,13 +781,8 @@ HRESULT DwLayoutBuildRuns(DwLayout *l)
             span->inline_object->lpVtbl->AddRef(span->inline_object);
             run.locale = span->locale;
             run.span = span_index;
-            hr = span->inline_object->lpVtbl->GetMetrics(span->inline_object, &run.object_metrics);
-            if (FAILED(hr)) {
-                if (run.object)
-                    run.object->lpVtbl->Release(run.object);
-                ok = FALSE;
-                break;
-            }
+            if (FAILED(span->inline_object->lpVtbl->GetMetrics(span->inline_object, &run.object_metrics)))
+                memset(&run.object_metrics, 0, sizeof(run.object_metrics));
             UINT32 run_index = b.run_count;
             ok = run_push(&b, &run);
             DwCluster *c = ok ? cluster_push(&b) : nullptr;

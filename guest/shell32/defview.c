@@ -215,6 +215,53 @@ static const IDataObjectVtbl g_data_vtbl = {
     data_canonical,       data_set_data, data_enum_format, data_advise,   data_unadvise,      data_enum_advise,
 };
 
+SHSTDAPI HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE folder, UINT count, const PCUITEMID_CHILD *items,
+                                           IDataObject *inner, REFIID riid, void **object)
+{
+    (void)inner;
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (count && !items)
+        return E_INVALIDARG;
+    ITEMS_DATA *d = ShAlloc(sizeof(*d));
+    if (!d)
+        return E_OUTOFMEMORY;
+    d->Data.lpVtbl = &g_data_vtbl;
+    d->Refs = 1;
+    if (folder) {
+        d->Folder = ILClone(folder);
+    } else {
+        d->Folder = CoTaskMemAlloc(sizeof(USHORT));
+        if (d->Folder)
+            d->Folder->mkid.cb = 0;
+    }
+    if (!d->Folder) {
+        ShFree(d);
+        return E_OUTOFMEMORY;
+    }
+    if (count) {
+        d->Items = ShAlloc(count * sizeof(*d->Items));
+        if (!d->Items) {
+            ILFree(d->Folder);
+            ShFree(d);
+            return E_OUTOFMEMORY;
+        }
+        for (UINT i = 0; i < count; i++) {
+            d->Items[i] = ILCloneFirst(items[i]);
+            if (!d->Items[i]) {
+                d->Count = i;
+                data_release(&d->Data);
+                return E_OUTOFMEMORY;
+            }
+        }
+        d->Count = count;
+    }
+    HRESULT hr = data_query_interface(&d->Data, riid, object);
+    data_release(&d->Data);
+    return hr;
+}
+
 /* ------------------------------------------------------------------ the list */
 
 static PCUITEMID_CHILD row_item(const VIEW *v, int row)

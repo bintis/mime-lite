@@ -185,7 +185,17 @@ D2D_IIDS(g_ctx_iids, &IID_ID2D1Resource, &IID_ID2D1RenderTarget, &IID_ID2D1Devic
          &IID_ID2D1DeviceContext6);
 
 static void ctx_destroy(D2dObj *o) { D2dRtDestroyContents((D2dRt *)o); }
-static const D2dClass g_ctx_class = {"device context", g_ctx_iids, ctx_destroy, nullptr};
+static HRESULT ctx_query_extra(D2dObj *obj, REFIID riid, void **out)
+{
+    D2dRt *rt = (D2dRt *)obj;
+    if (IsEqualGUID(riid, &IID_ID2D1GdiInteropRenderTarget)) {
+        *out = &rt->gdi_vtbl;
+        D2dAddRef(rt);
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+static const D2dClass g_ctx_class = {"device context", g_ctx_iids, ctx_destroy, ctx_query_extra};
 
 BOOL D2dIsContextClass(const D2dClass *c) { return c == &g_ctx_class; }
 
@@ -914,8 +924,8 @@ HRESULT D2dContextCreate(D2dDevice *device, D2D1_DEVICE_CONTEXT_OPTIONS options,
     rt->device = (ID2D1Device *)device;
     D2dAddRef(device);
     rt->context_options = options;
-    ID2D1Factory *f = (ID2D1Factory *)rt->obj.factory;
-    f->lpVtbl->GetDesktopDpi(f, &rt->dpi_x, &rt->dpi_y);
+    /* ID2D1DeviceContext always starts at 96 DPI (unlike HwndRenderTarget which uses desktop DPI). */
+    rt->dpi_x = rt->dpi_y = 96.0f;
     D2dRtInitState(rt);
     mime_vec_mask_init(&rt->clip, &d2d_allocator);
     rt->controls.bufferPrecision = D2D1_BUFFER_PRECISION_UNKNOWN;

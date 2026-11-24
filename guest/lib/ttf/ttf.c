@@ -220,6 +220,7 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
         case TAG('g', 'a', 's', 'p'): font->gasp = t; break;
         case TAG('v', 'h', 'e', 'a'): font->vhea = t; break;
         case TAG('v', 'm', 't', 'x'): font->vmtx = t; break;
+        case TAG('C', 'F', 'F', ' '): font->cff = t; break;
         default: break;
         }
     }
@@ -242,6 +243,10 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
     if (font->glyf.data && font->loca.data && (font->loca_format == 0 || font->loca_format == 1)) {
         uint64_t need = (font->num_glyphs + 1ull) * (font->loca_format ? 4 : 2);
         font->has_outlines = font->loca.size >= need;
+    }
+    if (!font->has_outlines && font->cff.data && mime_ttf_cff_init(font)) {
+        font->has_cff = true;
+        font->has_outlines = true;
     }
 
     select_cmap(font);
@@ -387,7 +392,7 @@ bool mime_ttf_glyph_data(const MimeTtfFont *font, uint16_t glyph, MimeTtfTable *
 {
     out->data = 0;
     out->size = 0;
-    if (!font->has_outlines || glyph >= font->num_glyphs)
+    if (!font->has_outlines || font->has_cff || !font->glyf.data || !font->loca.data || glyph >= font->num_glyphs)
         return false;
     uint64_t start, end;
     if (font->loca_format == 0) {
@@ -938,6 +943,8 @@ bool mime_ttf_walk_outline(const MimeTtfFont *font, uint16_t glyph, const MimeTt
 {
     if (!font || !font->has_outlines || !sink)
         return false;
+    if (font->has_cff)
+        return mime_ttf_cff_walk(font, glyph, sink);
     Budget budget = {MAX_GLYPH_VISITS, MAX_WALK_POINTS};
     Walk w = {font, sink, &budget};
     Xform identity = {1, 0, 0, 1, 0, 0};

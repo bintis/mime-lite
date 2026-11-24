@@ -23,6 +23,14 @@ static const NLS_CPDATA *find_table_page(UINT cp)
 {
     if (cp == CP_ALIAS_EUC_KR)
         cp = CP_ALIAS_EUC_KR_TARGET;
+    else if (cp == 10001)
+        cp = 932;
+    else if (cp == 10002)
+        cp = 950;
+    else if (cp == 10003)
+        cp = 949;
+    else if (cp == 10008)
+        cp = 936;
     LONG lo = 0, hi = (LONG)RTL_NUMBER_OF(g_nls_codepages) - 1;
     while (lo <= hi) {
         LONG mid = (lo + hi) / 2;

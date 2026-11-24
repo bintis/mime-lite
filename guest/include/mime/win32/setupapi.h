@@ -139,6 +139,8 @@ WINSETUPAPI BOOL WINAPI SetupDiSetDeviceRegistryPropertyA(HDEVINFO set, PSP_DEVI
 WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO set, PSP_DEVINFO_DATA device, const DEVPROPKEY *key,
                                                   DEVPROPTYPE *type, PBYTE buffer, DWORD size, PDWORD required,
                                                   DWORD flags);
+WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyKeys(HDEVINFO set, PSP_DEVINFO_DATA device, DEVPROPKEY *keys,
+                                                     DWORD count, PDWORD required, DWORD flags);
 WINSETUPAPI BOOL WINAPI SetupDiGetDeviceInterfacePropertyW(HDEVINFO set, PSP_DEVICE_INTERFACE_DATA iface,
                                                            const DEVPROPKEY *key, DEVPROPTYPE *type, PBYTE buffer,
                                                            DWORD size, PDWORD required, DWORD flags);

@@ -209,3 +209,16 @@ BOOL InetPickProxy(INET_OBJECT *request, LPCWSTR host, BOOL secure, PWSTR proxy,
     InetFree(bypass);
     return found;
 }
+
+#define PROXY_AUTO_DETECT_TYPE_DHCP 0x00000001
+#define PROXY_AUTO_DETECT_TYPE_DNS_A 0x00000002
+
+DECLSPEC_EXPORT BOOL WINAPI DetectAutoProxyUrl(LPSTR url, DWORD length, DWORD flags)
+{
+    if (!url || !length || !(flags & (PROXY_AUTO_DETECT_TYPE_DHCP | PROXY_AUTO_DETECT_TYPE_DNS_A))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    SetLastError(ERROR_NOT_FOUND);
+    return FALSE;
+}

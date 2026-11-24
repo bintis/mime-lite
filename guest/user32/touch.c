@@ -11,6 +11,19 @@ WINUSERAPI BOOL WINAPI GetPointerDeviceRects(HANDLE device, RECT *device_rect, R
     return FALSE;
 }
 
+WINUSERAPI BOOL WINAPI GetPointerDeviceProperties(HANDLE device, UINT *count, void *properties)
+{
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+WINUSERAPI BOOL WINAPI GetRawPointerDeviceData(UINT pointer_id, UINT history_count, UINT properties_count,
+                                               void *properties, LONG *values)
+{
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
 WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfo(UINT id, UINT *count, void *info)
 {
     SetLastError(ERROR_INVALID_PARAMETER);
@@ -43,6 +56,25 @@ WINUSERAPI BOOL WINAPI CloseGestureInfoHandle(HGESTUREINFO gesture)
 }
 
 /* the settings are accepted for a window and never used. */
+WINUSERAPI BOOL WINAPI GetGestureConfig(HWND hwnd, DWORD reserved, DWORD flags, PUINT count, PGESTURECONFIG config,
+                                        UINT size)
+{
+    (void)flags;
+    if (reserved || size != sizeof(GESTURECONFIG) || !count || (*count && !config)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    for (UINT i = 0; i < *count; i++) {
+        config[i].dwWant = 0;
+        config[i].dwBlock = 0;
+    }
+    return TRUE;
+}
+
 WINUSERAPI BOOL WINAPI SetGestureConfig(HWND hwnd, DWORD reserved, UINT count, PGESTURECONFIG config, UINT size)
 {
     if (reserved || size != sizeof(GESTURECONFIG) || (count && !config)) {

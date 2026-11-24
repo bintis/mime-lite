@@ -484,6 +484,7 @@ EXPORTS
     GetLogicalDrives=_GetLogicalDrives@0
     GetLogicalProcessorInformation=_GetLogicalProcessorInformation@8
     GetLogicalProcessorInformationEx=_GetLogicalProcessorInformationEx@12
+    GetSystemCpuSetInformation=_GetSystemCpuSetInformation@20
     GetLongPathNameA=_GetLongPathNameA@12
     GetLongPathNameW=_GetLongPathNameW@12
     GetMachineTypeAttributes=_GetMachineTypeAttributes@8

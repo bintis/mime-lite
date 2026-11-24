@@ -3417,11 +3417,16 @@ typedef struct tagGESTURECONFIG {
 } GESTURECONFIG, *PGESTURECONFIG;
 
 WINUSERAPI BOOL WINAPI GetPointerDeviceRects(HANDLE device, RECT *device_rect, RECT *display_rect);
+WINUSERAPI BOOL WINAPI GetPointerDeviceProperties(HANDLE device, UINT *count, void *properties);
+WINUSERAPI BOOL WINAPI GetRawPointerDeviceData(UINT pointer_id, UINT history_count, UINT properties_count,
+                                               void *properties, LONG *values);
 WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfo(UINT id, UINT *count, void *info);
 WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfoHistory(UINT id, UINT *entries, UINT *count, void *info);
 WINUSERAPI BOOL WINAPI GetPointerPenInfoHistory(UINT id, UINT *entries, void *info);
 WINUSERAPI BOOL WINAPI GetGestureInfo(HGESTUREINFO gesture, PGESTUREINFO info);
 WINUSERAPI BOOL WINAPI CloseGestureInfoHandle(HGESTUREINFO gesture);
+WINUSERAPI BOOL WINAPI GetGestureConfig(HWND hwnd, DWORD reserved, DWORD flags, PUINT count, PGESTURECONFIG config,
+                                        UINT size);
 WINUSERAPI BOOL WINAPI SetGestureConfig(HWND hwnd, DWORD reserved, UINT count, PGESTURECONFIG config, UINT size);
 WINUSERAPI BOOL WINAPI SetDisplayAutoRotationPreferences(DWORD orientation);
 WINUSERAPI BOOL WINAPI GetDisplayAutoRotationPreferences(DWORD *orientation);

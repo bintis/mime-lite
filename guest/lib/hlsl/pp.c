@@ -172,6 +172,9 @@ static HlToken *tokenize(Pp *pp, uint32_t file)
         } else if (is_digit(c) || (c == '.' && p + 1 < end && is_digit(p[1]))) {
             p++;
             while (p < end) {
+                /* A scalar literal's swizzle begins a new token, as in 1.0f.xxx or 2.rr. */
+                if (*p == '.' && p + 1 < end && (p[1] == 'x' || p[1] == 'r'))
+                    break;
                 if ((*p == 'e' || *p == 'E' || *p == 'p' || *p == 'P') && p + 1 < end && (p[1] == '+' || p[1] == '-'))
                     p += 2;
                 else if (is_ident_char(*p) || *p == '.')

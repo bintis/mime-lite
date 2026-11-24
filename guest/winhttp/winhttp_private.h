@@ -77,6 +77,13 @@ enum { WH_BODY_NONE, WH_BODY_LENGTH, WH_BODY_CHUNKED, WH_BODY_CLOSE, WH_BODY_MEM
 
 enum { WH_OP_NONE, WH_OP_SEND, WH_OP_RECEIVE, WH_OP_QUERY, WH_OP_READ, WH_OP_WRITE };
 
+typedef struct WH_REQ_JOB {
+    struct WH_REQ_JOB *Next;
+    DWORD Op;
+    LPVOID Buffer;
+    DWORD Size;
+} WH_REQ_JOB;
+
 typedef struct WH_OBJECT {
     LONG volatile Refs;
     DWORD Type;
@@ -159,7 +166,8 @@ typedef struct WH_OBJECT {
     /* serialize asynchronous operations on the request worker. */
     HANDLE Worker;
     HANDLE Wake;
-    DWORD Op;
+    WH_REQ_JOB *JobHead;
+    WH_REQ_JOB *JobTail;
     BOOL Busy;
     LPVOID OpBuffer;
     DWORD OpSize;

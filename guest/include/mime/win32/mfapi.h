@@ -225,6 +225,7 @@ MFAPI HRESULT WINAPI MFCreateAsyncResult(IUnknown *object, IMFAsyncCallback *cal
                                          IMFAsyncResult **result);
 MFAPI HRESULT WINAPI MFInvokeCallback(IMFAsyncResult *result);
 MFAPI HRESULT WINAPI MFAllocateWorkQueue(DWORD *queue);
+MFAPI HRESULT WINAPI MFAllocateSerialWorkQueue(DWORD target_queue, DWORD *queue);
 MFAPI HRESULT WINAPI MFLockWorkQueue(DWORD queue);
 MFAPI HRESULT WINAPI MFUnlockWorkQueue(DWORD queue);
 MFAPI HRESULT WINAPI MFPutWorkItem(DWORD queue, IMFAsyncCallback *callback, IUnknown *state);

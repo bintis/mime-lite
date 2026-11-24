@@ -634,6 +634,34 @@ BOOL WINAPI GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP rela
     return TRUE;
 }
 
+BOOL WINAPI GetSystemCpuSetInformation(PSYSTEM_CPU_SET_INFORMATION information, ULONG buffer_length,
+                                       PULONG returned_length, HANDLE process, ULONG flags)
+{
+    (void)process;
+    if (!returned_length || flags || (buffer_length && !information)) {
+        KbSetError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    ULONG n = processor_count();
+    ULONG needed = n * (ULONG)sizeof(SYSTEM_CPU_SET_INFORMATION);
+    *returned_length = needed;
+    if (buffer_length < needed) {
+        KbSetError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    for (ULONG i = 0; i < n; i++) {
+        SYSTEM_CPU_SET_INFORMATION *e = &information[i];
+        memset(e, 0, sizeof(*e));
+        e->Size = sizeof(*e);
+        e->Type = CpuSetInformation;
+        e->CpuSet.Id = 0x100u + i;
+        e->CpuSet.Group = 0;
+        e->CpuSet.LogicalProcessorIndex = (BYTE)i;
+        e->CpuSet.CoreIndex = (BYTE)i;
+    }
+    return TRUE;
+}
+
 WORD WINAPI GetActiveProcessorGroupCount(void)
 {
     return 1;

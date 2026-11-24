@@ -382,12 +382,48 @@ void DwSimulateMetrics(DWRITE_FONT_METRICS1 *m, DWRITE_FONT_SIMULATIONS simulati
     m->superscriptPositionX = (INT16)(m->superscriptPositionX + (INT16)floor_f((float)m->superscriptPositionY * slant));
 }
 
+typedef struct CffBoxCtx {
+    BOOL any;
+    float min_x, min_y, max_x, max_y;
+} CffBoxCtx;
+
+static void cff_box_point(void *ctx, float x, float y, bool on_curve)
+{
+    (void)on_curve;
+    CffBoxCtx *b = ctx;
+    if (!b->any) {
+        b->min_x = b->max_x = x;
+        b->min_y = b->max_y = y;
+        b->any = TRUE;
+    } else {
+        if (x < b->min_x) b->min_x = x;
+        if (x > b->max_x) b->max_x = x;
+        if (y < b->min_y) b->min_y = y;
+        if (y > b->max_y) b->max_y = y;
+    }
+}
+
+static void cff_box_end(void *ctx) { (void)ctx; }
+
 /* the glyph's outline box in font units, zero for a glyph without one. */
 static BOOL glyph_box(const DwFontData *d, UINT16 glyph, int *x_min, int *y_min, int *x_max, int *y_max)
 {
     const MimeTtfFont *f = &d->ttf;
     *x_min = *y_min = *x_max = *y_max = 0;
     if (!f->has_outlines || glyph >= f->num_glyphs)
+        return FALSE;
+    if (f->has_cff) {
+        CffBoxCtx b = {0};
+        MimeTtfSink sink = {cff_box_point, cff_box_end, &b};
+        if (!mime_ttf_walk_outline(f, glyph, &sink) || !b.any)
+            return FALSE;
+        *x_min = (int)floor_f(b.min_x);
+        *y_min = (int)floor_f(b.min_y);
+        *x_max = (int)floor_f(b.max_x + 0.9999f);
+        *y_max = (int)floor_f(b.max_y + 0.9999f);
+        return TRUE;
+    }
+    if (!f->loca.data || !f->glyf.data)
         return FALSE;
     UINT64 start, end;
     if (f->loca_format == 0) {

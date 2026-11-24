@@ -279,6 +279,12 @@ void WhRelease(WH_OBJECT *object)
         CloseHandle(object->Worker);
     if (object->Wake)
         CloseHandle(object->Wake);
+    while (object->JobHead) {
+        WH_REQ_JOB *next = object->JobHead->Next;
+        WhFree(object->JobHead);
+        object->JobHead = next;
+    }
+    object->JobTail = nullptr;
     WhHeadersClear(&object->Request);
     WhHeadersClear(&object->Response);
     WhFree(object->Agent);

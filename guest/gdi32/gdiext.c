@@ -672,10 +672,23 @@ WINGDIAPI BOOL WINAPI DeleteColorSpace(HCOLORSPACE color_space)
     return FALSE;
 }
 
+WINGDIAPI HCOLORSPACE WINAPI GetColorSpace(HDC dc)
+{
+    if (!dc_valid(dc))
+        return nullptr;
+    return nullptr;
+}
+
 WINGDIAPI HCOLORSPACE WINAPI SetColorSpace(HDC dc, HCOLORSPACE color_space)
 {
     SetLastError(ERROR_INVALID_PARAMETER);
     return nullptr;
+}
+
+WINGDIAPI BOOL WINAPI GetLogColorSpaceA(HCOLORSPACE color_space, LPLOGCOLORSPACEA buffer, DWORD size)
+{
+    SetLastError(!buffer || size < sizeof(LOGCOLORSPACEA) ? ERROR_INSUFFICIENT_BUFFER : ERROR_INVALID_PARAMETER);
+    return FALSE;
 }
 
 WINGDIAPI BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE color_space, LPLOGCOLORSPACEW buffer, DWORD size)

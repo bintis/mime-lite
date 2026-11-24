@@ -63,14 +63,6 @@ typedef struct Transform {
     CRITICAL_SECTION lock;
 } Transform;
 
-typedef struct LOGCOLORSPACEA {
-    DWORD lcsSignature, lcsVersion, lcsSize;
-    LONG lcsCSType, lcsIntent;
-    CIEXYZTRIPLE lcsEndpoints;
-    DWORD lcsGammaRed, lcsGammaGreen, lcsGammaBlue;
-    char lcsFilename[MAX_PATH];
-} LOGCOLORSPACEA;
-
 extern const MimeAllocator mscms_alloc;
 
 HANDLE WINAPI OpenColorProfileW(PROFILE *description, DWORD access, DWORD share, DWORD creation);

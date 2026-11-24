@@ -2160,6 +2160,19 @@ typedef struct tagICEXYZTRIPLE {
     CIEXYZ ciexyzBlue;
 } CIEXYZTRIPLE;
 
+typedef struct tagLOGCOLORSPACEA {
+    DWORD lcsSignature;
+    DWORD lcsVersion;
+    DWORD lcsSize;
+    LONG lcsCSType;
+    LONG lcsIntent;
+    CIEXYZTRIPLE lcsEndpoints;
+    DWORD lcsGammaRed;
+    DWORD lcsGammaGreen;
+    DWORD lcsGammaBlue;
+    CHAR lcsFilename[MAX_PATH];
+} LOGCOLORSPACEA, *LPLOGCOLORSPACEA;
+
 typedef struct tagLOGCOLORSPACEW {
     DWORD lcsSignature;
     DWORD lcsVersion;
@@ -2178,7 +2191,9 @@ typedef int(CALLBACK *GOBJENUMPROC)(LPVOID object, LPARAM param);
 WINGDIAPI int WINAPI EnumObjects(HDC dc, int type, GOBJENUMPROC callback, LPARAM param);
 WINGDIAPI HCOLORSPACE WINAPI CreateColorSpaceW(LPLOGCOLORSPACEW color_space);
 WINGDIAPI BOOL WINAPI DeleteColorSpace(HCOLORSPACE color_space);
+WINGDIAPI HCOLORSPACE WINAPI GetColorSpace(HDC dc);
 WINGDIAPI HCOLORSPACE WINAPI SetColorSpace(HDC dc, HCOLORSPACE color_space);
+WINGDIAPI BOOL WINAPI GetLogColorSpaceA(HCOLORSPACE color_space, LPLOGCOLORSPACEA buffer, DWORD size);
 WINGDIAPI BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE color_space, LPLOGCOLORSPACEW buffer, DWORD size);
 WINGDIAPI BOOL WINAPI CheckColorsInGamut(HDC dc, LPRGBTRIPLE colors, LPVOID result, DWORD count);
 WINGDIAPI BOOL WINAPI ColorMatchToTarget(HDC dc, HDC target, DWORD action);

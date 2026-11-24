@@ -2445,11 +2445,48 @@ WINBASEAPI BOOL WINAPI SetComputerNameExW(COMPUTER_NAME_FORMAT format, LPCWSTR n
 WINBASEAPI BOOL WINAPI SetComputerNameEx2W(COMPUTER_NAME_FORMAT format, DWORD flags, LPCWSTR name);
 WINBASEAPI BOOL WINAPI GetOsSafeBootMode(PDWORD flags);
 WINBASEAPI BOOL WINAPI DnsHostnameToComputerNameExW(LPCWSTR host, LPWSTR name, LPDWORD size);
+typedef enum _CPU_SET_INFORMATION_TYPE {
+    CpuSetInformation = 0
+} CPU_SET_INFORMATION_TYPE;
+
+typedef struct _SYSTEM_CPU_SET_INFORMATION {
+    DWORD Size;
+    CPU_SET_INFORMATION_TYPE Type;
+    union {
+        struct {
+            DWORD Id;
+            WORD Group;
+            BYTE LogicalProcessorIndex;
+            BYTE CoreIndex;
+            BYTE LastLevelCacheIndex;
+            BYTE NumaNodeIndex;
+            BYTE EfficiencyClass;
+            union {
+                BYTE AllFlags;
+                struct {
+                    BYTE Parked : 1;
+                    BYTE Allocated : 1;
+                    BYTE AllocatedToTargetProcess : 1;
+                    BYTE RealTime : 1;
+                    BYTE ReservedFlags : 4;
+                };
+            };
+            union {
+                DWORD Reserved;
+                BYTE SchedulingClass;
+            };
+            DWORD64 AllocationTag;
+        } CpuSet;
+    };
+} SYSTEM_CPU_SET_INFORMATION, *PSYSTEM_CPU_SET_INFORMATION;
+
 WINBASEAPI BOOL WINAPI GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION buffer,
                                                       PDWORD length);
 WINBASEAPI BOOL WINAPI GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP relationship,
                                                         PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buffer,
                                                         PDWORD length);
+WINBASEAPI BOOL WINAPI GetSystemCpuSetInformation(PSYSTEM_CPU_SET_INFORMATION information, ULONG buffer_length,
+                                                  PULONG returned_length, HANDLE process, ULONG flags);
 WINBASEAPI WORD WINAPI GetActiveProcessorGroupCount(void);
 WINBASEAPI WORD WINAPI GetMaximumProcessorGroupCount(void);
 WINBASEAPI DWORD WINAPI GetActiveProcessorCount(WORD group);

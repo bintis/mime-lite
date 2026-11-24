@@ -1407,7 +1407,10 @@ static void STDMETHODCALLTYPE rt_set_dpi(ID2D1RenderTarget *This, FLOAT x, FLOAT
 {
     RT;
     if (x == 0.0f && y == 0.0f) {
-        desktop_dpi(rt);
+        if (rt->kind == D2D_RT_CONTEXT)
+            rt->dpi_x = rt->dpi_y = 96.0f;
+        else
+            desktop_dpi(rt);
     } else if (x > 0.0f && y > 0.0f) {
         rt->dpi_x = x;
         rt->dpi_y = y;
@@ -1541,7 +1544,10 @@ static HRESULT STDMETHODCALLTYPE gdi_get_dc(void *This, D2D1_DC_INITIALIZE_MODE 
     *out = nullptr;
     if (mode > D2D1_DC_INITIALIZE_MODE_CLEAR)
         return E_INVALIDARG;
-    if (!rt->gdi_compatible)
+    BOOL gdi_ok = rt->gdi_compatible ||
+                  (rt->kind == D2D_RT_CONTEXT && rt->target_bitmap &&
+                   (rt->target_bitmap->options & D2D1_BITMAP_OPTIONS_GDI_COMPATIBLE));
+    if (!gdi_ok)
         return D2DERR_TARGET_NOT_GDI_COMPATIBLE;
     if (!rt->drawing || rt->interop_dc || !rt->draw)
         return D2DERR_WRONG_STATE;

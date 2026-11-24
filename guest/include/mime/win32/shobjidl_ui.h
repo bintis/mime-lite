@@ -248,6 +248,8 @@ struct IApplicationDocumentLists {
 SHSTDAPI HRESULT WINAPI SHGetPropertyStoreForWindow(HWND window, REFIID riid, void **store);
 SHSTDAPI HRESULT WINAPI SHDoDragDrop(HWND window, IDataObject *data, IDropSource *source, DWORD effects,
                                      DWORD *effect);
+SHSTDAPI HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE folder, UINT count, const PCUITEMID_CHILD *items,
+                                           IDataObject *inner, REFIID riid, void **object);
 SHSTDAPI HRESULT WINAPI SHCreateStdEnumFmtEtc(UINT count, const FORMATETC formats[], IEnumFORMATETC **enumerator);
 
 /* taskbar window messages a program registers. */

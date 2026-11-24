@@ -1381,18 +1381,29 @@ static DWORD WINAPI Worker(LPVOID parameter)
     WH_OBJECT *request = parameter;
     while (TRUE) {
         EnterCriticalSection(&request->Lock);
-        DWORD op = request->Op;
-        request->Op = WH_OP_NONE;
+        WH_REQ_JOB *job = request->JobHead;
+        if (job) {
+            request->JobHead = job->Next;
+            if (!request->JobHead)
+                request->JobTail = nullptr;
+        } else {
+            request->Busy = FALSE;
+        }
         BOOL closed = request->Closed;
         LeaveCriticalSection(&request->Lock);
-        if (op != WH_OP_NONE) {
+        if (job) {
             DWORD count;
+            DWORD op = job->Op;
+            request->OpBuffer = job->Buffer;
+            request->OpSize = job->Size;
+            WhFree(job);
             DWORD error = RunOp(request, op, &count);
             if (request->Closed && error)
                 error = ERROR_WINHTTP_OPERATION_CANCELLED;
             AfterOp(request, op, error);
             EnterCriticalSection(&request->Lock);
-            request->Busy = FALSE;
+            if (!request->JobHead)
+                request->Busy = FALSE;
             LeaveCriticalSection(&request->Lock);
             Complete(request, op, error, count);
             continue;
@@ -1420,9 +1431,18 @@ static BOOL Start(WH_OBJECT *request, DWORD op, LPVOID buffer, DWORD size, LPDWO
         SetLastError(error);
         return !error;
     }
+    WH_REQ_JOB *job = WhAllocZero(sizeof(*job));
+    if (!job) {
+        WhRelease(request);
+        return WhFail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    job->Op = op;
+    job->Buffer = buffer;
+    job->Size = size;
     EnterCriticalSection(&request->Lock);
-    if (request->Busy) {
+    if (op == WH_OP_SEND && request->Busy) {
         LeaveCriticalSection(&request->Lock);
+        WhFree(job);
         WhRelease(request);
         return WhFail(ERROR_WINHTTP_INCORRECT_HANDLE_STATE);
     }
@@ -1432,15 +1452,18 @@ static BOOL Start(WH_OBJECT *request, DWORD op, LPVOID buffer, DWORD size, LPDWO
         request->Worker = request->Wake ? CreateThread(nullptr, 0, Worker, request, 0, nullptr) : nullptr;
         if (!request->Worker) {
             LeaveCriticalSection(&request->Lock);
+            WhFree(job);
             WhRelease(request);
             WhRelease(request);
             return WhFail(ERROR_NOT_ENOUGH_MEMORY);
         }
     }
+    if (request->JobTail)
+        request->JobTail->Next = job;
+    else
+        request->JobHead = job;
+    request->JobTail = job;
     request->Busy = TRUE;
-    request->Op = op;
-    request->OpBuffer = buffer;
-    request->OpSize = size;
     SetEvent(request->Wake);
     LeaveCriticalSection(&request->Lock);
     /* asynchronous reads report their size in the completion only. */

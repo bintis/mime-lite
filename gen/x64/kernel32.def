@@ -565,6 +565,7 @@ EXPORTS
     GetLogicalDrives=Kernel32Thunk_GetLogicalDrives
     GetLogicalProcessorInformation=Kernel32Thunk_GetLogicalProcessorInformation
     GetLogicalProcessorInformationEx=kernelbase.GetLogicalProcessorInformationEx
+    GetSystemCpuSetInformation=kernelbase.GetSystemCpuSetInformation
     GetLongPathNameA=Kernel32Thunk_GetLongPathNameA
     GetLongPathNameW=Kernel32Thunk_GetLongPathNameW
     GetMachineTypeAttributes=kernelbase.GetMachineTypeAttributes

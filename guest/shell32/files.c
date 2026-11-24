@@ -389,3 +389,15 @@ DECLSPEC_EXPORT HRESULT WINAPI SHEmptyRecycleBinA(HWND owner, LPCSTR root, DWORD
 {
     return flags & ~7u ? E_INVALIDARG : E_NOTIMPL;
 }
+
+DECLSPEC_EXPORT BOOL WINAPI SHGetDiskFreeSpaceExW(LPCWSTR directory, ULARGE_INTEGER *free_available,
+                                                  ULARGE_INTEGER *total_bytes, ULARGE_INTEGER *total_free)
+{
+    return GetDiskFreeSpaceExW(directory, free_available, total_bytes, total_free);
+}
+
+DECLSPEC_EXPORT BOOL WINAPI SHGetDiskFreeSpaceExA(LPCSTR directory, ULARGE_INTEGER *free_available,
+                                                  ULARGE_INTEGER *total_bytes, ULARGE_INTEGER *total_free)
+{
+    return GetDiskFreeSpaceExA(directory, free_available, total_bytes, total_free);
+}

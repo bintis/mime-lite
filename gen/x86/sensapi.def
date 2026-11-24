@@ -1,0 +1,5 @@
+LIBRARY sensapi.dll
+EXPORTS
+    IsDestinationReachableA=_IsDestinationReachableA@8 @1
+    IsDestinationReachableW=_IsDestinationReachableW@8 @2
+    IsNetworkAlive=_IsNetworkAlive@4 @3

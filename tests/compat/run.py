@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
+    "hlsl-literal-swizzle": ["kernel32", "d3dcompiler_47"],
     "orpc-sent-message": ["kernel32", "user32", "ole32"],
     "comboex-control": ["kernel32", "user32", "comctl32"],
     "gdiplus-hbitmap-alpha": ["kernel32", "gdiplus", "gdi32"],

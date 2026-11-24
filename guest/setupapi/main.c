@@ -595,6 +595,24 @@ WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO set, PSP_DEVINFO_DATA
     return cr_result(cr, ERROR_NOT_FOUND);
 }
 
+WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyKeys(HDEVINFO set, PSP_DEVINFO_DATA device, DEVPROPKEY *keys,
+                                                     DWORD count, PDWORD required, DWORD flags)
+{
+    DEVICE_SET *s = set_of(set);
+    DEVICE *d = s ? device_of(s, device) : nullptr;
+    if (!d)
+        return FALSE;
+    if (!keys && count) {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    ULONG length = count;
+    CONFIGRET cr = CM_Get_DevNode_Property_Keys(d->Inst, keys, &length, flags);
+    if (required && (!cr || cr == CR_BUFFER_SMALL))
+        *required = length;
+    return cr_result(cr, ERROR_NOT_FOUND);
+}
+
 WINSETUPAPI BOOL WINAPI SetupDiGetDeviceInterfacePropertyW(HDEVINFO set, PSP_DEVICE_INTERFACE_DATA iface,
                                                            const DEVPROPKEY *key, DEVPROPTYPE *type, PBYTE buffer,
                                                            DWORD size, PDWORD required, DWORD flags)
