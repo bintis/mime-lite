@@ -158,6 +158,23 @@
 @=expand:"%SystemRoot%\\system32\\mfcaptureengine.dll"
 "ThreadingModel"="Both"
 
+; evr.dll
+[HKCR\\CLSID\\{E474E05A-AB65-4F6A-827C-218B1BAAF31F}\\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\evr.dll"
+"ThreadingModel"="Both"
+
+[HKCR\\CLSID\\{98455561-5136-4D28-AB08-4CEE40EA2781}\\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\evr.dll"
+"ThreadingModel"="Both"
+
+[HKCR\\CLSID\\{F7AFD75B-BF8C-4A11-BDB9-04AD66182F84}\\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\evr.dll"
+"ThreadingModel"="Both"
+
+[HKCR\\CLSID\\{A0A7A57B-59B2-4919-A694-ADD0A526C373}\\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\evr.dll"
+"ThreadingModel"="Both"
+
 ; mmdevapi.dll
 ; MMDeviceEnumerator
 [HKCR\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32]

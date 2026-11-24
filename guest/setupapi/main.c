@@ -1109,6 +1109,11 @@ WINSETUPAPI BOOL WINAPI SetupDiGetClassDescriptionA(const GUID *guid, PSTR descr
     WCHAR text[256];
     DWORD bytes = sizeof(text) - sizeof(WCHAR), type = 0;
     LSTATUS status = RegQueryValueExW(key, nullptr, nullptr, &type, (LPBYTE)text, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND) {
+        /* Built-in device classes may have only their class name. */
+        bytes = sizeof(text) - sizeof(WCHAR);
+        status = RegQueryValueExW(key, L"Class", nullptr, &type, (LPBYTE)text, &bytes);
+    }
     RegCloseKey(key);
     if (status || type != REG_SZ || bytes % sizeof(WCHAR)) {
         SetLastError(status ? status : ERROR_INVALID_DATA);
