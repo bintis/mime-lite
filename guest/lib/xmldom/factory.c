@@ -53,6 +53,8 @@ static HRESULT STDMETHODCALLTYPE f_create(Factory *f, IUnknown *outer, REFIID ri
         return xd_create_template((f->cls->flags & XDF_V6) != 0, riid, out);
     if (f->cls->kind == XK_SAXREADER)
         return xd_create_sax_reader(f->cls->flags, riid, out);
+    if (f->cls->kind == XK_SCHEMACACHE)
+        return xd_create_schema_cache(f->cls->flags, riid, out);
     XDoc *doc = xd_doc_new(f->cls->flags);
     if (!doc)
         return E_OUTOFMEMORY;

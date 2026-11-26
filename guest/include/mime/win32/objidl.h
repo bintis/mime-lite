@@ -446,9 +446,11 @@ WINOLEAPI HRESULT WINAPI StgOpenStorageEx(LPCOLESTR name, DWORD mode, DWORD form
 WINOLEAPI HRESULT WINAPI ReadFmtUserTypeStg(IStorage *storage, CLIPFORMAT *format, LPOLESTR *user_type);
 WINOLEAPI HRESULT WINAPI WriteFmtUserTypeStg(IStorage *storage, CLIPFORMAT format, LPOLESTR user_type);
 WINOLEAPI HRESULT WINAPI SetConvertStg(IStorage *storage, BOOL convert);
+WINOLEAPI HRESULT WINAPI GetConvertStg(IStorage *storage);
 WINOLEAPI HRESULT WINAPI CreateBindCtx(DWORD reserved, IBindCtx **context);
 WINOLEAPI HRESULT WINAPI GetRunningObjectTable(DWORD reserved, IRunningObjectTable **table);
 WINOLEAPI HRESULT WINAPI CreateFileMoniker(LPCOLESTR path, IMoniker **moniker);
+WINOLEAPI HRESULT WINAPI CreateClassMoniker(REFCLSID clsid, IMoniker **moniker);
 WINOLEAPI HRESULT WINAPI CreateItemMoniker(LPCOLESTR delimiter, LPCOLESTR item, IMoniker **moniker);
 WINOLEAPI HRESULT WINAPI CreateGenericComposite(IMoniker *first, IMoniker *rest, IMoniker **composite);
 WINOLEAPI HRESULT WINAPI CoInitializeSecurity(PSECURITY_DESCRIPTOR descriptor, LONG service_count,

@@ -92,3 +92,44 @@ NTDLL_EXPORT BOOLEAN NTAPI RtlTestBit(PRTL_BITMAP bitmap, ULONG bit)
 {
     return bit < bitmap->SizeOfBitMap && (bitmap->Buffer[bit / 32] & (1u << (bit % 32))) != 0;
 }
+
+NTDLL_EXPORT ULONG NTAPI RtlNumberOfSetBits(PRTL_BITMAP bitmap)
+{
+    if (!bitmap || !bitmap->SizeOfBitMap)
+        return 0;
+    ULONG total = 0;
+    ULONG words = bitmap->SizeOfBitMap / 32;
+    for (ULONG i = 0; i < words; i++)
+        total += (ULONG)__builtin_popcount(bitmap->Buffer[i]);
+    ULONG rem = bitmap->SizeOfBitMap % 32;
+    if (rem) {
+        ULONG mask = (1u << rem) - 1u;
+        total += (ULONG)__builtin_popcount(bitmap->Buffer[words] & mask);
+    }
+    return total;
+}
+
+NTDLL_EXPORT ULONG NTAPI RtlFindNextForwardRunClear(PRTL_BITMAP bitmap, ULONG from_index, PULONG starting_run_index)
+{
+    if (!bitmap || !starting_run_index)
+        return 0;
+    ULONG size = bitmap->SizeOfBitMap;
+    if (from_index >= size) {
+        *starting_run_index = from_index;
+        return 0;
+    }
+    ULONG bit = from_index;
+    while (bit < size && (bitmap->Buffer[bit / 32] & (1u << (bit % 32))))
+        bit++;
+    if (bit >= size) {
+        *starting_run_index = from_index;
+        return 0;
+    }
+    *starting_run_index = bit;
+    ULONG len = 0;
+    while (bit < size && !(bitmap->Buffer[bit / 32] & (1u << (bit % 32)))) {
+        bit++;
+        len++;
+    }
+    return len;
+}

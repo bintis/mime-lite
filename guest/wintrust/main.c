@@ -15,19 +15,28 @@ typedef struct WT_STATE {
     CRYPT_PROVIDER_DATA Data;
     CRYPT_PROVIDER_SGNR Signer;
     DWORD Magic;
-    PCCERT_CHAIN_CONTEXT Chain;
+    WT_VERIFICATION Verification;
     CRYPT_PROVIDER_CERT Certs[];
 } WT_STATE;
 
-static WT_STATE *state_open(WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT chain, LONG result)
+void WtFreeVerification(WT_VERIFICATION *verification)
 {
+    if (verification->chain)
+        CertFreeCertificateChain(verification->chain);
+    if (verification->store)
+        CertCloseStore(verification->store, 0);
+}
+
+static WT_STATE *state_open(WINTRUST_DATA *data, const WT_VERIFICATION *verification, LONG result)
+{
+    PCCERT_CHAIN_CONTEXT chain = verification->chain;
     DWORD count = chain && chain->cChain ? chain->rgpChain[0]->cElement : 0;
     WT_STATE *state = LocalAlloc(LMEM_FIXED | LMEM_ZEROINIT, sizeof(*state) + count * sizeof(CRYPT_PROVIDER_CERT));
     if (!state)
         return nullptr;
     static GUID generic = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     state->Magic = STATE_MAGIC;
-    state->Chain = chain;
+    state->Verification = *verification;
     state->Data.cbStruct = sizeof(state->Data);
     state->Data.pWintrustData = data;
     state->Data.pgActionID = &generic;
@@ -35,6 +44,12 @@ static WT_STATE *state_open(WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT chain, LON
     state->Data.dwSubjectChoice = data->dwUnionChoice;
     state->Data.dwProvFlags = data->dwProvFlags;
     state->Data.dwFinalError = (DWORD)result;
+    if (data->cbStruct == sizeof(*data))
+        state->Data.pSigSettings = data->pSignatureSettings;
+    if (state->Verification.store) {
+        state->Data.chStores = 1;
+        state->Data.pahStores = &state->Verification.store;
+    }
     GetSystemTimeAsFileTime(&state->Data.sftSystemTime);
     if (chain) {
         state->Data.csSigners = 1;
@@ -68,8 +83,7 @@ static LONG state_close(WINTRUST_DATA *data)
     if (state->Magic != STATE_MAGIC)
         return E_INVALIDARG;
     state->Magic = 0;
-    if (state->Chain)
-        CertFreeCertificateChain(state->Chain);
+    WtFreeVerification(&state->Verification);
     LocalFree(state);
     data->hWVTStateData = nullptr;
     return 0;
@@ -150,7 +164,7 @@ WINTRUSTAPI HRESULT WINAPI WTHelperCertCheckValidSignature(CRYPT_PROVIDER_DATA *
 }
 
 /* the signature file of an app package: its subject is named by this identifier. */
-static LONG verify_blob(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
+static LONG verify_blob(const WINTRUST_DATA *data, WT_VERIFICATION *verification)
 {
     static const GUID p7x = {0x5598cff1, 0x68db, 0x4340, {0xb5, 0x7f, 0x1c, 0xac, 0xf8, 0x8c, 0x9a, 0x51}};
     const WINTRUST_BLOB_INFO *info = data->pBlob;
@@ -158,14 +172,14 @@ static LONG verify_blob(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
         return E_INVALIDARG;
     if (memcmp(&info->gSubject, &p7x, sizeof(p7x)))
         return TRUST_E_SUBJECT_FORM_UNKNOWN;
-    return WtVerifyP7x(info->pbMemObject, info->cbMemObject, data, chain);
+    return WtVerifyP7x(info->pbMemObject, info->cbMemObject, data, verification);
 }
 
 /* the kind of the file comes from its first bytes. cabinets and packages are mapped whole, executables in views. */
-static LONG verify_mapping(HANDLE mapping, DWORD size, const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
+static LONG verify_mapping(HANDLE mapping, DWORD size, const WINTRUST_DATA *data, WT_VERIFICATION *verification)
 {
     if (!mapping)
-        return WtVerifyPe(nullptr, 0, data, chain);
+        return WtVerifyPe(nullptr, 0, data, verification);
     BYTE magic[8] = {};
     DWORD got = size < sizeof(magic) ? size : sizeof(magic);
     const BYTE *start = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, got);
@@ -178,18 +192,18 @@ static LONG verify_mapping(HANDLE mapping, DWORD size, const WINTRUST_DATA *data
     /* a catalog is a bare pkcs#7 signed data, a DER sequence. */
     BOOL catalog = got >= 2 && magic[0] == 0x30 && (magic[1] == 0x82 || magic[1] == 0x81);
     if (!package && !cabinet && !catalog)
-        return WtVerifyPe(mapping, size, data, chain);
+        return WtVerifyPe(mapping, size, data, verification);
     const BYTE *bytes = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
     if (!bytes)
         return HRESULT_FROM_WIN32(GetLastError());
-    LONG result = package ? WtVerifyInstaller(bytes, size, data, chain)
-                 : cabinet ? WtVerifyCab(bytes, size, data, chain)
-                           : WtVerifyCatalog(bytes, size, data, chain);
+    LONG result = package ? WtVerifyInstaller(bytes, size, data, verification)
+                 : cabinet ? WtVerifyCab(bytes, size, data, verification)
+                           : WtVerifyCatalog(bytes, size, data, verification);
     UnmapViewOfFile(bytes);
     return result;
 }
 
-static LONG verify_file(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
+static LONG verify_file(const WINTRUST_DATA *data, WT_VERIFICATION *verification)
 {
     WINTRUST_FILE_INFO *info = data->pFile;
     /* pgKnownSubject came later, callers of the older size leave it out and only a larger size is read. */
@@ -226,16 +240,22 @@ static LONG verify_file(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
     if (owned)
         CloseHandle(file);
     if (!result)
-        result = verify_mapping(mapping, (DWORD)size.QuadPart, data, chain);
+        result = verify_mapping(mapping, (DWORD)size.QuadPart, data, verification);
     if (mapping)
         CloseHandle(mapping);
-    if (result == TRUST_E_NOSIGNATURE && system_image)
+    if (result == TRUST_E_NOSIGNATURE && system_image) {
+        if (data->cbStruct == sizeof(*data) && data->pSignatureSettings) {
+            if (data->pSignatureSettings->dwFlags & WSS_GET_SECONDARY_SIG_COUNT)
+                data->pSignatureSettings->cSecondarySigs = 0;
+            data->pSignatureSettings->dwVerifiedSigIndex = 0;
+        }
         result = ERROR_SUCCESS;
+    }
     return result;
 }
 
 /* a file verified against a catalog: what is checked here is the catalog's own signature. */
-static LONG verify_catalog(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chain)
+static LONG verify_catalog(const WINTRUST_DATA *data, WT_VERIFICATION *verification)
 {
     const WINTRUST_CATALOG_INFO *info = data->pCatalog;
     if (!info || info->cbStruct < offsetof(WINTRUST_CATALOG_INFO, pcwszCatalogFilePath) + sizeof(LPCWSTR) ||
@@ -259,7 +279,7 @@ static LONG verify_catalog(const WINTRUST_DATA *data, PCCERT_CHAIN_CONTEXT *chai
         if (!bytes)
             result = HRESULT_FROM_WIN32(GetLastError());
         else {
-            result = WtVerifyCatalog(bytes, (DWORD)size.QuadPart, data, chain);
+            result = WtVerifyCatalog(bytes, (DWORD)size.QuadPart, data, verification);
             UnmapViewOfFile(bytes);
         }
     }
@@ -282,13 +302,18 @@ LONG WINAPI WinVerifyTrust(HWND window, GUID *action, PVOID input)
     if (data->dwStateAction == WTD_STATEACTION_CLOSE)
         return state_close(data);
     if (data->dwStateAction > WTD_STATEACTION_VERIFY || data->pPolicyCallbackData || data->pSIPClientData ||
-        data->dwUIChoice < WTD_UI_ALL || data->dwUIChoice > WTD_UI_NOGOOD || data->fdwRevocationChecks > 1 ||
-        (data->cbStruct == sizeof(*data) && data->pSignatureSettings))
+        data->dwUIChoice < WTD_UI_ALL || data->dwUIChoice > WTD_UI_NOGOOD || data->fdwRevocationChecks > 1)
         return E_INVALIDARG;
+    if (data->cbStruct == sizeof(*data) && data->pSignatureSettings) {
+        WINTRUST_SIGNATURE_SETTINGS *settings = data->pSignatureSettings;
+        if (settings->cbStruct != sizeof(*settings) ||
+            (settings->dwFlags & ~(WSS_INPUT_FLAG_MASK | WSS_OUTPUT_FLAG_MASK)))
+            return E_INVALIDARG;
+    }
     if (data->dwUnionChoice != WTD_CHOICE_FILE && data->dwUnionChoice != WTD_CHOICE_BLOB &&
         data->dwUnionChoice != WTD_CHOICE_CATALOG)
         return TRUST_E_SUBJECT_FORM_UNKNOWN;
-    LONG (*verify)(const WINTRUST_DATA *, PCCERT_CHAIN_CONTEXT *) =
+    LONG (*verify)(const WINTRUST_DATA *, WT_VERIFICATION *) =
         data->dwUnionChoice == WTD_CHOICE_BLOB   ? verify_blob
         : data->dwUnionChoice == WTD_CHOICE_CATALOG ? verify_catalog
                                                     : verify_file;
@@ -296,11 +321,10 @@ LONG WINAPI WinVerifyTrust(HWND window, GUID *action, PVOID input)
         return verify(data, nullptr);
     if (data->hWVTStateData)
         return E_INVALIDARG;
-    PCCERT_CHAIN_CONTEXT chain = nullptr;
-    LONG result = verify(data, &chain);
-    if (!state_open(data, chain, result)) {
-        if (chain)
-            CertFreeCertificateChain(chain);
+    WT_VERIFICATION verification = {};
+    LONG result = verify(data, &verification);
+    if (!state_open(data, &verification, result)) {
+        WtFreeVerification(&verification);
         return E_OUTOFMEMORY;
     }
     return result;

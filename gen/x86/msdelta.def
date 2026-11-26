@@ -1,0 +1,5 @@
+LIBRARY msdelta.dll
+EXPORTS
+    ApplyDeltaB=_ApplyDeltaB@36
+    CreateDeltaB=_CreateDeltaB@96
+    DeltaFree=_DeltaFree@4

@@ -121,6 +121,26 @@ WINOLEAPI HRESULT WINAPI OleCreateDefaultHandler(REFCLSID clsid, IUnknown *outer
     return CoCreateInstance(clsid, outer, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, riid, object);
 }
 
+WINOLEAPI HRESULT WINAPI OleCreateEmbeddingHelper(REFCLSID clsid, IUnknown *outer, DWORD flags,
+                                                  IClassFactory *factory, REFIID iid, void **object)
+{
+    const DWORD inproc_server = 1, delay_create = 0x10000;
+    if (!object)
+        return E_INVALIDARG;
+    *object = nullptr;
+    if (!clsid || !iid || (flags & ~(inproc_server | delay_create)) ||
+        ((flags & inproc_server) && !factory) || ((flags & delay_create) && (flags & inproc_server)))
+        return E_INVALIDARG;
+    if (outer && !IsEqualIID(iid, &IID_IUnknown))
+        return CLASS_E_NOAGGREGATION;
+    /* Mime has no deferred default handler. Immediate creation uses the supplied factory, when present. */
+    if (flags & delay_create)
+        return E_NOTIMPL;
+    if (factory)
+        return factory->lpVtbl->CreateInstance(factory, outer, iid, object);
+    return OleCreateDefaultHandler(clsid, outer, iid, object);
+}
+
 /*
  * the class of a storage is changed to the one its class says it converts to automatically. the new class comes back
  * in the second argument, the old one when there is none, and S_FALSE says nothing was converted.

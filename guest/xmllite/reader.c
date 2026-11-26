@@ -61,11 +61,57 @@ typedef struct READER {
 
     WCHAR **blocks;
     ULONG block_count, block_capacity;
+
+    WCHAR **uris;
+    ULONG *uri_lens;
+    ULONG uri_count, uri_capacity;
 } READER;
 
 static const WCHAR g_empty[] = L"";
 
 /* ------------------------------------------------------------------ memory of a node */
+
+static WCHAR *intern_uri(READER *r, const WCHAR *text, ULONG length)
+{
+    if (!length)
+        return (WCHAR *)g_empty;
+    if (length == (ULONG)(RTL_NUMBER_OF(WC_XML_NAMESPACE) - 1) &&
+        memcmp(text, WC_XML_NAMESPACE, length * sizeof(WCHAR)) == 0)
+        return (WCHAR *)WC_XML_NAMESPACE;
+    if (length == (ULONG)(RTL_NUMBER_OF(WC_XMLNS_NAMESPACE) - 1) &&
+        memcmp(text, WC_XMLNS_NAMESPACE, length * sizeof(WCHAR)) == 0)
+        return (WCHAR *)WC_XMLNS_NAMESPACE;
+    for (ULONG i = 0; i < r->uri_count; i++) {
+        if (r->uri_lens[i] == length && memcmp(r->uris[i], text, length * sizeof(WCHAR)) == 0)
+            return r->uris[i];
+    }
+    if (r->uri_count == r->uri_capacity) {
+        ULONG capacity = r->uri_capacity ? r->uri_capacity * 2 : 16;
+        WCHAR **uris = XmlRealloc(r->uris, capacity * sizeof(*uris));
+        if (!uris)
+            return nullptr;
+        r->uris = uris;
+        ULONG *lens = XmlRealloc(r->uri_lens, capacity * sizeof(*lens));
+        if (!lens)
+            return nullptr;
+        r->uri_lens = lens;
+        r->uri_capacity = capacity;
+    }
+    WCHAR *copy = XmlDuplicate(text, length);
+    if (!copy)
+        return nullptr;
+    r->uris[r->uri_count] = copy;
+    r->uri_lens[r->uri_count] = length;
+    r->uri_count++;
+    return copy;
+}
+
+static void forget_uris(READER *r)
+{
+    for (ULONG i = 0; i < r->uri_count; i++)
+        XmlFree(r->uris[i]);
+    r->uri_count = 0;
+}
 
 static WCHAR *node_string(READER *r, const WCHAR *text, SIZE_T length)
 {
@@ -114,7 +160,6 @@ static void pop_element(READER *r)
     while (r->binding_count > element->bindings) {
         BINDING *b = &r->bindings[--r->binding_count];
         XmlFree(b->prefix);
-        XmlFree(b->uri);
     }
     XmlFree(element->qname);
     if (!r->stack_count)
@@ -126,6 +171,7 @@ static void reset_reader(READER *r)
     forget_node(r);
     while (r->stack_count)
         pop_element(r);
+    forget_uris(r);
     release_input(r);
     r->loaded = r->finished = r->root_seen = r->root_closed = r->declaration_seen = r->detected_document = FALSE;
     r->pending_pop = FALSE;
@@ -541,11 +587,10 @@ static HRESULT push_binding(READER *r, const WCHAR *prefix, ULONG plen, const WC
     }
     BINDING *b = &r->bindings[r->binding_count];
     b->prefix = XmlDuplicate(prefix, plen);
-    b->uri = XmlDuplicate(uri, ulen);
+    b->uri = intern_uri(r, uri, ulen);
     b->plen = plen;
     if (!b->prefix || !b->uri) {
         XmlFree(b->prefix);
-        XmlFree(b->uri);
         return E_OUTOFMEMORY;
     }
     r->binding_count++;
@@ -940,12 +985,16 @@ static HRESULT parse_start_tag(READER *r)
             goto fail;
         if (a->qlen == 5 && memcmp(a->qname, L"xmlns", 5 * sizeof(WCHAR)) == 0) {
             hr = push_binding(r, g_empty, 0, a->value, a->vlen);
+            if (SUCCEEDED(hr))
+                a->value = r->bindings[r->binding_count - 1].uri;
         } else if (colon == 5 && memcmp(a->qname, L"xmlns", 5 * sizeof(WCHAR)) == 0) {
             if (!a->vlen) {
                 hr = NC_E_EMPTYURI;
                 goto fail;
             }
             hr = push_binding(r, a->qname + 6, a->qlen - 6, a->value, a->vlen);
+            if (SUCCEEDED(hr))
+                a->value = r->bindings[r->binding_count - 1].uri;
         }
         if (FAILED(hr))
             goto fail;
@@ -1033,7 +1082,6 @@ fail:
     while (r->binding_count > bindings_base) {
         BINDING *b = &r->bindings[--r->binding_count];
         XmlFree(b->prefix);
-        XmlFree(b->uri);
     }
     return hr;
 }
@@ -1129,6 +1177,8 @@ static ULONG STDMETHODCALLTYPE reader_release(IXmlReader *This)
         XmlFree(r->stack);
         XmlFree(r->bindings);
         XmlFree(r->blocks);
+        XmlFree(r->uris);
+        XmlFree(r->uri_lens);
         XmlFree(r);
     }
     return left;

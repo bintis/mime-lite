@@ -1,0 +1,5 @@
+LIBRARY cryptdll.dll
+EXPORTS
+    MD5Init=_MD5Init@4
+    MD5Update=_MD5Update@12
+    MD5Final=_MD5Final@4

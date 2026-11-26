@@ -551,6 +551,8 @@ extern const XDispSet xd_dispset_processor;
 HRESULT xd_create_template(BOOL v6, REFIID riid, void **out);
 /* the sax reader, sax.c: the flags are those of the class. */
 HRESULT xd_create_sax_reader(UINT flags, REFIID riid, void **out);
+/* the schema cache, schema.c: XMLSchemaCache60 / IXMLDOMSchemaCollection2. */
+HRESULT xd_create_schema_cache(UINT flags, REFIID riid, void **out);
 /* every byte a stream gives, from an IStream or an ISequentialStream. */
 HRESULT xd_read_stream(IUnknown *object, BYTE **data, UINT *size);
 
@@ -569,6 +571,7 @@ typedef struct XClass {
 #define XK_DOCUMENT 0
 #define XK_TEMPLATE 1
 #define XK_SAXREADER 2
+#define XK_SCHEMACACHE 3
 
 HRESULT xd_get_class_object(const XClass *classes, UINT count, REFCLSID clsid, REFIID riid, void **out);
 HRESULT xd_can_unload(void);

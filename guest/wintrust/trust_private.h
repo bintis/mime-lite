@@ -26,11 +26,17 @@ typedef struct {
     /* a catalog: its signed content names the member hashes instead of holding one digest of a file. */
     BOOL catalog;
 } WT_SUBJECT;
-LONG WtVerifyPe(HANDLE mapping, DWORD size, const WINTRUST_DATA *options, PCCERT_CHAIN_CONTEXT *chain);
-LONG WtVerifyP7x(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, PCCERT_CHAIN_CONTEXT *chain);
-LONG WtVerifyCab(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, PCCERT_CHAIN_CONTEXT *chain);
-LONG WtVerifyInstaller(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, PCCERT_CHAIN_CONTEXT *chain);
-LONG WtVerifyCatalog(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, PCCERT_CHAIN_CONTEXT *chain);
+typedef struct {
+    PCCERT_CHAIN_CONTEXT chain;
+    HCERTSTORE store;
+} WT_VERIFICATION;
+void WtFreeVerification(WT_VERIFICATION *verification);
+
+LONG WtVerifyPe(HANDLE mapping, DWORD size, const WINTRUST_DATA *options, WT_VERIFICATION *verification);
+LONG WtVerifyP7x(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, WT_VERIFICATION *verification);
+LONG WtVerifyCab(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, WT_VERIFICATION *verification);
+LONG WtVerifyInstaller(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, WT_VERIFICATION *verification);
+LONG WtVerifyCatalog(const BYTE *bytes, DWORD size, const WINTRUST_DATA *options, WT_VERIFICATION *verification);
 LONG WtVerifySignedData(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTRUST_DATA *options,
-                        PCCERT_CHAIN_CONTEXT *chain);
+                        WT_VERIFICATION *verification);
 #endif

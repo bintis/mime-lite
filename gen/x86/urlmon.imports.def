@@ -18,6 +18,7 @@ EXPORTS
     HlinkSimpleNavigateToMoniker@32
     HlinkSimpleNavigateToString@32
     IsAsyncMoniker@4
+    MkParseDisplayNameEx@16
     ObtainUserAgentString@12
     RegisterBindStatusCallback@16
     RevokeBindStatusCallback@8

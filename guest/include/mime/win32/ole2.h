@@ -22,6 +22,9 @@ WINOLEAPI BOOL WINAPI IsAccelerator(HACCEL accel, int count, MSG *msg, WORD *com
 WINOLEAPI HRESULT WINAPI OleRegGetUserType(REFCLSID clsid, DWORD form, LPOLESTR *user_type);
 WINOLEAPI HRESULT WINAPI OleRegGetMiscStatus(REFCLSID clsid, DWORD aspect, DWORD *status);
 WINOLEAPI HRESULT WINAPI OleRegEnumVerbs(REFCLSID clsid, IEnumOLEVERB **enumerator);
+WINOLEAPI HRESULT WINAPI OleRegEnumFormatEtc(REFCLSID clsid, DWORD direction, IEnumFORMATETC **enumerator);
+WINOLEAPI HRESULT WINAPI OleCreateEmbeddingHelper(REFCLSID clsid, IUnknown *outer, DWORD flags,
+                                                  IClassFactory *factory, REFIID iid, void **object);
 
 WINOLEAPI HRESULT WINAPI OleCreate(REFCLSID clsid, REFIID riid, DWORD render, FORMATETC *format,
                                    IOleClientSite *site, IStorage *storage, void **object);
@@ -43,6 +46,21 @@ WINOLEAPI HRESULT WINAPI OleLoadFromStream(IStream *stream, REFIID riid, void **
 WINOLEAPI HRESULT WINAPI OleQueryLinkFromData(IDataObject *data);
 WINOLEAPI HRESULT WINAPI OleQueryCreateFromData(IDataObject *data);
 WINOLEAPI HGLOBAL WINAPI OleGetIconOfClass(REFCLSID clsid, LPOLESTR label, BOOL use_type_as_label);
+WINOLEAPI HGLOBAL WINAPI OleGetIconOfFile(LPOLESTR path, BOOL use_file_as_label);
+WINOLEAPI HGLOBAL WINAPI OleMetafilePictFromIconAndLabel(HICON icon, LPCOLESTR label, LPCOLESTR source, UINT index);
 WINOLEAPI HANDLE WINAPI OleDuplicateData(HANDLE source, CLIPFORMAT format, UINT flags);
+
+typedef struct _OLESTREAM OLESTREAM, *LPOLESTREAM;
+typedef struct _OLESTREAMVTBL {
+    DWORD (CALLBACK *Get)(LPOLESTREAM stream, void *buffer, DWORD size);
+    DWORD (CALLBACK *Put)(LPOLESTREAM stream, const void *buffer, DWORD size);
+} OLESTREAMVTBL;
+struct _OLESTREAM {
+    OLESTREAMVTBL *lpstbl;
+};
+
+WINOLEAPI HRESULT WINAPI OleConvertIStorageToOLESTREAM(IStorage *storage, LPOLESTREAM stream);
+WINOLEAPI HRESULT WINAPI OleConvertIStorageToOLESTREAMEx(IStorage *storage, CLIPFORMAT format, LONG width, LONG height,
+                                                       DWORD size, STGMEDIUM *medium, LPOLESTREAM stream);
 
 #endif

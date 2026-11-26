@@ -409,6 +409,19 @@ WINOLEAPI HRESULT WINAPI OleCreateLinkFromData(IDataObject *data, REFIID riid, D
     return check_creation(data, storage, object);
 }
 
+WINOLEAPI HRESULT WINAPI OleCreateLink(IMoniker *moniker, REFIID riid, DWORD render, FORMATETC *format,
+                                       IOleClientSite *site, IStorage *storage, void **object)
+{
+    return check_creation(moniker, storage, object);
+}
+
+WINOLEAPI HRESULT WINAPI OleCreateLinkEx(IMoniker *moniker, REFIID riid, DWORD flags, DWORD render, ULONG formats,
+                                         DWORD *advf, FORMATETC *format, IAdviseSink *sink, DWORD *connection,
+                                         IOleClientSite *site, IStorage *storage, void **object)
+{
+    return check_creation(moniker, storage, object);
+}
+
 WINOLEAPI HRESULT WINAPI OleCreateLinkToFile(LPCOLESTR path, REFIID riid, DWORD render, FORMATETC *format,
                                              IOleClientSite *site, IStorage *storage, void **object)
 {
@@ -600,4 +613,36 @@ WINOLEAPI HGLOBAL WINAPI OleGetIconOfClass(REFCLSID clsid, LPOLESTR label, BOOL 
     if (icon)
         DestroyIcon(icon);
     return picture;
+}
+
+WINOLEAPI HGLOBAL WINAPI OleMetafilePictFromIconAndLabel(HICON icon, LPCOLESTR label, LPCOLESTR source, UINT index)
+{
+    return icon_picture(icon, label, source, index);
+}
+
+WINOLEAPI HGLOBAL WINAPI OleGetIconOfFile(LPOLESTR path, BOOL use_file_as_label)
+{
+    if (!path || !*path || wcslen(path) >= MAX_PATH)
+        return nullptr;
+    HMODULE shell = LoadLibraryW(L"shell32.dll");
+    HICON(WINAPI * extract)(HINSTANCE, LPWSTR, WORD *) = shell ?
+        (void *)GetProcAddress(shell, "ExtractAssociatedIconW") : nullptr;
+    if (!extract) {
+        if (shell)
+            FreeLibrary(shell);
+        return nullptr;
+    }
+    WCHAR file[MAX_PATH];
+    wcscpy(file, path);
+    WORD index = 0;
+    HICON icon = extract(GetModuleHandleW(L"ole32.dll"), file, &index);
+    const WCHAR *label = path;
+    for (const WCHAR *p = path; *p; p++)
+        if (*p == L'\\' || *p == L'/')
+            label = p + 1;
+    HGLOBAL result = icon_picture(icon, use_file_as_label ? label : nullptr, file, index);
+    if (icon)
+        DestroyIcon(icon);
+    FreeLibrary(shell);
+    return result;
 }

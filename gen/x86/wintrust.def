@@ -17,3 +17,4 @@ EXPORTS
     WinVerifyTrustEx=_WinVerifyTrustEx@12
     WintrustAddActionID=_WintrustAddActionID@12
     WintrustLoadFunctionPointers=_WintrustLoadFunctionPointers@8
+    WintrustRemoveActionID=_WintrustRemoveActionID@4

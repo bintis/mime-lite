@@ -275,6 +275,8 @@ static BYTE *verify_list(const BYTE *data, DWORD size, DWORD *content_size)
         CERT_CHAIN_POLICY_STATUS status = {sizeof(status)};
         ok = CertGetCertificateChain(HCCE_LOCAL_MACHINE, signer, nullptr, certs, &para,
                                      CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE, nullptr, &chain) &&
+             CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_BASE, chain, &policy, &status) &&
+             !status.dwError &&
              CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT, chain, &policy, &status) &&
              !status.dwError;
         if (chain)

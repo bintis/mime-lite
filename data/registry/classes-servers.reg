@@ -840,6 +840,12 @@
 [HKCR\CLSID\{00000535-0000-0010-8000-00AA006D2EA4}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\msado15.dll"
 "ThreadingModel"="Both"
+; ADODB.Stream
+[HKCR\CLSID\{00000566-0000-0010-8000-00AA006D2EA4}]
+@="Stream"
+[HKCR\CLSID\{00000566-0000-0010-8000-00AA006D2EA4}\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\msado15.dll"
+"ThreadingModel"="Both"
 
 ; uiautomationcore.dll
 ; CUIAutomation

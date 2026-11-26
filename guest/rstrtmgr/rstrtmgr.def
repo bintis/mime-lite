@@ -9,3 +9,6 @@ EXPORTS
     RmShutdown @11
     RmRestart @10
     RmCancelCurrentTask @2
+    RmAddFilter @1
+    RmGetFilterList @4
+    RmRemoveFilter @8

@@ -1486,11 +1486,25 @@ EXPORTS
     RtlClearBits
     RtlFindClearBits
     RtlFindClearBitsAndSet
+    RtlFindNextForwardRunClear
     RtlInitializeBitMap
+    RtlNumberOfSetBits
     RtlNormalizeProcessParams
     RtlSetBit
     RtlSetBits
     RtlTestBit
+    RtlIsNameInExpression
+    RtlInitializeGenericTableAvl
+    RtlInsertElementGenericTableAvl
+    RtlInsertElementGenericTableFullAvl
+    RtlLookupElementGenericTableAvl
+    RtlLookupElementGenericTableFullAvl
+    RtlDeleteElementGenericTableAvl
+    RtlEnumerateGenericTableAvl
+    RtlEnumerateGenericTableWithoutSplayingAvl
+    RtlIsGenericTableEmptyAvl
+    RtlNumberGenericTableElementsAvl
+    RtlGetElementGenericTableAvl
     atoi
     atol
     WinSqmSetDWORD

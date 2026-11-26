@@ -792,8 +792,8 @@ NTSTATUS MiZeroBitsHighest(ULONG_PTR zero_bits, ULONG_PTR *highest)
 
 /* ----------------------------------------------------------------- allocation */
 
-NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io, ULONG type, ULONG protect,
-                             ULONG_PTR zero_bits, const MI_EXTENDED *extended)
+static NTSTATUS allocate_virtual(PEPROCESS process, PVOID *base_io, SIZE_T *size_io, ULONG type, ULONG protect,
+                                 ULONG_PTR zero_bits, const MI_EXTENDED *extended, BOOLEAN native_teb)
 {
     PMMADDRESS_SPACE as = &process->AddressSpace;
     MI_EXTENDED none = {};
@@ -916,7 +916,13 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
             if (!old)
                 status = STATUS_CONFLICTING_ADDRESSES;
         } else if (searching) {
-            status = MiFindFreeRangeEx(as, bytes, alignment, lowest, highest, (type & MEM_TOP_DOWN) != 0, &start);
+            /* some runtimes use the TEB address as a thread ID. avoid handing back a recently exited
+             * thread's address, while still releasing its pages and making its range available to other uses. */
+            status = STATUS_NO_MEMORY;
+            if (native_teb && as->NextTebLimit > MM_LOWEST_USER_ADDRESS)
+                status = MiFindFreeRangeEx(as, bytes, alignment, lowest, as->NextTebLimit - 1, TRUE, &start);
+            if (status == STATUS_NO_MEMORY)
+                status = MiFindFreeRangeEx(as, bytes, alignment, lowest, highest, (type & MEM_TOP_DOWN) != 0, &start);
             end = start + bytes;
         } else if (!MiRangeIsFree(as, start, end)) {
             status = STATUS_CONFLICTING_ADDRESSES;
@@ -943,6 +949,8 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
         }
         if (!NT_SUCCESS(status) && vad)
             ExFreePool(vad);
+        if (NT_SUCCESS(status) && native_teb)
+            as->NextTebLimit = start;
     } else {
         PMMVAD vad = MiFindVad(as, start);
         if (!vad || end > vad->EndVa || (vad->Flags & MM_VAD_PLACEHOLDER) || vad->Type == MiVadShared ||
@@ -982,6 +990,17 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
         *size_io = end - start;
     }
     return status;
+}
+
+NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type, ULONG protect,
+                             ULONG_PTR zero_bits, const MI_EXTENDED *extended)
+{
+    return allocate_virtual(process, base, size, type, protect, zero_bits, extended, FALSE);
+}
+
+NTSTATUS MiAllocateNativeTeb(PEPROCESS process, PVOID *base, SIZE_T *size)
+{
+    return allocate_virtual(process, base, size, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE, 0, nullptr, TRUE);
 }
 
 NTSTATUS MiAllocateVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type, ULONG protect)

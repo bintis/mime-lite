@@ -259,6 +259,113 @@ WINOLEAPI HRESULT WINAPI OleRegGetUserType(REFCLSID clsid, DWORD form, LPOLESTR 
     return *user_type ? S_OK : REGDB_E_READREGDB;
 }
 
+static BOOL format_number(LPCWSTR text, DWORD *value)
+{
+    while (*text == L' ' || *text == L'\t')
+        text++;
+    DWORD number = 0;
+    if (*text < L'0' || *text > L'9')
+        return FALSE;
+    do {
+        DWORD digit = *text++ - L'0';
+        if (number > (0xffffffffu - digit) / 10)
+            return FALSE;
+        number = number * 10 + digit;
+    } while (*text >= L'0' && *text <= L'9');
+    while (*text == L' ' || *text == L'\t')
+        text++;
+    if (*text)
+        return FALSE;
+    *value = number;
+    return TRUE;
+}
+
+static BOOL registry_format(LPWSTR entry, DWORD direction, FORMATETC *format)
+{
+    LPWSTR columns[4] = {entry};
+    for (UINT i = 1; i < RTL_NUMBER_OF(columns); i++) {
+        LPWSTR comma = wcschr(columns[i - 1], L',');
+        if (!comma)
+            return FALSE;
+        *comma = 0;
+        columns[i] = comma + 1;
+    }
+    DWORD cf, aspect, medium, applicable;
+    if (!format_number(columns[1], &aspect) || !format_number(columns[2], &medium) ||
+        !format_number(columns[3], &applicable) || !(applicable & direction))
+        return FALSE;
+    if (!format_number(entry, &cf)) {
+        while (*entry == L' ' || *entry == L'\t')
+            entry++;
+        LPWSTR end = entry + wcslen(entry);
+        while (end > entry && (end[-1] == L' ' || end[-1] == L'\t'))
+            *--end = 0;
+        if (end - entry >= 2 && *entry == L'"' && end[-1] == L'"') {
+            end[-1] = 0;
+            entry++;
+        }
+        cf = *entry ? RegisterClipboardFormatW(entry) : 0;
+    }
+    if (!cf || cf > 0xffff)
+        return FALSE;
+    *format = (FORMATETC){(CLIPFORMAT)cf, nullptr, aspect, -1, medium};
+    return TRUE;
+}
+
+WINOLEAPI HRESULT WINAPI OleRegEnumFormatEtc(REFCLSID clsid, DWORD direction, IEnumFORMATETC **enumerator)
+{
+    if (!enumerator)
+        return E_INVALIDARG;
+    *enumerator = nullptr;
+    if (!clsid || (direction != DATADIR_GET && direction != DATADIR_SET))
+        return E_INVALIDARG;
+    HKEY key, formats_key;
+    if (OleOpenClassKey(clsid, nullptr, KEY_READ, &key))
+        return REGDB_E_CLASSNOTREG;
+    LSTATUS status = RegOpenKeyExW(key, L"DataFormats\\GetSet", 0, KEY_READ, &formats_key);
+    RegCloseKey(key);
+    if (status)
+        return status == ERROR_FILE_NOT_FOUND ? (HRESULT)0x80040006 : REGDB_E_READREGDB;
+
+    DWORD entries, maximum;
+    status = RegQueryInfoKeyW(formats_key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                              &entries, nullptr, &maximum, nullptr, nullptr);
+    if (status || maximum > 0x10000 || entries > 0x10000) {
+        RegCloseKey(formats_key);
+        return REGDB_E_READREGDB;
+    }
+    FORMATETC *formats = OleAlloc((entries ? entries : 1) * sizeof(*formats));
+    WCHAR *value = OleAlloc((SIZE_T)maximum + sizeof(WCHAR));
+    ULONG count = 0;
+    HRESULT hr = formats && value ? S_OK : E_OUTOFMEMORY;
+    for (DWORD i = 0; i < entries && SUCCEEDED(hr); i++) {
+        WCHAR name[16];
+        _snwprintf(name, RTL_NUMBER_OF(name), L"%lu", i);
+        DWORD bytes = maximum, type;
+        status = RegQueryValueExW(formats_key, name, nullptr, &type, (BYTE *)value, &bytes);
+        if (status == ERROR_FILE_NOT_FOUND)
+            continue;
+        if (status) {
+            hr = REGDB_E_READREGDB;
+            break;
+        }
+        if (type != REG_SZ || bytes % sizeof(WCHAR))
+            continue;
+        value[bytes / sizeof(WCHAR)] = 0;
+        if (registry_format(value, direction, &formats[count]))
+            count++;
+    }
+    if (SUCCEEDED(hr)) {
+        *enumerator = OleFormatEnumCreate(formats, count);
+        if (!*enumerator)
+            hr = E_OUTOFMEMORY;
+    }
+    OleFree(value);
+    OleFree(formats);
+    RegCloseKey(formats_key);
+    return hr;
+}
+
 /* the classes of ole 1 programs have ids of the form 0003xxxx or 0004xxxx and an Ole1Class key. */
 WINOLEAPI BOOL WINAPI CoIsOle1Class(REFCLSID clsid)
 {

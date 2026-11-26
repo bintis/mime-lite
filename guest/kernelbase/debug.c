@@ -166,6 +166,18 @@ LONG WINAPI UnhandledExceptionFilter(PEXCEPTION_POINTERS info)
         return EXCEPTION_CONTINUE_SEARCH;
     /* a zero slot means no filter was ever set, it is not an encoded NULL. */
     LPTOP_LEVEL_EXCEPTION_FILTER filter = g_top_filter ? RtlDecodePointer(g_top_filter) : nullptr;
+    if (filter && info && info->ExceptionRecord &&
+        info->ExceptionRecord->ExceptionCode == (NTSTATUS)0xE06D7363 && !KbPeb()->BeingDebugged) {
+        PEXCEPTION_RECORD r = info->ExceptionRecord;
+        char where[160];
+        describe_address(r->ExceptionAddress, where, sizeof(where));
+        DbgPrint("Unhandled C++ exception 0x%08x at %s in process %u, thread %u\n", r->ExceptionCode, where,
+                 GetCurrentProcessId(), GetCurrentThreadId());
+#if defined(__x86_64__)
+        if (info->ContextRecord)
+            report_callers(info->ContextRecord);
+#endif
+    }
     if (filter && __atomic_add_fetch(&g_in_filter, 1, __ATOMIC_ACQ_REL) == 1) {
         LONG r = filter(info);
         __atomic_sub_fetch(&g_in_filter, 1, __ATOMIC_ACQ_REL);
@@ -419,9 +431,51 @@ HRESULT WINAPI WerSetFlags(DWORD flags)
     return S_OK;
 }
 
+#define WER_MAX_MEM_BLOCK_SIZE (64 * 1024)
+#define WER_MAX_REGISTERED_ENTRIES 512
+
+/* Track registrations by address without reading the caller's memory. */
+static RTL_SRWLOCK g_wer_memory_lock;
+static PVOID g_wer_memory_blocks[WER_MAX_REGISTERED_ENTRIES];
+static UINT g_wer_memory_count;
+
+static UINT wer_memory_index(PVOID address)
+{
+    UINT index = 0;
+    while (index < g_wer_memory_count && g_wer_memory_blocks[index] != address)
+        index++;
+    return index;
+}
+
 HRESULT WINAPI WerRegisterMemoryBlock(PVOID address, DWORD size)
 {
-    return S_OK;
+    if (!address || !size || size > WER_MAX_MEM_BLOCK_SIZE)
+        return E_INVALIDARG;
+
+    RtlAcquireSRWLockExclusive(&g_wer_memory_lock);
+    HRESULT result = S_OK;
+    if (wer_memory_index(address) == g_wer_memory_count) {
+        if (g_wer_memory_count < WER_MAX_REGISTERED_ENTRIES)
+            g_wer_memory_blocks[g_wer_memory_count++] = address;
+        else
+            result = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    }
+    RtlReleaseSRWLockExclusive(&g_wer_memory_lock);
+    return result;
+}
+
+HRESULT WINAPI WerUnregisterMemoryBlock(PVOID address)
+{
+    RtlAcquireSRWLockExclusive(&g_wer_memory_lock);
+    UINT index = wer_memory_index(address);
+    HRESULT result = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (index < g_wer_memory_count) {
+        g_wer_memory_blocks[index] = g_wer_memory_blocks[--g_wer_memory_count];
+        g_wer_memory_blocks[g_wer_memory_count] = nullptr;
+        result = S_OK;
+    }
+    RtlReleaseSRWLockExclusive(&g_wer_memory_lock);
+    return result;
 }
 
 HRESULT WINAPI WerRegisterCustomMetadata(PCWSTR key, PCWSTR value)
@@ -436,5 +490,10 @@ HRESULT WINAPI WerUnregisterCustomMetadata(PCWSTR key)
 
 HRESULT WINAPI WerRegisterFile(PCWSTR file, int type, DWORD flags)
 {
-    return S_OK;
+    return file ? S_OK : E_INVALIDARG;
+}
+
+HRESULT WINAPI WerUnregisterFile(PCWSTR file)
+{
+    return file ? S_OK : E_INVALIDARG;
 }

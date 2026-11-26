@@ -7,6 +7,8 @@ EXPORTS
     CreateStdAccessibleObject@16
     CreateStdAccessibleProxyA@20
     CreateStdAccessibleProxyW@20
+    DllCanUnloadNow@0
+    DllGetClassObject@12
     GetOleaccVersionInfo@8
     GetProcessHandleFromHwnd@4
     GetRoleTextA@12

@@ -1,0 +1,4 @@
+LIBRARY qmgr.dll
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow

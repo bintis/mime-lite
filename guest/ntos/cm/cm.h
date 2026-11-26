@@ -152,7 +152,13 @@ NTSTATUS CmpDeleteValue(CM_NODE *node, const WCHAR *name, ULONG chars);
 NTSTATUS CmpLoadValues(CM_NODE *node);
 NTSTATUS CmpLoadChildren(CM_NODE *node);
 ULONG CmpFullPath(CM_NODE *node, PWCHAR out, ULONG capacity);
-NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload);
+typedef struct CM_REPLAY_PATH {
+    PWCHAR Buffer;
+    ULONG Chars;
+    CM_NODE *Node;
+} CM_REPLAY_PATH;
+
+NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload, CM_REPLAY_PATH *previous);
 /* references the body a handle opened with this access would refer to. */
 NTSTATUS CmpReferenceKeyByName(POBJECT_ATTRIBUTES attributes, KPROCESSOR_MODE mode, ACCESS_MASK access,
                                CM_KEY_BODY **body);

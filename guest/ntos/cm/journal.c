@@ -133,7 +133,7 @@ static NTSTATUS drop_torn_tail(const char *why)
 /* a journal this long is considered for compaction, see compact.c. */
 #define CM_COMPACT_MIN_BYTES (2u << 20)
 
-static NTSTATUS replay(PVOID *compact)
+static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
 {
     static UCHAR small[4096];
     ULONG64 length;
@@ -171,7 +171,7 @@ static NTSTATUS replay(PVOID *compact)
             } else if (!cm_journal_known(record.operation))
                 note_unknown(record.operation, CmpJournalOffset);
             else
-                status = CmpRestoreJournal(&record, bytes + sizeof(header));
+                status = CmpRestoreJournal(&record, bytes + sizeof(header), previous);
             if (NT_SUCCESS(status) && *compact)
                 CmpCompactNote(*compact, CmpJournalOffset, &record, bytes + sizeof(header));
         }
@@ -208,7 +208,10 @@ void CmpJournalInitialize(void)
         CmpReplayBlock = ExAllocatePool2(POOL_FLAG_NON_PAGED, CM_REPLAY_BLOCK, KI_TAG('C', 'm', 'J', 'b'));
         CmpReplayBlockLength = 0;
         PVOID compact = nullptr;
-        CmpJournalStatus = replay(&compact);
+        CM_REPLAY_PATH previous = {};
+        CmpJournalStatus = replay(&compact, &previous);
+        if (previous.Buffer)
+            ExFreePool(previous.Buffer);
         if (compact && NT_SUCCESS(CmpJournalStatus))
             CmpCompactFinish(compact, &CmpJournalFile, &CmpJournalOffset, &CmpJournalSequence);
         else if (compact)

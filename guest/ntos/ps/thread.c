@@ -310,8 +310,8 @@ NTSTATUS PspCreateUserThread(PEPROCESS process, PVOID start, PVOID parameter, UL
     /* the 32-bit teb that follows a wow64 thread's must be reachable from 32-bit code. */
     SIZE_T teb_size = MIME_TEB_SIZE + (wow64 ? MIME_TEB32_SIZE : 0);
     if (NT_SUCCESS(status))
-        status = MiAllocateVirtual(process, &teb_va, &teb_size, MEM_RESERVE | MEM_COMMIT | (wow64 ? 0 : MEM_TOP_DOWN),
-                                   PAGE_READWRITE);
+        status = wow64 ? MiAllocateVirtual(process, &teb_va, &teb_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+                       : MiAllocateNativeTeb(process, &teb_va, &teb_size);
     /* the translator runs on a stack of its own, the program keeps the thread stack. */
     PVOID native_stack = nullptr;
     SIZE_T native_size = MIME_NATIVE_STACK_SIZE;

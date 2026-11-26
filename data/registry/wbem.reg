@@ -51,6 +51,23 @@
 [HKCR\CLSID\{8D1C559D-84F0-4BB3-A7D5-56A7435A9BA6}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\wbemcore.dll"
 "ThreadingModel"="Both"
+[HKCR\CLSID\{76A64158-CB41-11D1-8B02-00600806D9B6}]
+@="WBEM Scripting Locator"
+[HKCR\CLSID\{76A64158-CB41-11D1-8B02-00600806D9B6}\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\wbemcore.dll"
+"ThreadingModel"="Both"
+[HKCR\CLSID\{76A64158-CB41-11D1-8B02-00600806D9B6}\ProgID]
+@="WbemScripting.SWbemLocator.1"
+[HKCR\CLSID\{76A64158-CB41-11D1-8B02-00600806D9B6}\VersionIndependentProgID]
+@="WbemScripting.SWbemLocator"
+[HKCR\WbemScripting.SWbemLocator]
+@="WBEM Scripting Locator"
+[HKCR\WbemScripting.SWbemLocator\CLSID]
+@="{76A64158-CB41-11D1-8B02-00600806D9B6}"
+[HKCR\WbemScripting.SWbemLocator.1]
+@="WBEM Scripting Locator"
+[HKCR\WbemScripting.SWbemLocator.1\CLSID]
+@="{76A64158-CB41-11D1-8B02-00600806D9B6}"
 
 [HKLM\SOFTWARE\Microsoft\WBEM]
 "Build Version"="26100.7309"

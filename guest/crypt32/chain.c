@@ -971,13 +971,34 @@ BOOL WINAPI CertVerifyCertificateChainPolicy(LPCSTR pszPolicyOID, PCCERT_CHAIN_C
     } else if (policy == 5) {
         if (first_error(pChainContext, CERT_TRUST_INVALID_BASIC_CONSTRAINTS, &chain_index, &element_index))
             error = TRUST_E_BASIC_CONSTRAINTS;
-    } else {
-        error = base_policy(pChainContext, flags, &chain_index, &element_index);
-        if (!error && policy == 7 && !microsoft_root(pChainContext)) {
+    } else if (policy == 7) {
+        /*
+         * Microsoft Root policy verifies only that the chain is intact and terminates in a Microsoft program root;
+         * callers separately check EKU or base policy as needed.
+         */
+        static const struct {
+            DWORD status;
+            DWORD error;
+        } ms_checks[] = {
+            {CERT_TRUST_IS_NOT_SIGNATURE_VALID, TRUST_E_CERT_SIGNATURE},
+            {CERT_TRUST_IS_EXPLICIT_DISTRUST, CRYPT_E_REVOKED},
+            {CERT_TRUST_IS_PARTIAL_CHAIN, CERT_E_CHAINING},
+            {CERT_TRUST_IS_REVOKED, CRYPT_E_REVOKED},
+            {CERT_TRUST_IS_CYCLIC, CERT_E_CHAINING},
+        };
+        for (DWORD i = 0; i < RTL_NUMBER_OF(ms_checks); i++) {
+            if (first_error(pChainContext, ms_checks[i].status, &chain_index, &element_index)) {
+                error = ms_checks[i].error;
+                break;
+            }
+        }
+        if (!error && !microsoft_root(pChainContext)) {
             error = CERT_E_UNTRUSTEDROOT;
             chain_index = 0;
             element_index = pChainContext->cChain ? (LONG)pChainContext->rgpChain[0]->cElement - 1 : 0;
         }
+    } else {
+        error = base_policy(pChainContext, flags, &chain_index, &element_index);
     }
     pPolicyStatus->dwError = error;
     pPolicyStatus->lChainIndex = error ? chain_index : -1;

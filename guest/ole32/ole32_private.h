@@ -112,6 +112,7 @@ LSTATUS OleOpenClassesKey(LPCWSTR subkey, REGSAM access, HKEY *key);
 /* HKCR\CLSID\{clsid} or one of its subkeys. */
 PSECURITY_DESCRIPTOR OleUserDescriptor(ULONG mask);
 LSTATUS OleOpenClassKey(REFCLSID clsid, LPCWSTR subkey, REGSAM access, HKEY *key);
+HRESULT OleStorageProgId(IStorage *storage, WCHAR **progid);
 
 /* com.c */
 void OleLocalServersResume(void);

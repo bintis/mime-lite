@@ -369,9 +369,17 @@ MLANG HRESULT WINAPI IsConvertINetStringAvailable(DWORD from, DWORD to)
     return page_known(from) && page_known(to) ? S_OK : S_FALSE;
 }
 
-/* ------------------------------------------------------------------ IMultiLanguage */
+/* ------------------------------------------------------------------ IMultiLanguage / IMultiLanguage2 */
 
 typedef struct IMultiLanguage IMultiLanguage;
+typedef struct IMultiLanguage2 IMultiLanguage2;
+
+typedef struct DetectEncodingInfo {
+    UINT nLangID;
+    UINT nCodePage;
+    INT nDocPercent;
+    INT nConfidence;
+} DetectEncodingInfo;
 
 typedef struct IMultiLanguageVtbl {
     HRESULT(STDMETHODCALLTYPE *QueryInterface)(IMultiLanguage *, REFIID, void **);
@@ -395,36 +403,106 @@ typedef struct IMultiLanguageVtbl {
     HRESULT(STDMETHODCALLTYPE *CreateConvertCharset)(IMultiLanguage *, UINT, UINT, DWORD, void **);
 } IMultiLanguageVtbl;
 
+typedef struct IMultiLanguage2Vtbl {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(IMultiLanguage2 *, REFIID, void **);
+    ULONG(STDMETHODCALLTYPE *AddRef)(IMultiLanguage2 *);
+    ULONG(STDMETHODCALLTYPE *Release)(IMultiLanguage2 *);
+    HRESULT(STDMETHODCALLTYPE *GetNumberOfCodePageInfo)(IMultiLanguage2 *, UINT *);
+    HRESULT(STDMETHODCALLTYPE *GetCodePageInfo)(IMultiLanguage2 *, UINT, WORD, MIMECPINFO *);
+    HRESULT(STDMETHODCALLTYPE *GetFamilyCodePage)(IMultiLanguage2 *, UINT, UINT *);
+    HRESULT(STDMETHODCALLTYPE *EnumCodePages)(IMultiLanguage2 *, DWORD, WORD, void **);
+    HRESULT(STDMETHODCALLTYPE *GetCharsetInfo)(IMultiLanguage2 *, BSTR, MIMECSETINFO *);
+    HRESULT(STDMETHODCALLTYPE *IsConvertible)(IMultiLanguage2 *, DWORD, DWORD);
+    HRESULT(STDMETHODCALLTYPE *ConvertString)(IMultiLanguage2 *, DWORD *, DWORD, DWORD, BYTE *, UINT *, BYTE *, UINT *);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringToUnicode)(IMultiLanguage2 *, DWORD *, DWORD, CHAR *, UINT *, WCHAR *,
+                                                       UINT *);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringFromUnicode)(IMultiLanguage2 *, DWORD *, DWORD, WCHAR *, UINT *, CHAR *,
+                                                         UINT *);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringReset)(IMultiLanguage2 *);
+    HRESULT(STDMETHODCALLTYPE *GetRfc1766FromLcid)(IMultiLanguage2 *, LCID, BSTR *);
+    HRESULT(STDMETHODCALLTYPE *GetLcidFromRfc1766)(IMultiLanguage2 *, LCID *, BSTR);
+    HRESULT(STDMETHODCALLTYPE *EnumRfc1766)(IMultiLanguage2 *, WORD, void **);
+    HRESULT(STDMETHODCALLTYPE *GetRfc1766Info)(IMultiLanguage2 *, LCID, WORD, void *);
+    HRESULT(STDMETHODCALLTYPE *CreateConvertCharset)(IMultiLanguage2 *, UINT, UINT, DWORD, void **);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringInIStream)(IMultiLanguage2 *, DWORD *, DWORD, WCHAR *, DWORD, DWORD, void *,
+                                                       void *);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringToUnicodeEx)(IMultiLanguage2 *, DWORD *, DWORD, CHAR *, UINT *, WCHAR *,
+                                                         UINT *, DWORD, WCHAR *);
+    HRESULT(STDMETHODCALLTYPE *ConvertStringFromUnicodeEx)(IMultiLanguage2 *, DWORD *, DWORD, WCHAR *, UINT *, CHAR *,
+                                                           UINT *, DWORD, WCHAR *);
+    HRESULT(STDMETHODCALLTYPE *DetectCodepageInIStream)(IMultiLanguage2 *, DWORD, DWORD, void *, DetectEncodingInfo *,
+                                                        INT *);
+    HRESULT(STDMETHODCALLTYPE *DetectInputCodepage)(IMultiLanguage2 *, DWORD, DWORD, CHAR *, INT *,
+                                                    DetectEncodingInfo *, INT *);
+    HRESULT(STDMETHODCALLTYPE *ValidateCodePage)(IMultiLanguage2 *, UINT, HANDLE);
+    HRESULT(STDMETHODCALLTYPE *GetCodePageDescription)(IMultiLanguage2 *, UINT, LCID, LPWSTR, int);
+    HRESULT(STDMETHODCALLTYPE *IsCodePageInstallable)(IMultiLanguage2 *, UINT);
+    HRESULT(STDMETHODCALLTYPE *SetMimeDBSource)(IMultiLanguage2 *, DWORD);
+    HRESULT(STDMETHODCALLTYPE *GetNumberOfScripts)(IMultiLanguage2 *, UINT *);
+    HRESULT(STDMETHODCALLTYPE *EnumScripts)(IMultiLanguage2 *, DWORD, WORD, void **);
+    HRESULT(STDMETHODCALLTYPE *ValidateCodePageEx)(IMultiLanguage2 *, UINT, HANDLE, DWORD);
+} IMultiLanguage2Vtbl;
+
 struct IMultiLanguage {
     const IMultiLanguageVtbl *lpVtbl;
-    LONG refs;
 };
+
+struct IMultiLanguage2 {
+    const IMultiLanguage2Vtbl *lpVtbl;
+};
+
+typedef struct MULTI_LANGUAGE {
+    IMultiLanguage ml;
+    IMultiLanguage2 ml2;
+    LONG refs;
+} MULTI_LANGUAGE;
+
+static MULTI_LANGUAGE *ml_from_v1(IMultiLanguage *This)
+{
+    return CONTAINING_RECORD(This, MULTI_LANGUAGE, ml);
+}
+
+static MULTI_LANGUAGE *ml_from_v2(IMultiLanguage2 *This)
+{
+    return CONTAINING_RECORD(This, MULTI_LANGUAGE, ml2);
+}
 
 MIME_DEFINE_GUID(CLSID_CMultiLanguage, 0x275c23e2, 0x3747, 0x11d0, 0x9f, 0xea, 0x00, 0xaa, 0x00, 0x3f, 0x86, 0x46);
 MIME_DEFINE_GUID(IID_IMultiLanguage, 0x275c23e1, 0x3747, 0x11d0, 0x9f, 0xea, 0x00, 0xaa, 0x00, 0x3f, 0x86, 0x46);
+MIME_DEFINE_GUID(IID_IMultiLanguage2, 0xdccfc164, 0x2b38, 0x11d2, 0xb7, 0xec, 0x00, 0xc0, 0x4f, 0x8f, 0x5d, 0x9a);
 
-static HRESULT STDMETHODCALLTYPE ml_query_interface(IMultiLanguage *This, REFIID riid, void **object)
+static HRESULT ml_common_qi(MULTI_LANGUAGE *self, REFIID riid, void **object)
 {
     if (!object)
         return E_POINTER;
     *object = nullptr;
-    if (!IsEqualGUID(riid, &IID_IUnknown) && !IsEqualGUID(riid, &IID_IMultiLanguage))
+    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IMultiLanguage)) {
+        *object = &self->ml;
+    } else if (IsEqualGUID(riid, &IID_IMultiLanguage2)) {
+        *object = &self->ml2;
+    } else {
         return E_NOINTERFACE;
-    *object = This;
-    InterlockedIncrement(&This->refs);
+    }
+    InterlockedIncrement(&self->refs);
     return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml_query_interface(IMultiLanguage *This, REFIID riid, void **object)
+{
+    return ml_common_qi(ml_from_v1(This), riid, object);
 }
 
 static ULONG STDMETHODCALLTYPE ml_add_ref(IMultiLanguage *This)
 {
-    return (ULONG)InterlockedIncrement(&This->refs);
+    return (ULONG)InterlockedIncrement(&ml_from_v1(This)->refs);
 }
 
 static ULONG STDMETHODCALLTYPE ml_release(IMultiLanguage *This)
 {
-    LONG refs = InterlockedDecrement(&This->refs);
+    MULTI_LANGUAGE *self = ml_from_v1(This);
+    LONG refs = InterlockedDecrement(&self->refs);
     if (!refs)
-        HeapFree(GetProcessHeap(), 0, This);
+        HeapFree(GetProcessHeap(), 0, self);
     return (ULONG)refs;
 }
 
@@ -585,6 +663,250 @@ static const IMultiLanguageVtbl g_multi_language = {
     ml_to_unicode,      ml_from_unicode, ml_reset,           ml_rfc1766_from_lcid, ml_lcid_from_rfc1766,
     ml_enum_rfc1766,    ml_rfc1766_info, ml_create_convert_charset};
 
+/* ------------------------------------------------------------------ IMultiLanguage2 */
+
+static HRESULT STDMETHODCALLTYPE ml2_query_interface(IMultiLanguage2 *This, REFIID riid, void **object)
+{
+    return ml_common_qi(ml_from_v2(This), riid, object);
+}
+
+static ULONG STDMETHODCALLTYPE ml2_add_ref(IMultiLanguage2 *This)
+{
+    return (ULONG)InterlockedIncrement(&ml_from_v2(This)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE ml2_release(IMultiLanguage2 *This)
+{
+    return ml_release(&ml_from_v2(This)->ml);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_count(IMultiLanguage2 *This, UINT *count)
+{
+    return ml_count(&ml_from_v2(This)->ml, count);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_code_page_info(IMultiLanguage2 *This, UINT page, WORD lang_id, MIMECPINFO *info)
+{
+    (void)lang_id;
+    return ml_code_page_info(&ml_from_v2(This)->ml, page, info);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_family(IMultiLanguage2 *This, UINT page, UINT *family)
+{
+    return ml_family(&ml_from_v2(This)->ml, page, family);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_enum_pages(IMultiLanguage2 *This, DWORD flags, WORD lang_id, void **list)
+{
+    (void)lang_id;
+    return ml_enum_pages(&ml_from_v2(This)->ml, flags, list);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_charset_info(IMultiLanguage2 *This, BSTR charset, MIMECSETINFO *info)
+{
+    return ml_charset_info(&ml_from_v2(This)->ml, charset, info);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_is_convertible(IMultiLanguage2 *This, DWORD from, DWORD to)
+{
+    return IsConvertINetStringAvailable(from, to);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_convert_string(IMultiLanguage2 *This, DWORD *state, DWORD from, DWORD to,
+                                                    BYTE *source, UINT *source_size, BYTE *dest, UINT *dest_size)
+{
+    return convert(state, from, to, source, source_size, dest, dest_size);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_to_unicode(IMultiLanguage2 *This, DWORD *state, DWORD page, CHAR *source,
+                                                UINT *source_size, WCHAR *dest, UINT *dest_size)
+{
+    return to_unicode(state, page, (const BYTE *)source, source_size, dest, dest_size);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_from_unicode(IMultiLanguage2 *This, DWORD *state, DWORD page, WCHAR *source,
+                                                  UINT *source_size, CHAR *dest, UINT *dest_size)
+{
+    return from_unicode(state, page, source, source_size, (BYTE *)dest, dest_size);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_reset(IMultiLanguage2 *This)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_rfc1766_from_lcid(IMultiLanguage2 *This, LCID locale, BSTR *name)
+{
+    return ml_rfc1766_from_lcid(&ml_from_v2(This)->ml, locale, name);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_lcid_from_rfc1766(IMultiLanguage2 *This, LCID *locale, BSTR name)
+{
+    return ml_lcid_from_rfc1766(&ml_from_v2(This)->ml, locale, name);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_enum_rfc1766(IMultiLanguage2 *This, WORD lang_id, void **list)
+{
+    (void)lang_id;
+    if (list)
+        *list = nullptr;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_rfc1766_info(IMultiLanguage2 *This, LCID locale, WORD lang_id, void *info)
+{
+    (void)locale;
+    (void)lang_id;
+    (void)info;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_create_convert_charset(IMultiLanguage2 *This, UINT from, UINT to, DWORD properties,
+                                                            void **converter)
+{
+    return ml_create_convert_charset(&ml_from_v2(This)->ml, from, to, properties, converter);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_convert_in_stream(IMultiLanguage2 *This, DWORD *state, DWORD flags, WCHAR *fallback,
+                                                       DWORD from, DWORD to, void *in_stream, void *out_stream)
+{
+    (void)state;
+    (void)flags;
+    (void)fallback;
+    (void)from;
+    (void)to;
+    (void)in_stream;
+    (void)out_stream;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_to_unicode_ex(IMultiLanguage2 *This, DWORD *state, DWORD page, CHAR *source,
+                                                   UINT *source_size, WCHAR *dest, UINT *dest_size, DWORD flags,
+                                                   WCHAR *fallback)
+{
+    (void)flags;
+    (void)fallback;
+    return to_unicode(state, page, (const BYTE *)source, source_size, dest, dest_size);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_from_unicode_ex(IMultiLanguage2 *This, DWORD *state, DWORD page, WCHAR *source,
+                                                     UINT *source_size, CHAR *dest, UINT *dest_size, DWORD flags,
+                                                     WCHAR *fallback)
+{
+    (void)flags;
+    (void)fallback;
+    return from_unicode(state, page, source, source_size, (BYTE *)dest, dest_size);
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_detect_in_stream(IMultiLanguage2 *This, DWORD flags, DWORD pref_cp, void *stream,
+                                                      DetectEncodingInfo *encoding, INT *scores)
+{
+    (void)flags;
+    (void)stream;
+    if (!encoding || !scores || *scores <= 0)
+        return E_INVALIDARG;
+    memset(encoding, 0, sizeof(*encoding));
+    encoding->nLangID = 0;
+    encoding->nCodePage = pref_cp ? pref_cp : UTF8;
+    encoding->nDocPercent = 100;
+    encoding->nConfidence = 100;
+    *scores = 1;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_detect_input(IMultiLanguage2 *This, DWORD flags, DWORD pref_cp, CHAR *source,
+                                                  INT *source_size, DetectEncodingInfo *encoding, INT *scores)
+{
+    (void)flags;
+    if (!source || !source_size || !encoding || !scores || *scores <= 0)
+        return E_INVALIDARG;
+    UINT cp = pref_cp ? pref_cp : UTF8;
+    INT len = *source_size;
+    if (len >= 3 && (BYTE)source[0] == 0xEF && (BYTE)source[1] == 0xBB && (BYTE)source[2] == 0xBF)
+        cp = UTF8;
+    else if (len >= 2 && (BYTE)source[0] == 0xFF && (BYTE)source[1] == 0xFE)
+        cp = UNICODE_LE;
+    else if (len >= 2 && (BYTE)source[0] == 0xFE && (BYTE)source[1] == 0xFF)
+        cp = UNICODE_BE;
+    else if (len > 0 && MultiByteToWideChar(UTF8, MB_ERR_INVALID_CHARS, source, len, nullptr, 0) > 0)
+        cp = UTF8;
+    else if (!pref_cp)
+        cp = GetACP();
+    memset(encoding, 0, sizeof(*encoding));
+    encoding->nLangID = 0;
+    encoding->nCodePage = cp;
+    encoding->nDocPercent = 100;
+    encoding->nConfidence = 100;
+    *scores = 1;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_validate_code_page(IMultiLanguage2 *This, UINT page, HANDLE hwnd)
+{
+    (void)hwnd;
+    return page_known(page) ? S_OK : S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_code_page_description(IMultiLanguage2 *This, UINT page, LCID locale, LPWSTR out,
+                                                           int out_chars)
+{
+    (void)locale;
+    if (!out || out_chars <= 0)
+        return E_INVALIDARG;
+    int i = find_page(page);
+    if (i < 0 || !page_known(page))
+        return E_FAIL;
+    copy_text(out, out_chars, g_pages[i].description);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_is_code_page_installable(IMultiLanguage2 *This, UINT page)
+{
+    return page_known(page) ? S_OK : S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_set_mime_db_source(IMultiLanguage2 *This, DWORD source)
+{
+    (void)source;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_get_number_of_scripts(IMultiLanguage2 *This, UINT *scripts)
+{
+    if (!scripts)
+        return E_INVALIDARG;
+    *scripts = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_enum_scripts(IMultiLanguage2 *This, DWORD flags, WORD lang_id, void **list)
+{
+    (void)flags;
+    (void)lang_id;
+    if (list)
+        *list = nullptr;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE ml2_validate_code_page_ex(IMultiLanguage2 *This, UINT page, HANDLE hwnd, DWORD flags)
+{
+    (void)hwnd;
+    (void)flags;
+    return page_known(page) ? S_OK : S_FALSE;
+}
+
+static const IMultiLanguage2Vtbl g_multi_language2 = {
+    ml2_query_interface,       ml2_add_ref,               ml2_release,
+    ml2_count,                 ml2_code_page_info,        ml2_family,
+    ml2_enum_pages,            ml2_charset_info,          ml2_is_convertible,
+    ml2_convert_string,        ml2_to_unicode,            ml2_from_unicode,
+    ml2_reset,                 ml2_rfc1766_from_lcid,     ml2_lcid_from_rfc1766,
+    ml2_enum_rfc1766,          ml2_rfc1766_info,          ml2_create_convert_charset,
+    ml2_convert_in_stream,     ml2_to_unicode_ex,         ml2_from_unicode_ex,
+    ml2_detect_in_stream,      ml2_detect_input,          ml2_validate_code_page,
+    ml2_code_page_description, ml2_is_code_page_installable, ml2_set_mime_db_source,
+    ml2_get_number_of_scripts, ml2_enum_scripts,          ml2_validate_code_page_ex};
+
 /* ------------------------------------------------------------------ the class factory */
 
 static HRESULT STDMETHODCALLTYPE f_query_interface(IClassFactory *This, REFIID riid, void **object)
@@ -613,13 +935,14 @@ static HRESULT STDMETHODCALLTYPE f_create_instance(IClassFactory *This, IUnknown
     *object = nullptr;
     if (outer)
         return CLASS_E_NOAGGREGATION;
-    IMultiLanguage *language = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*language));
+    MULTI_LANGUAGE *language = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*language));
     if (!language)
         return E_OUTOFMEMORY;
-    language->lpVtbl = &g_multi_language;
+    language->ml.lpVtbl = &g_multi_language;
+    language->ml2.lpVtbl = &g_multi_language2;
     language->refs = 1;
-    HRESULT hr = ml_query_interface(language, riid, object);
-    ml_release(language);
+    HRESULT hr = ml_common_qi(language, riid, object);
+    ml_release(&language->ml);
     return hr;
 }
 

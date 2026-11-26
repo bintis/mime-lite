@@ -14,6 +14,7 @@ EXPORTS
     ConvertInterfaceNameToLuidW @23
     ConvertIpv4MaskToLength @25
     ConvertLengthToIpv4Mask @26
+    CreateSortedAddressPairs
     FreeMibTable @67
     GetAdapterIndex @68
     GetAdaptersAddresses @70

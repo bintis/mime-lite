@@ -15,6 +15,7 @@ EXPORTS
     ConvertIpv4MaskToLength@8 @25
     ConvertLengthToIpv4Mask@8 @26
     FreeMibTable@4 @67
+    CreateSortedAddressPairs@28
     GetAdapterIndex@8 @68
     GetAdaptersAddresses@20 @70
     GetAdaptersInfo@8 @71

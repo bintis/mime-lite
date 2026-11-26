@@ -63,3 +63,5 @@ EXPORTS
     NetGroupGetInfo@16
     NetGroupAdd@16
     NetGroupDel@8
+    DavGetHTTPFromUNCPath@12
+    DavGetUNCFromHTTPPath@12

@@ -479,3 +479,516 @@ SHSTDAPI HRESULT WINAPI SHGetKnownFolderIDList(REFKNOWNFOLDERID id, DWORD flags,
         return E_INVALIDARG;
     return folder_list(folder, flags, token, pidl);
 }
+
+/* ------------------------------------------------------------------ IKnownFolder & IKnownFolderManager */
+
+static const GUID CLSID_KnownFolderManager_ = {
+    0x4DF0C730, 0xDF9D, 0x4AE3, {0x91, 0x53, 0xAA, 0x6B, 0x82, 0xE9, 0x79, 0x5A}
+};
+static const GUID IID_IKnownFolderManager_ = {
+    0x8BE2D872, 0x86AA, 0x4D47, {0xB7, 0x76, 0x32, 0xCC, 0xA4, 0x0C, 0x70, 0x18}
+};
+static const GUID IID_IKnownFolder_ = {
+    0x3AA7AF7E, 0x9B36, 0x420C, {0xA8, 0xE3, 0xF7, 0x7D, 0x46, 0x74, 0xA4, 0x88}
+};
+
+typedef enum KF_CATEGORY_ {
+    KF_CATEGORY_VIRTUAL_ = 1,
+    KF_CATEGORY_FIXED_ = 2,
+    KF_CATEGORY_COMMON_ = 3,
+    KF_CATEGORY_PERUSER_ = 4,
+} KF_CATEGORY_;
+
+typedef enum FFFP_MODE_ {
+    FFFP_EXACTMATCH_ = 0,
+    FFFP_NEARESTPARENTMATCH_ = 1,
+} FFFP_MODE_;
+
+typedef struct KNOWNFOLDER_DEFINITION_ {
+    KF_CATEGORY_ category;
+    LPWSTR pszName;
+    LPWSTR pszDescription;
+    KNOWNFOLDERID fidParent;
+    LPWSTR pszRelativePath;
+    LPWSTR pszParsingName;
+    LPWSTR pszTooltip;
+    LPWSTR pszLocalizedName;
+    LPWSTR pszIcon;
+    LPWSTR pszSecurity;
+    DWORD dwAttributes;
+    DWORD kfdFlags;
+    GUID ftidType;
+} KNOWNFOLDER_DEFINITION_;
+
+typedef struct SH_KNOWN_FOLDER SH_KNOWN_FOLDER;
+
+typedef struct IKnownFolderVtbl_ {
+    MIME_IUNKNOWN_METHODS(SH_KNOWN_FOLDER)
+    HRESULT(STDMETHODCALLTYPE *GetId)(SH_KNOWN_FOLDER *This, KNOWNFOLDERID *pkfid);
+    HRESULT(STDMETHODCALLTYPE *GetCategory)(SH_KNOWN_FOLDER *This, KF_CATEGORY_ *pCategory);
+    HRESULT(STDMETHODCALLTYPE *GetShellItem)(SH_KNOWN_FOLDER *This, DWORD dwFlags, REFIID riid, void **ppv);
+    HRESULT(STDMETHODCALLTYPE *GetPath)(SH_KNOWN_FOLDER *This, DWORD dwFlags, LPWSTR *ppszPath);
+    HRESULT(STDMETHODCALLTYPE *SetPath)(SH_KNOWN_FOLDER *This, DWORD dwFlags, LPCWSTR pszPath);
+    HRESULT(STDMETHODCALLTYPE *GetIDList)(SH_KNOWN_FOLDER *This, DWORD dwFlags, PIDLIST_ABSOLUTE *ppidl);
+    HRESULT(STDMETHODCALLTYPE *GetFolderType)(SH_KNOWN_FOLDER *This, GUID *pftid);
+    HRESULT(STDMETHODCALLTYPE *GetRedirectionCapabilities)(SH_KNOWN_FOLDER *This, DWORD *pCapabilities);
+    HRESULT(STDMETHODCALLTYPE *GetFolderDefinition)(SH_KNOWN_FOLDER *This, KNOWNFOLDER_DEFINITION_ *pKFD);
+} IKnownFolderVtbl_;
+
+struct SH_KNOWN_FOLDER {
+    const IKnownFolderVtbl_ *lpVtbl;
+    LONG Refs;
+    const SH_FOLDER *Folder;
+};
+
+static KF_CATEGORY_ folder_category(const SH_FOLDER *folder)
+{
+    if (!folder->Default)
+        return KF_CATEGORY_VIRTUAL_;
+    if (folder->Common)
+        return KF_CATEGORY_COMMON_;
+    if (folder->Value || !_wcsnicmp(folder->Default, L"%USERPROFILE%", 13))
+        return KF_CATEGORY_PERUSER_;
+    return KF_CATEGORY_FIXED_;
+}
+
+static LPCWSTR folder_canonical_name(const SH_FOLDER *folder)
+{
+    if (folder->Value && folder->Value[0] != L'{')
+        return folder->Value;
+    if (IsEqualGUID(folder->Id, &FOLDERID_Windows))
+        return L"Windows";
+    if (IsEqualGUID(folder->Id, &FOLDERID_System))
+        return L"System";
+    if (IsEqualGUID(folder->Id, &FOLDERID_SystemX86))
+        return L"SystemX86";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFiles))
+        return L"ProgramFiles";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFilesX64))
+        return L"ProgramFilesX64";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFilesX86))
+        return L"ProgramFilesX86";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFilesCommon))
+        return L"ProgramFilesCommon";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFilesCommonX64))
+        return L"ProgramFilesCommonX64";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ProgramFilesCommonX86))
+        return L"ProgramFilesCommonX86";
+    if (IsEqualGUID(folder->Id, &FOLDERID_Fonts))
+        return L"Fonts";
+    if (IsEqualGUID(folder->Id, &FOLDERID_Profile))
+        return L"Profile";
+    if (IsEqualGUID(folder->Id, &FOLDERID_UserProfiles))
+        return L"UserProfiles";
+    if (IsEqualGUID(folder->Id, &FOLDERID_Public))
+        return L"Public";
+    if (IsEqualGUID(folder->Id, &FOLDERID_LocalAppDataLow))
+        return L"LocalAppDataLow";
+    if (IsEqualGUID(folder->Id, &FOLDERID_Downloads))
+        return L"Downloads";
+    if (IsEqualGUID(folder->Id, &FOLDERID_SavedGames))
+        return L"SavedGames";
+    if (IsEqualGUID(folder->Id, &FOLDERID_Links))
+        return L"Links";
+    if (IsEqualGUID(folder->Id, &FOLDERID_ResourceDir))
+        return L"ResourceDir";
+    return L"KnownFolder";
+}
+
+static HRESULT STDMETHODCALLTYPE kf_qi(SH_KNOWN_FOLDER *This, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IKnownFolder_))
+        return E_NOINTERFACE;
+    InterlockedIncrement(&This->Refs);
+    *out = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE kf_addref(SH_KNOWN_FOLDER *This)
+{
+    return (ULONG)InterlockedIncrement(&This->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE kf_release(SH_KNOWN_FOLDER *This)
+{
+    LONG refs = InterlockedDecrement(&This->Refs);
+    if (refs == 0)
+        ShFree(This);
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_id(SH_KNOWN_FOLDER *This, KNOWNFOLDERID *pkfid)
+{
+    if (!pkfid)
+        return E_INVALIDARG;
+    *pkfid = *This->Folder->Id;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_category(SH_KNOWN_FOLDER *This, KF_CATEGORY_ *pCategory)
+{
+    if (!pCategory)
+        return E_INVALIDARG;
+    *pCategory = folder_category(This->Folder);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_shell_item(SH_KNOWN_FOLDER *This, DWORD dwFlags, REFIID riid, void **ppv)
+{
+    if (!ppv)
+        return E_POINTER;
+    *ppv = nullptr;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    HRESULT hr = folder_list(This->Folder, dwFlags, nullptr, &pidl);
+    if (FAILED(hr))
+        return hr;
+    hr = ShItemFromList(pidl, riid, ppv);
+    ILFree(pidl);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_path(SH_KNOWN_FOLDER *This, DWORD dwFlags, LPWSTR *ppszPath)
+{
+    return SHGetKnownFolderPath(This->Folder->Id, dwFlags, nullptr, ppszPath);
+}
+
+static HRESULT STDMETHODCALLTYPE kf_set_path(SH_KNOWN_FOLDER *This, DWORD dwFlags, LPCWSTR pszPath)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_idlist(SH_KNOWN_FOLDER *This, DWORD dwFlags, PIDLIST_ABSOLUTE *ppidl)
+{
+    return SHGetKnownFolderIDList(This->Folder->Id, dwFlags, nullptr, ppidl);
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_folder_type(SH_KNOWN_FOLDER *This, GUID *pftid)
+{
+    if (!pftid)
+        return E_INVALIDARG;
+    memset(pftid, 0, sizeof(*pftid));
+    return E_FAIL;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_redirection_caps(SH_KNOWN_FOLDER *This, DWORD *pCapabilities)
+{
+    if (!pCapabilities)
+        return E_INVALIDARG;
+    *pCapabilities = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kf_get_definition(SH_KNOWN_FOLDER *This, KNOWNFOLDER_DEFINITION_ *pKFD)
+{
+    if (!pKFD)
+        return E_INVALIDARG;
+    memset(pKFD, 0, sizeof(*pKFD));
+    pKFD->category = folder_category(This->Folder);
+    pKFD->pszName = ShDuplicate(folder_canonical_name(This->Folder));
+    if (!pKFD->pszName)
+        return E_OUTOFMEMORY;
+    pKFD->dwAttributes = FILE_ATTRIBUTE_DIRECTORY;
+    return S_OK;
+}
+
+static const IKnownFolderVtbl_ g_kf_vtbl = {
+    kf_qi,
+    kf_addref,
+    kf_release,
+    kf_get_id,
+    kf_get_category,
+    kf_get_shell_item,
+    kf_get_path,
+    kf_set_path,
+    kf_get_idlist,
+    kf_get_folder_type,
+    kf_get_redirection_caps,
+    kf_get_definition,
+};
+
+static HRESULT kf_create(const SH_FOLDER *folder, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    SH_KNOWN_FOLDER *kf = ShAllocZero(sizeof(*kf));
+    if (!kf)
+        return E_OUTOFMEMORY;
+    kf->lpVtbl = &g_kf_vtbl;
+    kf->Refs = 1;
+    kf->Folder = folder;
+    *out = kf;
+    return S_OK;
+}
+
+typedef struct SH_KF_MANAGER SH_KF_MANAGER;
+
+typedef struct IKnownFolderManagerVtbl_ {
+    MIME_IUNKNOWN_METHODS(SH_KF_MANAGER)
+    HRESULT(STDMETHODCALLTYPE *FolderIdFromCsidl)(SH_KF_MANAGER *This, int nCsidl, KNOWNFOLDERID *pfid);
+    HRESULT(STDMETHODCALLTYPE *FolderIdToCsidl)(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, int *pnCsidl);
+    HRESULT(STDMETHODCALLTYPE *GetFolderIds)(SH_KF_MANAGER *This, KNOWNFOLDERID **ppKFId, UINT *pCount);
+    HRESULT(STDMETHODCALLTYPE *GetFolder)(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, void **ppkf);
+    HRESULT(STDMETHODCALLTYPE *GetFolderByName)(SH_KF_MANAGER *This, LPCWSTR pszCanonicalName, void **ppkf);
+    HRESULT(STDMETHODCALLTYPE *RegisterFolder)(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid,
+                                               const KNOWNFOLDER_DEFINITION_ *pKFD);
+    HRESULT(STDMETHODCALLTYPE *UnregisterFolder)(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid);
+    HRESULT(STDMETHODCALLTYPE *FindFolderFromPath)(SH_KF_MANAGER *This, LPCWSTR pszPath, FFFP_MODE_ mode,
+                                                   void **ppkf);
+    HRESULT(STDMETHODCALLTYPE *FindFolderFromIDList)(SH_KF_MANAGER *This, PCIDLIST_ABSOLUTE pidl, void **ppkf);
+    HRESULT(STDMETHODCALLTYPE *Redirect)(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, HWND hwnd, DWORD flags,
+                                         LPCWSTR pszTargetPath, UINT cFolders, const KNOWNFOLDERID *pExclusion,
+                                         LPWSTR *ppszError);
+} IKnownFolderManagerVtbl_;
+
+struct SH_KF_MANAGER {
+    const IKnownFolderManagerVtbl_ *lpVtbl;
+    LONG Refs;
+};
+
+static HRESULT STDMETHODCALLTYPE kfm_qi(SH_KF_MANAGER *This, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IKnownFolderManager_))
+        return E_NOINTERFACE;
+    InterlockedIncrement(&This->Refs);
+    *out = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE kfm_addref(SH_KF_MANAGER *This)
+{
+    return (ULONG)InterlockedIncrement(&This->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE kfm_release(SH_KF_MANAGER *This)
+{
+    LONG refs = InterlockedDecrement(&This->Refs);
+    if (refs == 0)
+        ShFree(This);
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_from_csidl(SH_KF_MANAGER *This, int nCsidl, KNOWNFOLDERID *pfid)
+{
+    if (!pfid)
+        return E_INVALIDARG;
+    const SH_FOLDER *folder = folder_by_csidl(nCsidl & ~CSIDL_FLAG_MASK);
+    if (!folder)
+        return E_INVALIDARG;
+    *pfid = *folder->Id;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_to_csidl(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, int *pnCsidl)
+{
+    if (!rfid || !pnCsidl)
+        return E_INVALIDARG;
+    const SH_FOLDER *folder = folder_by_id(rfid);
+    if (!folder || folder->Csidl == NO_CSIDL)
+        return E_INVALIDARG;
+    *pnCsidl = folder->Csidl;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_get_folder_ids(SH_KF_MANAGER *This, KNOWNFOLDERID **ppKFId, UINT *pCount)
+{
+    if (!ppKFId || !pCount)
+        return E_INVALIDARG;
+    *ppKFId = nullptr;
+    *pCount = 0;
+    KNOWNFOLDERID *ids = ShAlloc(RTL_NUMBER_OF(g_folders) * sizeof(*ids));
+    if (!ids)
+        return E_OUTOFMEMORY;
+    UINT count = 0;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_folders); i++) {
+        BOOL dup = FALSE;
+        for (UINT j = 0; j < count; j++) {
+            if (IsEqualGUID(&ids[j], g_folders[i].Id)) {
+                dup = TRUE;
+                break;
+            }
+        }
+        if (!dup)
+            ids[count++] = *g_folders[i].Id;
+    }
+    *ppKFId = ids;
+    *pCount = count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_get_folder(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, void **ppkf)
+{
+    if (!ppkf)
+        return E_POINTER;
+    *ppkf = nullptr;
+    if (!rfid)
+        return E_INVALIDARG;
+    const SH_FOLDER *folder = folder_by_id(rfid);
+    if (!folder)
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    return kf_create(folder, ppkf);
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_get_folder_by_name(SH_KF_MANAGER *This, LPCWSTR pszCanonicalName, void **ppkf)
+{
+    if (!ppkf)
+        return E_POINTER;
+    *ppkf = nullptr;
+    if (!pszCanonicalName)
+        return E_INVALIDARG;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_folders); i++) {
+        if (!_wcsicmp(folder_canonical_name(&g_folders[i]), pszCanonicalName))
+            return kf_create(&g_folders[i], ppkf);
+    }
+    return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_register_folder(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid,
+                                                     const KNOWNFOLDER_DEFINITION_ *pKFD)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_unregister_folder(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_find_from_path(SH_KF_MANAGER *This, LPCWSTR pszPath, FFFP_MODE_ mode,
+                                                    void **ppkf)
+{
+    if (!ppkf)
+        return E_POINTER;
+    *ppkf = nullptr;
+    if (!pszPath || !pszPath[0])
+        return E_INVALIDARG;
+    SIZE_T target_len = wcslen(pszPath);
+    while (target_len > 3 && (pszPath[target_len - 1] == L'\\' || pszPath[target_len - 1] == L'/'))
+        target_len--;
+    const SH_FOLDER *best = nullptr;
+    SIZE_T best_len = 0;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_folders); i++) {
+        if (!g_folders[i].Default)
+            continue;
+        WCHAR buf[MAX_PATH];
+        if (FAILED(resolve(&g_folders[i], KF_FLAG_DONT_VERIFY, nullptr, buf)))
+            continue;
+        SIZE_T len = wcslen(buf);
+        while (len > 3 && buf[len - 1] == L'\\')
+            len--;
+        if (len == target_len && !_wcsnicmp(pszPath, buf, len)) {
+            best = &g_folders[i];
+            best_len = len;
+            break;
+        }
+        if (mode == FFFP_NEARESTPARENTMATCH_ && len < target_len && len > best_len && !_wcsnicmp(pszPath, buf, len) &&
+            (pszPath[len] == L'\\' || pszPath[len] == L'/')) {
+            best = &g_folders[i];
+            best_len = len;
+        }
+    }
+    if (!best)
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    return kf_create(best, ppkf);
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_find_from_idlist(SH_KF_MANAGER *This, PCIDLIST_ABSOLUTE pidl, void **ppkf)
+{
+    if (!ppkf)
+        return E_POINTER;
+    *ppkf = nullptr;
+    WCHAR path[MAX_PATH];
+    if (!pidl || !ShPathFromIdList(pidl, path, MAX_PATH))
+        return E_INVALIDARG;
+    return kfm_find_from_path(This, path, FFFP_EXACTMATCH_, ppkf);
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_redirect(SH_KF_MANAGER *This, REFKNOWNFOLDERID rfid, HWND hwnd, DWORD flags,
+                                              LPCWSTR pszTargetPath, UINT cFolders, const KNOWNFOLDERID *pExclusion,
+                                              LPWSTR *ppszError)
+{
+    if (ppszError)
+        *ppszError = nullptr;
+    return E_NOTIMPL;
+}
+
+static const IKnownFolderManagerVtbl_ g_kfm_vtbl = {
+    kfm_qi,
+    kfm_addref,
+    kfm_release,
+    kfm_from_csidl,
+    kfm_to_csidl,
+    kfm_get_folder_ids,
+    kfm_get_folder,
+    kfm_get_folder_by_name,
+    kfm_register_folder,
+    kfm_unregister_folder,
+    kfm_find_from_path,
+    kfm_find_from_idlist,
+    kfm_redirect,
+};
+
+static HRESULT STDMETHODCALLTYPE kfm_fac_qi(IClassFactory *This, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IClassFactory))
+        return E_NOINTERFACE;
+    *out = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE kfm_fac_addref(IClassFactory *This)
+{
+    return 2;
+}
+
+static ULONG STDMETHODCALLTYPE kfm_fac_release(IClassFactory *This)
+{
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_fac_create(IClassFactory *This, IUnknown *outer, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (outer)
+        return CLASS_E_NOAGGREGATION;
+    SH_KF_MANAGER *mgr = ShAllocZero(sizeof(*mgr));
+    if (!mgr)
+        return E_OUTOFMEMORY;
+    mgr->lpVtbl = &g_kfm_vtbl;
+    mgr->Refs = 1;
+    HRESULT hr = kfm_qi(mgr, riid, out);
+    kfm_release(mgr);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE kfm_fac_lock(IClassFactory *This, BOOL lock)
+{
+    return S_OK;
+}
+
+static const IClassFactoryVtbl g_kfm_factory_vtbl = {
+    kfm_fac_qi,
+    kfm_fac_addref,
+    kfm_fac_release,
+    kfm_fac_create,
+    kfm_fac_lock,
+};
+static IClassFactory g_kfm_factory = {&g_kfm_factory_vtbl};
+
+HRESULT ShKnownFolderClassObject(REFCLSID clsid, REFIID riid, void **object)
+{
+    if (!IsEqualCLSID(clsid, &CLSID_KnownFolderManager_))
+        return CLASS_E_CLASSNOTAVAILABLE;
+    return g_kfm_factory.lpVtbl->QueryInterface(&g_kfm_factory, riid, object);
+}

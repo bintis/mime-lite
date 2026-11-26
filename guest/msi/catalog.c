@@ -272,3 +272,109 @@ UINT WINAPI MsiOpenProductW(LPCWSTR product, MSIHANDLE *out)
 {
     return MimeMsiOpenProductEx(product, nullptr, out);
 }
+
+static UINT open_product_properties(PCWSTR product, HKEY keys[4])
+{
+    WCHAR packed[33];
+    if (!MimeMsiPackGuid(product, packed))
+        return ERROR_INVALID_PARAMETER;
+
+    BOOL found = FALSE;
+    WCHAR user[256];
+    PCWSTR sids[] = {MimeMsiCurrentSid(user) ? nullptr : user, L"S-1-5-18"};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(sids); i++) {
+        if (!sids[i] || (!i && !wcscmp(sids[i], sids[1])))
+            continue;
+        WCHAR path[384];
+        _snwprintf(path, RTL_NUMBER_OF(path),
+                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\%s\\Products\\%s\\InstallProperties",
+                   sids[i], packed);
+        UINT error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ | KEY_WOW64_64KEY, &keys[i]);
+        if (!error)
+            found = TRUE;
+        else if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND && error != ERROR_ACCESS_DENIED)
+            return error;
+    }
+
+    WCHAR path[96];
+    _snwprintf(path, RTL_NUMBER_OF(path), L"Software\\Classes\\Installer\\Products\\%s", packed);
+    HKEY roots[] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(roots); i++) {
+        UINT error = RegOpenKeyExW(roots[i], path, 0, KEY_READ, &keys[i + 2]);
+        if (!error)
+            found = TRUE;
+        else if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            return error;
+    }
+    return found ? ERROR_SUCCESS : ERROR_UNKNOWN_PRODUCT;
+}
+
+static UINT read_property_text(HKEY keys[4], PCWSTR name, PWSTR *out)
+{
+    *out = nullptr;
+    for (ULONG i = 0; i < 4; i++) {
+        if (!keys[i])
+            continue;
+        UINT error = MimeMsiRegistryText(keys[i], name, out);
+        if (!error)
+            return ERROR_SUCCESS;
+        if (error != ERROR_FILE_NOT_FOUND)
+            return error;
+    }
+    return ERROR_FILE_NOT_FOUND;
+}
+
+static BOOL copy_userinfo_field(PCWSTR value, LPWSTR out, LPDWORD size)
+{
+    PCWSTR text = value ? value : L"";
+    if (out)
+        return MimeMsiCopyString(text, out, size) == ERROR_MORE_DATA;
+    if (size)
+        *size = (DWORD)wcslen(text);
+    return FALSE;
+}
+
+USERINFOSTATE WINAPI MsiGetUserInfoW(LPCWSTR product, LPWSTR user, LPDWORD user_size, LPWSTR org, LPDWORD org_size,
+                                     LPWSTR serial, LPDWORD serial_size)
+{
+    if (!product || (user && !user_size) || (org && !org_size) || (serial && !serial_size))
+        return USERINFOSTATE_INVALIDARG;
+
+    HKEY keys[4] = {};
+    UINT error = open_product_properties(product, keys);
+    if (error) {
+        for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
+            if (keys[i])
+                RegCloseKey(keys[i]);
+        return error == ERROR_INVALID_PARAMETER ? USERINFOSTATE_INVALIDARG : USERINFOSTATE_UNKNOWN;
+    }
+
+    PWSTR owner = nullptr, company = nullptr, pid = nullptr;
+    UINT owner_err = read_property_text(keys, L"RegOwner", &owner);
+    UINT company_err = read_property_text(keys, L"RegCompany", &company);
+    UINT pid_err = read_property_text(keys, L"ProductID", &pid);
+
+    for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
+        if (keys[i])
+            RegCloseKey(keys[i]);
+
+    USERINFOSTATE state;
+    if ((owner_err && owner_err != ERROR_FILE_NOT_FOUND) ||
+        (company_err && company_err != ERROR_FILE_NOT_FOUND) ||
+        (pid_err && pid_err != ERROR_FILE_NOT_FOUND)) {
+        state = USERINFOSTATE_UNKNOWN;
+    } else if ((!owner || !*owner) && (!pid || !*pid)) {
+        state = USERINFOSTATE_ABSENT;
+    } else {
+        BOOL more = FALSE;
+        more |= copy_userinfo_field(owner, user, user_size);
+        more |= copy_userinfo_field(company, org, org_size);
+        more |= copy_userinfo_field(pid, serial, serial_size);
+        state = more ? USERINFOSTATE_MOREDATA : USERINFOSTATE_PRESENT;
+    }
+
+    MimeMsiFree(owner);
+    MimeMsiFree(company);
+    MimeMsiFree(pid);
+    return state;
+}

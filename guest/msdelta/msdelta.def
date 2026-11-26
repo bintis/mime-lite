@@ -1,0 +1,5 @@
+LIBRARY msdelta.dll
+EXPORTS
+    ApplyDeltaB
+    CreateDeltaB
+    DeltaFree

@@ -741,6 +741,7 @@ EXPORTS
     IsProcessCritical=_IsProcessCritical@8
     IsProcessInJob=_IsProcessInJob@12
     IsProcessorFeaturePresent=_IsProcessorFeaturePresent@4
+    IsSystemResumeAutomatic=_IsSystemResumeAutomatic@0
     IsThreadAFiber=_IsThreadAFiber@0
     IsThreadpoolTimerSet=_IsThreadpoolTimerSet@4
     IsValidCodePage=_IsValidCodePage@4
@@ -1432,9 +1433,11 @@ EXPORTS
     WerGetFlags=_WerGetFlags@8
     WerRegisterCustomMetadata=_WerRegisterCustomMetadata@8
     WerRegisterFile=_WerRegisterFile@12
+    WerUnregisterFile=_WerUnregisterFile@4
     WerRegisterMemoryBlock=_WerRegisterMemoryBlock@8
     WerRegisterRuntimeExceptionModule=_WerRegisterRuntimeExceptionModule@8
     WerUnregisterCustomMetadata=_WerUnregisterCustomMetadata@4
+    WerUnregisterMemoryBlock=_WerUnregisterMemoryBlock@4
     WerUnregisterRuntimeExceptionModule=_WerUnregisterRuntimeExceptionModule@8
     WerSetFlags=_WerSetFlags@4
     WideCharToMultiByte=_WideCharToMultiByte@32

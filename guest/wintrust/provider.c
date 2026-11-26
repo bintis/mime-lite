@@ -1,10 +1,24 @@
 /*
  * the registry of trust providers, which WinVerifyTrust here does not consult: its checks are built in. an action
- * can be registered, but no provider is ever loaded from the registry.
+ * can be registered and removed, but no provider is ever loaded from the registry.
  */
 #include "trust_private.h"
 
 #define PROVIDER_ROOT L"Software\\Microsoft\\Cryptography\\Providers\\Trust\\"
+
+static const struct {
+    const WCHAR *Group;
+    SIZE_T Offset;
+} groups[] = {
+    {PROVIDER_ROOT L"Initialization", offsetof(CRYPT_REGISTER_ACTIONID, sInitProvider)},
+    {PROVIDER_ROOT L"Message", offsetof(CRYPT_REGISTER_ACTIONID, sObjectProvider)},
+    {PROVIDER_ROOT L"Signature", offsetof(CRYPT_REGISTER_ACTIONID, sSignatureProvider)},
+    {PROVIDER_ROOT L"Certificate", offsetof(CRYPT_REGISTER_ACTIONID, sCertificateProvider)},
+    {PROVIDER_ROOT L"CertCheck", offsetof(CRYPT_REGISTER_ACTIONID, sCertificatePolicyProvider)},
+    {PROVIDER_ROOT L"FinalPolicy", offsetof(CRYPT_REGISTER_ACTIONID, sFinalPolicyProvider)},
+    {PROVIDER_ROOT L"DiagnosticPolicy", offsetof(CRYPT_REGISTER_ACTIONID, sTestPolicyProvider)},
+    {PROVIDER_ROOT L"Cleanup", offsetof(CRYPT_REGISTER_ACTIONID, sCleanupProvider)},
+};
 
 /* a certificate is self signed when its key ids agree, or when it has none and its issuer is its subject. */
 BOOL WINAPI WTHelperCertIsSelfSigned(DWORD encoding, CERT_INFO *cert)
@@ -54,17 +68,22 @@ static void format_guid(const GUID *guid, WCHAR out[39])
     out[at] = 0;
 }
 
+static void provider_path(const GUID *action, const WCHAR *group, WCHAR path[128])
+{
+    wcscpy(path, group);
+    size_t end = wcslen(path);
+    path[end++] = L'\\';
+    format_guid(action, path + end);
+}
+
 static BOOL set_provider(const GUID *action, const WCHAR *group, const WCHAR *dll, const WCHAR *function)
 {
-    WCHAR id[39], path[128];
-    if (!action || !group || !dll || !function || wcslen(group) + 40 > RTL_NUMBER_OF(path)) {
+    if (!action || !dll || !function) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    format_guid(action, id);
-    wcscpy(path, group);
-    wcscat(path, L"\\");
-    wcscat(path, id);
+    WCHAR path[128];
+    provider_path(action, group, path);
     HKEY key;
     LSTATUS status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, nullptr, 0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, nullptr,
                                      &key, nullptr);
@@ -86,19 +105,6 @@ BOOL WINAPI WintrustAddActionID(GUID *action, DWORD flags, CRYPT_REGISTER_ACTION
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    static const struct {
-        const WCHAR *Group;
-        SIZE_T Offset;
-    } groups[] = {
-        {PROVIDER_ROOT L"Initialization", offsetof(CRYPT_REGISTER_ACTIONID, sInitProvider)},
-        {PROVIDER_ROOT L"Message", offsetof(CRYPT_REGISTER_ACTIONID, sObjectProvider)},
-        {PROVIDER_ROOT L"Signature", offsetof(CRYPT_REGISTER_ACTIONID, sSignatureProvider)},
-        {PROVIDER_ROOT L"Certificate", offsetof(CRYPT_REGISTER_ACTIONID, sCertificateProvider)},
-        {PROVIDER_ROOT L"CertCheck", offsetof(CRYPT_REGISTER_ACTIONID, sCertificatePolicyProvider)},
-        {PROVIDER_ROOT L"FinalPolicy", offsetof(CRYPT_REGISTER_ACTIONID, sFinalPolicyProvider)},
-        {PROVIDER_ROOT L"DiagnosticPolicy", offsetof(CRYPT_REGISTER_ACTIONID, sTestPolicyProvider)},
-        {PROVIDER_ROOT L"Cleanup", offsetof(CRYPT_REGISTER_ACTIONID, sCleanupProvider)},
-    };
     BOOL ok = TRUE;
     DWORD error = 0;
     for (SIZE_T i = 0; i < RTL_NUMBER_OF(groups); i++) {
@@ -112,6 +118,27 @@ BOOL WINAPI WintrustAddActionID(GUID *action, DWORD flags, CRYPT_REGISTER_ACTION
     }
     /* with the flag set, a registration that failed fails the call. */
     if (!ok && (flags & 1)) {
+        SetLastError(error);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI WintrustRemoveActionID(GUID *action)
+{
+    if (!action) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD error = ERROR_SUCCESS;
+    for (SIZE_T i = 0; i < RTL_NUMBER_OF(groups); i++) {
+        WCHAR path[128];
+        provider_path(action, groups[i].Group, path);
+        LSTATUS status = RegDeleteTreeW(HKEY_LOCAL_MACHINE, path);
+        if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND && !error)
+            error = status;
+    }
+    if (error) {
         SetLastError(error);
         return FALSE;
     }

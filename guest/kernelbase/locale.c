@@ -410,13 +410,11 @@ static BOOL well_formed_tag(PCWSTR name)
             digits &= subtag[i] >= '0' && subtag[i] <= '9';
         }
         if (first) {
-            /* a lone i starts a legacy tag, a lone x a private use one. */
-            if (!alpha || (n < 2 && !((subtag[0] | 0x20) == 'i' || (subtag[0] | 0x20) == 'x')) || n > 3)
+            /* transient BCP-47 locales start with a 2 or 3 letter language subtag; bare x-/i- tags are not valid locales. */
+            if (!alpha || n < 2 || n > 3)
                 return FALSE;
-            if ((subtag[0] | 0x20) == 'x' && n == 1)
-                position = 5;
             first = FALSE;
-            position = position == 5 ? 5 : 1;
+            position = 1;
         } else if (position == 5) {
             /* anything goes after the private use mark. */
         } else if (n == 1) {

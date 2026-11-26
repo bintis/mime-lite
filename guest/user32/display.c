@@ -702,3 +702,14 @@ WINUSERAPI BOOL WINAPI UnregisterSuspendResumeNotification(HANDLE registration)
     HeapFree(GetProcessHeap(), 0, registration);
     return TRUE;
 }
+
+/* AR_NOT_SUPPORTED (0x20): desktop display has no hardware auto-rotation sensor. */
+WINUSERAPI BOOL WINAPI GetAutoRotationState(DWORD *state)
+{
+    if (!state) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *state = 0x20;
+    return TRUE;
+}

@@ -13,9 +13,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     return TRUE;
 }
 
+typedef enum FACTORY_KIND {
+    FACTORY_CONNECTION = 0,
+    FACTORY_RECORDSET = 1,
+    FACTORY_STREAM = 2,
+} FACTORY_KIND;
+
 typedef struct FACTORY {
     IClassFactory Factory;
-    BOOL Connection;
+    FACTORY_KIND Kind;
 } FACTORY;
 
 static HRESULT STDMETHODCALLTYPE factory_query_interface(IClassFactory *This, REFIID riid, void **object)
@@ -46,7 +52,15 @@ static HRESULT STDMETHODCALLTYPE factory_create_instance(IClassFactory *This, IU
     *object = nullptr;
     if (outer)
         return CLASS_E_NOAGGREGATION;
-    return ((FACTORY *)This)->Connection ? ConnectionCreate(riid, object) : RecordsetCreateEmpty(riid, object);
+    switch (((FACTORY *)This)->Kind) {
+    case FACTORY_CONNECTION:
+        return ConnectionCreate(riid, object);
+    case FACTORY_RECORDSET:
+        return RecordsetCreateEmpty(riid, object);
+    case FACTORY_STREAM:
+        return StreamCreate(riid, object);
+    }
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 
 static HRESULT STDMETHODCALLTYPE factory_lock_server(IClassFactory *This, BOOL lock)
@@ -57,8 +71,9 @@ static HRESULT STDMETHODCALLTYPE factory_lock_server(IClassFactory *This, BOOL l
 static const IClassFactoryVtbl g_factory_vtbl = {
     factory_query_interface, factory_add_ref, factory_release, factory_create_instance, factory_lock_server,
 };
-static FACTORY g_connection_factory = {{&g_factory_vtbl}, TRUE};
-static FACTORY g_recordset_factory = {{&g_factory_vtbl}, FALSE};
+static FACTORY g_connection_factory = {{&g_factory_vtbl}, FACTORY_CONNECTION};
+static FACTORY g_recordset_factory = {{&g_factory_vtbl}, FACTORY_RECORDSET};
+static FACTORY g_stream_factory = {{&g_factory_vtbl}, FACTORY_STREAM};
 
 DECLSPEC_EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **object)
 {
@@ -70,6 +85,8 @@ DECLSPEC_EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, vo
         factory = &g_connection_factory;
     else if (IsEqualCLSID(clsid, &CLSID_CadoRecordset))
         factory = &g_recordset_factory;
+    else if (IsEqualCLSID(clsid, &CLSID_CadoStream))
+        factory = &g_stream_factory;
     else
         return CLASS_E_CLASSNOTAVAILABLE;
     return factory->Factory.lpVtbl->QueryInterface(&factory->Factory, riid, object);

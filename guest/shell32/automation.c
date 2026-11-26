@@ -578,6 +578,8 @@ SHSTDAPI HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **ob
     HRESULT hr = ShDragDropClassObject(clsid, riid, object);
     if (hr == CLASS_E_CLASSNOTAVAILABLE)
         hr = ShAutomationClassObject(clsid, riid, object);
+    if (hr == CLASS_E_CLASSNOTAVAILABLE)
+        hr = ShKnownFolderClassObject(clsid, riid, object);
     return hr;
 }
 

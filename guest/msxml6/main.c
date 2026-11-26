@@ -10,6 +10,7 @@ static const XClass classes[] = {
     {&CLSID_DOMDocument60, BASE_FLAGS, L"Msxml2.DOMDocument.6.0", nullptr, L"XML DOM Document 6.0"},
     {&CLSID_FreeThreadedDOMDocument60, BASE_FLAGS | XDF_FREE, L"Msxml2.FreeThreadedDOMDocument.6.0", nullptr,
      L"Free Threaded XML DOM Document 6.0"},
+    {&CLSID_XMLSchemaCache60, XDF_V6, L"Msxml2.XMLSchemaCache.6.0", nullptr, L"XML Schema Cache 6.0", XK_SCHEMACACHE},
     {&CLSID_XSLTemplate60, XDF_V6, L"Msxml2.XSLTemplate.6.0", nullptr, L"XSL Template 6.0", XK_TEMPLATE},
     {&CLSID_SAXXMLReader60, XDF_V6, L"Msxml2.SAXXMLReader.6.0", nullptr, L"SAX XML Reader 6.0", XK_SAXREADER},
 };

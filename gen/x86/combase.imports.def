@@ -101,6 +101,7 @@ EXPORTS
     CoMarshalHresult@8 @315
     CoMarshalInterThreadInterfaceInStream@12 @316
     CoMarshalInterface@24 @317
+    CoRegisterActivationFilter@4 @323
     CoRegisterClassObject@20 @325
     CoRegisterInitializeSpy@8 @328
     CoRegisterMessageFilter@8 @330

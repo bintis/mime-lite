@@ -434,9 +434,9 @@ static HRESULT WINAPI factory_fallback(IDWriteFactory2 *This, IDWriteFontFallbac
 
 static HRESULT WINAPI factory_fallback_builder(IDWriteFactory2 *This, IDWriteFontFallbackBuilder **builder)
 {
-    if (builder)
-        *builder = nullptr;
-    return E_NOTIMPL;
+    if (!builder)
+        return E_POINTER;
+    return DwFallbackBuilderCreate((DwFactory *)This, builder);
 }
 
 static HRESULT WINAPI factory_translate_color(IDWriteFactory2 *This, FLOAT origin_x, FLOAT origin_y,

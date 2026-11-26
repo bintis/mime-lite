@@ -372,4 +372,17 @@ MSIAPI UINT WINAPI MsiGetFileHashW(LPCWSTR path, DWORD options, MSIFILEHASHINFO 
 MSIAPI UINT WINAPI MsiGetProductPropertyW(MSIHANDLE session, LPCWSTR property, LPWSTR value, LPDWORD size);
 MSIAPI UINT WINAPI MsiVerifyDiskSpace(MSIHANDLE session);
 
+typedef enum tagUSERINFOSTATE {
+    USERINFOSTATE_MOREDATA = -3,
+    USERINFOSTATE_INVALIDARG = -2,
+    USERINFOSTATE_UNKNOWN = -1,
+    USERINFOSTATE_ABSENT = 0,
+    USERINFOSTATE_PRESENT = 1
+} USERINFOSTATE;
+
+MSIAPI USERINFOSTATE WINAPI MsiGetUserInfoW(LPCWSTR product, LPWSTR user, LPDWORD user_size, LPWSTR org, LPDWORD org_size,
+                                            LPWSTR serial, LPDWORD serial_size);
+MSIAPI USERINFOSTATE WINAPI MsiGetUserInfoA(LPCSTR product, LPSTR user, LPDWORD user_size, LPSTR org, LPDWORD org_size,
+                                            LPSTR serial, LPDWORD serial_size);
+
 #endif

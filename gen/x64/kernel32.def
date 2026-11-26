@@ -859,6 +859,7 @@ EXPORTS
     IsProcessCritical=kernelbase.IsProcessCritical
     IsProcessInJob=Kernel32Thunk_IsProcessInJob
     IsProcessorFeaturePresent=Kernel32Thunk_IsProcessorFeaturePresent
+    IsSystemResumeAutomatic=kernelbase.IsSystemResumeAutomatic
     IsThreadAFiber=Kernel32Thunk_IsThreadAFiber
     IsThreadpoolTimerSet=kernelbase.IsThreadpoolTimerSet
     IsTokenRestricted=kernelbase.IsTokenRestricted
@@ -1345,6 +1346,8 @@ EXPORTS
     SetFilePointer=Kernel32Thunk_SetFilePointer
     SetFilePointerEx=Kernel32Thunk_SetFilePointerEx
     SetFileSecurityW=kernelbase.SetFileSecurityW
+    SetFileShortNameA
+    SetFileShortNameW
     SetFileTime=Kernel32Thunk_SetFileTime
     SetFileValidData=Kernel32Thunk_SetFileValidData
     SetHandleCount=Kernel32Thunk_SetHandleCount
@@ -1603,6 +1606,8 @@ EXPORTS
     WerRegisterMemoryBlock=Kernel32Thunk_WerRegisterMemoryBlock
     WerRegisterRuntimeExceptionModule=Kernel32Thunk_WerRegisterRuntimeExceptionModule
     WerUnregisterCustomMetadata=Kernel32Thunk_WerUnregisterCustomMetadata
+    WerUnregisterFile=kernelbase.WerUnregisterFile
+    WerUnregisterMemoryBlock=kernelbase.WerUnregisterMemoryBlock
     WerUnregisterRuntimeExceptionModule=Kernel32Thunk_WerUnregisterRuntimeExceptionModule
     WerSetFlags=Kernel32Thunk_WerSetFlags
     WideCharToMultiByte=Kernel32Thunk_WideCharToMultiByte

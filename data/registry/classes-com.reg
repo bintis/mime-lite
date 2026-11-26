@@ -190,6 +190,12 @@
 @="ADODB.Recordset.6.1"
 [HKCR\ADODB.Recordset.6.1\CLSID]
 @="{00000535-0000-0010-8000-00AA006D2EA4}"
+[HKCR\ADODB.Stream\CLSID]
+@="{00000566-0000-0010-8000-00AA006D2EA4}"
+[HKCR\ADODB.Stream\CurVer]
+@="ADODB.Stream.6.1"
+[HKCR\ADODB.Stream.6.1\CLSID]
+@="{00000566-0000-0010-8000-00AA006D2EA4}"
 
 ; the scripting runtime: the file system object, the dictionary and the encoder, with their program ids and the type
 ; library of scrrun.dll, which also holds the interfaces the script host shares.

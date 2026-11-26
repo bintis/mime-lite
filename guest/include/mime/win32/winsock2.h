@@ -248,6 +248,11 @@ typedef struct sockaddr_in6 {
 } SOCKADDR_IN6, SOCKADDR_IN6_LH, *PSOCKADDR_IN6, *LPSOCKADDR_IN6;
 MIME_STATIC_ASSERT(sizeof(SOCKADDR_IN6) == 28, "SOCKADDR_IN6");
 
+typedef struct _SOCKADDR_IN6_PAIR {
+    PSOCKADDR_IN6 SourceAddress;
+    PSOCKADDR_IN6 DestinationAddress;
+} SOCKADDR_IN6_PAIR, *PSOCKADDR_IN6_PAIR;
+
 #define _SS_MAXSIZE 128
 #define _SS_ALIGNSIZE (sizeof(LONGLONG))
 #define _SS_PAD1SIZE (_SS_ALIGNSIZE - sizeof(USHORT))

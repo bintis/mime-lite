@@ -61,6 +61,7 @@ HRESULT CbAsyncFinished(CB_ASYNC_KIND kind, HRESULT error, BOOLEAN flag, IUnknow
 typedef enum CB_VECTOR_KIND {
     CB_VECTOR_PROFILES,
     CB_VECTOR_STRINGS,
+    CB_VECTOR_PACKAGES,
     CB_VECTOR_KINDS,
 } CB_VECTOR_KIND;
 HRESULT CbNewVectorView(CB_VECTOR_KIND kind, void **items, UINT32 count, void **view);
@@ -103,5 +104,13 @@ void CbDeviceWatchersRefresh(void);
 /* keycred.c: Windows.Security.Credentials.KeyCredentialManager. */
 extern const WCHAR CbKeyCredentialManagerClass[];
 HRESULT CbKeyCredentialManagerFactory(REFIID riid, void **factory);
+
+/* packagemgr.c: Windows.Management.Deployment.PackageManager. */
+extern const WCHAR CbPackageManagerClass[];
+HRESULT CbPackageManagerFactory(REFIID riid, void **factory);
+
+/* protectionpolicy.c: Windows.Security.EnterpriseData.ProtectionPolicyManager. */
+extern const WCHAR CbProtectionPolicyManagerClass[];
+HRESULT CbProtectionPolicyManagerFactory(REFIID riid, void **factory);
 
 #endif

@@ -277,6 +277,119 @@ DWORD NETIOAPI_API_ GetBestRoute2(NET_LUID *luid, NET_IFINDEX index, const SOCKA
     return error;
 }
 
+typedef struct {
+    SOCKADDR_IN6 source, destination;
+    BOOL reachable, matching_scope, preferred_source, matching_label;
+    int precedence, scope, common_bits;
+    BOOL mapped;
+} ADDRESS_PAIR;
+
+/* Default address selection policy (RFC 6724), in longest-prefix order. */
+static void address_policy(const SOCKADDR_IN6 *address, int *precedence, int *label)
+{
+    static const struct {
+        BYTE prefix[16], length, precedence, label;
+    } policies[] = {
+        {{[15] = 1}, 128, 50, 0},
+        {{[10] = 0xff, [11] = 0xff}, 96, 35, 4},
+        {{0}, 96, 1, 3},
+        {{0x20, 1}, 32, 5, 5},
+        {{0x20, 2}, 16, 30, 2},
+        {{0xfe, 0xc0}, 10, 1, 11},
+        {{0x3f, 0xfe}, 16, 1, 12},
+        {{0xfc}, 7, 3, 13},
+        {{0}, 0, 40, 1},
+    };
+    for (UINT i = 0; i < sizeof(policies) / sizeof(policies[0]); i++) {
+        if (prefix_matches(policies[i].prefix, (const BYTE *)&address->sin6_addr, policies[i].length)) {
+            *precedence = policies[i].precedence;
+            *label = policies[i].label;
+            return;
+        }
+    }
+}
+
+static BOOL preferred_pair(const ADDRESS_PAIR *a, const ADDRESS_PAIR *b)
+{
+    if (a->reachable != b->reachable)
+        return a->reachable;
+    if (a->matching_scope != b->matching_scope)
+        return a->matching_scope;
+    if (a->preferred_source != b->preferred_source)
+        return a->preferred_source;
+    if (a->matching_label != b->matching_label)
+        return a->matching_label;
+    if (a->precedence != b->precedence)
+        return a->precedence > b->precedence;
+    if (a->scope != b->scope)
+        return a->scope < b->scope;
+    return a->mapped == b->mapped && a->common_bits > b->common_bits;
+}
+
+DWORD NETIOAPI_API_ CreateSortedAddressPairs(const SOCKADDR_IN6 *sources, ULONG source_count,
+                                             const SOCKADDR_IN6 *destinations, ULONG destination_count, ULONG options,
+                                             PSOCKADDR_IN6_PAIR *pairs, ULONG *pair_count)
+{
+    if (pairs)
+        *pairs = nullptr;
+    if (pair_count)
+        *pair_count = 0;
+    if (sources || source_count || !destinations || destination_count > 500 || options || !pairs || !pair_count)
+        return ERROR_INVALID_PARAMETER;
+    for (ULONG i = 0; i < destination_count; i++)
+        if (destinations[i].sin6_family != AF_INET6)
+            return ERROR_INVALID_PARAMETER;
+    if (!destination_count)
+        return NO_ERROR;
+
+    SOCKADDR_IN6_PAIR *result = IphAlloc(destination_count * (sizeof(*result) + sizeof(ADDRESS_PAIR)));
+    if (!result)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    ADDRESS_PAIR *ranked = (ADDRESS_PAIR *)(result + destination_count);
+    IPH_SNAPSHOT *snapshot = IphAcquire();
+    for (ULONG i = 0; i < destination_count; i++) {
+        SOCKADDR_INET destination = {.Ipv6 = destinations[i]}, target = destination;
+        BOOL mapped = is_v4_mapped(&destination);
+        if (mapped)
+            unmap(&destination, &target);
+        const BYTE *dest_bytes = (const BYTE *)&destination.Ipv6.sin6_addr;
+        ADDRESS_PAIR pair = {.destination = destination.Ipv6, .source.sin6_family = AF_INET6, .mapped = mapped,
+                             .scope = IphAddressScope(target.si_family, dest_bytes + (mapped ? 12 : 0))};
+        int dest_label = 0;
+        address_policy(&pair.destination, &pair.precedence, &dest_label);
+        const IPH_ROUTE *route;
+        const IPH_ADDRESS *chosen;
+        if (!IphBestRoute(snapshot, nullptr, 0, nullptr, &target, &route, &chosen)) {
+            SOCKADDR_INET source;
+            IphSockaddr(&source, chosen->family, chosen->bytes, chosen->scope);
+            if (mapped)
+                map_v4(&source);
+            pair.source = source.Ipv6;
+            pair.reachable = TRUE;
+            pair.matching_scope = IphAddressScope(chosen->family, chosen->bytes) == pair.scope;
+            pair.preferred_source = chosen->dad == IpDadStatePreferred;
+            int source_precedence = 0, source_label = 0;
+            address_policy(&pair.source, &source_precedence, &source_label);
+            pair.matching_label = source_label == dest_label;
+            pair.common_bits = common_prefix((const BYTE *)&pair.source.sin6_addr, dest_bytes, 16);
+        }
+        ULONG position = i;
+        while (position && preferred_pair(&pair, &ranked[position - 1])) {
+            ranked[position] = ranked[position - 1];
+            position--;
+        }
+        ranked[position] = pair;
+    }
+    IphRelease(snapshot);
+    for (ULONG i = 0; i < destination_count; i++) {
+        result[i].SourceAddress = &ranked[i].source;
+        result[i].DestinationAddress = &ranked[i].destination;
+    }
+    *pairs = result;
+    *pair_count = destination_count;
+    return NO_ERROR;
+}
+
 DWORD WINAPI GetBestRoute(DWORD destination, DWORD source, PMIB_IPFORWARDROW best)
 {
     if (!best)

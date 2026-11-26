@@ -15,12 +15,12 @@ void MsvcrtStartupInit(void);
 void MsvcrtProcessDetach(void);
 void MsvcrtClockInit(void);
 
-/* the program's encoded callback for its thread local destructors, run as a thread ends. */
+/* the executable's encoded PE TLS callback. registration is cdecl, but the callback itself uses NTAPI. */
 static PVOID g_exe_tls_callback;
 
-DECLSPEC_EXPORT void __cdecl _register_thread_local_exe_atexit_callback(void *callback)
+DECLSPEC_EXPORT void __cdecl _register_thread_local_exe_atexit_callback(PIMAGE_TLS_CALLBACK callback)
 {
-    g_exe_tls_callback = callback ? EncodePointer(callback) : nullptr;
+    g_exe_tls_callback = callback ? EncodePointer((PVOID)callback) : nullptr;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
@@ -40,7 +40,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         break;
     case DLL_THREAD_DETACH:
         if (g_exe_tls_callback)
-            ((void(__cdecl *)(PVOID, DWORD, PVOID))DecodePointer(g_exe_tls_callback))(instance, reason, reserved);
+            ((PIMAGE_TLS_CALLBACK)DecodePointer(g_exe_tls_callback))(instance, reason, reserved);
         MsvcrtFreeThreadData();
         break;
     case DLL_PROCESS_DETACH:

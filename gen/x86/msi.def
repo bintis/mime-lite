@@ -100,6 +100,8 @@ EXPORTS
     MsiGetSummaryInformationW=_MsiGetSummaryInformationW@16 @78
     MsiGetTargetPathA=_MsiGetTargetPathA@16 @79
     MsiGetTargetPathW=_MsiGetTargetPathW@16 @80
+    MsiGetUserInfoA=_MsiGetUserInfoA@28 @81
+    MsiGetUserInfoW=_MsiGetUserInfoW@28 @82
     MsiInstallMissingComponentA=_MsiInstallMissingComponentA@12 @83
     MsiInstallMissingComponentW=_MsiInstallMissingComponentW@12 @84
     MsiInstallProductA=_MsiInstallProductA@8 @87

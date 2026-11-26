@@ -1,5 +1,8 @@
 LIBRARY rstrtmgr.dll
 EXPORTS
+    RmAddFilter=_RmAddFilter@20 @1
+    RmGetFilterList=_RmGetFilterList@16 @4
+    RmRemoveFilter=_RmRemoveFilter@16 @8
     RmCancelCurrentTask=_RmCancelCurrentTask@4 @2
     RmEndSession=_RmEndSession@4 @3
     RmGetList=_RmGetList@20 @5

@@ -4,6 +4,7 @@
  * from a generated proxy file of stubless proxies like midl writes, and rpcrt4's interpreter does the rest.
  */
 #include "orpc.h"
+#include <mime/win32/bits.h>
 #include <mime/win32/notificationactivationcallback.h>
 #include <mime/win32/shobjidl.h>
 
@@ -202,6 +203,31 @@ BOOL OrpcAutomationClass(REFIID iid, CLSID *clsid)
 /* windows registers the automation proxy classes, here oleaut32 serves them unregistered. */
 BOOL OrpcBuiltinServer(REFCLSID clsid, const WCHAR **dll)
 {
+    if (IsEqualGUID(clsid, &CLSID_BackgroundCopyManager)) {
+        *dll = L"qmgr.dll";
+        return TRUE;
+    }
+    static const GUID clsid_acc_prop_services = {
+        0xB5F8350B, 0x0548, 0x48B1, {0xA6, 0xEE, 0x88, 0xBD, 0x00, 0xB4, 0xA5, 0xE7}
+    };
+    if (IsEqualGUID(clsid, &clsid_acc_prop_services)) {
+        *dll = L"oleacc.dll";
+        return TRUE;
+    }
+    static const GUID clsid_xml_schema_cache60 = {
+        0x88D96A07, 0xF192, 0x11D4, {0xA6, 0x5F, 0x00, 0x40, 0x96, 0x32, 0x51, 0xE5}
+    };
+    if (IsEqualGUID(clsid, &clsid_xml_schema_cache60)) {
+        *dll = L"msxml6.dll";
+        return TRUE;
+    }
+    static const GUID clsid_known_folder_manager = {
+        0x4DF0C730, 0xDF9D, 0x4AE3, {0x91, 0x53, 0xAA, 0x6B, 0x82, 0xE9, 0x79, 0x5A}
+    };
+    if (IsEqualGUID(clsid, &clsid_known_folder_manager)) {
+        *dll = L"shell32.dll";
+        return TRUE;
+    }
     if (clsid->Data1 >= 0x00020420 && clsid->Data1 <= 0x00020426 && !clsid->Data2 && !clsid->Data3 &&
         clsid->Data4[0] == 0xC0 && clsid->Data4[7] == 0x46) {
         *dll = L"oleaut32.dll";

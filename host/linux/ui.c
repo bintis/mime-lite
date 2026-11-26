@@ -2120,6 +2120,11 @@ static void commit_parent(UiWindow *w)
         mime_wl_window_commit_state(w->window);
 }
 
+static bool layer_showing(const VkLayer *l)
+{
+    return (!l->gone || l->waits) && (!l->shown.set || !rect_empty(l->shown.visible));
+}
+
 /*
  * the layers over the window's own pixels from the back of the guest's paint order to the front, and the ones under
  * them from the front to the back.
@@ -2136,7 +2141,10 @@ static void restack_layers(UiWindow *w)
                 const VkLayer *l = &w->vk_layers[k];
                 if (!l->used || !l->subsurface || done[k] || l->under != (under != 0))
                     continue;
-                if (best < 0 || (under ? l->order > w->vk_layers[best].order : l->order < w->vk_layers[best].order))
+                bool l_show = layer_showing(l), b_show = best >= 0 && layer_showing(&w->vk_layers[best]);
+                if (best < 0 ||
+                    (under ? (l_show != b_show ? l_show : l->order > w->vk_layers[best].order)
+                           : l->order < w->vk_layers[best].order))
                     best = k;
             }
             if (best < 0)
@@ -2313,9 +2321,8 @@ static int settle_layers(UiWindow *w, MimeRect *holes, bool *again)
             if (!l->subsurface || layer_fits(want, c, vis, 0) || !layer_fits(l->at, c, vis, tol))
                 memcpy(l->at, want, sizeof(want));
         }
-        /* only drop the subsurface once the layer is leaving or no longer fits inside the window. */
-        bool closed = !showing && l->shown.set && !l->cut[0] && now - l->closed_ms >= REDRAW_MS &&
-                      (l->gone || !has || !layer_fits(l->at, c, vis, tol));
+        /* drop the subsurface once the layer is hidden and its hole has been closed on screen. */
+        bool closed = !showing && l->shown.set && !l->cut[0] && now - l->closed_ms >= REDRAW_MS;
         bool fresh = false;
         if (l->subsurface && closed) {
             drop_subsurface(l);
@@ -2333,8 +2340,9 @@ static int settle_layers(UiWindow *w, MimeRect *holes, bool *again)
             if (fresh || x != l->place.left || y != l->place.top)
                 wl_subsurface_set_position(l->subsurface, x, y);
             l->place = (MimeRect){x, y, x + l->dest[0], y + l->dest[1]};
-            if (l->shown.set && l->order != l->shown.order) {
-                l->order = l->shown.order;
+            uint32_t want_order = showing ? l->shown.order : 0;
+            if (l->shown.set && l->order != want_order) {
+                l->order = want_order;
                 restack = true;
             }
             if (has)
@@ -2360,8 +2368,7 @@ static int settle_layers(UiWindow *w, MimeRect *holes, bool *again)
         }
         if (l->gone && !l->subsurface)
             w->reap = true;
-        else if (l->waits || l->gone ||
-                 (l->subsurface && !showing && l->shown.set && (!has || !layer_fits(l->at, c, vis, tol))))
+        else if (l->waits || l->gone || (l->subsurface && !showing && l->shown.set))
             *again = true;
     }
     if (restack)
@@ -2613,6 +2620,7 @@ static void detach_main(void *arg)
     VkDetach *d = arg;
     pthread_mutex_lock(&g_windows_lock);
     UiWindow *w = find_window(d->id);
+    bool wait = false;
     if (w && w->vk) {
         VkLayer *layer = find_layer(w, d->source);
         if (layer && layer->users > 1) {
@@ -2632,9 +2640,17 @@ static void detach_main(void *arg)
             pthread_mutex_lock(&w->lock);
             layer->users = 0;
             layer->gone = true;
-            layer->waits = false;
-            layer->told.set = layer->shown.set = true;
-            layer->told.visible = layer->shown.visible = (MimeRect){};
+            layer->told.set = true;
+            layer->told.visible = (MimeRect){};
+            if (layer->shown.set && !rect_empty(layer->shown.visible)) {
+                layer->waits = true;
+                layer->told_ms = now_ms();
+                wait = true;
+            } else {
+                layer->waits = false;
+                layer->shown.set = true;
+                layer->shown.visible = (MimeRect){};
+            }
             pthread_mutex_unlock(&w->lock);
         } else if (layer) {
             destroy_layer(w, layer);
@@ -2653,9 +2669,13 @@ static void detach_main(void *arg)
     }
     pthread_mutex_unlock(&g_windows_lock);
     if (w && w->shown) {
-        draw(w);
-        if (w->reap)
-            reap_layers(w);
+        if (wait) {
+            mime_wl_timer(REDRAW_MS, present_main, (void *)(uintptr_t)w->id);
+        } else {
+            draw(w);
+            if (w->reap)
+                reap_layers(w);
+        }
     }
     free(d);
 }
@@ -2731,10 +2751,11 @@ static bool tell_layer(UiWindow *w, VkLayer *l, const MimeUiPlace *place)
     }
     bool same = l->told.set && !memcmp(&p.client, &l->told.client, sizeof(p.client)) &&
                 !memcmp(&p.visible, &l->told.visible, sizeof(p.visible)) && p.order == l->told.order && hides;
+    bool hiding = l->shown.set && !rect_empty(l->shown.visible) && rect_empty(p.visible);
     l->told = p;
     if (same)
         return false;
-    if (place->follows && !l->waits) {
+    if ((place->follows || hiding) && !l->waits) {
         l->waits = true;
         l->told_ms = now_ms();
     }
@@ -2836,7 +2857,7 @@ bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, Mi
     MimeRect area = area_over(place);
     frame->client = physical_rect(w, place->client);
     frame->area = physical_rect(w, area);
-    bool moved = false, redraw = false;
+    bool moved = false, redraw = false, wait = false;
     if (frame->subsurface) {
         VkLayer *layer = find_layer(w, source);
         if (!layer || layer->gone) {
@@ -2845,9 +2866,11 @@ bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, Mi
         }
         frame->serial = ++layer->frames;
         if (layer->under) {
+            bool waited = layer->waits;
             redraw = tell_layer(w, layer, place) && !w->present_queued;
             if (redraw)
                 w->present_queued = true;
+            wait = layer->waits && !waited;
             frame_under(w, layer, physical_rect(w, image), fit, density, frame);
         } else {
             /* the layer's area at the window's density. */
@@ -2870,6 +2893,8 @@ bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, Mi
     }
     if (redraw)
         on_main(present_main, (void *)(uintptr_t)id);
+    if (wait)
+        mime_wl_timer(REDRAW_MS, present_main, (void *)(uintptr_t)id);
     return true;
 }
 
@@ -2928,12 +2953,26 @@ void mime_ui_vk_shown(uint32_t id, uint32_t source, uint32_t serial, bool shown)
     if (l && l->under && serial == l->framed_serial) {
         if (!shown) {
             l->framed = l->covered;
-        } else if (memcmp(&l->covered, &l->framed, sizeof(l->covered))) {
-            /* the window is clear over what the layer newly covers, and the layer moves to where this frame goes. */
-            l->covered = l->framed;
-            redraw = !w->present_queued;
-            if (redraw)
-                w->present_queued = true;
+        } else {
+            if (memcmp(&l->covered, &l->framed, sizeof(l->covered))) {
+                /* the window is clear over what the layer newly covers, and the layer moves to where this frame goes. */
+                l->covered = l->framed;
+                redraw = true;
+            }
+            for (int i = 0; i < MAX_VK_LAYERS; i++) {
+                VkLayer *other = &w->vk_layers[i];
+                if (other->used && other != l && other->waits) {
+                    other->shown = other->told;
+                    other->waits = false;
+                    redraw = true;
+                }
+            }
+            if (redraw) {
+                if (w->present_queued)
+                    redraw = false;
+                else
+                    w->present_queued = true;
+            }
         }
     }
     pthread_mutex_unlock(&w->lock);

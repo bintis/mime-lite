@@ -210,6 +210,17 @@ WINOLEAPI HRESULT WINAPI CoRegisterMessageFilter(IMessageFilter *filter, IMessag
 
 /* the spy of the process is kept so a second one is refused; the allocations of this library do not call it. */
 static IUnknown *g_malloc_spy;
+static IUnknown *g_activation_filter;
+
+WINOLEAPI HRESULT WINAPI CoRegisterActivationFilter(IUnknown *filter)
+{
+    if (!filter)
+        return E_INVALIDARG;
+    if (InterlockedCompareExchangePointer((PVOID *)&g_activation_filter, filter, nullptr))
+        return E_FAIL;
+    filter->lpVtbl->AddRef(filter);
+    return S_OK;
+}
 
 WINOLEAPI HRESULT WINAPI CoRegisterMallocSpy(IUnknown *spy)
 {

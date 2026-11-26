@@ -4,9 +4,20 @@ EXPORTS
     WsCall @14
     WsCreateError @25
     WsCreateHeap @27
+    WsCreateReader @32
     WsCreateServiceProxy @35
+    WsCreateWriter @37
+    WsFillReader @47
+    WsFreeError @52
+    WsFreeHeap @53
+    WsFreeReader @57
+    WsFreeWriter @61
     WsGetErrorProperty @65
     WsGetErrorString @66
     WsOpenServiceProxy @101
+    WsReadStartElement @122
+    WsReadToStartElement @123
+    WsReadType @124
     WsResetError @137
     WsResetHeap @138
+    WsSetInput @153

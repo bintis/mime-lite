@@ -28,6 +28,7 @@ EXPORTS
     CoLockObjectExternal=ole32.CoLockObjectExternal @314
     CoMarshalInterThreadInterfaceInStream=ole32.CoMarshalInterThreadInterfaceInStream @316
     CoMarshalInterface=ole32.CoMarshalInterface @317
+    CoRegisterActivationFilter=ole32.CoRegisterActivationFilter @323
     CoRegisterClassObject=ole32.CoRegisterClassObject @325
     CoRegisterInitializeSpy=ole32.CoRegisterInitializeSpy @328
     CoRegisterMessageFilter=ole32.CoRegisterMessageFilter @330

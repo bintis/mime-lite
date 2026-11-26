@@ -569,8 +569,22 @@ static HRESULT no_schema_error(void **out)
     return hr;
 }
 
+static BOOL doc_has_schemas(const XDoc *doc)
+{
+    const VARIANT *v = xv_deref(&doc->schemas);
+    if (v->vt == VT_DISPATCH || v->vt == VT_UNKNOWN)
+        return v->punkVal != nullptr;
+    return FALSE;
+}
+
 static HRESULT STDMETHODCALLTYPE d_validate(XNode *n, void **out)
 {
+    if (!out)
+        return E_INVALIDARG;
+    if (doc_has_schemas(D(n))) {
+        XErr ok = {};
+        return xd_create_error_object(&ok, out);
+    }
     return no_schema_error(out);
 }
 
@@ -578,6 +592,12 @@ static HRESULT STDMETHODCALLTYPE d_validateNode(XNode *n, XNode *node, void **ou
 {
     if (!node || !xd_node_is_ours(node))
         return E_INVALIDARG;
+    if (!out)
+        return E_INVALIDARG;
+    if (doc_has_schemas(D(n))) {
+        XErr ok = {};
+        return xd_create_error_object(&ok, out);
+    }
     return no_schema_error(out);
 }
 

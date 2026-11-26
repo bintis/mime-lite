@@ -771,7 +771,7 @@ static NTSTATUS store_sd(CM_NODE *node, SD_BLOB *sd)
  * follows links. path is a writable buffer of MAX_PATH_CHARS characters. lock held.
  */
 static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
-                     CM_NODE **out)
+                     CM_NODE **out, BOOLEAN *followed_link)
 {
     /* creating a key directly under a handle's key depends on the handle's access. */
     CM_NODE *node = start;
@@ -788,10 +788,10 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
         while (pos < len && path[pos] != '\\')
             pos++;
         ULONG chars = pos - begin;
-        BOOLEAN last = true;
-        for (ULONG i = pos; i < len; i++)
-            if (path[i] != '\\')
-                last = false;
+        ULONG next = pos;
+        while (next < len && path[next] == '\\')
+            next++;
+        BOOLEAN last = next == len;
         if (chars > 255)
             return STATUS_OBJECT_NAME_INVALID;
         for (ULONG i = begin; i < pos; i++)
@@ -882,6 +882,8 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
     if (create && create->Disposition == 0)
         create->Disposition = REG_OPENED_EXISTING_KEY;
     *out = node;
+    if (followed_link)
+        *followed_link = reparse != 0;
     return STATUS_SUCCESS;
 }
 
@@ -904,7 +906,7 @@ CM_NODE *CmpOpenPath(PCWSTR path, BOOLEAN create)
     buffer[sub_len] = 0;
     CM_PARSE_CONTEXT ctx = {create, TRUE, 0, 0};
     CM_NODE *node = nullptr;
-    if (!NT_SUCCESS(walk(CmpRoot, buffer, sub_len, 0, &ctx, &node)))
+    if (!NT_SUCCESS(walk(CmpRoot, buffer, sub_len, 0, &ctx, &node, nullptr)))
         node = nullptr;
     if (buffer != local)
         ExFreePool(buffer);
@@ -966,7 +968,7 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             memcpy(requested, path, len * sizeof(WCHAR));
     }
     if (NT_SUCCESS(status))
-        status = walk(start, path, len, attributes, context, &node);
+        status = walk(start, path, len, attributes, context, &node, nullptr);
     if (requested) {
         if (NT_SUCCESS(status))
             trace_registry('O', node->Hive ? 'h' : (node->Flags & CM_NODE_VOLATILE) ? 'v' : 'j', node, nullptr, 0, nullptr, 0);
@@ -1553,28 +1555,38 @@ static NTSTATUS delete_tree(CM_NODE *node)
     }
 }
 
-NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
+NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload, CM_REPLAY_PATH *previous)
 {
     /* the walk edits the path and needs room to follow a link. replay is single threaded at boot. */
-    static PWCHAR path;
-    if (!path)
-        path = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'J', 'p'));
-    if (!path)
+    if (!previous->Buffer)
+        previous->Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'J', 'p'));
+    if (!previous->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
-    ULONG prefix = 9;
-    ULONG chars = record->path_bytes / sizeof(WCHAR) - prefix;
-    memcpy(path, payload + prefix * sizeof(WCHAR), chars * sizeof(WCHAR));
-    CM_PARSE_CONTEXT create = {TRUE, TRUE, 0, 0, TRUE};
-    if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
-        create.Options = REG_OPTION_CREATE_LINK;
-    BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
-                       record->operation == CM_JOURNAL_SET_SECURITY;
-    CM_NODE *node;
-    NTSTATUS status = walk(CmpRoot, path, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node);
-    if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
-        return STATUS_SUCCESS;
-    if (!NT_SUCCESS(status))
-        return status;
+    const ULONG prefix = 9 * sizeof(WCHAR);
+    ULONG bytes = record->path_bytes - prefix;
+    ULONG chars = bytes / sizeof(WCHAR);
+    CM_NODE *node = previous->Node;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!node || chars != previous->Chars || memcmp(previous->Buffer, payload + prefix, bytes)) {
+        CM_PARSE_CONTEXT create = {TRUE, TRUE, 0, 0, TRUE};
+        if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
+            create.Options = REG_OPTION_CREATE_LINK;
+        BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
+                           record->operation == CM_JOURNAL_SET_SECURITY;
+        BOOLEAN followed_link;
+        previous->Node = nullptr;
+        memcpy(previous->Buffer, payload + prefix, bytes);
+        status = walk(CmpRoot, previous->Buffer, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node, &followed_link);
+        if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
+            return STATUS_SUCCESS;
+        if (!NT_SUCCESS(status))
+            return status;
+        /* without a reparse the buffer still holds the requested path. */
+        if (!followed_link) {
+            previous->Node = node;
+            previous->Chars = chars;
+        }
+    }
     if (node->Flags & CM_NODE_VOLATILE)
         return STATUS_REGISTRY_CORRUPT;
     const WCHAR *name = (const WCHAR *)(payload + record->path_bytes);
@@ -1593,6 +1605,7 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
             status = STATUS_SUCCESS;
         break;
     case CM_JOURNAL_DELETE_KEY:
+        previous->Node = nullptr;
         status = delete_tree(node);
         break;
     case CM_JOURNAL_SET_SECURITY: {

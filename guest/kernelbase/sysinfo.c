@@ -800,6 +800,12 @@ BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS status)
     return TRUE;
 }
 
+BOOL WINAPI IsSystemResumeAutomatic(void)
+{
+    /* The guest stays in the working state throughout its lifetime. */
+    return FALSE;
+}
+
 static EXECUTION_STATE g_execution_state = ES_CONTINUOUS;
 
 EXECUTION_STATE WINAPI SetThreadExecutionState(EXECUTION_STATE flags)

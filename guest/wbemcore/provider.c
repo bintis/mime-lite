@@ -1257,6 +1257,8 @@ static const Native NATIVES[] = {
     {L"Win32_DiskPartition", partition_enum, nullptr}, {L"Win32_BIOS", bios_enum, nullptr},
     {L"Win32_BaseBoard", baseboard_enum, nullptr},    {L"Win32_ComputerSystemProduct", csproduct_enum, nullptr},
     {L"Win32_Service", service_enum, service_method},
+    {L"SoftwareLicensingService", wprov_spp_service_enum, wprov_spp_service_method},
+    {L"SoftwareLicensingProduct", wprov_spp_product_enum, wprov_spp_product_method},
 };
 
 static const Native *find_native(const WCHAR *name)
@@ -1417,7 +1419,7 @@ HRESULT wprov_exec(WNs *ns, const WCHAR *object, const WCHAR *method, WObj *in, 
         WCHAR *key = nullptr;
         if (path.key_count && path.keys[0].value.vt == VT_BSTR)
             key = wb_wcsdup(path.keys[0].value.bstrVal);
-        hr = key ? native->method(ns, key, method, in, out) : WBEM_E_INVALID_OBJECT_PATH;
+        hr = native->method(ns, key ? key : L"", method, in, out);
         wb_free(key);
     } else {
         hr = WBEM_E_METHOD_NOT_IMPLEMENTED;

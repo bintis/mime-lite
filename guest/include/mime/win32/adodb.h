@@ -10,6 +10,8 @@
 
 MIME_DEFINE_GUID(CLSID_CadoConnection, 0x00000514, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
 MIME_DEFINE_GUID(CLSID_CadoRecordset, 0x00000535, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
+MIME_DEFINE_GUID(CLSID_CadoStream, 0x00000566, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
+MIME_DEFINE_GUID(IID_ADOStream, 0x00000565, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
 MIME_DEFINE_GUID(IID_ADOConnection15, 0x00000515, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
 MIME_DEFINE_GUID(IID_ADOConnection, 0x00000550, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
 MIME_DEFINE_GUID(IID_ADORecordset, 0x00000556, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x6D, 0x2E, 0xA4);
@@ -60,7 +62,24 @@ typedef struct ADOField ADOField;
 typedef struct ADOErrors ADOErrors;
 typedef struct ADOError ADOError;
 typedef struct ADOProperties ADOProperties;
+typedef struct ADOStream ADOStream;
 typedef struct ADOConnectionEventsVt ADOConnectionEventsVt;
+
+#define ADO_TYPE_BINARY 1
+#define ADO_TYPE_TEXT 2
+
+#define ADO_READ_ALL (-1)
+#define ADO_READ_LINE (-2)
+
+#define ADO_WRITE_CHAR 0
+#define ADO_WRITE_LINE 1
+
+#define ADO_SAVE_CREATE_NOT_EXIST 1
+#define ADO_SAVE_CREATE_OVERWRITE 2
+
+#define ADO_CRLF (-1)
+#define ADO_LF 10
+#define ADO_CR 13
 
 /* the type library gives every dual interface the methods of IDispatch before its own. */
 #define ADO_DISPATCH(type)                                                                                             \
@@ -303,6 +322,41 @@ struct ADOConnectionEventsVt {
                                                     ADOConnection *connection);
         HRESULT(STDMETHODCALLTYPE *Disconnect)(ADOConnectionEventsVt *This, LONG *status, ADOConnection *connection);
     } *lpVtbl;
+};
+
+/* ------------------------------------------------------------------ stream */
+
+typedef struct ADOStreamVtbl {
+    ADO_DISPATCH(ADOStream);
+    HRESULT(STDMETHODCALLTYPE *get_Size)(ADOStream *This, LONG *size);
+    HRESULT(STDMETHODCALLTYPE *get_EOS)(ADOStream *This, VARIANT_BOOL *eos);
+    HRESULT(STDMETHODCALLTYPE *get_Position)(ADOStream *This, LONG *pos);
+    HRESULT(STDMETHODCALLTYPE *put_Position)(ADOStream *This, LONG pos);
+    HRESULT(STDMETHODCALLTYPE *get_Type)(ADOStream *This, LONG *type);
+    HRESULT(STDMETHODCALLTYPE *put_Type)(ADOStream *This, LONG type);
+    HRESULT(STDMETHODCALLTYPE *get_LineSeparator)(ADOStream *This, LONG *sep);
+    HRESULT(STDMETHODCALLTYPE *put_LineSeparator)(ADOStream *This, LONG sep);
+    HRESULT(STDMETHODCALLTYPE *get_State)(ADOStream *This, LONG *state);
+    HRESULT(STDMETHODCALLTYPE *get_Mode)(ADOStream *This, LONG *mode);
+    HRESULT(STDMETHODCALLTYPE *put_Mode)(ADOStream *This, LONG mode);
+    HRESULT(STDMETHODCALLTYPE *get_Charset)(ADOStream *This, BSTR *charset);
+    HRESULT(STDMETHODCALLTYPE *put_Charset)(ADOStream *This, BSTR charset);
+    HRESULT(STDMETHODCALLTYPE *Read)(ADOStream *This, LONG num_bytes, VARIANT *val);
+    HRESULT(STDMETHODCALLTYPE *Open)(ADOStream *This, VARIANT source, LONG mode, LONG options, BSTR user, BSTR password);
+    HRESULT(STDMETHODCALLTYPE *Close)(ADOStream *This);
+    HRESULT(STDMETHODCALLTYPE *SkipLine)(ADOStream *This);
+    HRESULT(STDMETHODCALLTYPE *Write)(ADOStream *This, VARIANT buffer);
+    HRESULT(STDMETHODCALLTYPE *SetEOS)(ADOStream *This);
+    HRESULT(STDMETHODCALLTYPE *CopyTo)(ADOStream *This, ADOStream *dest, LONG char_number);
+    HRESULT(STDMETHODCALLTYPE *Flush)(ADOStream *This);
+    HRESULT(STDMETHODCALLTYPE *SaveToFile)(ADOStream *This, BSTR filename, LONG options);
+    HRESULT(STDMETHODCALLTYPE *LoadFromFile)(ADOStream *This, BSTR filename);
+    HRESULT(STDMETHODCALLTYPE *ReadText)(ADOStream *This, LONG num_chars, BSTR *text);
+    HRESULT(STDMETHODCALLTYPE *WriteText)(ADOStream *This, BSTR data, LONG options);
+    HRESULT(STDMETHODCALLTYPE *Cancel)(ADOStream *This);
+} ADOStreamVtbl;
+struct ADOStream {
+    const ADOStreamVtbl *lpVtbl;
 };
 
 #endif

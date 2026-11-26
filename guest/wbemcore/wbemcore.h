@@ -280,7 +280,14 @@ HRESULT wp_com_path_new(REFIID riid, void **out);
 HRESULT wm_status_text_new(REFIID riid, void **out);
 HRESULT wm_compiler_new(REFIID riid, void **out);
 HRESULT wm_locator_new(REFIID riid, void **out);
+HRESULT wm_swbem_locator_new(REFIID riid, void **out);
 HRESULT wm_login_new(REFIID riid, void **out);
+extern const CLSID CLSID_SWbemLocator;
 extern LONG g_wbem_locks;
+
+BOOL wprov_spp_service_enum(WNs *ns, WObj *class_object, WEmit emit, void *context);
+HRESULT wprov_spp_service_method(WNs *ns, const WCHAR *key, const WCHAR *method, WObj *in, WObj **out);
+BOOL wprov_spp_product_enum(WNs *ns, WObj *class_object, WEmit emit, void *context);
+HRESULT wprov_spp_product_method(WNs *ns, const WCHAR *key, const WCHAR *method, WObj *in, WObj **out);
 
 #endif

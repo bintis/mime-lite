@@ -2664,6 +2664,8 @@ WINUSERAPI BOOL WINAPI GetMenuInfo(HMENU menu, LPMENUINFO info);
 WINUSERAPI BOOL WINAPI SetMenuInfo(HMENU menu, LPCMENUINFO info);
 WINUSERAPI BOOL WINAPI TrackPopupMenu(HMENU menu, UINT flags, int x, int y, int reserved, HWND hwnd,
                                       const RECT *rect);
+WINUSERAPI BOOL WINAPI CalculatePopupWindowPosition(const POINT *anchor, const SIZE *size, UINT flags,
+                                                    RECT *exclude, RECT *position);
 WINUSERAPI BOOL WINAPI TrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HWND hwnd, LPTPMPARAMS params);
 WINUSERAPI BOOL WINAPI EndMenu(void);
 WINUSERAPI HMENU WINAPI LoadMenuA(HINSTANCE instance, LPCSTR name);

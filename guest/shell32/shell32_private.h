@@ -36,9 +36,10 @@ LPWSTR ShDuplicate(LPCWSTR text);
 /* NULL stays NULL. */
 LPWSTR ShWiden(LPCSTR text);
 
-/* dragdrop.c, automation.c and localserver.c. */
+/* dragdrop.c, automation.c, folders.c and localserver.c. */
 HRESULT ShDragDropClassObject(REFCLSID clsid, REFIID riid, void **object);
 HRESULT ShAutomationClassObject(REFCLSID clsid, REFIID riid, void **object);
+HRESULT ShKnownFolderClassObject(REFCLSID clsid, REFIID riid, void **object);
 extern HINSTANCE g_shell32;
 
 /* pidl.c */

@@ -1,7 +1,6 @@
 /*
  * the item, file, pointer and generic composite monikers programs make with CreateItemMoniker, CreateFileMoniker,
- * CreatePointerMoniker and CreateGenericComposite, with the display names they ask for. anti and class monikers are
- * missing, and a pointer moniker cannot be marshaled.
+ * CreatePointerMoniker, CreateClassMoniker and CreateGenericComposite. A pointer moniker cannot be marshaled.
  */
 #include "ole32_private.h"
 #include <mime/stub.h>
@@ -10,6 +9,7 @@
 #define MKSYS_FILEMONIKER 2
 #define MKSYS_ITEMMONIKER 4
 #define MKSYS_POINTERMONIKER 5
+#define MKSYS_CLASSMONIKER 7
 #define MK_E_NEEDGENERIC_ ((HRESULT)0x800401E2)
 #define MK_E_SYNTAX_ ((HRESULT)0x800401E4)
 #define MK_E_NOTBINDABLE_ ((HRESULT)0x800401E8)
@@ -23,6 +23,7 @@ MIME_DEFINE_GUID(CLSID_FileMoniker_, 0x00000303, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0
 MIME_DEFINE_GUID(CLSID_ItemMoniker_, 0x00000304, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46);
 MIME_DEFINE_GUID(CLSID_CompositeMoniker_, 0x00000309, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46);
 MIME_DEFINE_GUID(CLSID_PointerMoniker_, 0x00000306, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46);
+MIME_DEFINE_GUID(CLSID_ClassMoniker_, 0x0000031a, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46);
 
 /* what an item moniker binds through when it has a moniker to its left. */
 typedef struct IOleItemContainer IOleItemContainer;
@@ -42,16 +43,17 @@ struct IOleItemContainer {
 };
 MIME_DEFINE_GUID(IID_IOleItemContainer_, 0x0000011c, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46);
 
-typedef enum { KIND_ITEM, KIND_FILE, KIND_COMPOSITE, KIND_POINTER } MK_KIND;
+typedef enum { KIND_ITEM, KIND_FILE, KIND_COMPOSITE, KIND_POINTER, KIND_CLASS } MK_KIND;
 
 typedef struct MK {
     IMoniker Interface;
     LONG Refs;
     MK_KIND Kind;
     WCHAR *Delimiter; /* item */
-    WCHAR *Name;      /* item, file */
+    WCHAR *Name;      /* item, file or class suffix */
     IMoniker *Left, *Right;
     IUnknown *Unknown; /* pointer */
+    CLSID TargetClass;
 } MK;
 
 static const IMonikerVtbl mk_vtable;
@@ -79,6 +81,8 @@ static const GUID *mk_class(const MK *mk)
         return &CLSID_FileMoniker_;
     case KIND_POINTER:
         return &CLSID_PointerMoniker_;
+    case KIND_CLASS:
+        return &CLSID_ClassMoniker_;
     default:
         return &CLSID_CompositeMoniker_;
     }
@@ -204,6 +208,21 @@ WINOLEAPI HRESULT WINAPI CreatePointerMoniker(LPUNKNOWN unknown, LPMONIKER *moni
     return S_OK;
 }
 
+WINOLEAPI HRESULT WINAPI CreateClassMoniker(REFCLSID clsid, IMoniker **moniker)
+{
+    if (!moniker)
+        return E_INVALIDARG;
+    *moniker = nullptr;
+    if (!clsid)
+        return E_INVALIDARG;
+    MK *mk = mk_new(KIND_CLASS);
+    if (!mk)
+        return E_OUTOFMEMORY;
+    mk->TargetClass = *clsid;
+    *moniker = &mk->Interface;
+    return S_OK;
+}
+
 /* flattens composites into their components in order, taking references. */
 static HRESULT flatten(IMoniker *moniker, IMoniker **list, ULONG *count, ULONG capacity)
 {
@@ -291,6 +310,31 @@ static HRESULT STDMETHODCALLTYPE mk_load(IMoniker *self, IStream *stream)
     MK *mk = (MK *)self;
     if (!stream)
         return E_POINTER;
+    if (mk->Kind == KIND_CLASS) {
+        CLSID target;
+        HRESULT hr = ReadClassStm(stream, &target);
+        if (hr != S_OK)
+            return FAILED(hr) ? hr : STG_E_READFAULT;
+        DWORD bytes, read;
+        hr = stream->lpVtbl->Read(stream, &bytes, sizeof(bytes), &read);
+        if (FAILED(hr) || read != sizeof(bytes) || bytes % sizeof(WCHAR) || bytes > 65536)
+            return FAILED(hr) ? hr : STG_E_READFAULT;
+        WCHAR *suffix = nullptr;
+        if (bytes) {
+            suffix = OleAlloc(bytes);
+            if (!suffix)
+                return E_OUTOFMEMORY;
+            hr = stream->lpVtbl->Read(stream, suffix, bytes, &read);
+            if (FAILED(hr) || read != bytes || suffix[bytes / sizeof(WCHAR) - 1]) {
+                OleFree(suffix);
+                return FAILED(hr) ? hr : STG_E_READFAULT;
+            }
+        }
+        OleFree(mk->Name);
+        mk->Name = suffix;
+        mk->TargetClass = target;
+        return S_OK;
+    }
     if (mk->Kind == KIND_ITEM) {
         WCHAR *delimiter, *item;
         HRESULT hr = read_text(stream, &delimiter);
@@ -368,6 +412,21 @@ static HRESULT STDMETHODCALLTYPE mk_save(IMoniker *self, IStream *stream, BOOL c
     MK *mk = (MK *)self;
     if (!stream)
         return E_POINTER;
+    if (mk->Kind == KIND_CLASS) {
+        DWORD bytes = mk->Name ? (DWORD)((wcslen(mk->Name) + 1) * sizeof(WCHAR)) : 0, written;
+        HRESULT hr = WriteClassStm(stream, &mk->TargetClass);
+        if (FAILED(hr))
+            return hr;
+        hr = stream->lpVtbl->Write(stream, &bytes, sizeof(bytes), &written);
+        if (FAILED(hr) || written != sizeof(bytes))
+            return FAILED(hr) ? hr : STG_E_WRITEFAULT;
+        if (bytes) {
+            hr = stream->lpVtbl->Write(stream, mk->Name, bytes, &written);
+            if (SUCCEEDED(hr) && written != bytes)
+                hr = STG_E_WRITEFAULT;
+        }
+        return hr;
+    }
     if (mk->Kind == KIND_ITEM) {
         HRESULT hr = write_text(stream, mk->Delimiter);
         return SUCCEEDED(hr) ? write_text(stream, mk->Name) : hr;
@@ -400,6 +459,10 @@ static HRESULT STDMETHODCALLTYPE mk_get_size_max(IMoniker *self, ULARGE_INTEGER 
     MK *mk = (MK *)self;
     if (!size)
         return E_POINTER;
+    if (mk->Kind == KIND_CLASS) {
+        size->QuadPart = sizeof(CLSID) + sizeof(DWORD) + (mk->Name ? (wcslen(mk->Name) + 1) * sizeof(WCHAR) : 0);
+        return S_OK;
+    }
     if (mk->Kind == KIND_COMPOSITE) {
         IMoniker *parts[256];
         ULONG count = 0;
@@ -438,7 +501,17 @@ static HRESULT STDMETHODCALLTYPE mk_get_display_name(IMoniker *self, IBindCtx *c
     WCHAR *text;
     if (mk->Kind == KIND_POINTER)
         return E_NOTIMPL;
-    if (mk->Kind == KIND_COMPOSITE) {
+    if (mk->Kind == KIND_CLASS) {
+        if (left)
+            return E_INVALIDARG;
+        WCHAR guid[39];
+        StringFromGUID2(&mk->TargetClass, guid, RTL_NUMBER_OF(guid));
+        guid[37] = 0;
+        SIZE_T chars = 44 + (mk->Name ? wcslen(mk->Name) : 0);
+        text = CoTaskMemAlloc(chars * sizeof(WCHAR));
+        if (text)
+            _snwprintf(text, chars, L"clsid:%ls%ls:", guid + 1, mk->Name ? mk->Name : L"");
+    } else if (mk->Kind == KIND_COMPOSITE) {
         if (!mk->Left || !mk->Right)
             return MK_E_SYNTAX_;
         WCHAR *a = nullptr, *b = nullptr;
@@ -479,6 +552,15 @@ static HRESULT STDMETHODCALLTYPE mk_parse_display_name(IMoniker *self, IBindCtx 
     if (!out || !eaten || !name)
         return E_INVALIDARG;
     *out = nullptr;
+    if (mk->Kind == KIND_CLASS) {
+        IParseDisplayName *parser;
+        HRESULT hr = self->lpVtbl->BindToObject(self, context, left, &IID_IParseDisplayName_, (void **)&parser);
+        if (SUCCEEDED(hr)) {
+            hr = parser->lpVtbl->ParseDisplayName(parser, context, name, eaten, out);
+            parser->lpVtbl->Release(parser);
+        }
+        return hr;
+    }
     if (mk->Kind == KIND_POINTER) {
         /* the object the pointer holds knows the names inside it. */
         IParseDisplayName *parser;
@@ -516,6 +598,7 @@ static HRESULT STDMETHODCALLTYPE mk_is_system(IMoniker *self, DWORD *kind)
     *kind = mk->Kind == KIND_ITEM    ? MKSYS_ITEMMONIKER :
             mk->Kind == KIND_FILE    ? MKSYS_FILEMONIKER :
             mk->Kind == KIND_POINTER ? MKSYS_POINTERMONIKER :
+            mk->Kind == KIND_CLASS   ? MKSYS_CLASSMONIKER :
                                        MKSYS_GENERICCOMPOSITE;
     return S_OK;
 }
@@ -533,6 +616,9 @@ static HRESULT STDMETHODCALLTYPE mk_is_equal(IMoniker *self, IMoniker *other)
     MK *peer = mk_of(other);
     if (!peer || peer->Kind != mk->Kind)
         return S_FALSE;
+    if (mk->Kind == KIND_CLASS)
+        return IsEqualCLSID(&mk->TargetClass, &peer->TargetClass) &&
+               equal_text(mk->Name ? mk->Name : L"", peer->Name ? peer->Name : L"") ? S_OK : S_FALSE;
     if (mk->Kind == KIND_POINTER)
         return mk->Unknown == peer->Unknown ? S_OK : S_FALSE;
     if (mk->Kind == KIND_COMPOSITE) {
@@ -566,6 +652,8 @@ static HRESULT STDMETHODCALLTYPE mk_hash(IMoniker *self, DWORD *hash)
     DWORD value = mk->Kind * 0x9E3779B1u;
     if (mk->Kind == KIND_POINTER) {
         value = (DWORD)(ULONG_PTR)mk->Unknown;
+    } else if (mk->Kind == KIND_CLASS) {
+        value = mk->TargetClass.Data1;
     } else if (mk->Kind == KIND_COMPOSITE) {
         if (!mk->Left || !mk->Right) {
             *hash = value;
@@ -597,6 +685,15 @@ static HRESULT STDMETHODCALLTYPE mk_bind_to_object(IMoniker *self, IBindCtx *con
     *object = nullptr;
     if (!context)
         return E_INVALIDARG;
+    if (mk->Kind == KIND_CLASS) {
+        if (left)
+            return MK_E_NOTBINDABLE_;
+        BIND_OPTS2 options = {.cbStruct = sizeof(options), .dwClassContext = CLSCTX_SERVER};
+        HRESULT hr = context->lpVtbl->GetBindOptions(context, (BIND_OPTS *)&options);
+        if (FAILED(hr))
+            return hr;
+        return CoGetClassObject(&mk->TargetClass, options.dwClassContext, options.pServerInfo, iid, object);
+    }
     if (mk->Kind == KIND_COMPOSITE) {
         if (!mk->Left || !mk->Right)
             return MK_E_SYNTAX_;
@@ -776,7 +873,7 @@ static HRESULT STDMETHODCALLTYPE mk_factory_create(IClassFactory *self, IUnknown
     else if (kind == KIND_ITEM)
         hr = CreateItemMoniker(L"", L"", &moniker);
     else {
-        MK *mk = mk_new(KIND_COMPOSITE);
+        MK *mk = mk_new(kind);
         moniker = mk ? &mk->Interface : nullptr;
         hr = mk ? S_OK : E_OUTOFMEMORY;
     }
@@ -798,9 +895,9 @@ BOOL OleMonikerClassObject(REFCLSID clsid, REFIID iid, void **out, HRESULT *hr)
         mk_factory_query, mk_factory_ref, mk_factory_ref, mk_factory_create, mk_factory_lock,
     };
     static MK_FACTORY factories[] = {
-        {{&vtable}, KIND_FILE}, {{&vtable}, KIND_ITEM}, {{&vtable}, KIND_COMPOSITE},
+        {{&vtable}, KIND_FILE}, {{&vtable}, KIND_ITEM}, {{&vtable}, KIND_COMPOSITE}, {{&vtable}, KIND_CLASS},
     };
-    const GUID *classes[] = {&CLSID_FileMoniker_, &CLSID_ItemMoniker_, &CLSID_CompositeMoniker_};
+    const GUID *classes[] = {&CLSID_FileMoniker_, &CLSID_ItemMoniker_, &CLSID_CompositeMoniker_, &CLSID_ClassMoniker_};
     for (ULONG i = 0; i < RTL_NUMBER_OF(classes); i++)
         if (IsEqualCLSID(clsid, classes[i])) {
             *hr = mk_factory_query(&factories[i].Interface, iid, out);

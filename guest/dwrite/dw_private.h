@@ -354,6 +354,7 @@ DwFactory *DwFactoryShared(void);
 /* TRUE for the local loader and the loaders registered with the factory. */
 BOOL DwLoaderRegistered(DwFactory *factory, IDWriteFontFileLoader *loader);
 HRESULT DwFallbackCreate(DwFactory *factory, IDWriteFontFallback **fallback);
+HRESULT DwFallbackBuilderCreate(DwFactory *factory, IDWriteFontFallbackBuilder **builder);
 HRESULT DwInteropCreate(DwFactory *factory, IDWriteGdiInterop **interop);
 /* the factory's system collection when collection is nullptr. */
 DwCollection *DwCollectionOf(DwFactory *factory, IDWriteFontCollection *collection);

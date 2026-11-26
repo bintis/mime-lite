@@ -201,7 +201,7 @@ enum {
     F_LAST, F_POSITION, F_COUNT, F_ID, F_LOCAL_NAME, F_NAMESPACE_URI, F_NAME, F_STRING, F_CONCAT, F_STARTS_WITH,
     F_CONTAINS, F_SUBSTRING_BEFORE, F_SUBSTRING_AFTER, F_SUBSTRING, F_STRING_LENGTH, F_NORMALIZE_SPACE,
     F_TRANSLATE, F_BOOLEAN, F_NOT, F_TRUE, F_FALSE, F_LANG, F_NUMBER, F_SUM, F_FLOOR, F_CEILING, F_ROUND,
-    F_INDEX, F_COUNT_FUNCS
+    F_INDEX, F_MS_STRING_COMPARE, F_COUNT_FUNCS
 };
 
 struct Step {
@@ -1131,6 +1131,20 @@ static Expr *parse_primary(Parser *ps)
         BOOL ext = FALSE;
         UINT fstart = (UINT)(name - ps->s);
         UINT fname_len = len;
+        if (id < 0 && !ps->host && ps->colon) {
+            BOOL found;
+            const WCHAR *uri = resolve_prefix(ps, name, ps->colon, &found);
+            if (!found)
+                return fail(ps, XE_UNDECLARED_PREFIX), nullptr;
+            const WCHAR *local = name + ps->colon + 1;
+            UINT llen = len - ps->colon - 1;
+            if (uri && wcscmp(uri, L"urn:schemas-microsoft-com:xslt") == 0 && llen == 14 &&
+                memcmp(local, L"string-compare", 14 * sizeof(WCHAR)) == 0) {
+                id = F_MS_STRING_COMPARE;
+                min = 2;
+                max = 4;
+            }
+        }
         if ((id < 0 || (id == F_INDEX && ps->xpath)) && ps->host) {
             UINT colon = ps->colon;
             if (colon) {
@@ -2258,6 +2272,44 @@ static HRESULT eval_function(Expr *x, Env *env, XpVal *out)
         }
         break;
     case F_STARTS_WITH:
+    case F_MS_STRING_COMPARE: {
+        XBuf opts = {};
+        hr = arg_string(x, 0, env, &a);
+        if (SUCCEEDED(hr))
+            hr = arg_string(x, 1, env, &b);
+        if (SUCCEEDED(hr) && x->nargs > 3)
+            hr = arg_string(x, 3, env, &opts);
+        if (FAILED(hr)) {
+            xb_free(&opts);
+            break;
+        }
+        DWORD flags = 0;
+        for (UINT i = 0; i < opts.length; i++) {
+            if (opts.s[i] == L'i' || opts.s[i] == L'I')
+                flags |= NORM_IGNORECASE;
+        }
+        LCID lcid = LOCALE_USER_DEFAULT;
+        if (x->nargs > 2) {
+            XBuf lang = {};
+            hr = arg_string(x, 2, env, &lang);
+            if (SUCCEEDED(hr) && lang.length) {
+                xb_putc(&lang, 0);
+                LCID l = LocaleNameToLCID(lang.s, 0);
+                if (l)
+                    lcid = l;
+            }
+            xb_free(&lang);
+            if (FAILED(hr)) {
+                xb_free(&opts);
+                break;
+            }
+        }
+        int cmp = CompareStringW(lcid, flags, a.s ? a.s : L"", (int)a.length, b.s ? b.s : L"", (int)b.length);
+        out->t = XPV_NUM;
+        out->n = cmp == CSTR_LESS_THAN ? -1 : cmp == CSTR_GREATER_THAN ? 1 : 0;
+        xb_free(&opts);
+        break;
+    }
     case F_CONTAINS:
     case F_SUBSTRING_BEFORE:
     case F_SUBSTRING_AFTER: {

@@ -196,13 +196,15 @@ static SaxLocator *locator_new(const WCHAR *system_id)
 /* ------------------------------------------------------------------ the attributes of an element */
 
 typedef struct SaxAttr {
-    WCHAR *uri, *local, *qname, *value;
+    const WCHAR *uri;
+    WCHAR *local, *qname, *value;
     int ulen, llen, qlen, vlen;
 } SaxAttr;
 
 typedef struct SaxAttrs {
     const void *vtbl;
     LONG refs;
+    XDoc *doc;
     UINT count;
     SaxAttr *a;
 } SaxAttrs;
@@ -252,12 +254,13 @@ static ULONG STDMETHODCALLTYPE at_release(SaxAttrs *a)
     LONG refs = InterlockedDecrement(&a->refs);
     if (!refs) {
         for (UINT i = 0; i < a->count; i++) {
-            xd_free(a->a[i].uri);
             xd_free(a->a[i].local);
             xd_free(a->a[i].qname);
             xd_free(a->a[i].value);
         }
         xd_free(a->a);
+        if (a->doc)
+            xn_release(&a->doc->node);
         xd_free(a);
         InterlockedDecrement(&xd_objects);
     }
@@ -443,13 +446,15 @@ static WCHAR *copy_part(const WCHAR *s, UINT length)
 
 /* the attributes of an element as an object that outlives the tree. namespace declarations are not attributes unless
  * the reader was asked for namespace prefixes. */
-static SaxAttrs *attrs_new(XNode *e, BOOL declarations, BOOL namespaces)
+static SaxAttrs *attrs_new(XDoc *doc, XNode *e, BOOL declarations, BOOL namespaces)
 {
     SaxAttrs *at = xd_alloc(sizeof(SaxAttrs));
     if (!at)
         return nullptr;
     at->vtbl = &attrs_vtbl;
     at->refs = 1;
+    at->doc = doc;
+    xn_addref(&doc->node);
     InterlockedIncrement(&xd_objects);
     UINT count = 0;
     for (XNode *a = e->attrs; a; a = a->next)
@@ -474,15 +479,15 @@ static SaxAttrs *attrs_new(XNode *e, BOOL declarations, BOOL namespaces)
             x->local = copy_part(xd_local(a), l);
             x->llen = (int)l;
             UINT u = a->uri ? xd_atom_len(a->uri) : 0;
-            x->uri = copy_part(a->uri, u);
+            x->uri = a->uri ? a->uri : L"";
             x->ulen = (int)u;
         } else {
             x->local = copy_part(nullptr, 0);
-            x->uri = copy_part(nullptr, 0);
+            x->uri = L"";
         }
         x->value = copy_part(a->value, a->length);
         x->vlen = (int)a->length;
-        if (!x->qname || !x->local || !x->uri || !x->value) {
+        if (!x->qname || !x->local || !x->value) {
             at_release(at);
             return nullptr;
         }
@@ -817,12 +822,20 @@ static HRESULT enter_element(Walk *w, XNode *e)
                 continue;
             int plen;
             const WCHAR *prefix = declared_prefix(a, &plen);
-            hr = h->lpVtbl->startPrefixMapping(h, prefix, plen, a->value ? a->value : L"", (int)a->length);
+            const WCHAR *ns_uri = L"";
+            int ns_len = 0;
+            if (a->value && a->length) {
+                ns_uri = xd_intern(w->doc, a->value, a->length);
+                if (!ns_uri)
+                    return E_OUTOFMEMORY;
+                ns_len = (int)a->length;
+            }
+            hr = h->lpVtbl->startPrefixMapping(h, prefix, plen, ns_uri, ns_len);
         }
         if (FAILED(hr))
             return hr;
     }
-    SaxAttrs *attrs = attrs_new(e, w->declarations, w->namespaces);
+    SaxAttrs *attrs = attrs_new(w->doc, e, w->declarations, w->namespaces);
     if (!attrs)
         return E_OUTOFMEMORY;
     UINT q = xd_atom_len(e->qname);

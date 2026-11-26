@@ -137,3 +137,40 @@ DECLSPEC_EXPORT BOOL WINAPI DnsHostnameToComputerNameW(LPCWSTR host, LPWSTR name
 {
     return DnsHostnameToComputerNameExW(host, name, size);
 }
+
+#define ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME_ 305
+
+DECLSPEC_EXPORT BOOL WINAPI SetFileShortNameW(HANDLE file, LPCWSTR short_name)
+{
+    if (file == nullptr || file == INVALID_HANDLE_VALUE) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (!short_name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    SetLastError(NO_ERROR);
+    if (GetFileType(file) == FILE_TYPE_UNKNOWN && GetLastError() != NO_ERROR)
+        return FALSE;
+    SetLastError(ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME_);
+    return FALSE;
+}
+
+DECLSPEC_EXPORT BOOL WINAPI SetFileShortNameA(HANDLE file, LPCSTR short_name)
+{
+    if (file == nullptr || file == INVALID_HANDLE_VALUE) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (!short_name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    UINT cp = AreFileApisANSI() ? CP_ACP : CP_OEMCP;
+    WCHAR wide[64];
+    int n = MultiByteToWideChar(cp, 0, short_name, -1, wide, 64);
+    if (n <= 0)
+        return FALSE;
+    return SetFileShortNameW(file, wide);
+}

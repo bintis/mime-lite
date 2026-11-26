@@ -117,6 +117,7 @@ MIME_FIELD_AT(PROPVARIANT, pwszVal, 8);
 MIME_FIELD_AT(PROPVARIANT, capropvar.pElems, sizeof(void *) == 4 ? 12 : 16);
 
 WINOLEAPI HRESULT WINAPI PropVariantClear(PROPVARIANT *value);
+WINOLEAPI HRESULT WINAPI FreePropVariantArray(ULONG count, PROPVARIANT *values);
 WINOLEAPI HRESULT WINAPI PropVariantCopy(PROPVARIANT *dest, const PROPVARIANT *source);
 
 #endif

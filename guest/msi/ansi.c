@@ -262,6 +262,52 @@ INSTALLSTATE WINAPI MsiQueryProductStateA(LPCSTR product)
     return state;
 }
 
+USERINFOSTATE WINAPI MsiGetUserInfoA(LPCSTR product, LPSTR user, LPDWORD user_size, LPSTR org, LPDWORD org_size,
+                                     LPSTR serial, LPDWORD serial_size)
+{
+    if (!product || (user && !user_size) || (org && !org_size) || (serial && !serial_size))
+        return USERINFOSTATE_INVALIDARG;
+    PWSTR wide_product = to_wide(product);
+    if (!wide_product)
+        return USERINFOSTATE_UNKNOWN;
+
+    DWORD ulen = 0, olen = 0, slen = 0;
+    USERINFOSTATE state = MsiGetUserInfoW(wide_product, nullptr, &ulen, nullptr, &olen, nullptr, &slen);
+    if (state == USERINFOSTATE_PRESENT) {
+        PWSTR wuser = MimeMsiAllocate(((SIZE_T)ulen + 1) * sizeof(WCHAR));
+        PWSTR worg = MimeMsiAllocate(((SIZE_T)olen + 1) * sizeof(WCHAR));
+        PWSTR wserial = MimeMsiAllocate(((SIZE_T)slen + 1) * sizeof(WCHAR));
+        if (!wuser || !worg || !wserial) {
+            state = USERINFOSTATE_UNKNOWN;
+        } else {
+            DWORD ucap = ulen + 1, ocap = olen + 1, scap = slen + 1;
+            state = MsiGetUserInfoW(wide_product, wuser, &ucap, worg, &ocap, wserial, &scap);
+            if (state == USERINFOSTATE_PRESENT) {
+                BOOL more = FALSE;
+                if (user)
+                    more |= copy_ansi(wuser, user, user_size) == ERROR_MORE_DATA;
+                else if (user_size)
+                    copy_ansi(wuser, nullptr, user_size);
+                if (org)
+                    more |= copy_ansi(worg, org, org_size) == ERROR_MORE_DATA;
+                else if (org_size)
+                    copy_ansi(worg, nullptr, org_size);
+                if (serial)
+                    more |= copy_ansi(wserial, serial, serial_size) == ERROR_MORE_DATA;
+                else if (serial_size)
+                    copy_ansi(wserial, nullptr, serial_size);
+                if (more)
+                    state = USERINFOSTATE_MOREDATA;
+            }
+        }
+        MimeMsiFree(wuser);
+        MimeMsiFree(worg);
+        MimeMsiFree(wserial);
+    }
+    MimeMsiFree(wide_product);
+    return state;
+}
+
 UINT WINAPI MsiEnumRelatedProductsA(LPCSTR upgrade, DWORD reserved, DWORD index, LPSTR product)
 {
     PWSTR wide = to_wide(upgrade);

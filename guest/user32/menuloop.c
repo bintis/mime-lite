@@ -798,6 +798,73 @@ static void place_popup(LOOP *l, LEVEL *lv, int *x, int *y, const RECT *exclude,
         *y = area.top;
 }
 
+static LONG fit_popup_axis(LONGLONG origin, LONG size, LONG low, LONG high)
+{
+    LONGLONG last = (LONGLONG)high - size;
+    if (origin > last)
+        origin = last;
+    return origin < low ? low : (LONG)origin;
+}
+
+/* Try both sides of the excluded interval without moving the other axis. */
+static BOOL avoid_popup_axis(LONG *origin, LONG size, LONG low, LONG high, LONG exclude_low, LONG exclude_high)
+{
+    LONGLONG before = (LONGLONG)exclude_low - size;
+    BOOL fits_before = before >= low && before + size <= high;
+    BOOL fits_after = exclude_high >= low && (LONGLONG)exclude_high + size <= high;
+    if (!fits_before && !fits_after)
+        return FALSE;
+    if (fits_before && (!fits_after || *origin - before <= (LONGLONG)exclude_high - *origin))
+        *origin = (LONG)before;
+    else
+        *origin = exclude_high;
+    return TRUE;
+}
+
+WINUSERAPI BOOL WINAPI CalculatePopupWindowPosition(const POINT *anchor, const SIZE *size, UINT flags,
+                                                    RECT *exclude, RECT *position)
+{
+    if (!anchor || !size || !position || size->cx <= 0 || size->cy <= 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    MONITORINFO info = {sizeof(info)};
+    if (!GetMonitorInfoW(MonitorFromPoint(*anchor, MONITOR_DEFAULTTONEAREST), &info))
+        return FALSE;
+    RECT area = (flags & TPM_WORKAREA) || PtInRect(&info.rcWork, *anchor) ? info.rcWork : info.rcMonitor;
+
+    LONGLONG x = anchor->x;
+    LONGLONG y = anchor->y;
+    if (flags & TPM_RIGHTALIGN)
+        x -= size->cx;
+    else if (flags & TPM_CENTERALIGN)
+        x -= size->cx / 2;
+    if (flags & TPM_BOTTOMALIGN)
+        y -= size->cy;
+    else if (flags & TPM_VCENTERALIGN)
+        y -= size->cy / 2;
+
+    LONG left = fit_popup_axis(x, size->cx, area.left, area.right);
+    LONG top = fit_popup_axis(y, size->cy, area.top, area.bottom);
+    if ((LONGLONG)left + size->cx > INT32_MAX || (LONGLONG)top + size->cy > INT32_MAX) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    RECT popup = {left, top, left + size->cx, top + size->cy};
+    RECT overlap;
+    if (exclude && IntersectRect(&overlap, &popup, exclude)) {
+        /* Preserve the requested vertical alignment first when TPM_VERTICAL is set. */
+        if (flags & TPM_VERTICAL) {
+            if (!avoid_popup_axis(&left, size->cx, area.left, area.right, exclude->left, exclude->right))
+                avoid_popup_axis(&top, size->cy, area.top, area.bottom, exclude->top, exclude->bottom);
+        } else if (!avoid_popup_axis(&top, size->cy, area.top, area.bottom, exclude->top, exclude->bottom)) {
+            avoid_popup_axis(&left, size->cx, area.left, area.right, exclude->left, exclude->right);
+        }
+    }
+    *position = (RECT){left, top, left + size->cx, top + size->cy};
+    return TRUE;
+}
+
 static BOOL level_create(LOOP *l, HMENU menu, BOOL system, int parent_item, int x, int y, const RECT *exclude, UINT flags,
                          BOOL from_bar)
 {

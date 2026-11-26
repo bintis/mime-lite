@@ -62,6 +62,8 @@ static const struct {
     {CbKeyCredentialManagerClass, CbKeyCredentialManagerFactory},
     {CbMediaDeviceClass, CbMediaDeviceFactory},
     {CbDeviceInformationClass, CbDeviceInformationFactory},
+    {CbPackageManagerClass, CbPackageManagerFactory},
+    {CbProtectionPolicyManagerClass, CbProtectionPolicyManagerFactory},
 };
 
 ROAPI HRESULT WINAPI RoGetActivationFactory(HSTRING class_id, REFIID riid, void **factory)

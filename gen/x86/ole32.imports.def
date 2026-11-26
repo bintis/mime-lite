@@ -55,6 +55,7 @@ EXPORTS
     CoMarshalInterThreadInterfaceInStream@12
     CoMarshalInterface@24
     CoQueryProxyBlanket@32
+    CoRegisterActivationFilter@4
     CoRegisterClassObject@20
     CoRegisterInitializeSpy@8
     CoRegisterMallocSpy@4
@@ -81,6 +82,7 @@ EXPORTS
     CoUnmarshalInterface@12
     CoWaitForMultipleHandles@20
     CreateBindCtx@8
+    CreateClassMoniker@8
     CreateDataAdviseHolder@4
     CreateDataCache@16
     CreateFileMoniker@8
@@ -92,7 +94,9 @@ EXPORTS
     CreateStreamOnHGlobal@12
     DcomChannelSetHResult@12
     DoDragDrop@16
+    FreePropVariantArray@8
     GetClassFile@8
+    GetConvertStg@4
     GetHGlobalFromILockBytes@8
     GetHGlobalFromStream@8
     GetRunningObjectTable@8
@@ -172,10 +176,15 @@ EXPORTS
     IsAccelerator@16
     IsEqualGUID@8
     MkParseDisplayName@16
+    OleConvertIStorageToOLESTREAM@8
+    OleConvertIStorageToOLESTREAMEx@28
     OleConvertOLESTREAMToIStorage@12
     OleCreate@28
+    OleCreateEmbeddingHelper@24
     OleCreateFromData@28
     OleCreateFromFile@32
+    OleCreateLink@28
+    OleCreateLinkEx@48
     OleCreateLinkFromData@28
     OleCreateLinkToFile@28
     OleCreateMenuDescriptor@8
@@ -187,14 +196,17 @@ EXPORTS
     OleGetAutoConvert@8
     OleGetClipboard@4
     OleGetIconOfClass@12
+    OleGetIconOfFile@8
     OleInitialize@4
     OleIsCurrentClipboard@4
     OleIsRunning@4
     OleLoad@16
     OleLoadFromStream@12
     OleLockRunning@12
+    OleMetafilePictFromIconAndLabel@16
     OleQueryCreateFromData@4
     OleQueryLinkFromData@4
+    OleRegEnumFormatEtc@12
     OleRegEnumVerbs@8
     OleRegGetMiscStatus@12
     OleRegGetUserType@12

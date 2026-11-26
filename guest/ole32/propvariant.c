@@ -137,6 +137,15 @@ WINOLEAPI HRESULT WINAPI PropVariantClear(PROPVARIANT *value)
     return hr;
 }
 
+WINOLEAPI HRESULT WINAPI FreePropVariantArray(ULONG count, PROPVARIANT *values)
+{
+    HRESULT result = S_OK;
+    for (ULONG i = 0; values && i < count; i++)
+        if (FAILED(PropVariantClear(&values[i])))
+            result = STG_E_INVALIDPARAMETER;
+    return result;
+}
+
 /* ------------------------------------------------------------------ copying */
 
 static FARPROC automation_function(const char *name)

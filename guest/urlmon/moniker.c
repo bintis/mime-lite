@@ -331,6 +331,29 @@ DECLSPEC_EXPORT HRESULT WINAPI CreateURLMonikerEx2(LPMONIKER context, IUri *uri,
     return hr;
 }
 
+DECLSPEC_EXPORT HRESULT WINAPI MkParseDisplayNameEx(IBindCtx *context, LPCWSTR display_name, ULONG *eaten,
+                                                    LPMONIKER *moniker)
+{
+    if (!context || !display_name || !eaten || !moniker)
+        return E_INVALIDARG;
+    *eaten = 0;
+    *moniker = nullptr;
+    /* URL schemes are parsed into URL monikers; everything else falls through to ole32's MkParseDisplayName. */
+    const WCHAR *colon = display_name;
+    while ((*colon >= L'a' && *colon <= L'z') || (*colon >= L'A' && *colon <= L'Z') ||
+           (*colon >= L'0' && *colon <= L'9') || *colon == L'+' || *colon == L'-' || *colon == L'.')
+        colon++;
+    if (colon > display_name + 1 && colon[0] == L':' &&
+        (colon[1] == L'/' || (colon - display_name == 5 && _wcsnicmp(display_name, L"about", 5) == 0))) {
+        HRESULT hr = CreateURLMonikerEx(nullptr, display_name, moniker, URL_MK_UNIFORM);
+        if (SUCCEEDED(hr)) {
+            *eaten = (ULONG)wcslen(display_name);
+            return S_OK;
+        }
+    }
+    return MkParseDisplayName(context, display_name, eaten, moniker);
+}
+
 /* ------------------------------------------------------------------ bind contexts */
 
 IBindStatusCallback *UrlBoundCallback(IBindCtx *context)

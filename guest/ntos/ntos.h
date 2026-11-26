@@ -704,6 +704,7 @@ typedef struct _MMADDRESS_SPACE {
     SIZE_T PeakVirtualSize;
     SIZE_T PageFaults;
     ULONG_PTR AllocationLimit;
+    ULONG_PTR NextTebLimit;      /* exclusive top-down limit for the next native TEB, under Lock. */
     ULONG_PTR LastFaultEnd[8]; /* ends of recent demand zero windows, to spot sequential touching by several threads. */
     ULONG NextFaultStream;
     /* counts lock-free faults in progress. the Lock holder sets the writer bit and waits for them to leave. */
@@ -954,6 +955,7 @@ SIZE_T MmGetCommittedPages(void);
 SIZE_T MmGetPeakCommittedPages(void);
 SIZE_T MmGetCommitLimitPages(void);
 NTSTATUS MiAllocateVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type, ULONG protect);
+NTSTATUS MiAllocateNativeTeb(PEPROCESS process, PVOID *base, SIZE_T *size);
 NTSTATUS MiFreeVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type);
 NTSTATUS MiProtectVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG protect, PULONG old);
 NTSTATUS MiQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION info);

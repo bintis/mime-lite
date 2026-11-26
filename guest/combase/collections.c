@@ -118,6 +118,11 @@ static const WRT_CLASS g_iterator_classes[CB_VECTOR_KINDS] = {
                            {&IID_IIteratorString},
                            0,
                            iterator_destroy},
+    [CB_VECTOR_PACKAGES] = {L"Windows.Foundation.Collections.IIterator`1<Windows.ApplicationModel.Package>",
+                            1,
+                            {&IID_IIteratorPackage},
+                            0,
+                            iterator_destroy},
 };
 
 /* ------------------------------------------------------------------ the iterable */
@@ -247,6 +252,11 @@ static const WRT_CLASS g_classes[CB_VECTOR_KINDS] = {
                            {&IID_IVectorViewString, &IID_IIterableString},
                            0,
                            vector_destroy},
+    [CB_VECTOR_PACKAGES] = {L"Windows.Foundation.Collections.IVectorView`1<Windows.ApplicationModel.Package>",
+                            2,
+                            {&IID_IVectorViewPackage, &IID_IIterablePackage},
+                            0,
+                            vector_destroy},
 };
 
 HRESULT CbNewVectorView(CB_VECTOR_KIND kind, void **items, UINT32 count, void **view)

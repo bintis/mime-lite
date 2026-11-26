@@ -3,6 +3,7 @@
  * windows ole32 forwards these to combase.dll, here they live in ole32.
  */
 #include "orpc.h"
+#include <mime/win32/bits.h>
 
 static DWORD g_tls = TLS_OUT_OF_INDEXES;
 static SRWLOCK g_lock = SRWLOCK_INIT;
@@ -812,7 +813,11 @@ static HRESULT get_class_object(REFCLSID clsid, DWORD context, REFIID riid, void
     }
     if (!(context & CLSCTX_LOCAL_SERVER))
         return REGDB_E_CLASSNOTREG;
-    return OrpcClassGet(clsid, riid, object);
+    hr = OrpcClassGet(clsid, riid, object);
+    /* The queue manager can serve local activations inside the guest caller. */
+    if (hr == REGDB_E_CLASSNOTREG && IsEqualGUID(clsid, &CLSID_BackgroundCopyManager))
+        return get_inproc_class_object(clsid, riid, object);
+    return hr;
 }
 
 WINOLEAPI HRESULT WINAPI CoGetClassObject(REFCLSID clsid, DWORD context, void *server, REFIID riid, void **object)

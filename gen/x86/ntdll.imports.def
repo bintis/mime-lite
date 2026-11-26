@@ -696,11 +696,25 @@ EXPORTS
     RtlClearBits@12
     RtlFindClearBits@12
     RtlFindClearBitsAndSet@12
+    RtlFindNextForwardRunClear@12
     RtlInitializeBitMap@12
+    RtlNumberOfSetBits@4
     RtlNormalizeProcessParams@4
     RtlSetBit@8
     RtlSetBits@12
     RtlTestBit@8
+    RtlIsNameInExpression@16
+    RtlInitializeGenericTableAvl@20
+    RtlInsertElementGenericTableAvl@16
+    RtlInsertElementGenericTableFullAvl@24
+    RtlLookupElementGenericTableAvl@8
+    RtlLookupElementGenericTableFullAvl@16
+    RtlDeleteElementGenericTableAvl@8
+    RtlEnumerateGenericTableAvl@8
+    RtlEnumerateGenericTableWithoutSplayingAvl@8
+    RtlIsGenericTableEmptyAvl@4
+    RtlNumberGenericTableElementsAvl@4
+    RtlGetElementGenericTableAvl@8
     atoi
     atol
     WinSqmSetDWORD@12

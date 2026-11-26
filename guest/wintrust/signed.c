@@ -11,6 +11,7 @@ static constexpr BYTE oid_sip_info[] = {0x2b,6,1,4,1,0x82,0x37,2,1,30};
 static constexpr BYTE oid_cat_indirect[] = {0x2b,6,1,4,1,0x82,0x37,0x0a,1};
 static constexpr BYTE oid_catalog[] = {0x2b,6,1,4,1,0x82,0x37,0x0c,1,1};
 static constexpr BYTE oid_counter[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,1,9,6};
+static constexpr BYTE oid_nested_sig[] = {0x2b,6,1,4,1,0x82,0x37,2,4,1};
 static constexpr BYTE oid_token[] = {0x2b,6,1,4,1,0x82,0x37,3,3,1};
 static constexpr BYTE oid_token_info[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,1,9,0x10,1,4};
 static constexpr BYTE oid_time[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,1,9,5};
@@ -582,10 +583,59 @@ static LONG signer(WT_DER encoded, WT_DER content, ALG_ID declared, HCERTSTORE s
     return result;
 }
 
-LONG WtVerifySignedData(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTRUST_DATA *options,
-                        PCCERT_CHAIN_CONTEXT *chain)
+#define MAX_NESTED_SIGNATURES 16
+
+static BOOL extract_signer_unsigned_attrs(WT_BYTES encoded, WT_DER *out_unsigned)
 {
-    WT_DER envelope, wrapper, data, version, algorithms, content_info, content_wrapper, content, certs, signers, one;
+    memset(out_unsigned, 0, sizeof(*out_unsigned));
+    WT_DER envelope, wrapper, data, version, algorithms, content_info, certs, crls, signers, one;
+    if (!WtTake(&encoded, 0x30, &envelope) || !take_oid(&envelope.value, oid_signed, sizeof(oid_signed)) ||
+        !WtTake(&envelope.value, 0xa0, &wrapper) || envelope.value.size ||
+        !WtTake(&wrapper.value, 0x30, &data) || wrapper.value.size ||
+        !WtTake(&data.value, 2, &version) || !WtTake(&data.value, 0x31, &algorithms) ||
+        !WtTake(&data.value, 0x30, &content_info) || !WtTake(&data.value, 0xa0, &certs))
+        return FALSE;
+    WtTake(&data.value, 0xa1, &crls);
+    if (!WtTake(&data.value, 0x31, &signers) || data.value.size || !WtTake(&signers.value, 0x30, &one) ||
+        signers.value.size)
+        return FALSE;
+    WT_BYTES input = one.value;
+    WT_DER sver, sid, digest_alg, attributes, sign_alg, encrypted;
+    if (!WtTake(&input, 2, &sver) || !WtTake(&input, 0x30, &sid) || !WtTake(&input, 0x30, &digest_alg) ||
+        !WtTake(&input, 0xa0, &attributes) || !WtTake(&input, 0x30, &sign_alg) || !WtTake(&input, 4, &encrypted))
+        return FALSE;
+    if (input.size)
+        WtTake(&input, 0xa1, out_unsigned);
+    return TRUE;
+}
+
+static DWORD collect_nested_signatures(WT_DER unsigned_attrs, WT_BYTES *out_list, DWORD max_count)
+{
+    DWORD count = 0;
+    WT_BYTES attrs = unsigned_attrs.value;
+    while (attrs.size) {
+        WT_DER attribute, oid, values;
+        if (!WtTake(&attrs, 0x30, &attribute) || !WtTake(&attribute.value, 6, &oid) ||
+            !WtTake(&attribute.value, 0x31, &values) || attribute.value.size)
+            break;
+        if (!WtOid(oid, oid_nested_sig, sizeof(oid_nested_sig)))
+            continue;
+        while (values.value.size) {
+            WT_DER nested;
+            if (!WtTake(&values.value, 0x30, &nested))
+                break;
+            if (count < max_count)
+                out_list[count] = nested.encoded;
+            count++;
+        }
+    }
+    return count;
+}
+
+static LONG verify_one_signed_data(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTRUST_DATA *options,
+                                   WT_VERIFICATION *verification)
+{
+    WT_DER envelope, wrapper, data, version, algorithms, content_info, content_wrapper, content, certs, crls, signers, one;
     if (!WtTake(&encoded, 0x30, &envelope))
         return TRUST_E_SUBJECT_FORM_UNKNOWN;
     /* some signers include zero padding in the certificate's declared length. */
@@ -602,7 +652,10 @@ LONG WtVerifySignedData(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTR
                        sizeof(oid_cat_indirect)) ||
         !WtTake(&content_info.value, 0xa0, &content_wrapper) || content_info.value.size ||
         !WtTake(&content_wrapper.value, 0x30, &content) || content_wrapper.value.size ||
-        !WtTake(&data.value, 0xa0, &certs) || !WtTake(&data.value, 0x31, &signers) || data.value.size ||
+        !WtTake(&data.value, 0xa0, &certs))
+        return TRUST_E_SUBJECT_FORM_UNKNOWN;
+    WtTake(&data.value, 0xa1, &crls);
+    if (!WtTake(&data.value, 0x31, &signers) || data.value.size ||
         !WtTake(&signers.value, 0x30, &one) || signers.value.size)
         return TRUST_E_SUBJECT_FORM_UNKNOWN;
     WT_DER digest_algorithm;
@@ -628,7 +681,64 @@ LONG WtVerifySignedData(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTR
         }
     }
     if (!result)
-        result = signer(one, content, declared, store, options, chain);
-    CertCloseStore(store, 0);
+        result = signer(one, content, declared, store, options, verification ? &verification->chain : nullptr);
+    /* Provider certificates refer to this store. Callers can use it to rebuild the chain under their own policy. */
+    if (verification && verification->chain)
+        verification->store = store;
+    else
+        CertCloseStore(store, 0);
+    return result;
+}
+
+LONG WtVerifySignedData(WT_BYTES encoded, const WT_SUBJECT *subject, const WINTRUST_DATA *options,
+                        WT_VERIFICATION *verification)
+{
+    WINTRUST_SIGNATURE_SETTINGS *settings =
+        (options && options->cbStruct == sizeof(*options)) ? options->pSignatureSettings : nullptr;
+    if (!settings)
+        return verify_one_signed_data(encoded, subject, options, verification);
+
+    WT_DER unsigned_attrs;
+    WT_BYTES nested[MAX_NESTED_SIGNATURES];
+    DWORD nested_count = 0;
+    if (extract_signer_unsigned_attrs(encoded, &unsigned_attrs) && unsigned_attrs.value.size)
+        nested_count = collect_nested_signatures(unsigned_attrs, nested, MAX_NESTED_SIGNATURES);
+    if (settings->dwFlags & WSS_GET_SECONDARY_SIG_COUNT)
+        settings->cSecondarySigs = nested_count;
+
+    if (settings->dwFlags & WSS_VERIFY_SPECIFIC) {
+        if (settings->dwIndex == 0) {
+            LONG result = verify_one_signed_data(encoded, subject, options, verification);
+            if (!result)
+                settings->dwVerifiedSigIndex = 0;
+            return result;
+        }
+        if (settings->dwIndex > nested_count || settings->dwIndex > MAX_NESTED_SIGNATURES)
+            return E_INVALIDARG;
+        LONG result = verify_one_signed_data(nested[settings->dwIndex - 1], subject, options, verification);
+        if (!result)
+            settings->dwVerifiedSigIndex = settings->dwIndex;
+        return result;
+    }
+
+    LONG result = verify_one_signed_data(encoded, subject, options, verification);
+    if (!result) {
+        settings->dwVerifiedSigIndex = 0;
+        return 0;
+    }
+    DWORD limit = nested_count < MAX_NESTED_SIGNATURES ? nested_count : MAX_NESTED_SIGNATURES;
+    for (DWORD i = 0; i < limit; i++) {
+        WT_VERIFICATION alternative = {};
+        LONG alt = verify_one_signed_data(nested[i], subject, options, verification ? &alternative : nullptr);
+        if (!alt) {
+            if (verification) {
+                WtFreeVerification(verification);
+                *verification = alternative;
+            }
+            settings->dwVerifiedSigIndex = i + 1;
+            return 0;
+        }
+        WtFreeVerification(&alternative);
+    }
     return result;
 }

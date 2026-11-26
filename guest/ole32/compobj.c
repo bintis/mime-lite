@@ -245,6 +245,26 @@ static WCHAR *text_wide(const char *ansi, const WCHAR *wide, DWORD length)
     return result;
 }
 
+HRESULT OleStorageProgId(IStorage *storage, WCHAR **progid)
+{
+    *progid = nullptr;
+    COMPOBJ data;
+    HRESULT hr = read_compobj(storage, &data);
+    if (SUCCEEDED(hr)) {
+        *progid = text_wide(data.prog_id, data.prog_id_w, data.prog_id_length);
+        compobj_free(&data);
+        if (*progid && **progid)
+            return S_OK;
+        CoTaskMemFree(*progid);
+        *progid = nullptr;
+    } else if (hr != STG_E_FILENOTFOUND_) {
+        return hr;
+    }
+    CLSID clsid;
+    hr = ReadClassStg(storage, &clsid);
+    return FAILED(hr) ? hr : ProgIDFromCLSID(&clsid, progid);
+}
+
 WINOLEAPI HRESULT WINAPI ReadFmtUserTypeStg(IStorage *storage, CLIPFORMAT *format, LPOLESTR *user_type)
 {
     COMPOBJ cod;
@@ -407,6 +427,23 @@ static HRESULT set_ole_flags(IStorage *storage, DWORD mask, DWORD value)
 WINOLEAPI HRESULT WINAPI SetConvertStg(IStorage *storage, BOOL convert)
 {
     return set_ole_flags(storage, convert ? 0xFFFFFFFF : 0xFFFFFFFB, convert ? 4 : 0);
+}
+
+WINOLEAPI HRESULT WINAPI GetConvertStg(IStorage *storage)
+{
+    if (!storage)
+        return E_INVALIDARG;
+    IStream *stream;
+    HRESULT hr = storage->lpVtbl->OpenStream(storage, OLE_STREAM_NAME, nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE,
+                                             0, &stream);
+    if (hr == STG_E_FILENOTFOUND_)
+        return S_FALSE;
+    if (FAILED(hr))
+        return hr;
+    DWORD header[2];
+    hr = read_exact(stream, header, sizeof(header));
+    stream->lpVtbl->Release(stream);
+    return FAILED(hr) ? hr : (header[1] & 4) ? S_OK : S_FALSE;
 }
 
 /* ------------------------------------------------------------------ what a data object holds */

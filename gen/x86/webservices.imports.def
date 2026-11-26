@@ -1,0 +1,23 @@
+LIBRARY webservices.dll
+EXPORTS
+    WsAddCustomHeader@28 @8
+    WsCall@32 @14
+    WsCreateError@12 @25
+    WsCreateHeap@24 @27
+    WsCreateReader@16 @32
+    WsCreateServiceProxy@36 @35
+    WsCreateWriter@16 @37
+    WsFillReader@16 @47
+    WsFreeError@4 @52
+    WsFreeHeap@4 @53
+    WsFreeReader@4 @57
+    WsFreeWriter@4 @61
+    WsGetErrorProperty@16 @65
+    WsGetErrorString@12 @66
+    WsOpenServiceProxy@16 @101
+    WsReadStartElement@8 @122
+    WsReadToStartElement@20 @123
+    WsReadType@36 @124
+    WsResetError@4 @137
+    WsResetHeap@8 @138
+    WsSetInput@24 @153

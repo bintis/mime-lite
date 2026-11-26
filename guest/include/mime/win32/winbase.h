@@ -2498,6 +2498,7 @@ WINBASEAPI BOOL WINAPI GetNumaAvailableMemoryNode(UCHAR node, PULONGLONG bytes);
 WINBASEAPI UINT WINAPI GetSystemFirmwareTable(DWORD provider, DWORD id, PVOID buffer, DWORD size);
 WINBASEAPI UINT WINAPI EnumSystemFirmwareTables(DWORD provider, PVOID buffer, DWORD size);
 WINBASEAPI BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS status);
+WINBASEAPI BOOL WINAPI IsSystemResumeAutomatic(void);
 WINBASEAPI EXECUTION_STATE WINAPI SetThreadExecutionState(EXECUTION_STATE flags);
 WINBASEAPI HANDLE WINAPI PowerCreateRequest(PREASON_CONTEXT context);
 WINBASEAPI BOOL WINAPI PowerSetRequest(HANDLE request, int type);
@@ -2651,7 +2652,9 @@ WINBASEAPI DWORD WINAPI WerUnregisterRuntimeExceptionModule(PCWSTR dll, PVOID co
 WINBASEAPI HRESULT WINAPI WerGetFlags(HANDLE process, PDWORD flags);
 WINBASEAPI HRESULT WINAPI WerSetFlags(DWORD flags);
 WINBASEAPI HRESULT WINAPI WerRegisterMemoryBlock(PVOID address, DWORD size);
+WINBASEAPI HRESULT WINAPI WerUnregisterMemoryBlock(PVOID address);
 WINBASEAPI HRESULT WINAPI WerRegisterFile(PCWSTR file, int type, DWORD flags);
+WINBASEAPI HRESULT WINAPI WerUnregisterFile(PCWSTR file);
 WINBASEAPI HRESULT WINAPI WerRegisterCustomMetadata(PCWSTR key, PCWSTR value);
 WINBASEAPI HRESULT WINAPI WerUnregisterCustomMetadata(PCWSTR key);
 

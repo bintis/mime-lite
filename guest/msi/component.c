@@ -216,29 +216,62 @@ BOOL MimeMsiComponentKeyPathMissing(MIME_MSI_PACKAGE *package, PCWSTR name)
     return FALSE;
 }
 
-static UINT open_component_catalogs(PCWSTR component, HKEY keys[2])
+/* Keep reading the existing Mime registrations and include Windows Installer's UserData catalogs. */
+enum { COMPONENT_CATALOG_COUNT = 4 };
+
+static UINT open_component_catalogs(PCWSTR component, HKEY keys[COMPONENT_CATALOG_COUNT])
 {
-    WCHAR path[128];
-    _snwprintf(path, RTL_NUMBER_OF(path), L"%s%s%s", component_catalog, component ? L"\\" : L"", component ? component : L"");
+    WCHAR path[384];
+    PCWSTR separator = component ? L"\\" : L"";
+    PCWSTR name = component ? component : L"";
+    _snwprintf(path, RTL_NUMBER_OF(path), L"%s%s%s", component_catalog, separator, name);
     HKEY roots[] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    for (ULONG i = 0; i < 2; i++) {
+    for (ULONG i = 0; i < RTL_NUMBER_OF(roots); i++) {
         UINT error = RegOpenKeyExW(roots[i], path, 0, KEY_READ, &keys[i]);
-        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+        if (error && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            return error;
+    }
+
+    WCHAR user[256];
+    PCWSTR sids[] = {MimeMsiCurrentSid(user) ? nullptr : user, L"S-1-5-18"};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(sids); i++) {
+        if (!sids[i] || (!i && !wcscmp(sids[i], sids[1])))
             continue;
-        if (error)
+        _snwprintf(path, RTL_NUMBER_OF(path),
+                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\%s\\Components%s%s",
+                   sids[i], separator, name);
+        UINT error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ | KEY_WOW64_64KEY, &keys[i + 2]);
+        if (error && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND &&
+            error != ERROR_ACCESS_DENIED)
             return error;
     }
     return ERROR_SUCCESS;
 }
 
+static BOOL has_component_entry(HKEY key, PCWSTR name, BOOL client)
+{
+    if (!key)
+        return FALSE;
+    if (client)
+        return !RegQueryValueExW(key, name, nullptr, nullptr, nullptr, nullptr);
+    HKEY opened;
+    if (RegOpenKeyExW(key, name, 0, KEY_READ, &opened))
+        return FALSE;
+    RegCloseKey(opened);
+    return TRUE;
+}
+
 static UINT enumerate_components(PCWSTR component, DWORD index, PWSTR out)
 {
-    HKEY keys[2] = {};
+    HKEY keys[COMPONENT_CATALOG_COUNT] = {};
     UINT error = open_component_catalogs(component, keys);
     if (error)
         goto done;
-    error = component && !keys[0] && !keys[1] ? ERROR_UNKNOWN_COMPONENT : ERROR_NO_MORE_ITEMS;
-    for (ULONG context = 0; context < 2; context++) {
+    error = component ? ERROR_UNKNOWN_COMPONENT : ERROR_NO_MORE_ITEMS;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
+        if (keys[i])
+            error = ERROR_NO_MORE_ITEMS;
+    for (ULONG context = 0; context < RTL_NUMBER_OF(keys); context++) {
         if (!keys[context])
             continue;
         for (DWORD entry = 0;; entry++) {
@@ -252,18 +285,11 @@ static UINT enumerate_components(PCWSTR component, DWORD index, PWSTR out)
                 error = status && status != ERROR_MORE_DATA ? status : ERROR_BAD_CONFIGURATION;
                 goto done;
             }
-            if (context && keys[0]) {
-                if (component) {
-                    if (RegQueryValueExW(keys[0], packed, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
-                        continue;
-                } else {
-                    HKEY duplicate;
-                    if (!RegOpenKeyExW(keys[0], packed, 0, KEY_READ, &duplicate)) {
-                        RegCloseKey(duplicate);
-                        continue;
-                    }
-                }
-            }
+            BOOL duplicate = FALSE;
+            for (ULONG previous = 0; previous < context && !duplicate; previous++)
+                duplicate = has_component_entry(keys[previous], packed, component != nullptr);
+            if (duplicate)
+                continue;
             if (index) {
                 index--;
                 continue;
@@ -274,7 +300,7 @@ static UINT enumerate_components(PCWSTR component, DWORD index, PWSTR out)
         }
     }
 done:
-    for (ULONG i = 0; i < 2; i++)
+    for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
         if (keys[i])
             RegCloseKey(keys[i]);
     return error;
@@ -298,12 +324,12 @@ INSTALLSTATE WINAPI MsiGetComponentPathW(LPCWSTR product, LPCWSTR component, LPW
     WCHAR product_code[33], component_code[33];
     if ((out && !size) || !MimeMsiPackGuid(product, product_code) || !MimeMsiPackGuid(component, component_code))
         return INSTALLSTATE_INVALIDARG;
-    HKEY keys[2] = {};
+    HKEY keys[COMPONENT_CATALOG_COUNT] = {};
     UINT error = open_component_catalogs(component_code, keys);
     PWSTR path = nullptr;
     if (!error) {
         error = ERROR_FILE_NOT_FOUND;
-        for (ULONG context = 0; context < 2; context++) {
+        for (ULONG context = 0; context < RTL_NUMBER_OF(keys); context++) {
             if (!keys[context])
                 continue;
             error = MimeMsiRegistryText(keys[context], product_code, &path);
@@ -311,7 +337,7 @@ INSTALLSTATE WINAPI MsiGetComponentPathW(LPCWSTR product, LPCWSTR component, LPW
                 break;
         }
     }
-    for (ULONG i = 0; i < 2; i++)
+    for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
         if (keys[i])
             RegCloseKey(keys[i]);
     if (error)
