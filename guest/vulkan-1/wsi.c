@@ -341,6 +341,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device, VkSwapchai
     mvk_put_u64(e, (uint64_t)semaphore);
     mvk_put_u64(e, (uint64_t)fence);
     mvk_call_end(e);
+    if (fence)
+        mvk_fence_host(fence);
     ReleaseSRWLockExclusive(&s->lock);
     *index = i;
     return VK_SUCCESS;

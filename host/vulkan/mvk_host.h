@@ -74,6 +74,13 @@ struct MvkConnection {
     size_t buffer_pool_size, buffer_pool_used;
 
     /* timeline values the guest waits for, see vulkan.c. */
+    struct {
+        VkSemaphore semaphore;
+        uint64_t target;
+        bool lazy;
+    } mirrors[MVK_MIRRORS];
+    uint32_t mirror_count, mirror_hi;
+    bool mirrors_pending;
     pthread_t watcher;
     bool watching;
     volatile bool watch_stop;

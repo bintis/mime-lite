@@ -836,18 +836,13 @@ static uint32_t probe_importable_types(MvkConnection *c, VkPhysicalDevice physic
     VkExtensionProperties *list = calloc(count ? count : 1, sizeof(*list));
     c->fn.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, list);
     bool has = host_has(list, count, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
-    bool pageable = has && has_pageable(c, physical, list, count);
     free(list);
     if (!has)
         return 0;
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, 0, 1, &priority};
-    const char *ext[] = {VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME,
-                         VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME};
-    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT paged = {
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT, nullptr, VK_TRUE};
-    VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, pageable ? &paged : nullptr, 0, 1, &queue, 0, nullptr,
-                               pageable ? 3u : 1u, ext, nullptr};
+    const char *ext = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+    VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &queue, 0, nullptr, 1, &ext, nullptr};
     VkDevice device;
     if (c->fn.vkCreateDevice(physical, &info, nullptr, &device) != VK_SUCCESS)
         return 0;
@@ -1156,10 +1151,20 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
             metadata |= !strcmp(names[i], VK_EXT_HDR_METADATA_EXTENSION_NAME);
         if (c->hdr_metadata && !metadata)
             names[n++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
-        /* video memory the driver may page out, has_pageable. */
+        /*
+         * honor VK_EXT_pageable_device_local_memory when the guest asks for it (or MIME_VK_PAGEABLE=1), instead of
+         * forcing it on every device: enabling pageableDeviceLocalMemory adds ~20 ms to NVIDIA vkCreateDevice while
+         * budget.c already spills past-budget device-local allocations to system memory at zero device-init cost.
+         */
         VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT, nullptr, VK_TRUE};
-        c->pageable = has_pageable(c, physical, list, count);
+        const char *force_pageable = getenv("MIME_VK_PAGEABLE");
+        bool want_pageable = force_pageable && !strcmp(force_pageable, "1");
+        for (const VkBaseInStructure *s = info.pNext; s && !want_pageable; s = s->pNext)
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT &&
+                ((const VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT *)s)->pageableDeviceLocalMemory)
+                want_pageable = true;
+        c->pageable = want_pageable && has_pageable(c, physical, list, count);
         if (c->pageable) {
             bool named_pageable = false, named_priority = false;
             for (uint32_t i = 0; i < n; i++) {
@@ -1837,6 +1842,10 @@ static void destroy_device(MvkCall *call)
     c->device = VK_NULL_HANDLE;
     c->physical_device = VK_NULL_HANDLE;
     c->queue_count = 0;
+    memset(c->mirrors, 0, sizeof(c->mirrors));
+    c->mirror_count = 0;
+    c->mirror_hi = 0;
+    c->mirrors_pending = false;
 }
 
 /* ------------------------------------------------------------------ memory. */
@@ -2245,6 +2254,46 @@ static void destroy_command_pool(MvkCall *call)
 
 /* ------------------------------------------------------------------ queues and synchronization. */
 
+static void mirror_publish(MvkConnection *c, uint32_t slot, uint64_t value)
+{
+    uint64_t cur = __atomic_load_n(&c->header->mirror[slot], __ATOMIC_RELAXED);
+    while (value > cur && !__atomic_compare_exchange_n(&c->header->mirror[slot], &cur, value, true,
+                                                       __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+        ;
+}
+
+static void note_mirror_signal(MvkConnection *c, VkSemaphore sem, uint64_t value)
+{
+    if (!c->mirror_count || !sem || !value)
+        return;
+    for (uint32_t i = 0; i < c->mirror_hi; i++) {
+        if (c->mirrors[i].semaphore == sem) {
+            if (value > c->mirrors[i].target) {
+                c->mirrors[i].target = value;
+                c->mirrors_pending = true;
+            }
+            return;
+        }
+    }
+}
+
+static void forget_mirror(MvkConnection *c, VkSemaphore sem)
+{
+    if (!c->mirror_count || !sem)
+        return;
+    for (uint32_t i = 0; i < c->mirror_hi; i++) {
+        if (c->mirrors[i].semaphore == sem) {
+            c->mirrors[i].semaphore = VK_NULL_HANDLE;
+            c->mirrors[i].target = 0;
+            c->mirrors[i].lazy = false;
+            c->mirror_count--;
+            while (c->mirror_hi && !c->mirrors[c->mirror_hi - 1].semaphore)
+                c->mirror_hi--;
+            return;
+        }
+    }
+}
+
 static void queue_submit(MvkCall *call)
 {
     MvkDecoder *d = &call->in;
@@ -2259,6 +2308,19 @@ static void queue_submit(MvkCall *call)
         VkResult result = call->fn->vkQueueSubmit(queue, count, submits, fence);
         pthread_mutex_unlock(&call->conn->queue_lock);
         mvk_check(call, result, "vkQueueSubmit");
+        if (result == VK_SUCCESS && call->conn->mirror_count) {
+            for (uint32_t i = 0; i < count; i++) {
+                for (const VkBaseInStructure *p = submits[i].pNext; p; p = p->pNext) {
+                    if (p->sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) {
+                        const VkTimelineSemaphoreSubmitInfo *t = (const VkTimelineSemaphoreSubmitInfo *)p;
+                        uint32_t n = MIME_MIN(submits[i].signalSemaphoreCount, t->signalSemaphoreValueCount);
+                        for (uint32_t k = 0; k < n; k++)
+                            note_mirror_signal(call->conn, submits[i].pSignalSemaphores[k],
+                                               t->pSignalSemaphoreValues[k]);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2276,6 +2338,12 @@ static void queue_submit2(MvkCall *call)
         VkResult result = call->fn->vkQueueSubmit2(queue, count, submits, fence);
         pthread_mutex_unlock(&call->conn->queue_lock);
         mvk_check(call, result, "vkQueueSubmit2");
+        if (result == VK_SUCCESS && call->conn->mirror_count) {
+            for (uint32_t i = 0; i < count; i++)
+                for (uint32_t k = 0; k < submits[i].signalSemaphoreInfoCount; k++)
+                    note_mirror_signal(call->conn, submits[i].pSignalSemaphoreInfos[k].semaphore,
+                                       submits[i].pSignalSemaphoreInfos[k].value);
+        }
     }
 }
 
@@ -2371,6 +2439,7 @@ static void destroy_object(MvkCall *call, int op)
         if (op == MVK_OP_DESTROY_FENCE)
             c->fn.vkDestroyFence(c->device, (VkFence)handle, nullptr);
         else if (op == MVK_OP_DESTROY_SEMAPHORE) {
+            forget_mirror(c, (VkSemaphore)handle);
             mvk_unwatch(c, (VkSemaphore)handle);
             c->fn.vkDestroySemaphore(c->device, (VkSemaphore)handle, nullptr);
         }
@@ -2485,8 +2554,17 @@ static void signal_semaphore(MvkCall *call)
 {
     VkSemaphoreSignalInfo info;
     mvk_get_VkSemaphoreSignalInfo(&call->in, &info);
-    if (!call->in.error && call->conn->device)
-        call->fn->vkSignalSemaphore(call->conn->device, &info);
+    if (!call->in.error && call->conn->device && call->fn->vkSignalSemaphore(call->conn->device, &info) == VK_SUCCESS &&
+        call->conn->mirror_count) {
+        for (uint32_t i = 0; i < MVK_MIRRORS; i++) {
+            if (call->conn->mirrors[i].semaphore == info.semaphore) {
+                mirror_publish(call->conn, i, info.value);
+                if (info.value > call->conn->mirrors[i].target)
+                    call->conn->mirrors[i].target = info.value;
+                break;
+            }
+        }
+    }
 }
 
 static void event_op(MvkCall *call, int op)
@@ -3005,6 +3083,10 @@ typedef struct MvkWatch {
     uint64_t value;
     /* a mirror's header slot, which stays watched for the value after the one it holds; -1 for a wait. */
     int32_t slot;
+    /* for a wait (slot < 0) on a mirrored semaphore, the header slot to update before counting an event. */
+    int32_t notify_slot;
+    /* for a lazily armed mirror (slot >= 0), stop watching once value reaches target; 0 stays persistent. */
+    uint64_t target;
 } MvkWatch;
 
 /* c->watch_lock held. */
@@ -3066,13 +3148,19 @@ static void *watcher_main(void *arg)
             VkResult got = c->fn.vkGetSemaphoreCounterValue(c->device, c->watches[i].semaphore, &value);
             if (c->watches[i].slot >= 0 && got == VK_SUCCESS) {
                 if (value >= c->watches[i].value) {
-                    __atomic_store_n(&c->header->mirror[c->watches[i].slot], value, __ATOMIC_RELEASE);
+                    mirror_publish(c, (uint32_t)c->watches[i].slot, value);
+                    if (c->watches[i].target && value >= c->watches[i].target) {
+                        c->watches[i] = c->watches[--c->watch_count];
+                        continue;
+                    }
                     c->watches[i].value = value + 1;
                 }
                 i++;
                 continue;
             }
             if (got != VK_SUCCESS || value >= c->watches[i].value) {
+                if (got == VK_SUCCESS && c->watches[i].notify_slot >= 0)
+                    mirror_publish(c, (uint32_t)c->watches[i].notify_slot, value);
                 c->watches[i] = c->watches[--c->watch_count];
                 reached = true;
             } else {
@@ -3107,13 +3195,86 @@ static bool start_watcher(MvkConnection *c)
     return true;
 }
 
-static void add_watch(MvkConnection *c, VkSemaphore semaphore, uint64_t value, int32_t slot)
+static void add_watch(MvkConnection *c, VkSemaphore semaphore, uint64_t value, int32_t slot, int32_t notify_slot,
+                      uint64_t target)
 {
     if (c->watch_count == c->watch_capacity) {
         c->watch_capacity = c->watch_capacity ? c->watch_capacity * 2 : 16;
         c->watches = realloc(c->watches, c->watch_capacity * sizeof(*c->watches));
     }
-    c->watches[c->watch_count++] = (MvkWatch){semaphore, value, slot};
+    c->watches[c->watch_count++] = (MvkWatch){semaphore, value, slot, notify_slot, target};
+}
+
+static int32_t mirror_slot_of(const MvkConnection *c, VkSemaphore sem)
+{
+    if (!c->mirror_count || !sem)
+        return -1;
+    for (uint32_t i = 0; i < c->mirror_hi; i++)
+        if (c->mirrors[i].semaphore == sem)
+            return (int32_t)i;
+    return -1;
+}
+
+/* polls mirrored semaphores directly on the connection thread during its short idle spin. */
+static void poll_mirrors(MvkConnection *c)
+{
+    if (!c->mirrors_pending || !c->device || !c->fn.vkGetSemaphoreCounterValue)
+        return;
+    bool pending = false;
+    for (uint32_t i = 0; i < c->mirror_hi; i++) {
+        VkSemaphore sem = c->mirrors[i].semaphore;
+        if (!sem)
+            continue;
+        uint64_t target = c->mirrors[i].target;
+        if (__atomic_load_n(&c->header->mirror[i], __ATOMIC_RELAXED) >= target)
+            continue;
+        uint64_t value = 0;
+        if (c->fn.vkGetSemaphoreCounterValue(c->device, sem, &value) == VK_SUCCESS) {
+            mirror_publish(c, i, value);
+            if (value < target)
+                pending = true;
+        }
+    }
+    c->mirrors_pending = pending;
+}
+
+/* arms the background watcher for lazy fence mirrors whose GPU work outlived the short idle spin. */
+static void arm_lazy_mirrors(MvkConnection *c)
+{
+    if (!c->mirrors_pending || !c->device || !c->fn.vkWaitSemaphores)
+        return;
+    bool locked = false;
+    for (uint32_t i = 0; i < c->mirror_hi; i++) {
+        VkSemaphore sem = c->mirrors[i].semaphore;
+        if (!sem || !c->mirrors[i].lazy)
+            continue;
+        uint64_t target = c->mirrors[i].target;
+        uint64_t cur = __atomic_load_n(&c->header->mirror[i], __ATOMIC_ACQUIRE);
+        if (cur >= target)
+            continue;
+        if (!start_watcher(c))
+            return;
+        if (!locked) {
+            pthread_mutex_lock(&c->watch_lock);
+            locked = true;
+        }
+        bool found = false;
+        for (uint32_t k = 0; k < c->watch_count && !found; k++) {
+            if (c->watches[k].slot == (int32_t)i && c->watches[k].semaphore == sem) {
+                if (cur + 1 < c->watches[k].value)
+                    c->watches[k].value = cur + 1;
+                if (target > c->watches[k].target)
+                    c->watches[k].target = target;
+                found = true;
+            }
+        }
+        if (!found)
+            add_watch(c, sem, cur + 1, (int32_t)i, -1, target);
+    }
+    if (locked) {
+        wake_watcher(c);
+        pthread_mutex_unlock(&c->watch_lock);
+    }
 }
 
 /*
@@ -3125,15 +3286,28 @@ static void mirror_semaphore(MvkCall *call)
     MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkSemaphore semaphore = (VkSemaphore)mvk_get_handle(d, 0);
-    uint32_t slot = mvk_get_u32(d);
-    if (d->error || !c->device || !semaphore || slot >= MVK_MIRRORS || !c->fn.vkWaitSemaphores || !start_watcher(c))
+    uint32_t raw_slot = mvk_get_u32(d);
+    bool lazy = (raw_slot & MVK_MIRROR_LAZY) != 0;
+    uint32_t slot = raw_slot & ~MVK_MIRROR_LAZY;
+    if (d->error || !c->device || !semaphore || slot >= MVK_MIRRORS || !c->fn.vkWaitSemaphores)
+        return;
+    uint64_t value = 0;
+    if (c->fn.vkGetSemaphoreCounterValue(c->device, semaphore, &value) != VK_SUCCESS)
+        return;
+    __atomic_store_n(&c->header->mirror[slot], value, __ATOMIC_RELEASE);
+    if (!c->mirrors[slot].semaphore)
+        c->mirror_count++;
+    if (slot + 1 > c->mirror_hi)
+        c->mirror_hi = slot + 1;
+    c->mirrors[slot].semaphore = semaphore;
+    c->mirrors[slot].target = value;
+    c->mirrors[slot].lazy = lazy;
+    if (lazy)
+        return;
+    if (!start_watcher(c))
         return;
     pthread_mutex_lock(&c->watch_lock);
-    uint64_t value = 0;
-    if (c->fn.vkGetSemaphoreCounterValue(c->device, semaphore, &value) == VK_SUCCESS) {
-        __atomic_store_n(&c->header->mirror[slot], value, __ATOMIC_RELEASE);
-        add_watch(c, semaphore, value + 1, (int32_t)slot);
-    }
+    add_watch(c, semaphore, value + 1, (int32_t)slot, -1, 0);
     wake_watcher(c);
     pthread_mutex_unlock(&c->watch_lock);
 }
@@ -3173,7 +3347,7 @@ static void watch_semaphores(MvkCall *call)
             known = c->watches[k].slot < 0 && c->watches[k].semaphore == semaphore && c->watches[k].value == value;
         if (known)
             continue;
-        add_watch(c, semaphore, value, -1);
+        add_watch(c, semaphore, value, -1, mirror_slot_of(c, semaphore), 0);
     }
     wake_watcher(c);
     pthread_mutex_unlock(&c->watch_lock);
@@ -3413,9 +3587,10 @@ static void *connection_main(void *arg)
             /* drain queued calls, including final destructions, before closing. */
             if (__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE))
                 break;
-            /* a short spin catches the next call of a busy guest without a kick. */
+            /* a short spin catches the next call of a busy guest without a kick, and updates pending fence mirrors. */
             uint64_t until = mime_now_ns() + 50000;
             while (put == get && mime_now_ns() < until) {
+                poll_mirrors(c);
 #if defined(__x86_64__)
                 __builtin_ia32_pause();
 #else
@@ -3424,6 +3599,9 @@ static void *connection_main(void *arg)
                 put = __atomic_load_n(&h->put, __ATOMIC_ACQUIRE);
             }
             if (put == get) {
+                poll_mirrors(c);
+                if (c->mirrors_pending)
+                    arm_lazy_mirrors(c);
                 __atomic_store_n(&h->host_idle, 1, __ATOMIC_SEQ_CST);
                 put = __atomic_load_n(&h->put, __ATOMIC_SEQ_CST);
                 if (put == get) {

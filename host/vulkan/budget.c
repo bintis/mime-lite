@@ -12,10 +12,16 @@ typedef struct BudgetDevice {
     VkPhysicalDevice physical;
     PFN_vkAllocateMemory allocate;
     VkPhysicalDeviceMemoryProperties memory;
+    PFN_vkCreateImage create_image;
+    PFN_vkDestroyImage destroy_image;
     PFN_vkGetImageMemoryRequirements image_requirements;
+    PFN_vkCreateBuffer create_buffer;
+    PFN_vkDestroyBuffer destroy_buffer;
     PFN_vkGetBufferMemoryRequirements buffer_requirements;
     bool budgets; /* the device reports VK_EXT_memory_budget. */
     bool pageable; /* the driver can move generic device-local allocations. */
+    bool universal_probed;
+    uint32_t universal_bits; /* memory types every common image and buffer takes, lazily probed on first need. */
 } BudgetDevice;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -114,8 +120,9 @@ static void warn_refused(const BudgetDevice *d, uint32_t heap, VkDeviceSize size
 }
 
 /* A memory type substitution must be compatible with the actual resource. */
-static uint32_t movable_types(const BudgetDevice *d, const VkMemoryAllocateInfo *info, uint32_t bits)
+static uint32_t movable_types(const BudgetDevice *d, const VkMemoryAllocateInfo *info, uint32_t bits, bool *generic)
 {
+    bool dedicated_seen = false;
     for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
         switch (s->sType) {
         case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO: {
@@ -128,16 +135,97 @@ static uint32_t movable_types(const BudgetDevice *d, const VkMemoryAllocateInfo 
             else
                 break;
             bits = req.memoryTypeBits;
+            dedicated_seen = true;
             break;
         }
         case VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT:
             break;
         default:
             /* Imports, exports, capture/replay and unknown extensions keep their advertised memory type. */
+            if (generic)
+                *generic = false;
             return 0;
         }
     }
+    if (generic)
+        *generic = !dedicated_seen && bits == 0;
     return bits;
+}
+
+static uint32_t probe_universal_types(VkDevice device, PFN_vkCreateImage create_image, PFN_vkDestroyImage destroy_image,
+                                      PFN_vkGetImageMemoryRequirements image_req, PFN_vkCreateBuffer create_buffer,
+                                      PFN_vkDestroyBuffer destroy_buffer, PFN_vkGetBufferMemoryRequirements buffer_req)
+{
+    if (!create_image || !destroy_image || !image_req || !create_buffer || !destroy_buffer || !buffer_req)
+        return 0;
+    static const struct {
+        VkFormat format;
+        VkImageUsageFlags usage;
+        VkSampleCountFlagBits samples;
+    } images[] = {
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SAMPLE_COUNT_1_BIT},
+        {VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+         VK_SAMPLE_COUNT_1_BIT},
+        {VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+         VK_SAMPLE_COUNT_1_BIT},
+        {VK_FORMAT_D24_UNORM_S8_UINT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SAMPLE_COUNT_1_BIT},
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_SAMPLE_COUNT_4_BIT},
+        {VK_FORMAT_BC7_UNORM_BLOCK, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SAMPLE_COUNT_1_BIT},
+    };
+    uint32_t bits = ~0u;
+    for (size_t i = 0; i < MIME_ARRAY_COUNT(images); i++) {
+        VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, nullptr, 0, VK_IMAGE_TYPE_2D, images[i].format,
+                                  {256, 256, 1}, 1, 1, images[i].samples, VK_IMAGE_TILING_OPTIMAL, images[i].usage,
+                                  VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
+        VkImage image;
+        if (create_image(device, &info, nullptr, &image) != VK_SUCCESS)
+            continue;
+        VkMemoryRequirements req;
+        image_req(device, image, &req);
+        destroy_image(device, image, nullptr);
+        bits &= req.memoryTypeBits;
+    }
+    VkBufferCreateInfo binfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, 65536,
+                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                VK_SHARING_MODE_EXCLUSIVE};
+    VkBuffer buffer;
+    if (create_buffer(device, &binfo, nullptr, &buffer) != VK_SUCCESS)
+        return 0;
+    VkMemoryRequirements req;
+    buffer_req(device, buffer, &req);
+    destroy_buffer(device, buffer, nullptr);
+    return bits & req.memoryTypeBits;
+}
+
+/* under g_lock; temporarily drops g_lock if probing the device for the first time. */
+static uint32_t resolve_movable_bits(BudgetDevice **dp, VkDevice device, const VkMemoryAllocateInfo *info, uint32_t bits)
+{
+    BudgetDevice *d = *dp;
+    bool generic = false;
+    uint32_t resolved = movable_types(d, info, bits, &generic);
+    if (!generic)
+        return resolved;
+    if (!d->universal_probed) {
+        PFN_vkCreateImage ci = d->create_image;
+        PFN_vkDestroyImage di = d->destroy_image;
+        PFN_vkGetImageMemoryRequirements ir = d->image_requirements;
+        PFN_vkCreateBuffer cb = d->create_buffer;
+        PFN_vkDestroyBuffer db = d->destroy_buffer;
+        PFN_vkGetBufferMemoryRequirements br = d->buffer_requirements;
+        pthread_mutex_unlock(&g_lock);
+        uint32_t probed = probe_universal_types(device, ci, di, ir, cb, db, br);
+        pthread_mutex_lock(&g_lock);
+        d = find_device(device);
+        *dp = d;
+        if (!d)
+            return 0;
+        d->universal_bits = probed;
+        d->universal_probed = true;
+    }
+    return d->universal_bits;
 }
 
 static int32_t alternate_type(const BudgetDevice *d, uint32_t bits, bool local)
@@ -168,7 +256,12 @@ static VkResult allocate_with_types(VkDevice device, const VkMemoryAllocateInfo 
         if (d->memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
             heap = (int32_t)h;
         else if (!d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags) {
-            int32_t promote = alternate_type(d, movable_types(d, info, bits), true);
+            uint32_t compat = resolve_movable_bits(&d, device, info, bits);
+            if (!d) {
+                pthread_mutex_unlock(&g_lock);
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+            int32_t promote = alternate_type(d, compat, true);
             if (promote < 0)
                 goto allocate_original;
             uint32_t local = d->memory.memoryTypes[promote].heapIndex;
@@ -192,8 +285,15 @@ static VkResult allocate_with_types(VkDevice device, const VkMemoryAllocateInfo 
          * slower. only with room in system memory, else the program hears what windows tells when both are full.
          */
         VkMemoryPropertyFlags flags = d->memory.memoryTypes[info->memoryTypeIndex].propertyFlags;
-        int32_t spill = flags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-                            ? alternate_type(d, movable_types(d, info, bits), false) : -1;
+        int32_t spill = -1;
+        if (flags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+            uint32_t compat = resolve_movable_bits(&d, device, info, bits);
+            if (!d) {
+                pthread_mutex_unlock(&g_lock);
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+            spill = alternate_type(d, compat, false);
+        }
         bool room = spill >= 0 && info->allocationSize <= mime_memory_room();
         if (!room && d->pageable && flags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && !info->pNext) {
             pthread_mutex_unlock(&g_lock);
@@ -310,8 +410,17 @@ void mvk_budget_hook(MvkConnection *c)
     pthread_mutex_unlock(&g_lock);
     if (!c->device || !c->physical_device || !c->fn.vkAllocateMemory || c->fn.vkAllocateMemory == allocate_memory)
         return;
-    BudgetDevice d = {c->device, c->physical_device, c->fn.vkAllocateMemory, {}, c->fn.vkGetImageMemoryRequirements,
-                      c->fn.vkGetBufferMemoryRequirements};
+    BudgetDevice d = {
+        .device = c->device,
+        .physical = c->physical_device,
+        .allocate = c->fn.vkAllocateMemory,
+        .create_image = c->fn.vkCreateImage,
+        .destroy_image = c->fn.vkDestroyImage,
+        .image_requirements = c->fn.vkGetImageMemoryRequirements,
+        .create_buffer = c->fn.vkCreateBuffer,
+        .destroy_buffer = c->fn.vkDestroyBuffer,
+        .buffer_requirements = c->fn.vkGetBufferMemoryRequirements,
+    };
     c->fn.vkGetPhysicalDeviceMemoryProperties(c->physical_device, &d.memory);
     d.budgets = has_budget_extension(c->physical_device);
     d.pageable = c->pageable;

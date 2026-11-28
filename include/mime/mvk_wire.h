@@ -36,6 +36,8 @@ size_t strlen(const char *s);
 #define MVK_MAX_CALL (MVK_RING_SIZE / 2)
 
 #define MVK_MIRRORS 384
+/* set on the slot of MVK_OP_MIRROR_SEMAPHORE for internal queue fence timelines watched lazily. */
+#define MVK_MIRROR_LAZY 0x80000000u
 
 typedef struct MvkHeader {
     /* written by the guest. */
