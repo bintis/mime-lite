@@ -227,7 +227,7 @@ MIME_DEFINE_GUID(DXVA2_VideoProcSoftwareDevice, 0x4553D47F, 0xEE7E, 0x4E3F, 0x94
                  0x10);
 
 #ifdef MIME_BUILD_DXVA2
-#define DXVA2API
+#define DXVA2API DECLSPEC_EXPORT
 #else
 #define DXVA2API DECLSPEC_IMPORT
 #endif

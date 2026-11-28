@@ -635,28 +635,26 @@ static uint64_t fs_sparse(MimeVm *vm, MimeFsHandle *fh, uint64_t op, uint64_t st
 #ifdef __linux__
     /* the extents the file has on the disk, preallocated ones too, which SEEK_DATA counts as holes. */
     enum { EXTENTS = MIME_FS_SPARSE_BATCH };
-    struct {
-        struct fiemap map;
-        struct fiemap_extent extents[EXTENTS];
-    } f;
+    alignas(struct fiemap) unsigned char storage[sizeof(struct fiemap) + EXTENTS * sizeof(struct fiemap_extent)];
+    struct fiemap *map = (struct fiemap *)storage;
     bool mapped = false;
     while (at < end) {
-        memset(&f, 0, sizeof(f));
-        f.map.fm_start = at;
-        f.map.fm_length = end - at;
-        f.map.fm_flags = FIEMAP_FLAG_SYNC;
-        f.map.fm_extent_count = EXTENTS;
-        if (ioctl(fh->fd, FS_IOC_FIEMAP, &f.map) != 0) {
+        memset(storage, 0, sizeof(storage));
+        map->fm_start = at;
+        map->fm_length = end - at;
+        map->fm_flags = FIEMAP_FLAG_SYNC;
+        map->fm_extent_count = EXTENTS;
+        if (ioctl(fh->fd, FS_IOC_FIEMAP, map) != 0) {
             if (mapped)
                 return errno_status(errno);
             break;
         }
         mapped = true;
-        if (!f.map.fm_mapped_extents)
+        if (!map->fm_mapped_extents)
             break;
         uint64_t stop = at;
-        for (uint32_t i = 0; i < f.map.fm_mapped_extents; i++) {
-            const struct fiemap_extent *e = &f.extents[i];
+        for (uint32_t i = 0; i < map->fm_mapped_extents; i++) {
+            const struct fiemap_extent *e = &map->fm_extents[i];
             uint64_t a = e->fe_logical < at ? at : e->fe_logical, b = e->fe_logical + e->fe_length;
             if (b > end)
                 b = end;
