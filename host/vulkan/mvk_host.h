@@ -23,7 +23,7 @@ struct MvkConnection {
     uint8_t *reply;
     pthread_t thread;
     MimeWake *kick; /* what the thread sleeps on with no call to run. */
-    volatile bool closing;
+    bool closing; /* accessed atomically by the connection and close threads. */
     volatile uint32_t syncing; /* reads of the screen waiting for what the guest posted, see mime_vk_sync. */
 
     /* handle-table chunks never move, allowing recording threads to read while new handles are bound. */
@@ -41,6 +41,7 @@ struct MvkConnection {
     VkPhysicalDevice physical_device;
     MvkDispatch fn;
     bool host_import; /* the device imports guest memory. */
+    bool pageable;    /* the device enabled pageable device-local memory. */
     bool timelines;   /* the device has timeline semaphores, whether the guest asked for them or not. */
     bool hdr_metadata; /* and VK_EXT_hdr_metadata. */
     pthread_mutex_t queue_lock; /* the queues, which the presenting thread submits to as well. */
@@ -147,6 +148,7 @@ void mvk_budget_hook(MvkConnection *c);
 void mvk_budget_forget(VkDevice device);
 /* whether size bytes of device local memory fit now, for what the driver allocates itself. */
 bool mvk_budget_fits(MvkConnection *c, VkDeviceSize size);
+VkResult mvk_budget_allocate(MvkConnection *c, const VkMemoryAllocateInfo *info, uint32_t bits, VkDeviceMemory *memory);
 
 /* vkwsi.c: surfaces and swapchains. */
 extern const char *const mvk_wsi_instance_extensions[];
@@ -175,6 +177,7 @@ void mvk_instance_presented(MvkConnection *c);
 void mvk_wsi_drain(MvkConnection *c);
 /* every guest process's calls posted so far run and their presents shown or kept, for a read of what a window presented. */
 void mime_vk_sync(void);
+void mvk_wsi_drain_until(MvkConnection *c, uint64_t deadline);
 
 /*
  * presents a bottom-first host-rendered image on a guest window, like a single-image swapchain. presentation

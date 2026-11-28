@@ -1159,7 +1159,8 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
         /* video memory the driver may page out, has_pageable. */
         VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT, nullptr, VK_TRUE};
-        if (has_pageable(c, physical, list, count)) {
+        c->pageable = has_pageable(c, physical, list, count);
+        if (c->pageable) {
             bool named_pageable = false, named_priority = false;
             for (uint32_t i = 0; i < n; i++) {
                 named_pageable |= !strcmp(names[i], VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
@@ -1525,6 +1526,7 @@ static void device_adopt(MvkConnection *c, MvkDecoder *d, uint64_t id, MvkConnec
     c->physical_device = s->physical_device;
     c->timelines = s->timelines;
     c->host_import = s->host_import;
+    c->pageable = s->pageable;
     c->import_alignment = s->import_alignment;
     c->video = s->video;
     c->fn = s->fn;
@@ -3409,7 +3411,7 @@ static void *connection_main(void *arg)
         uint64_t put = __atomic_load_n(&h->put, __ATOMIC_ACQUIRE);
         if (put == get) {
             /* drain queued calls, including final destructions, before closing. */
-            if (c->closing)
+            if (__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE))
                 break;
             /* a short spin catches the next call of a busy guest without a kick. */
             uint64_t until = mime_now_ns() + 50000;
@@ -3425,7 +3427,7 @@ static void *connection_main(void *arg)
                 __atomic_store_n(&h->host_idle, 1, __ATOMIC_SEQ_CST);
                 put = __atomic_load_n(&h->put, __ATOMIC_SEQ_CST);
                 if (put == get) {
-                    while (!c->closing && !mime_wake_wait(c->kick, 100) &&
+                    while (!__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE) && !mime_wake_wait(c->kick, 100) &&
                            __atomic_load_n(&h->put, __ATOMIC_SEQ_CST) == get)
                         ;
                 }
@@ -3593,7 +3595,7 @@ void mime_vk_kick(uint64_t index)
 {
     pthread_mutex_lock(&g_lock);
     MvkConnection *c = index < MAX_CONNECTIONS ? g_connections[index] : nullptr;
-    if (c)
+    if (c && !__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE))
         mime_wake_signal(c->kick);
     pthread_mutex_unlock(&g_lock);
 }
@@ -3614,7 +3616,7 @@ void mime_vk_sync(void)
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 1; i < MAX_CONNECTIONS; i++) {
         MvkConnection *c = g_connections[i];
-        if (!c || !c->header)
+        if (!c || !c->header || __atomic_load_n(&c->closing, __ATOMIC_ACQUIRE))
             continue;
         __atomic_add_fetch(&c->syncing, 1, __ATOMIC_ACQ_REL);
         list[count] = c;
@@ -3627,12 +3629,12 @@ void mime_vk_sync(void)
         MvkHeader *h = c->header;
         if (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i])
             mime_wake_signal(c->kick);
-        while (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i] && !c->closing &&
+        while (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i] && !__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE) &&
                !__atomic_load_n(&h->lost, __ATOMIC_ACQUIRE) && mime_now_ns() < until) {
             struct timespec pause = {0, 100000};
             nanosleep(&pause, nullptr);
         }
-        mvk_wsi_drain(c);
+        mvk_wsi_drain_until(c, until);
         __atomic_sub_fetch(&c->syncing, 1, __ATOMIC_ACQ_REL);
     }
 }
@@ -3652,12 +3654,13 @@ void mime_vk_close(uint64_t index)
 {
     pthread_mutex_lock(&g_lock);
     MvkConnection *c = index < MAX_CONNECTIONS ? g_connections[index] : nullptr;
-    if (c)
-        g_connections[index] = nullptr;
+    if (c && !__atomic_load_n(&c->closing, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&c->closing, true, __ATOMIC_RELEASE);
+    else
+        c = nullptr;
     pthread_mutex_unlock(&g_lock);
     if (!c)
         return;
-    c->closing = true;
     mime_wake_signal(c->kick);
     /* a read of a window that sync waits for the connection is done with it first. */
     while (__atomic_load_n(&c->syncing, __ATOMIC_ACQUIRE)) {
@@ -3693,7 +3696,11 @@ void mime_vk_close(uint64_t index)
     free(c->reverse);
     free(c->call);
     free(c->arena);
+    /* A new connection must not reuse the PIO datamatch while it still targets this eventfd. */
+    pthread_mutex_lock(&g_lock);
     mime_wake_destroy(c->vm, c->kick);
+    g_connections[index] = nullptr;
+    pthread_mutex_unlock(&g_lock);
     free(c);
 }
 

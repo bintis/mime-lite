@@ -1491,6 +1491,8 @@ static BOOL counts_add(Counts *c, VkDescriptorType type, uint32_t count)
         return FALSE;
     for (uint32_t i = 0; i < c->types; i++)
         if (c->of[i].type == type) {
+            if (count > UINT32_MAX - c->of[i].count)
+                return FALSE;
             c->of[i].count += count;
             return TRUE;
         }
@@ -1638,7 +1640,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const V
         }
         return r;
     }
-    if (p && known) {
+    if (p && known && p->sets <= p->max_sets && info->descriptorSetCount <= p->max_sets - p->sets) {
         p->sets += info->descriptorSetCount;
         for (uint32_t i = 0; i < need.types; i++)
             if (!counts_add(&p->used, need.of[i].type, need.of[i].count))

@@ -107,8 +107,8 @@ static BOOLEAN presents_through_host(WND *w)
 
 /*
  * query the last Vulkan image: size, client rectangle relative to the window, and host present count. return false if
- * absent; read pixels into g_pixels only when requested. the host waits for the gpu to copy it, so the kernel's lock is
- * left meanwhile: a gpu that does not finish holds the caller, not every processor.
+ * absent; read pixels into g_pixels only when requested. The user lock protects the window tree and the shared
+ * buffers throughout composition while the hypercall releases the kernel lock.
  */
 static BOOLEAN read_presented(WND *top, WND *source, BOOLEAN pixels, ULONG *width, ULONG *height, RECT *client,
                              ULONG64 *serial)

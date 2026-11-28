@@ -26,6 +26,7 @@ typedef unsigned long VisualID;
 #include <vulkan/vulkan_metal.h>
 #endif
 
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,7 @@ typedef unsigned long VisualID;
 #define MAX_PARKED 16
 /* a capture keeps a copy of each frame this long, for the captures that follow it. */
 #define LAST_KEEP_NS 5000000000ull
+#define READBACK_TIMEOUT_NS 2000000000ull
 
 const char *const mvk_wsi_instance_extensions[] = {
     VK_KHR_SURFACE_EXTENSION_NAME,
@@ -167,6 +169,7 @@ struct Presenter {
     MvkTarget placed; /* the last the guest told of its layer, under g_presenters_lock. */
     MvkConnection *conn;
     int refs;
+    unsigned captures;
     pthread_mutex_t lock;
     uint32_t generation;
     bool attached;
@@ -250,6 +253,8 @@ struct Presenter {
     uint8_t *readback_map;
     VkDeviceSize readback_size;
     bool readback_coherent;
+    VkCommandBuffer pending_copy;
+    VkFence pending_copy_fence;
 
     GammaPass gamma;
     MaskPass mask;
@@ -268,6 +273,7 @@ typedef struct PresentJob {
 } PresentJob;
 
 typedef struct MvkWsi {
+    bool capture_drain_closed;
     Swapchain *swapchains;
     /* the presenting thread and its presents, under lock. */
     pthread_t thread;
@@ -316,6 +322,8 @@ typedef struct MvkWsi {
 } MvkWsi;
 
 static pthread_mutex_t g_presenters_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_capture_done = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t g_capture_drain_lock = PTHREAD_MUTEX_INITIALIZER;
 /*
  * the NVIDIA driver frees a state of the whole GPU when a device gets its second swapchain, and a present of any device
  * that tested the state before the driver's lock reads it after, through null. presents hold this shared, a creation
@@ -363,7 +371,7 @@ static MvkWsi *wsi_of(MvkConnection *c)
         DEVICE(SetHdrMetadata, "vkSetHdrMetadataEXT");
 #undef INSTANCE
 #undef DEVICE
-    c->wsi = w;
+    __atomic_store_n(&c->wsi, w, __ATOMIC_RELEASE);
     return w;
 }
 
@@ -558,7 +566,7 @@ void mvk_wsi_create_swapchain(MvkCall *call)
                 type = memory_type(c, req.memoryTypeBits, 0);
             VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, (uint32_t)type};
             result = type < 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY
-                              : c->fn.vkAllocateMemory(c->device, &alloc, nullptr, &s->memory[i]);
+                              : mvk_budget_allocate(c, &alloc, req.memoryTypeBits, &s->memory[i]);
             if (result == VK_SUCCESS)
                 result = c->fn.vkBindImageMemory(c->device, s->images[i], s->memory[i], 0);
             s->released[i] = new_semaphore(c);
@@ -592,8 +600,40 @@ void mvk_wsi_create_swapchain(MvkCall *call)
 
 /* ------------------------------------------------------------------ presenters. */
 
+static uint64_t time_left(uint64_t deadline)
+{
+    uint64_t now = mime_now_ns();
+    return deadline > now ? deadline - now : 0;
+}
+
+static bool lock_until(pthread_mutex_t *lock, uint64_t deadline)
+{
+    int status;
+    while ((status = pthread_mutex_trylock(lock)) == EBUSY && time_left(deadline)) {
+        const struct timespec pause = {0, 100000};
+        nanosleep(&pause, nullptr);
+    }
+    return status == 0;
+}
+
+/* Keep a timed-out copy's resources alive until the GPU is done with them. */
+static bool finish_copy(MvkConnection *c, Presenter *p, uint64_t timeout)
+{
+    if (!p->pending_copy_fence)
+        return true;
+    VkResult result = c->fn.vkWaitForFences(c->device, 1, &p->pending_copy_fence, VK_TRUE, timeout);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
+        return false;
+    c->fn.vkDestroyFence(c->device, p->pending_copy_fence, nullptr);
+    c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &p->pending_copy);
+    p->pending_copy = VK_NULL_HANDLE;
+    p->pending_copy_fence = VK_NULL_HANDLE;
+    return result == VK_SUCCESS;
+}
+
 static void wait_frames(MvkConnection *c, Presenter *p)
 {
+    finish_copy(c, p, UINT64_MAX);
     for (uint32_t i = 0; i < FRAMES; i++)
         if (p->frames[i].fence)
             c->fn.vkWaitForFences(c->device, 1, &p->frames[i].fence, VK_TRUE, UINT64_MAX);
@@ -787,10 +827,14 @@ static void presenter_put(MvkConnection *c, Presenter *p)
         return;
     pthread_mutex_lock(&g_presenters_lock);
     bool last = --p->refs == 0;
-    if (last)
+    if (last) {
         for (int i = 0; i < MAX_PRESENTERS; i++)
             if (g_presenters[i] == p)
                 g_presenters[i] = nullptr;
+        /* Let the owner release GPU resources after capture, never on the capture's caller. */
+        while (p->captures)
+            pthread_cond_wait(&g_capture_done, &g_presenters_lock);
+    }
     pthread_mutex_unlock(&g_presenters_lock);
     if (last) {
         pthread_mutex_lock(&c->queue_lock);
@@ -2414,7 +2458,7 @@ static bool show_ex(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t fami
                     uint32_t index, const MimeUiFrame *frame, MimeRect client, bool re_show)
 {
     MvkWsi *w = c->wsi;
-    if (!p->surface)
+    if (!p->surface || !finish_copy(c, p, 0))
         return false;
     if (!frame->shown || !frame->pixel_width || !frame->pixel_height) {
         if (has_window_images(p)) {
@@ -2808,6 +2852,27 @@ void mvk_wsi_drain(MvkConnection *c)
     pthread_mutex_unlock(&w->lock);
 }
 
+/* A capture must not wait indefinitely for the present queue to drain. */
+void mvk_wsi_drain_until(MvkConnection *c, uint64_t deadline)
+{
+    if (!time_left(deadline) || !lock_until(&g_capture_drain_lock, deadline))
+        return;
+    MvkWsi *w = __atomic_load_n(&c->wsi, __ATOMIC_ACQUIRE);
+    if (w && !w->capture_drain_closed && lock_until(&w->lock, deadline)) {
+        uint64_t left = time_left(deadline);
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        uint64_t ns = (uint64_t)until.tv_nsec + left;
+        until.tv_sec += (time_t)(ns / 1000000000ull);
+        until.tv_nsec = (long)(ns % 1000000000ull);
+        while ((w->first || w->busy) && time_left(deadline) &&
+               !pthread_cond_timedwait(&w->cond, &w->lock, &until))
+            ;
+        pthread_mutex_unlock(&w->lock);
+    }
+    pthread_mutex_unlock(&g_capture_drain_lock);
+}
+
 static void stop_presenting(MvkConnection *c)
 {
     MvkWsi *w = c->wsi;
@@ -3032,6 +3097,9 @@ void mvk_wsi_close(MvkConnection *c)
     MvkWsi *w = c->wsi;
     if (!w)
         return;
+    pthread_mutex_lock(&g_capture_drain_lock);
+    w->capture_drain_closed = true;
+    pthread_mutex_unlock(&g_capture_drain_lock);
     stop_presenting(c);
     while (w->swapchains) {
         Swapchain *s = w->swapchains;
@@ -3045,8 +3113,10 @@ void mvk_wsi_close(MvkConnection *c)
     pthread_mutex_destroy(&w->convert_lock);
     pthread_mutex_destroy(&w->lock);
     pthread_cond_destroy(&w->cond);
+    pthread_mutex_lock(&g_capture_drain_lock);
+    __atomic_store_n(&c->wsi, nullptr, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_capture_drain_lock);
     free(w);
-    c->wsi = nullptr;
 }
 
 /* ------------------------------------------------------------------ images of the host's own. */
@@ -3155,7 +3225,8 @@ static void copy_opaque(void *pixels, uint32_t stride, const uint8_t *from, uint
 }
 
 /* runs commands on the queue of the last present and waits for them, under the presenter's lock. */
-static bool run_once(MvkConnection *c, Presenter *p, void (*fill)(MvkConnection *c, Presenter *p, VkCommandBuffer cmd))
+static bool run_once(MvkConnection *c, Presenter *p, uint64_t deadline,
+                     void (*fill)(MvkConnection *c, Presenter *p, VkCommandBuffer cmd))
 {
     VkCommandBuffer cmd;
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, p->pool,
@@ -3170,31 +3241,24 @@ static bool run_once(MvkConnection *c, Presenter *p, void (*fill)(MvkConnection 
     }
     VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
                                       VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    c->fn.vkBeginCommandBuffer(cmd, &begin);
-    fill(c, p, cmd);
-    c->fn.vkEndCommandBuffer(cmd);
-    VkSubmitInfo submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
-    /*
-     * a queue held by a wait of the program, or a gpu that does not finish, makes the copy fail after the time windows
-     * gives a gpu before it resets it: the caller would hold everyone who waits for it meanwhile.
-     */
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += 2;
-    if (pthread_mutex_timedlock(&c->queue_lock, &until)) {
-        c->fn.vkDestroyFence(c->device, fence, nullptr);
-        c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &cmd);
-        return false;
+    VkResult result = c->fn.vkBeginCommandBuffer(cmd, &begin);
+    if (result == VK_SUCCESS) {
+        fill(c, p, cmd);
+        result = c->fn.vkEndCommandBuffer(cmd);
     }
-    bool ok = c->fn.vkQueueSubmit(p->last_queue, 1, &submit, fence) == VK_SUCCESS;
-    pthread_mutex_unlock(&c->queue_lock);
-    VkResult waited = ok ? c->fn.vkWaitForFences(c->device, 1, &fence, VK_TRUE, 2000000000ull) : VK_SUCCESS;
-    /* the command buffer and the fence of a copy still running are left to the gpu. */
-    if (waited == VK_TIMEOUT)
-        return false;
+    if (result == VK_SUCCESS && time_left(deadline) && lock_until(&c->queue_lock, deadline)) {
+        VkSubmitInfo submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
+        result = c->fn.vkQueueSubmit(p->last_queue, 1, &submit, fence);
+        pthread_mutex_unlock(&c->queue_lock);
+        if (result == VK_SUCCESS) {
+            p->pending_copy = cmd;
+            p->pending_copy_fence = fence;
+            return finish_copy(c, p, time_left(deadline));
+        }
+    }
     c->fn.vkDestroyFence(c->device, fence, nullptr);
     c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &cmd);
-    return ok && waited == VK_SUCCESS;
+    return false;
 }
 
 static void copy_shown(MvkConnection *c, Presenter *p, VkCommandBuffer cmd)
@@ -3225,11 +3289,15 @@ static void copy_shown(MvkConnection *c, Presenter *p, VkCommandBuffer cmd)
 }
 
 /* the first capture of a window that keeps no copy takes the guest image it last presented, still as it was shown. */
-static bool keep_shown(MvkConnection *c, Presenter *p)
+static bool keep_shown(MvkConnection *c, Presenter *p, uint64_t deadline)
 {
     Swapchain *s = p->shown_from;
     if (!s || !s->images[p->shown_index] || !p->pool || !p->last_queue)
         return false;
+    for (uint32_t i = 0; i < FRAMES; i++)
+        if (p->frames[i].fence &&
+            c->fn.vkWaitForFences(c->device, 1, &p->frames[i].fence, VK_TRUE, time_left(deadline)) != VK_SUCCESS)
+            return false;
     VkFormat format = is_srgb(s->format) ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM;
     if (!make_last(c, p, p->shown_extent, format))
         return false;
@@ -3237,7 +3305,7 @@ static bool keep_shown(MvkConnection *c, Presenter *p)
     MimeMonitorColor ignored;
     if (s->space && convert_target(c, p, p->space ? &p->standard : &p->convert, p->shown_extent, SPACE_SDR))
         p->tone = tone_of(s, display_hdr(&ignored));
-    if (!run_once(c, p, copy_shown))
+    if (!run_once(c, p, deadline, copy_shown))
         return false;
     p->last_valid = true;
     return true;
@@ -3265,16 +3333,22 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
 {
     /* where a window has one presenter, the image is the last one presented and the window it was made for is the one asked. */
     bool layers = mime_ui_vk_layers();
+    uint64_t deadline = pixels ? mime_now_ns() + READBACK_TIMEOUT_NS : 0;
     /* the pixels are the last frame the program presented, which may still be on its way. */
     if (pixels)
         mime_vk_sync();
-    pthread_mutex_lock(&g_presenters_lock);
+    if (pixels) {
+        if (!lock_until(&g_presenters_lock, deadline))
+            return false;
+    } else {
+        pthread_mutex_lock(&g_presenters_lock);
+    }
     Presenter *p = nullptr;
     for (int i = 0; i < MAX_PRESENTERS; i++) {
         Presenter *q = g_presenters[i];
         if (q && q->window == window && (layers ? q->source == source : (!source || q->last_source == source))) {
             p = q;
-            p->refs++;
+            p->captures++;
             break;
         }
     }
@@ -3294,12 +3368,12 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
             *serial = p->info_serial;
         }
         pthread_mutex_unlock(&p->info_lock);
-        presenter_put(c, p);
-        return ok;
+        goto done;
     }
-    pthread_mutex_lock(&p->lock);
+    if (!lock_until(&p->lock, deadline))
+        goto done;
     p->want_last_until = mime_now_ns() + LAST_KEEP_NS;
-    if ((!p->last_valid && !keep_shown(c, p)) || !p->pool || !p->last_queue)
+    if (!finish_copy(c, p, 0) || (!p->last_valid && !keep_shown(c, p, deadline)) || !p->pool || !p->last_queue)
         goto out;
     *width = p->last_extent.width;
     *height = p->last_extent.height;
@@ -3349,7 +3423,7 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
             goto out;
         p->readback_size = size;
     }
-    if (run_once(c, p, copy_last)) {
+    if (run_once(c, p, deadline, copy_last)) {
         if (!p->readback_coherent) {
             VkMappedMemoryRange range = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, p->readback_memory, 0,
                                          VK_WHOLE_SIZE};
@@ -3361,7 +3435,11 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
     }
 out:
     pthread_mutex_unlock(&p->lock);
-    presenter_put(c, p);
+done:
+    pthread_mutex_lock(&g_presenters_lock);
+    if (!--p->captures && !p->refs)
+        pthread_cond_broadcast(&g_capture_done);
+    pthread_mutex_unlock(&g_presenters_lock);
     return ok;
 }
 
