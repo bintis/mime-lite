@@ -69,12 +69,19 @@ void xb_reserve(XBuf *b, UINT more)
 {
     if (b->failed)
         return;
+    const UINT max_chars = (UINT)(SIZE_MAX / sizeof(WCHAR));
+    if (b->length >= max_chars || more >= max_chars - b->length) {
+        b->failed = TRUE;
+        return;
+    }
     UINT need = b->length + more + 1;
     if (need <= b->cap)
         return;
     UINT cap = b->cap ? b->cap : 64;
-    while (cap < need)
-        cap += cap / 2 + 16;
+    while (cap < need) {
+        UINT grow = cap / 2 + 16;
+        cap = grow > max_chars - cap ? max_chars : cap + grow;
+    }
     WCHAR *s = xd_realloc(b->s, (SIZE_T)cap * sizeof(WCHAR));
     if (!s) {
         b->failed = TRUE;

@@ -553,6 +553,8 @@ HRESULT xd_create_template(BOOL v6, REFIID riid, void **out);
 HRESULT xd_create_sax_reader(UINT flags, REFIID riid, void **out);
 /* the schema cache, schema.c: XMLSchemaCache60 / IXMLDOMSchemaCollection2. */
 HRESULT xd_create_schema_cache(UINT flags, REFIID riid, void **out);
+HRESULT xd_create_namespace_manager(REFIID riid, void **out);
+HRESULT xd_create_sax_writer(REFIID riid, void **out);
 /* every byte a stream gives, from an IStream or an ISequentialStream. */
 HRESULT xd_read_stream(IUnknown *object, BYTE **data, UINT *size);
 
@@ -572,6 +574,8 @@ typedef struct XClass {
 #define XK_TEMPLATE 1
 #define XK_SAXREADER 2
 #define XK_SCHEMACACHE 3
+#define XK_NAMESPACEMANAGER 4
+#define XK_SAXWRITER 5
 
 HRESULT xd_get_class_object(const XClass *classes, UINT count, REFCLSID clsid, REFIID riid, void **out);
 HRESULT xd_can_unload(void);

@@ -273,6 +273,16 @@
 "ThreadingModel"="Both"
 
 ; msxml6.dll
+; MXXMLWriter60
+[HKCR\CLSID\{88D96A0F-F192-11D4-A65F-0040963251E5}\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\msxml6.dll"
+"ThreadingModel"="Both"
+
+; MXNamespaceManager60
+[HKCR\CLSID\{88D96A11-F192-11D4-A65F-0040963251E5}\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\msxml6.dll"
+"ThreadingModel"="Both"
+
 ; SAXXMLReader60
 [HKCR\CLSID\{88D96A0C-F192-11D4-A65F-0040963251E5}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\msxml6.dll"

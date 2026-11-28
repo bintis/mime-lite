@@ -896,7 +896,9 @@ NODE *parse_line(const WCHAR *line, LINESRC *more, BOOL colon_is_token, int *err
     str_get(&p.buf);
     p.more = more;
     p.colon_is_token = colon_is_token;
-    NODE *n = parse_s0(&p);
+    /* A blank logical line is not a command. Leave the prior batch result alone. */
+    skip_blank(&p);
+    NODE *n = peek(&p) ? parse_s0(&p) : nullptr;
     if (n && !p.error) {
         skip_blank(&p);
         WCHAR c = peek(&p);

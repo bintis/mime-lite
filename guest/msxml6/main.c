@@ -3,6 +3,7 @@
  * the engine is in guest/lib/xmldom.
  */
 #include <xmldom/xmldom.h>
+#include <mime/win32/msxml-writer.h>
 
 #define BASE_FLAGS (XDF_ASYNC | XDF_VALIDATE | XDF_FORCED_RESYNC | XDF_PROHIBIT_DTD | XDF_XPATH | XDF_V6)
 
@@ -13,6 +14,9 @@ static const XClass classes[] = {
     {&CLSID_XMLSchemaCache60, XDF_V6, L"Msxml2.XMLSchemaCache.6.0", nullptr, L"XML Schema Cache 6.0", XK_SCHEMACACHE},
     {&CLSID_XSLTemplate60, XDF_V6, L"Msxml2.XSLTemplate.6.0", nullptr, L"XSL Template 6.0", XK_TEMPLATE},
     {&CLSID_SAXXMLReader60, XDF_V6, L"Msxml2.SAXXMLReader.6.0", nullptr, L"SAX XML Reader 6.0", XK_SAXREADER},
+    {&CLSID_MXNamespaceManager60, XDF_V6, L"Msxml2.MXNamespaceManager.6.0", nullptr,
+     L"XML Namespace Manager 6.0", XK_NAMESPACEMANAGER},
+    {&CLSID_MXXMLWriter60, XDF_V6, L"Msxml2.MXXMLWriter.6.0", nullptr, L"XML Writer 6.0", XK_SAXWRITER},
 };
 
 static HMODULE g_module;

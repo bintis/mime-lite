@@ -487,6 +487,7 @@ static const CMDDEF internal_table[] = {
     {L"md", internal_md},         {L"mkdir", internal_md},    {L"rd", internal_rd},       {L"rmdir", internal_rd},
     {L"path", internal_path},     {L"goto", internal_goto},   {L"shift", internal_shift}, {L"cls", internal_cls},
     {L"call", internal_call},     {L"verify", internal_verify}, {L"ver", internal_ver},   {L"vol", internal_vol},
+    {L"chcp", internal_chcp},
     {L"exit", internal_exit},     {L"setlocal", internal_setlocal}, {L"endlocal", internal_endlocal},
     {L"title", internal_title},   {L"start", internal_start}, {L"dpath", internal_path},  {L"keys", internal_break},
     {L"move", internal_move},     {L"pushd", internal_pushd}, {L"popd", internal_popd},   {L"assoc", internal_assoc},

@@ -492,10 +492,17 @@ static void b8_put(XBuf8 *b, const BYTE *data, UINT n)
 {
     if (b->failed)
         return;
-    if (b->length + n > b->cap) {
+    if (n > (UINT)-1 - b->length) {
+        b->failed = TRUE;
+        return;
+    }
+    UINT need = b->length + n;
+    if (need > b->cap) {
         UINT cap = b->cap ? b->cap : 256;
-        while (cap < b->length + n)
-            cap += cap / 2 + 64;
+        while (cap < need) {
+            UINT grow = cap / 2 + 64;
+            cap = grow > (UINT)-1 - cap ? (UINT)-1 : cap + grow;
+        }
         BYTE *p = xd_realloc(b->p, cap);
         if (!p) {
             b->failed = TRUE;

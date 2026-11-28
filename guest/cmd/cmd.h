@@ -294,6 +294,7 @@ int internal_setlocal(const WCHAR *args, NODE *node);
 int internal_endlocal(const WCHAR *args, NODE *node);
 int internal_set(const WCHAR *args, NODE *node);
 int internal_echo(const WCHAR *args, NODE *node);
+int internal_chcp(const WCHAR *args, NODE *node);
 int internal_cd(const WCHAR *args, NODE *node);
 int internal_pushd(const WCHAR *args, NODE *node);
 int internal_popd(const WCHAR *args, NODE *node);
