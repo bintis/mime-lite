@@ -58,6 +58,8 @@ enum {
 
 static int g_vcpu_mmap_size;
 static struct kvm_cpuid2 *g_cpuid;
+static bool g_xapic;
+static bool g_mwaitx;
 static volatile bool g_dump_requested;
 static volatile bool g_profiling;
 static void profile_sample(MimeVcpu *vcpu);
@@ -177,6 +179,58 @@ static void cpuid_vendor(struct kvm_cpuid_entry2 *e, const char *vendor)
     memcpy(&e->ebx, vendor, 4);
     memcpy(&e->ecx, vendor + 4, 4);
     memcpy(&e->edx, vendor + 8, 4);
+}
+
+static void host_cpuid(uint32_t function, uint32_t index, uint32_t out[4])
+{
+    __asm__ volatile("cpuid" : "=a"(out[0]), "=b"(out[1]), "=c"(out[2]), "=d"(out[3]) : "a"(function), "c"(index));
+}
+
+/*
+ * amd's avic runs the reads and writes of the local apic in the guest, with no exit for an end of interrupt or an
+ * ipi to a running processor. it does so for the msrs of x2apic mode only on processors with x2avic, zen 4 and
+ * later: before those the guest is left in xapic mode, whose registers are memory. without avic that memory is
+ * emulated an instruction at a time and x2apic is the cheaper one.
+ */
+static bool host_wants_xapic(uint32_t vcpu_count)
+{
+    char on = 'N';
+    int fd = open("/sys/module/kvm_amd/parameters/avic", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, &on, 1);
+    close(fd);
+    if (n != 1 || (on != 'Y' && on != '1'))
+        return false;
+    uint32_t host[4];
+    host_cpuid(0x80000000, 0, host);
+    if (host[0] < 0x8000000A)
+        return false;
+    host_cpuid(0x8000000A, 0, host);
+    /* an xapic id is eight bits and 255 names every processor. */
+    return (host[3] & (1u << 13)) && !(host[3] & (1u << 18)) && vcpu_count <= 255;
+}
+
+/*
+ * mwait run by the guest itself: an idle processor that waits in it is woken by a write of another one with no
+ * exit on either side, where a halt costs both an exit and the wait for a thread of the host. only mwaitx ends
+ * such a wait by a timer of its own, so the guest is told of that one alone. it must be asked for before the
+ * first vcpu exists.
+ */
+static bool guest_runs_mwaitx(MimeVm *vm)
+{
+    uint32_t host[4];
+    host_cpuid(0x80000000, 0, host);
+    if (host[0] < 0x80000001)
+        return false;
+    host_cpuid(0x80000001, 0, host);
+    if (!(host[2] & (1u << 29)))
+        return false;
+    int exits = ioctl(vm->vm_fd, KVM_CHECK_EXTENSION, KVM_CAP_X86_DISABLE_EXITS);
+    if (exits <= 0 || !(exits & KVM_X86_DISABLE_EXITS_MWAIT))
+        return false;
+    struct kvm_enable_cap cap = {.cap = KVM_CAP_X86_DISABLE_EXITS, .args = {KVM_X86_DISABLE_EXITS_MWAIT}};
+    return ioctl(vm->vm_fd, KVM_ENABLE_CAP, &cap) == 0;
 }
 
 /*
@@ -422,6 +476,8 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     vm->triple_event = ioctl(vm->vm_fd, KVM_ENABLE_CAP, &triple) == 0;
     if (!vm->triple_event)
         mime_error("kvm cannot report the state of a triple fault: %s", strerror(errno));
+    g_xapic = host_wants_xapic(vm->vcpu_count);
+    g_mwaitx = guest_runs_mwaitx(vm);
     if (!load_cpuid(vm))
         return false;
     if (!cpuid_has(0x80000001, 3, 26)) {
@@ -608,18 +664,34 @@ static bool setup_vcpu(MimeVcpu *vcpu)
     sregs.cr3 = vm->boot->ttbr1_phys;
     sregs.cr4 = CR4_PAE | CR4_OSFXSR | CR4_OSXMMEXCPT;
     sregs.efer = EFER_SCE | EFER_LME | EFER_LMA | EFER_NXE;
+    /* the local apic is handed over enabled, in x2apic mode unless the host runs xapic mode without exits. */
+    sregs.apic_base |= 1ull << 11;
+    if (!g_xapic)
+        sregs.apic_base |= 1ull << 10;
     if (ioctl(vcpu->fd, KVM_SET_SREGS, &sregs) != 0) {
         mime_error("KVM_SET_SREGS failed: %s", strerror(errno));
         return false;
     }
 
-    /* the guest's TSC runs with the host's, so both read the same clock. */
-    struct kvm_msrs *msrs = calloc(1, sizeof(*msrs) + sizeof(struct kvm_msr_entry));
-    msrs->nmsrs = 1;
-    msrs->entries[0].index = MSR_IA32_TSC;
-    msrs->entries[0].data = __rdtsc();
-    ioctl(vcpu->fd, KVM_SET_MSRS, msrs);
-    free(msrs);
+    /*
+     * the guest's TSC runs with the host's, so both read the same clock: no offset at all. a value written
+     * instead lands late by the time the write took, and kvm gives a processor written after another one was
+     * made an offset of its own, so the processors of a guest read tens of microseconds apart.
+     */
+    bool same_tsc = false;
+#ifdef KVM_VCPU_TSC_CTRL
+    uint64_t tsc_offset = 0;
+    struct kvm_device_attr tsc = {.group = KVM_VCPU_TSC_CTRL, .attr = KVM_VCPU_TSC_OFFSET, .addr = (uint64_t)&tsc_offset};
+    same_tsc = ioctl(vcpu->fd, KVM_SET_DEVICE_ATTR, &tsc) == 0;
+#endif
+    if (!same_tsc) {
+        struct kvm_msrs *msrs = calloc(1, sizeof(*msrs) + sizeof(struct kvm_msr_entry));
+        msrs->nmsrs = 1;
+        msrs->entries[0].index = MSR_IA32_TSC;
+        msrs->entries[0].data = __rdtsc();
+        ioctl(vcpu->fd, KVM_SET_MSRS, msrs);
+        free(msrs);
+    }
     return true;
 }
 
@@ -689,6 +761,7 @@ static void *vcpu_main(void *arg)
         int khz = ioctl(vcpu->fd, KVM_GET_TSC_KHZ, 0);
         vm->tsc_hz = khz > 0 ? (uint64_t)khz * 1000 : 0;
         vm->boot->timer_frequency = vm->tsc_hz;
+        vm->boot->idle_mwaitx = g_mwaitx;
         struct timespec now;
         clock_gettime(CLOCK_REALTIME, &now);
         vm->boot->boot_filetime = mime_unix_to_filetime(now);
