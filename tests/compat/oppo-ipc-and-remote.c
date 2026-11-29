@@ -308,6 +308,45 @@ static int test_native_afd_recv(void)
     return 0;
 }
 
+static DWORD WINAPI cs_worker_thread(LPVOID param)
+{
+    CRITICAL_SECTION *cs = (CRITICAL_SECTION *)param;
+    EnterCriticalSection(cs);
+    LeaveCriticalSection(cs);
+    return 0;
+}
+
+static int test_unbalanced_leave_cs(void)
+{
+    CRITICAL_SECTION cs;
+    InitializeCriticalSection(&cs);
+
+    /* Unbalanced double LeaveCriticalSection must not underflow LockCount below -1
+     * or wedge subsequent EnterCriticalSection callers (repro of pantaConnSDKDll.dll). */
+    EnterCriticalSection(&cs);
+    LeaveCriticalSection(&cs);
+    LeaveCriticalSection(&cs);
+
+    if (!TryEnterCriticalSection(&cs)) {
+        DeleteCriticalSection(&cs);
+        return fail("TryEnterCriticalSection after double leave");
+    }
+    LeaveCriticalSection(&cs);
+    LeaveCriticalSection(&cs);
+
+    HANDLE th = CreateThread(nullptr, 0, cs_worker_thread, &cs, 0, nullptr);
+    if (!th) {
+        DeleteCriticalSection(&cs);
+        return fail("CreateThread cs_worker_thread");
+    }
+    DWORD w = WaitForSingleObject(th, 3000);
+    CloseHandle(th);
+    DeleteCriticalSection(&cs);
+    if (w != WAIT_OBJECT_0)
+        return fail("EnterCriticalSection wedged after double leave");
+    return 0;
+}
+
 void mainCRTStartup(void)
 {
     LPWSTR cmd = GetCommandLineW();
@@ -322,6 +361,7 @@ void mainCRTStartup(void)
     if (!rc) rc = test_imm_font_a();
     if (!rc) rc = test_wts_wait_system_event();
     if (!rc) rc = test_native_afd_recv();
+    if (!rc) rc = test_unbalanced_leave_cs();
     if (!rc)
         write_str("REGRESSION PASS\n");
     ExitProcess((UINT)rc);

@@ -217,6 +217,12 @@ NTDLL_EXPORT BOOLEAN NTAPI RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION cs)
 
 NTDLL_EXPORT NTSTATUS NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION cs)
 {
+    /* Windows' fast path checks --RecursionCount != 0 (dec + jnz), so an unbalanced extra
+     * LeaveCriticalSection on an unowned section never underflows LockCount below -1 and
+     * cannot wedge subsequent EnterCriticalSection callers. Guard RecursionCount <= 0 here
+     * to keep both RecursionCount and LockCount intact. */
+    if (cs->RecursionCount <= 0)
+        return STATUS_SUCCESS;
     if (--cs->RecursionCount > 0)
         return STATUS_SUCCESS;
     cs->OwningThread = nullptr;
