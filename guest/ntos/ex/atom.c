@@ -7,6 +7,7 @@
 
 #define MAX_ATOMS 0x4000
 #define MAX_NAME 255
+#define ATOM_BUCKETS 1024
 #define FIRST_STRING_ATOM 0xC000
 #define ATOM_PINNED 0x01
 
@@ -16,12 +17,15 @@ typedef struct ATOM_ENTRY {
     USHORT Count; /* 0 for a free slot */
     USHORT Flags;
     USHORT Length;
+    USHORT Next; /* next occupied slot in the bucket plus one, or zero */
     WCHAR Name[MAX_NAME];
 } ATOM_ENTRY;
 
 typedef struct ATOM_TABLE {
     ATOM_ENTRY *Atoms[MAX_ATOMS];
+    USHORT Buckets[ATOM_BUCKETS];
     ULONG Used;
+    ULONG Free; /* slots below this index are all occupied */
 } ATOM_TABLE;
 
 /* the session table; jobs that restrict global atoms get a private one, made on first use. */
@@ -96,11 +100,20 @@ static BOOLEAN same(const ATOM_ENTRY *e, const WCHAR *name, ULONG chars)
     return TRUE;
 }
 
-static int lookup(ATOM_TABLE *t, const WCHAR *name, ULONG chars)
+/* Use the same case folding as the exact name comparison. */
+static USHORT *bucket_of(ATOM_TABLE *t, const WCHAR *name, ULONG chars)
 {
-    for (ULONG i = 0; i < MAX_ATOMS; i++)
-        if (t->Atoms[i] && t->Atoms[i]->Count && same(t->Atoms[i], name, chars))
-            return (int)i;
+    ULONG hash = 0;
+    for (ULONG i = 0; i < chars; i++)
+        hash = hash * 31 + RtlUpcaseUnicodeChar(name[i]);
+    return &t->Buckets[hash % ATOM_BUCKETS];
+}
+
+static int lookup(ATOM_TABLE *t, USHORT link, const WCHAR *name, ULONG chars)
+{
+    for (; link; link = t->Atoms[link - 1]->Next)
+        if (same(t->Atoms[link - 1], name, chars))
+            return (int)link - 1;
     return -1;
 }
 
@@ -150,13 +163,14 @@ static NTSTATUS add_atom(PWSTR user_name, ULONG length, PUSHORT user_atom)
         return STATUS_INVALID_PARAMETER;
     ATOM_TABLE *t = table_of_caller();
     lock();
-    int index = lookup(t, name, chars);
+    USHORT *bucket = bucket_of(t, name, chars);
+    int index = lookup(t, *bucket, name, chars);
     if (index >= 0) {
         ATOM_ENTRY *e = t->Atoms[index];
         if (!(e->Flags & ATOM_PINNED) && e->Count < 0xFFFF)
             e->Count++;
     } else {
-        for (ULONG i = 0; i < MAX_ATOMS && index < 0; i++)
+        for (ULONG i = t->Free; i < MAX_ATOMS && index < 0; i++)
             if (!t->Atoms[i] || !t->Atoms[i]->Count)
                 index = (int)i;
         if (index < 0) {
@@ -173,7 +187,10 @@ static NTSTATUS add_atom(PWSTR user_name, ULONG length, PUSHORT user_atom)
         e->Flags = 0;
         e->Length = (USHORT)chars;
         memcpy(e->Name, name, chars * sizeof(WCHAR));
+        e->Next = *bucket;
+        *bucket = (USHORT)(index + 1);
         t->Used++;
+        t->Free = (ULONG)index + 1;
     }
     unlock();
     return store_atom(user_atom, (USHORT)(FIRST_STRING_ATOM + index));
@@ -204,7 +221,7 @@ NTSTATUS NTAPI NtFindAtom(PWSTR user_name, ULONG length, PUSHORT user_atom)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     ATOM_TABLE *t = table_of_caller();
     lock();
-    int index = lookup(t, name, chars);
+    int index = lookup(t, *bucket_of(t, name, chars), name, chars);
     unlock();
     if (index < 0)
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -219,7 +236,7 @@ USHORT NTAPI MimeFindGlobalAtom(PCWSTR name)
         return 0;
     ATOM_TABLE *t = table_of_caller();
     lock();
-    int index = lookup(t, name, chars);
+    int index = lookup(t, *bucket_of(t, name, chars), name, chars);
     unlock();
     return index < 0 ? 0 : (USHORT)(FIRST_STRING_ATOM + index);
 }
@@ -235,8 +252,16 @@ NTSTATUS NTAPI NtDeleteAtom(USHORT atom)
     NTSTATUS status = STATUS_INVALID_HANDLE;
     if (e) {
         status = STATUS_SUCCESS;
-        if (!(e->Flags & ATOM_PINNED) && !--e->Count)
+        if (!(e->Flags & ATOM_PINNED) && !--e->Count) {
+            ULONG slot = atom - FIRST_STRING_ATOM;
+            USHORT *link = bucket_of(t, e->Name, e->Length);
+            while (*link != slot + 1)
+                link = &t->Atoms[*link - 1]->Next;
+            *link = e->Next;
             t->Used--;
+            if (slot < t->Free)
+                t->Free = slot;
+        }
     }
     unlock();
     return status;

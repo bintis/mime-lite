@@ -123,6 +123,8 @@ static const WRT_CLASS g_iterator_classes[CB_VECTOR_KINDS] = {
                             {&IID_IIteratorPackage},
                             0,
                             iterator_destroy},
+    [CB_VECTOR_RADIOS] = {L"Windows.Foundation.Collections.IIterator`1<Windows.Devices.Radios.Radio>",
+                          1, {&IID_IIteratorRadio}, 0, iterator_destroy},
 };
 
 /* ------------------------------------------------------------------ the iterable */
@@ -257,6 +259,8 @@ static const WRT_CLASS g_classes[CB_VECTOR_KINDS] = {
                             {&IID_IVectorViewPackage, &IID_IIterablePackage},
                             0,
                             vector_destroy},
+    [CB_VECTOR_RADIOS] = {L"Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Radios.Radio>",
+                          2, {&IID_IVectorViewRadio, &IID_IIterableRadio}, 0, vector_destroy},
 };
 
 HRESULT CbNewVectorView(CB_VECTOR_KIND kind, void **items, UINT32 count, void **view)

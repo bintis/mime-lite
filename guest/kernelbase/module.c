@@ -692,6 +692,8 @@ BOOL WINAPI K32GetModuleInformation(HANDLE process, HMODULE module, LPMODULEINFO
     return TRUE;
 }
 
+static BOOL process_image_name(HANDLE process, PWSTR out, DWORD *chars, BOOL native);
+
 static DWORD copy_name(const WCHAR *from, LPWSTR name, DWORD size)
 {
     DWORD n = (DWORD)wcslen(from);
@@ -704,9 +706,29 @@ static DWORD copy_name(const WCHAR *from, LPWSTR name, DWORD size)
     return n;
 }
 
+static DWORD other_process_image_name(HANDLE process, LPWSTR name, DWORD size, BOOL base_only)
+{
+    WCHAR path[MAX_PATH * 4];
+    DWORD chars = RTL_NUMBER_OF(path);
+    if (!process_image_name(process, path, &chars, FALSE))
+        return 0;
+    const WCHAR *from = path;
+    if (base_only) {
+        const WCHAR *slash = wcsrchr(path, L'\\');
+        const WCHAR *fslash = wcsrchr(path, L'/');
+        if (fslash && (!slash || fslash > slash))
+            slash = fslash;
+        if (slash)
+            from = slash + 1;
+    }
+    return copy_name(from, name, size);
+}
+
 DWORD WINAPI K32GetModuleBaseNameW(HANDLE process, HMODULE module, LPWSTR name, DWORD size)
 {
     if (!is_current_process(process)) {
+        if (!module)
+            return other_process_image_name(process, name, size, TRUE);
         MODULEENTRY32W m;
         return other_module(process, module, &m) ? copy_name(m.szModule, name, size) : 0;
     }
@@ -731,6 +753,8 @@ DWORD WINAPI K32GetModuleBaseNameA(HANDLE process, HMODULE module, LPSTR name, D
 DWORD WINAPI K32GetModuleFileNameExW(HANDLE process, HMODULE module, LPWSTR name, DWORD size)
 {
     if (!is_current_process(process)) {
+        if (!module)
+            return other_process_image_name(process, name, size, FALSE);
         MODULEENTRY32W m;
         return other_module(process, module, &m) ? copy_name(m.szExePath, name, size) : 0;
     }

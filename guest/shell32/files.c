@@ -379,6 +379,68 @@ SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR path, DWORD attributes, SHFILEIN
     return result;
 }
 
+SHSTDAPI HRESULT WINAPI SHGetLocalizedName(PCWSTR path, PWSTR module, UINT chars, int *id)
+{
+    if (!path || !*path || !module || !chars || !id)
+        return E_INVALIDARG;
+
+    WCHAR full[MAX_PATH], ini[MAX_PATH], entry[MAX_PATH * 2];
+    DWORD len = GetFullPathNameW(path, RTL_NUMBER_OF(full), full, nullptr);
+    if (!len)
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (len >= RTL_NUMBER_OF(full))
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    DWORD attributes = GetFileAttributesW(full);
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    DWORD read = 0;
+    if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+        const WCHAR *suffix = full[len - 1] == L'\\' ? L"desktop.ini" : L"\\desktop.ini";
+        if (len + wcslen(suffix) < RTL_NUMBER_OF(ini)) {
+            wcscpy(ini, full);
+            wcscat(ini, suffix);
+            read = GetPrivateProfileStringW(L".ShellClassInfo", L"LocalizedResourceName", L"", entry,
+                                            RTL_NUMBER_OF(entry), ini);
+        }
+        if (len > 3 && full[len - 1] == L'\\')
+            full[--len] = 0;
+    }
+    if (!read) {
+        const WCHAR *name = wcsrchr(full, L'\\');
+        if (name && name[1]) {
+            name++;
+            SIZE_T parent = name - full;
+            if (parent + RTL_NUMBER_OF(L"desktop.ini") <= RTL_NUMBER_OF(ini)) {
+                memcpy(ini, full, parent * sizeof(WCHAR));
+                wcscpy(ini + parent, L"desktop.ini");
+                read = GetPrivateProfileStringW(L"LocalizedFileNames", name, L"", entry,
+                                                RTL_NUMBER_OF(entry), ini);
+            }
+        }
+    }
+    if (!read || read == RTL_NUMBER_OF(entry) - 1 || entry[0] != L'@')
+        return HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND);
+
+    /* The INI stores an indirect string (@module,-id), not the localized text. */
+    WCHAR *comma = wcsrchr(entry, L',');
+    if (!comma || comma <= entry + 1 || comma[1] != L'-' || !comma[2])
+        return HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND);
+    unsigned number = 0;
+    for (const WCHAR *p = comma + 2; *p; p++) {
+        if (*p < L'0' || *p > L'9' || number > (0x7fffffffU - (*p - L'0')) / 10)
+            return HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND);
+        number = number * 10 + (*p - L'0');
+    }
+    SIZE_T module_len = comma - (entry + 1);
+    if (module_len >= chars)
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    memcpy(module, entry + 1, module_len * sizeof(WCHAR));
+    module[module_len] = 0;
+    *id = (int)number;
+    return S_OK;
+}
+
 /* No Windows recycle-bin provider exists. In particular, do not empty any
  * host trash or report that discarded user files were deleted. */
 DECLSPEC_EXPORT HRESULT WINAPI SHEmptyRecycleBinW(HWND owner, LPCWSTR root, DWORD flags)

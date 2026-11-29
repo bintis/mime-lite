@@ -382,6 +382,20 @@ NTSTATUS Mx32QueryInformationThread(const ULONG *a)
         store32(a[4], NT_SUCCESS(status) ? sizeof(ULONG) : needed > 4 ? needed - 4 : needed);
         return status;
     }
+    case 21: { /* ThreadLastSystemCall */
+        if (length != 8 && length != 16)
+            return STATUS_INFO_LENGTH_MISMATCH;
+        if ((ULONG_PTR)out & 3)
+            return STATUS_DATATYPE_MISALIGNMENT;
+        struct { ULONG64 arg; ULONG number, pad; ULONG64 wait; } native = {};
+        status = NtQueryInformationThread(thread, klass, &native, sizeof(native), nullptr);
+        if (!NT_SUCCESS(status))
+            return status;
+        ULONG packed[4] = {(ULONG)native.arg, native.number & 0xffff, (ULONG)native.wait, (ULONG)(native.wait >> 32)};
+        memcpy(out, packed, length);
+        store32(a[4], length);
+        return STATUS_SUCCESS;
+    }
     case ThreadNameInformation:
         return query_string32(query_thread_string, a);
     default:

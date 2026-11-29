@@ -223,6 +223,9 @@ static const WRT_CLASS g_classes[CB_ASYNC_KINDS] = {
                           {&IID_IAsyncOperationConnectionProfile, &IID_IAsyncInfo},
                           0,
                           async_destroy},
+    [CB_ASYNC_RADIOS] = {
+        L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.Devices.Radios.Radio>>",
+        2, {&IID_IAsyncOperationRadioVector, &IID_IAsyncInfo}, 0, async_destroy},
 };
 
 HRESULT CbAsyncFinished(CB_ASYNC_KIND kind, HRESULT error, BOOLEAN flag, IUnknown *object, void **operation)

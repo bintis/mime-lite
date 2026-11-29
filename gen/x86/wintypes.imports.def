@@ -1,0 +1,4 @@
+LIBRARY wintypes.dll
+EXPORTS
+    RoParseTypeName@12
+    RoResolveNamespace@32

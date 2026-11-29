@@ -517,6 +517,7 @@ typedef struct W32PROCESS {
     MIME_CLIENT_INFO Client;
     BOOLEAN ClientValid;
     BOOLEAN Wow;        /* a 32-bit program, its structures are converted at its boundary. */
+    UCHAR WheelRouting; /* NtUserSetProcessMousewheelRoutingMode: 0 for the system's, 1 the focus, 2 the pointer. */
     struct W32GPU *Gpu; /* gpu.c. */
     struct W32VK *Vk;   /* vulkan.c. */
     struct W32AUDIO *Audio; /* audio.c. */
@@ -536,6 +537,7 @@ typedef struct QUEUED_MESSAGE {
     ULONG_PTR ExtraInfo;
     ULONG Kind; /* QM_* */
     ULONG Origin; /* IMO_* of an input message: the hardware, SendInput or the system. */
+    HWND Under;   /* the top level window over the point of a mouse event when it was queued, InputTopAt. */
     union {
         MimeInputEvent Input;
         WINDOWPLACEMENT Placement;
@@ -612,10 +614,13 @@ typedef struct W32THREAD {
     ULONG CallbackDepth;
     ULONG LastRead;          /* tick of the last time the thread looked at its queue. */
     BOOLEAN InWait;          /* sleeping in a message wait or in a send, serving its queue. */
+    SENT_MESSAGE *Sending;   /* the message it waits to have answered, the innermost when sends nest. */
     struct HOOK *CurrentHook; /* the hook procedure running, for CallNextHookEx. */
     BOOLEAN Destroying;
     HCURSOR Cursor;
+    struct CURICON *CursorLock; /* the object of Cursor, which stays alive while the thread shows it. */
     LONG CursorShowCount;
+    BOOLEAN CursorMade; /* Cursor was set: before, the queue of a thread has the wait cursor of the system. */
     struct W32DESKTOP *Desktop;  /* referenced, winsta.c. */
     HANDLE DesktopHandle;
     HWND TsfSink;          /* text services window for host input methods, ime.c. */
@@ -671,6 +676,8 @@ ULONG MsgSendSystem(HANDLE tid, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
                     PKEVENT *events, ULONG event_count, LRESULT *result);
 extern LIST_ENTRY W32Processes;
 W32THREAD *W32LookupThread(HANDLE tid);
+W32THREAD *W32NextThread(W32THREAD *after);
+BOOLEAN W32InputAttached(void);
 BOOL W32AttachInput(W32THREAD *a, W32THREAD *b, BOOL attach);
 HWND W32SharedWindow(W32THREAD *t, SIZE_T offset);
 
@@ -742,6 +749,7 @@ typedef struct WND_CLASS {
 #define WNDF_DPI_PENDING 0x800000  /* the dpi changed and the program has not been told. */
 #define WNDF_HOST_PLACED 0x1000000 /* the host tells where the window is, a wayland compositor does not. */
 #define WNDF_PRESENTS 0x2000000    /* a swap chain or a GL context asked where the window lies, so it has a layer. */
+#define WNDF_HIDDENPOPUP 0x40000000 /* hidden with its owner and shown again with it, WNDS_HIDDENPOPUP. */
 
 /* caption buttons for hot and pressed tracking. */
 enum {
@@ -771,6 +779,7 @@ typedef struct WND {
     DWORD Style;
     DWORD ExStyle;
     ULONG Flags;
+    BOOLEAN ShownInactive; /* shown without activation: the focus the host gives it next is not the program's. */
     RECT WindowRect;  /* screen coordinates of the window's DPI awareness. */
     RECT ClientRect;  /* screen coordinates of the window's DPI awareness. */
     RECT NormalRect;
@@ -855,10 +864,12 @@ void WndDestroy(WND *w);
 void WndDestroyThreadWindows(W32THREAD *t);
 WND *WndFromPoint(WND *top, POINT pt);
 WND *WndChildFromPoint(WND *parent, POINT pt, BOOLEAN skip_disabled);
+HWND WndWindowFromPoint(POINT pt);
 void WndSetPos(WND *w, WND *after, LONG x, LONG y, LONG cx, LONG cy, UINT flags);
 void WndDisplayChanged(void);
 void WndMinimizeCapabilityChanged(void);
 void WndShow(WND *w, int cmd);
+void WndShowOwned(WND *owner, UINT cmd);
 void WndGetMinMaxInfo(WND *w, MINMAXINFO *info);
 void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect);
 BOOL WndSetPlacement(WND *w, const WINDOWPLACEMENT *placement);
@@ -875,6 +886,9 @@ WND *WndFindNeedsPaint(W32THREAD *t, HWND filter);
 void WndActivate(WND *w, BOOLEAN click);
 void WndSendActivateApp(W32THREAD *t, BOOLEAN active, HANDLE other);
 extern BOOLEAN WndActivatedByHost;
+extern struct WND *WndHostFocus, *WndHostPending;
+extern struct WND *WndGuestActivated;
+extern ULONG WndGuestActivatedTick;
 void WndSetFocus(WND *w);
 void WndCenterOnOwner(WND *w);
 UINT WndGetDpi(WND *w);
@@ -1263,12 +1277,26 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
 void MetricsInitialize(void);
 void MetricsDisplayChanged(void);
 ULONG MetricsDisplayUniqueness(void);
+UINT MetricsWheelRouting(void);
 /* display.c. */
 void DisplayApplyMode(void);
 void DisplayProcessExited(HANDLE pid);
 void CursorInitialize(void);
 void CursorDrawIcon(DC *dc, LONG x, LONG y, HICON icon, LONG cx, LONG cy, UINT flags);
 void CursorSet(HCURSOR cursor);
+/* the thread that holds the input of the queue the mouse goes to. its cursor is the one on the screen. */
+extern W32THREAD *InputCursorQueue;
+void CursorUpdateImage(void);
+int CursorShow(W32THREAD *t, BOOL show);
+BOOL CursorOnScreen(HCURSOR *cursor);
+void CursorAttached(W32THREAD *from, W32THREAD *to);
+void CursorDetached(W32THREAD *gone, W32THREAD *asked);
+void CursorHeir(W32THREAD *from, W32THREAD *heir);
+void CursorFreeThread(W32THREAD *t);
+void InputCursorTarget(W32THREAD *t);
+HWND InputTopAt(POINT physical);
+void InputCursorThreadGone(W32THREAD *t);
+BOOLEAN RawInputCapturesMouse(const struct W32PROCESS *p);
 HCURSOR CursorSystem(ULONG idc);
 SURFACE *CursorIconImage(HICON icon);
 BOOLEAN CursorValid(HICON icon);

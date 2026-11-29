@@ -453,6 +453,19 @@ static ULONG fast_decline(PKTHREAD thread, PKTRAP_FRAME frame, PVOID objects[], 
     return 2;
 }
 
+/* Keep the completion-only deadline and retry out of the shared fast dispatcher. */
+[[clang::noinline]] static NTSTATUS fast_remove_completion(PVOID port, PLARGE_INTEGER timeout, ULONG64 values[4])
+{
+    LARGE_INTEGER deadline;
+    timeout = KiWaitDeadline(timeout, &deadline);
+    NTSTATUS status;
+    /* the semaphore that counts the packets is the first thing in a port. */
+    do {
+        status = KiWaitObjects(1, &port, WaitAny, UserRequest, UserMode, FALSE, timeout, nullptr);
+    } while (status == STATUS_SUCCESS && !IopRemoveCompletionPacket(port, values));
+    return status;
+}
+
 /*
  * the services that work on what the dispatcher lock guards are tried without the kernel lock: the waits, on one
  * object or a few, on a completion port and for an alert by thread id, the delays, and what ends such waits, a
@@ -611,9 +624,7 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
         objects[0] = ObReferenceHandleFast((HANDLE)a0, 0x2 /* IO_COMPLETION_MODIFY_STATE */, IoCompletionObjectType, IoCompletionObjectType);
         if (!objects[0])
             return 0;
-        held = count = 1;
-        /* the semaphore that counts the packets is the first thing in a port. */
-        waits[0] = objects[0];
+        held = 1;
         break;
     case FAST_POST:
         if (!fast_stack_argument(frame, 0, &a4))
@@ -650,8 +661,8 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
             return held ? fast_decline(thread, frame, objects, held) : 0;
         break;
     case FAST_RESOLUTION:
-        /* the current resolution is stored, so a pointer that cannot take it is the usual way's. */
-        if (!fast_probe(a2, sizeof(ULONG)))
+        /* Probe before changing the resolution. An aligned ULONG needs only one locked probe. */
+        if ((a2 & 3) || !KiIsUserRange((PVOID)a2, sizeof(ULONG)) || !KiFastProbeUser32((PVOID)a2))
             return 0;
         break;
     default: {
@@ -681,19 +692,24 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
     case FAST_WAIT_MANY:
     case FAST_REMOVE:
     case FAST_PARK:
-        status = KiWaitObjects(count, waits, wait_type, UserRequest, UserMode, alertable, timeout,
-                               count > THREAD_WAIT_OBJECTS ? blocks : nullptr);
-        if (kind == FAST_PARK && status == STATUS_WAIT_0) {
-            status = STATUS_ALERTED;
-        } else if (kind == FAST_REMOVE && status == STATUS_SUCCESS) {
+        /* Record only the fast services that can wait; do not instrument unsuccessful fast-path probes. */
+        thread->SystemCallNumber = (USHORT)number;
+        thread->FirstArgument = a0;
+        if (kind == FAST_REMOVE) {
             ULONG64 values[4];
-            if (IopRemoveCompletionPacket(objects[0], values)) {
+            status = fast_remove_completion(objects[0], timeout, values);
+            if (status == STATUS_SUCCESS) {
                 outputs[0] = (FAST_OUTPUT){(PVOID)a1, values[0], sizeof(ULONG64)};
                 outputs[1] = (FAST_OUTPUT){(PVOID)a2, values[1], sizeof(ULONG64)};
                 outputs[2] = (FAST_OUTPUT){(PVOID)a3, values[2], sizeof(ULONG64)};
                 outputs[3] = (FAST_OUTPUT){(PVOID)(a3 + sizeof(ULONG64)), values[3], sizeof(ULONG64)};
                 output_count = 4;
             }
+        } else {
+            status = KiWaitObjects(count, waits, wait_type, kind == FAST_PARK ? WrAlertByThreadId : UserRequest,
+                                   UserMode, alertable, timeout, count > THREAD_WAIT_OBJECTS ? blocks : nullptr);
+            if (kind == FAST_PARK && status == STATUS_WAIT_0)
+                status = STATUS_ALERTED;
         }
         break;
     case FAST_RELEASE:
@@ -710,6 +726,8 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
         old = KeResetEvent(objects[0]);
         break;
     case FAST_DELAY:
+        thread->SystemCallNumber = (USHORT)number;
+        thread->FirstArgument = a0;
         status = KeDelayExecutionThread(UserMode, alertable, &time);
         if (number == MIME_SVC_NtDelayExecution && status == STATUS_NO_YIELD_PERFORMED)
             status = STATUS_SUCCESS;
@@ -826,9 +844,11 @@ void KiSystemService(PKTRAP_FRAME frame)
     thread->TrapFrame = frame;
     thread->PreviousMode = UserMode;
     ULONG64 entry_pc = KI_TRAP_PC(frame);
+    ULONG number = KI_SERVICE_NUMBER(frame);
+    thread->SystemCallNumber = (USHORT)number;
+    thread->FirstArgument = KI_SERVICE_REGISTER_ARG(frame, 0);
     KiEnableInterrupts();
 
-    ULONG number = KI_SERVICE_NUMBER(frame);
     ULONG table = number >> 12;
     ULONG index = number & 0xFFF;
     ULONG64 result;

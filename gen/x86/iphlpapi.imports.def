@@ -1,5 +1,10 @@
 LIBRARY iphlpapi.dll
 EXPORTS
+    CreateIpForwardEntry@4
+    CreateIpNetEntry@4
+    DeleteIpForwardEntry@4
+    DeleteIpNetEntry@4
+    SetIpInterfaceEntry@4
     CancelIPChangeNotify@4 @4
     CancelMibChangeNotify2@4 @6
     ConvertInterfaceAliasToLuid@8 @14

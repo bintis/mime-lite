@@ -2,9 +2,12 @@
 #include <mime/win32/winuser.h>
 
 static SRWLOCK server_lock;
+static CONDITION_VARIABLE server_event_cv;
+static ULONG local_flush_generation;
 static struct {
     USHORT Generation;
     BOOL Active;
+    ULONG FlushGeneration;
 } servers[128];
 
 static ULONG server_index(HANDLE server)
@@ -84,7 +87,57 @@ DECLSPEC_EXPORT void WINAPI WTSCloseServer(HANDLE server)
 {
     AcquireSRWLockExclusive(&server_lock);
     ULONG index = server_index(server);
-    if (index < RTL_NUMBER_OF(servers))
+    if (index < RTL_NUMBER_OF(servers)) {
         servers[index].Active = FALSE;
+        WakeAllConditionVariable(&server_event_cv);
+    }
     ReleaseSRWLockExclusive(&server_lock);
+}
+
+#define WTS_EVENT_NONE 0x00000000u
+#define WTS_EVENT_FLUSH 0x80000000u
+
+DECLSPEC_EXPORT BOOL WINAPI WTSWaitSystemEvent(HANDLE server, DWORD event_mask, DWORD *event_flags)
+{
+    if (!event_flags) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *event_flags = WTS_EVENT_NONE;
+    AcquireSRWLockExclusive(&server_lock);
+    ULONG index = RTL_NUMBER_OF(servers);
+    ULONG *flush_gen = &local_flush_generation;
+    if (server) {
+        index = server_index(server);
+        if (index >= RTL_NUMBER_OF(servers)) {
+            ReleaseSRWLockExclusive(&server_lock);
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        flush_gen = &servers[index].FlushGeneration;
+    }
+    if (event_mask & WTS_EVENT_FLUSH) {
+        (*flush_gen)++;
+        WakeAllConditionVariable(&server_event_cv);
+        ReleaseSRWLockExclusive(&server_lock);
+        return TRUE;
+    }
+    if (event_mask == WTS_EVENT_NONE) {
+        ReleaseSRWLockExclusive(&server_lock);
+        return TRUE;
+    }
+    ULONG seen_gen = *flush_gen;
+    for (;;) {
+        if (server && server_index(server) != index) {
+            ReleaseSRWLockExclusive(&server_lock);
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        if (*flush_gen != seen_gen) {
+            ReleaseSRWLockExclusive(&server_lock);
+            *event_flags = WTS_EVENT_NONE;
+            return TRUE;
+        }
+        SleepConditionVariableSRW(&server_event_cv, &server_lock, INFINITE, 0);
+    }
 }

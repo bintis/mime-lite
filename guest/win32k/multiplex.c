@@ -3,6 +3,81 @@
  */
 #include "win32k.h"
 
+static ULONG queue_status(W32THREAD *t, ULONG flags, BOOL clear)
+{
+    t->LastRead = W32TickCount();
+    MsgProcessSent(t);
+    ULONG pending = 0;
+    for (PLIST_ENTRY e = t->Posted.Flink; e != &t->Posted; e = e->Flink)
+        pending |= MsgPostedBits(CONTAINING_RECORD(e, QUEUED_MESSAGE, Links));
+    if (t->QuitPosted)
+        pending |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
+    if (!IsListEmpty(&t->Input))
+        pending |= QS_MOUSE | QS_KEY;
+    if (WndFindNeedsPaint(t, nullptr))
+        pending |= QS_PAINT;
+    if (TimerNextDue(t) >= 0 && (LONG64)(KeQueryInterruptTime() / 10000) >= TimerNextDue(t))
+        pending |= QS_TIMER;
+    ULONG r = MAKELONG(t->ChangeBits & flags, pending & flags);
+    if (clear)
+        t->ChangeBits &= ~flags;
+    return r;
+}
+
+/*
+ * the routines of NtUserGetThreadState: GetInputState is 5, GetMessageExtraInfo 7, InSendMessageEx 8,
+ * GetMessageTime 9, the foreground check of dialogs 10, GetSendMessageThread 16.
+ * routine 15 is preserved for self-developed user32's IsGUIThread(FALSE) (check queue without creating one).
+ */
+ULONG_PTR NTAPI NtUserGetThreadState(ULONG routine)
+{
+    UserEnter();
+    W32THREAD *t = routine == 15 ? PsGetCurrentThreadWin32Thread() : W32GetThread();
+    ULONG_PTR v = 0;
+    if (t) {
+        switch (routine) {
+        case 0: /* focus */
+            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Focus));
+            break;
+        case 1: /* active */
+            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Active));
+            break;
+        case 2: /* capture */
+            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Capture));
+            break;
+        case 5: /* keys or buttons arrived since the last look, which takes every change bit with it. */
+            v = (queue_status(t, 0x1C7F, TRUE) & (QS_KEY | QS_MOUSEBUTTON)) != 0;
+            break;
+        case 7:
+            v = t->ExtraInfo;
+            break;
+        case 8:
+            v = MsgInSendFlags(t);
+            break;
+        case 9:
+            v = (ULONG_PTR)(LONG_PTR)(LONG)t->MessageTime;
+            break;
+        case 10:
+            v = InputForeground && InputForeground->Thread && W32InputOwner(InputForeground->Thread) == W32InputOwner(t);
+            break;
+        case 14: /* thread has a queue */
+        case 15:
+            v = 1;
+            break;
+        case 16:
+            if (!t->Receiving)
+                W32SetLastError(ERROR_INVALID_STATE);
+            else if (!t->Receiving->Sender)
+                W32SetLastError(ERROR_NOT_SUPPORTED);
+            else
+                v = (ULONG_PTR)t->Receiving->Sender->Tid;
+            break;
+        }
+    }
+    UserLeave();
+    return v;
+}
+
 ULONG_PTR NTAPI NtUserCallNoParam(ULONG routine)
 {
     UserEnter();
@@ -82,34 +157,12 @@ ULONG_PTR NTAPI NtUserCallOneParam(ULONG_PTR param, ULONG routine)
         }
         break;
     case MIME_ONEPARAM_GETQUEUESTATUS:
-        if (t) {
-            t->LastRead = W32TickCount();
-            MsgProcessSent(t);
-            ULONG flags = (ULONG)param;
-            ULONG pending = 0;
-            for (PLIST_ENTRY e = t->Posted.Flink; e != &t->Posted; e = e->Flink)
-                pending |= MsgPostedBits(CONTAINING_RECORD(e, QUEUED_MESSAGE, Links));
-            if (t->QuitPosted)
-                pending |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
-            if (!IsListEmpty(&t->Input))
-                pending |= QS_MOUSE | QS_KEY;
-            if (WndFindNeedsPaint(t, nullptr))
-                pending |= QS_PAINT;
-            if (TimerNextDue(t) >= 0 && (LONG64)(KeQueryInterruptTime() / 10000) >= TimerNextDue(t))
-                pending |= QS_TIMER;
-            r = MAKELONG(t->ChangeBits & flags, pending & flags);
-            t->ChangeBits &= ~flags;
-        }
+        if (t)
+            r = queue_status(t, (ULONG)param, TRUE);
         break;
     case MIME_ONEPARAM_SHOWCURSOR:
-        if (t) {
-            t->CursorShowCount += param ? 1 : -1;
-            r = (ULONG_PTR)(LONG_PTR)t->CursorShowCount;
-            if (t->CursorShowCount < 0)
-                HostSetCursor(MIME_CURSOR_HIDDEN);
-            else
-                CursorSet(t->Cursor);
-        }
+        if (t)
+            r = (ULONG_PTR)(LONG_PTR)CursorShow(t, param != 0);
         break;
     case MIME_ONEPARAM_SETPROCESSDPIAWARENESS:
         /* a call is refused once the awareness was chosen, what the manifest says is forced. */
@@ -241,22 +294,35 @@ ULONG_PTR NTAPI NtUserCallTwoParam(ULONG_PTR param1, ULONG_PTR param2, ULONG rou
         break;
     case MIME_TWOPARAM_WINDOWFROMPOINT: {
         POINT pt = {(LONG)param1, (LONG)param2};
-        DpiPixelConvert(&pt, DpiCurrentAwareness(), DPI_PHYSICAL);
-        WND *desktop = WndDesktop();
-        for (WND *c = desktop ? desktop->FirstChild : nullptr; c; c = c->Next) {
-            POINT at = pt;
-            DpiPixelConvert(&at, DPI_PHYSICAL, c->Awareness);
-            if (!(c->Style & WS_VISIBLE) || (c->Style & WS_MINIMIZE) || (c->ExStyle & WS_EX_TRANSPARENT) ||
-                (c->ExStyle & 0x80000000u) || !RectContains(&c->WindowRect, at.x, at.y) || !LayerHitTest(c, at))
-                continue;
-            r = (ULONG_PTR)WndHandle(WndFromPoint(c, at));
-            break;
-        }
+        r = (ULONG_PTR)WndWindowFromPoint(pt);
         break;
     }
     }
     UserLeave();
     return r;
+}
+
+int NTAPI NtUserShowCursor(BOOL show)
+{
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    int count = t ? CursorShow(t, show != 0) : (show ? 0 : -1);
+    UserLeave();
+    return count;
+}
+
+/* SetProcessMousewheelRoutingMode of win32kbase 26300: 0 follows the system, 1 asks for the focus, 2 for the pointer. */
+BOOL NTAPI NtUserSetProcessMousewheelRoutingMode(int mode)
+{
+    UserEnter();
+    W32PROCESS *p = W32GetProcess();
+    BOOL ok = p && mode >= 0 && mode <= 2;
+    if (ok)
+        p->WheelRouting = (UCHAR)mode;
+    else
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+    UserLeave();
+    return ok;
 }
 
 BOOL NTAPI NtUserGetCursorInfo(PCURSORINFO user_info)
@@ -269,8 +335,7 @@ BOOL NTAPI NtUserGetCursorInfo(PCURSORINFO user_info)
     }
     UserEnter();
     W32THREAD *t = W32GetThread();
-    ci.flags = t && t->CursorShowCount >= 0 ? CURSOR_SHOWING : 0;
-    ci.hCursor = t ? t->Cursor : nullptr;
+    ci.flags = CursorOnScreen(&ci.hCursor) ? CURSOR_SHOWING : 0;
     ci.ptScreenPos = InputCursorPos;
     DpiPixelConvert(&ci.ptScreenPos, DPI_PHYSICAL, DpiThreadAwareness(t));
     UserLeave();

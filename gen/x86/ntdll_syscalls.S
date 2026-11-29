@@ -476,6 +476,13 @@ _NtQuerySemaphore@20:
     int $0x2e
     retl $20
     .p2align 4, 0x90
+    .globl _NtQueryMutant@20
+_NtQueryMutant@20:
+    movl $0x162, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $20
+    .p2align 4, 0x90
     .globl _NtQueryEvent@20
 _NtQueryEvent@20:
     movl $0x56, %eax

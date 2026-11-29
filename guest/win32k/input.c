@@ -210,12 +210,85 @@ BOOL NTAPI NtUserTrackMouseEvent(TRACKMOUSEEVENT *user_track)
 
 /* ------------------------------------------------------------------ the input thread */
 
+/* the top level window over a point of the screen in the order of the guest, past the layered ones it goes through. */
+HWND InputTopAt(POINT physical)
+{
+    const DWORD through = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    for (WND *c = WndDesktop()->FirstChild; c; c = c->Next) {
+        if (!(c->Style & WS_VISIBLE) || (c->ExStyle & through) == through)
+            continue;
+        POINT at = physical;
+        DpiPixelConvert(&at, DPI_PHYSICAL, c->Awareness);
+        if (RectContains(&c->WindowRect, at.x, at.y) && LayerHitTest(c, at))
+            return WndHandle(c);
+    }
+    return nullptr;
+}
+
+/*
+ * the queue the mouse goes to has the cursor of the screen, as UpdateGlobalCursorOwner of win32kbase keeps it at each
+ * mouse input. the thread of the host window is told once, when the mouse comes to it: the window under the pointer
+ * may be a child of another thread, which is told when the message is made for it.
+ */
+static W32THREAD *g_mouse_thread;
+
+void InputCursorTarget(W32THREAD *t)
+{
+    W32THREAD *q = t ? W32InputOwner(t) : nullptr;
+    if (!q || q == InputCursorQueue)
+        return;
+    InputCursorQueue = q;
+    CursorUpdateImage();
+}
+
+static void mouse_goes_to(W32THREAD *t)
+{
+    if (t == g_mouse_thread && InputCursorQueue)
+        return;
+    g_mouse_thread = t;
+    InputCursorTarget(t);
+}
+
+static void queue_mouse_refresh(void);
+
+/*
+ * a thread ends. when it was the last of the queue that has the cursor, no queue has it and a mouse move that the
+ * hardware did not make finds the next one, as zzzDestroyQueue does.
+ */
+void InputCursorThreadGone(W32THREAD *t)
+{
+    if (g_mouse_thread == t)
+        g_mouse_thread = nullptr;
+    if (InputCursorQueue != t)
+        return;
+    for (W32THREAD *x = W32NextThread(nullptr); x; x = W32NextThread(x))
+        if (x != t && !x->Destroying && x->InputShare == t)
+            return;
+    InputCursorQueue = nullptr;
+    queue_mouse_refresh();
+}
+
+static BOOLEAN mouse_button_held(void)
+{
+    return ((InputAsyncKeys[VK_LBUTTON] | InputAsyncKeys[VK_RBUTTON] | InputAsyncKeys[VK_MBUTTON] |
+             InputAsyncKeys[VK_XBUTTON1] | InputAsyncKeys[VK_XBUTTON2]) & 0x80) != 0;
+}
+
+/*
+ * the capture of the foreground thread takes the mouse, but a move over a window of another queue with no button held
+ * goes to that window, as on windows, where a capture reaches past its own queue only while a button is down.
+ */
 static W32THREAD *mouse_target_thread(const MimeInputEvent *ev)
 {
-    if (InputForeground && InputForeground->Thread && InputForeground->Thread->Capture)
-        return InputForeground->Thread;
     WND *w = WndLookup((HWND)(ULONG_PTR)ev->window_id);
-    return w ? w->Thread : nullptr;
+    W32THREAD *under = w ? w->Thread : nullptr;
+    W32THREAD *fg = InputForeground ? InputForeground->Thread : nullptr;
+    if (fg && fg->Capture) {
+        if (ev->type != MIME_INPUT_MOUSE_MOVE || !under || mouse_button_held() ||
+            W32InputOwner(under) == W32InputOwner(fg))
+            return fg;
+    }
+    return under;
 }
 
 /*
@@ -339,6 +412,37 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
  * ones TranslateMessage makes on windows.
  */
 #define CHAR_OF_KEY 16 /* a flag of a character event, kept inside the guest. */
+#define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
+
+/*
+ * where a turn of the wheel goes, as ComputeAndDeliverMouseWheel and ProcessMouseWheel of win32kbase 26300 decide
+ * and as measured on windows. the foreground process that asked for the focus gets every turn in its focus window.
+ * else the window under the pointer gets it when the system routes by the pointer, which is mode 2, or when the
+ * foreground process asked for that: its own windows only where the system routes by the focus. modes 0 and 1 give
+ * the turn to the focus window of the foreground, mode 1 keeping the pointer for store programs alone. a window
+ * under the pointer whose process asked for the focus only takes the turn when it is the focus window of the
+ * foreground.
+ */
+enum { WHEEL_POINTER, WHEEL_FOCUS, WHEEL_DROPPED };
+
+static ULONG wheel_route(const MimeInputEvent *ev)
+{
+    WND *under = WndLookup((HWND)(ULONG_PTR)ev->window_id);
+    W32THREAD *fg = InputForeground ? InputForeground->Thread : nullptr;
+    UCHAR asked = fg && fg->Process ? fg->Process->WheelRouting : 0;
+    UINT system = MetricsWheelRouting();
+    if (asked == 1 || (asked != 2 && system != 2))
+        return fg ? WHEEL_FOCUS : WHEEL_DROPPED;
+    if (!under || !under->Thread)
+        return fg ? WHEEL_FOCUS : WHEEL_DROPPED;
+    W32PROCESS *there = under->Thread->Process;
+    /* it is not the foreground process, which was asked above, so the focus window is not one of its own. */
+    if (there && there->WheelRouting == 1)
+        return WHEEL_DROPPED;
+    if (fg && there != fg->Process && system == 0)
+        return WHEEL_FOCUS;
+    return WHEEL_POINTER;
+}
 static BOOLEAN g_chars_follow_key;
 static BOOLEAN g_key_dropped;
 static ULONG g_key_scancode;
@@ -478,6 +582,16 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
     case MIME_INPUT_MOUSE_WHEEL:
         InputCursorPos = (POINT){ev->x, ev->y};
         t = mouse_target_thread(ev);
+        mouse_goes_to(t);
+        if (ev->type == MIME_INPUT_MOUSE_WHEEL && !(t && W32InputOwner(t)->Capture)) {
+            ULONG route = wheel_route(ev);
+            if (route == WHEEL_DROPPED)
+                return;
+            if (route == WHEEL_FOCUS) {
+                t = InputForeground->Thread;
+                copy.flags |= WHEEL_TO_FOCUS;
+            }
+        }
         break;
     case MIME_INPUT_KEY_DOWN:
     case MIME_INPUT_KEY_UP:
@@ -497,6 +611,7 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
         QUEUED_MESSAGE *last = CONTAINING_RECORD(t->Input.Blink, QUEUED_MESSAGE, Links);
         if (last->Input.type == MIME_INPUT_MOUSE_MOVE && last->Input.window_id == ev->window_id) {
             last->Input = *ev;
+            last->Under = InputTopAt((POINT){ev->x, ev->y});
             last->Msg.wParam = mouse_state;
             last->Origin = injected ? IMO_INJECTED : IMO_HARDWARE;
             last->ExtraInfo = extra;
@@ -526,10 +641,15 @@ static void queue_mouse_refresh(void)
     W32THREAD *t = mouse_target_thread(&ev);
     if (!t)
         return;
+    mouse_goes_to(t);
     if (!IsListEmpty(&t->Input)) {
         QUEUED_MESSAGE *last = CONTAINING_RECORD(t->Input.Blink, QUEUED_MESSAGE, Links);
-        if (last->Input.type == MIME_INPUT_MOUSE_MOVE && last->Input.window_id == ev.window_id)
+        if (last->Input.type == MIME_INPUT_MOUSE_MOVE && last->Input.window_id == ev.window_id) {
+            last->Input.x = ev.x;
+            last->Input.y = ev.y;
+            last->Under = InputTopAt(InputCursorPos);
             return;
+        }
     }
     QueuePostInput(t, &ev, mouse_key_state(&ev), IMO_HARDWARE, 0);
 }
@@ -882,11 +1002,36 @@ static BOOLEAN translate_mouse(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND 
     WND *w;
     LONG hit;
     WND *capture = WndLookup(t->Capture);
-    if (capture) {
+    if (ev->type == MIME_INPUT_MOUSE_WHEEL && (ev->flags & WHEEL_TO_FOCUS)) {
+        /* PostInputMessage with no window: the focus window takes it, and nobody where there is none. */
+        w = WndLookup(W32InputOwner(t)->Focus);
+        if (!w) {
+            *consumed = TRUE;
+            return FALSE;
+        }
+        capture = nullptr;
+        hit = HTCLIENT;
+        DpiPixelConvert(&pt, DPI_PHYSICAL, w->Awareness);
+    } else if (capture) {
         w = capture;
         hit = t->CaptureNc ? (LONG)t->CaptureNc : HTCLIENT;
         DpiPixelConvert(&pt, DPI_PHYSICAL, capture->Awareness);
     } else {
+        /*
+         * the window of another queue came over the point after the button or the move was queued: the thread that
+         * reads it takes the arrow for itself and the window there has the input, as xxxScanSysQueue does. measured on
+         * windows. the wheel goes to the focus and is left alone.
+         */
+        HWND now = ev->type != MIME_INPUT_MOUSE_WHEEL ? InputTopAt((POINT){ev->x, ev->y}) : nullptr;
+        WND *over = now && now != qm->Under ? WndLookup(now) : nullptr;
+        if (over && over->Thread && !over->Thread->Destroying && W32InputOwner(over->Thread) != W32InputOwner(t)) {
+            CursorSet(CursorSystem(32512 /* IDC_ARROW */));
+            MimeInputEvent moved = *ev;
+            moved.window_id = (uint32_t)(ULONG_PTR)now;
+            QueuePostInput(over->Thread, &moved, qm->Msg.wParam, qm->Origin, qm->ExtraInfo);
+            *consumed = TRUE;
+            return FALSE;
+        }
         WND *top = WndLookup((HWND)(ULONG_PTR)ev->window_id);
         if (!top || top->Thread != t || !(top->Style & WS_VISIBLE)) {
             *consumed = TRUE;
@@ -932,7 +1077,7 @@ static BOOLEAN translate_mouse(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND 
 
     if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
         WND *focus = WndLookup(t->Focus);
-        if (focus && !capture && !RectContains(&w->WindowRect, pt.x, pt.y))
+        if (focus && !capture && !(ev->flags & WHEEL_TO_FOCUS) && !RectContains(&w->WindowRect, pt.x, pt.y))
             w = focus;
         wparam = MAKEWPARAM((WORD)qm->Msg.wParam, (SHORT)ev->wheel);
         lparam = MAKELPARAM(pt.x, pt.y);
@@ -1021,6 +1166,7 @@ static BOOLEAN translate_mouse(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND 
             }
         }
         if (!w->Header.Destroyed && !capture) {
+            InputCursorTarget(w->Thread);
             track_mouse(of_another_thread(t, w) ? w->Thread : t, w, hit);
             if (ev->type != MIME_INPUT_MOUSE_UP) {
                 BOOLEAN held = HostHoldCursor();
@@ -1192,6 +1338,35 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
 }
 
 /* a host focus event for a window of the thread that is still waiting in its queue. */
+/*
+ * a focus the host gives a window that windows would not activate: one shown without activation, or another than the
+ * one the program activated a moment ago, as kwin focuses the windows a program maps in the order it maps them, late.
+ * a click activates its window through the input, so a focus without one so soon is not the user's.
+ */
+#define GUEST_ACTIVATION_MS 500
+
+static BOOLEAN gain_refused(WND *gained)
+{
+    if (gained->ShownInactive)
+        return TRUE;
+    WND *active = InputForeground;
+    return active && gained != active && active == WndGuestActivated && WndIsVisible(active) &&
+           W32TickCount() - WndGuestActivatedTick < GUEST_ACTIVATION_MS;
+}
+
+/* a focus the host is about to give that is refused, see gain_refused. */
+static BOOLEAN refused_gain_queued(W32THREAD *t, const QUEUED_MESSAGE *current)
+{
+    for (PLIST_ENTRY e = t->Input.Flink; e != &t->Input; e = e->Flink) {
+        QUEUED_MESSAGE *q = CONTAINING_RECORD(e, QUEUED_MESSAGE, Links);
+        if (q == current || q->Kind != QM_INPUT || q->Input.type != MIME_INPUT_WINDOW_FOCUS)
+            continue;
+        WND *w = WndLookup((HWND)(ULONG_PTR)q->Input.window_id);
+        return q->Input.x && w && gain_refused(w);
+    }
+    return FALSE;
+}
+
 static BOOLEAN focus_gain_queued(W32THREAD *t)
 {
     for (PLIST_ENTRY e = t->Input.Flink; e != &t->Input; e = e->Flink) {
@@ -1276,6 +1451,26 @@ BOOLEAN InputTranslate(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND filter, 
         break;
     case MIME_INPUT_WINDOW_FOCUS:
         if (ev->x) {
+            WND *pending = WndHostPending;
+            WndHostFocus = w;
+            WndHostPending = nullptr;
+            /*
+             * the host focused this window before it handled the program's request for the one active now, as kwin does
+             * with the first window a program maps: windows keeps the program's choice, and the host is asked once
+             * more. measured on windows.
+             */
+            if (pending && pending != w && pending == InputForeground && WndIsVisible(pending)) {
+                WndUpdateHostConfig(pending, TRUE);
+                break;
+            }
+            /* the active window asks the host for the focus back, see gain_refused. */
+            if (gain_refused(w)) {
+                w->ShownInactive = FALSE;
+                if (InputForeground && InputForeground != w && WndIsVisible(InputForeground)) {
+                    WndUpdateHostConfig(InputForeground, TRUE);
+                    break;
+                }
+            }
             if (InputForeground != w && !(w->Style & WS_DISABLED)) {
                 WndActivatedByHost = TRUE;
                 WndActivate(w, TRUE);
@@ -1290,7 +1485,12 @@ BOOLEAN InputTranslate(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND filter, 
                         break;
                     }
             }
-        } else if (InputForeground == w) {
+        } else {
+            if (WndHostFocus == w)
+                WndHostFocus = nullptr;
+            WndHostPending = nullptr;
+        }
+        if (!ev->x && InputForeground == w && !refused_gain_queued(t, qm)) {
             UserReference(&w->Header);
             InputSetForeground(nullptr);
             t->Active = nullptr;

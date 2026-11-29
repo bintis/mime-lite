@@ -169,6 +169,9 @@ typedef struct _KTHREAD {
     KJUMP_BUFFER *FaultRecovery;
     NTSTATUS FaultStatus; /* the status of an unresolved fault that is not an access violation, see KiApplyFaultStatus. */
     ULONG64 ContextSwitches;
+    ULONG WaitTime; /* low shared tick count at the start of the wait */
+    USHORT SystemCallNumber;
+    ULONG_PTR FirstArgument;
     ULONG64 BlockedTicks; /* counter ticks spent switched out, to tell a service's work from its waiting. */
     ULONG LockReason;     /* x64: what the thread held the kernel lock for when it was switched away from. */
     ULONG FastReason;     /* x64: the service that came without the kernel lock, for when it takes it to end. */
@@ -1231,6 +1234,8 @@ typedef struct _MIMEFS_STORED {
     ULONG Status, Length, Distance;
     const UCHAR *Data;
 } MIMEFS_STORED;
+/* counts the stored descriptors written and the names moved, after which what was known of them is not. */
+ULONG64 MimeFsSecurityEpoch(void);
 NTSTATUS MimeFsCheckOpen(ULONG volume, ULONG64 host, PCUNICODE_STRING path, BOOLEAN directory, ACCESS_MASK desired,
                          ULONG options, ULONG disposition, BOOLEAN created, const MIMEFS_STORED *known, ACCESS_MASK *granted);
 NTSTATUS MimeFsCheckRomOpen(ACCESS_MASK desired, ULONG options, ACCESS_MASK *granted);
@@ -1707,14 +1712,18 @@ void FsNotifyInitialize(void);
 /* io/fsattr.c: a short-lived cache of name attributes. */
 void FsAttrInitialize(void);
 void FsAttrChanged(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN tree);
-BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token);
-BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, MimeFsInfo *info);
+BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, BOOLEAN promote, PLONG token);
+BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, MimeFsInfo *info, MIMEFS_STORED *stored,
+                     PUCHAR data);
 #define ATTR_KEEP_NOTHING 0
 #define ATTR_KEEP_FILE 1
 #define ATTR_KEEP_MISSING 2
-void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInfo *info, LONG token);
+void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInfo *info, LONG token,
+                const MIMEFS_STORED *stored, ULONG64 epoch);
 void FsAttrHostChange(ULONG id, ULONG action, const WCHAR *name, ULONG chars, BOOLEAN overflow);
 BOOLEAN FsAttrIsHostWatch(ULONG id);
+BOOLEAN FsAttrWatched(ULONG volume, PCUNICODE_STRING name, PLONG token);
+BOOLEAN FsAttrUnchanged(ULONG volume, PCUNICODE_STRING name, LONG token);
 /* fsnotify.c: starts the thread that fetches changes made by host programs. */
 void FsNotifyHostStart(void);
 void FsNotifyReport(ULONG volume, PCUNICODE_STRING path, ULONG action, ULONG filter);
@@ -1806,6 +1815,17 @@ extern POBJECT_TYPE ExTimerType;
 extern POBJECT_TYPE MmSectionType;
 extern KUSER_SHARED_DATA *SharedUserData;
 extern ULONG64 KeBootFiletime;
+
+/* Preserve a relative timeout's original deadline across retries. */
+static inline PLARGE_INTEGER KiWaitDeadline(PLARGE_INTEGER timeout, PLARGE_INTEGER absolute)
+{
+    if (!timeout || timeout->QuadPart >= 0)
+        return timeout;
+    ULONG64 now = KeBootFiletime + KiQueryInterruptTime();
+    ULONG64 interval = 0ull - (ULONG64)timeout->QuadPart;
+    absolute->QuadPart = interval > (ULONG64)0x7fffffffffffffffULL - now ? 0x7fffffffffffffffULL : (LONGLONG)(now + interval);
+    return absolute;
+}
 /* ex/timezone.c: the clock offset follows the zone's daylight time rules. */
 void ExInitializeTimeZone(void);
 NTSTATUS ExQueryTimeZoneInformation(PVOID info, ULONG length, PULONG returned);

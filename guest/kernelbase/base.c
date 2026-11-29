@@ -233,6 +233,16 @@ UINT WINAPI SetErrorMode(UINT mode)
     return old;
 }
 
+/* The TEB stores the RTL encoding; preserve bits not owned by this API. */
+#define RTL_SEM_MASK 0x70u
+
+static DWORD sem_from_rtl(ULONG mode)
+{
+    return ((mode & 0x10) ? SEM_FAILCRITICALERRORS : 0) |
+           ((mode & 0x20) ? SEM_NOGPFAULTERRORBOX : 0) |
+           ((mode & 0x40) ? SEM_NOOPENFILEERRORBOX : 0);
+}
+
 BOOL WINAPI SetThreadErrorMode(DWORD mode, LPDWORD old)
 {
     if (mode & ~(DWORD)(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)) {
@@ -240,15 +250,19 @@ BOOL WINAPI SetThreadErrorMode(DWORD mode, LPDWORD old)
         return FALSE;
     }
     PTEB teb = NtCurrentTeb();
+    ULONG previous = teb->HardErrorMode;
+    ULONG next = ((mode & SEM_FAILCRITICALERRORS) ? 0x10 : 0) |
+                 ((mode & SEM_NOGPFAULTERRORBOX) ? 0x20 : 0) |
+                 ((mode & SEM_NOOPENFILEERRORBOX) ? 0x40 : 0);
     if (old)
-        *old = teb->HardErrorMode;
-    teb->HardErrorMode = mode;
+        *old = sem_from_rtl(previous);
+    teb->HardErrorMode = (previous & ~RTL_SEM_MASK) | next;
     return TRUE;
 }
 
 DWORD WINAPI GetThreadErrorMode(void)
 {
-    return NtCurrentTeb()->HardErrorMode;
+    return sem_from_rtl(NtCurrentTeb()->HardErrorMode);
 }
 
 /* ------------------------------------------------------------------ handles */

@@ -585,8 +585,17 @@ static NTSTATUS map_image(HANDLE file, PVOID *base, BOOLEAN *mismatch)
     }
     SIZE_T size = 0;
     *base = nullptr;
-    status = NtMapViewOfSection(section, NtCurrentProcess(), base, 0, 0, nullptr, &size, ViewShare, 0,
-                                PAGE_EXECUTE_WRITECOPY);
+#if !defined(__i386__)
+    if (NtCurrentPeb()->SparePointers[0]) {
+        /* The native loader in a 32-bit process also maps the native WoW64 libraries. */
+        MEM_ADDRESS_REQUIREMENTS range = {.HighestEndingAddress = (PVOID)0x7FFFFFFEFFFFull};
+        MEM_EXTENDED_PARAMETER param = {.Type = MemExtendedParameterAddressRequirements, .Pointer = &range};
+        status = NtMapViewOfSectionEx(section, NtCurrentProcess(), base, nullptr, &size, 0,
+                                      PAGE_EXECUTE_WRITECOPY, &param, 1);
+    } else
+#endif
+        status = NtMapViewOfSection(section, NtCurrentProcess(), base, 0, 0, nullptr, &size, ViewShare, 0,
+                                    PAGE_EXECUTE_WRITECOPY);
     NtClose(section);
     if (status == STATUS_IMAGE_NOT_AT_BASE)
         status = STATUS_SUCCESS;

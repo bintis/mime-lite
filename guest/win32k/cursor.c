@@ -63,8 +63,9 @@ static ULONG host_cursor_for_idc(ULONG id)
     case 32513: /* IDC_IBEAM */
         return MIME_CURSOR_IBEAM;
     case 32514: /* IDC_WAIT */
-    case 32650: /* IDC_APPSTARTING */
         return MIME_CURSOR_WAIT;
+    case 32650: /* IDC_APPSTARTING */
+        return MIME_CURSOR_PROGRESS;
     case 32515: /* IDC_CROSS */
         return MIME_CURSOR_CROSS;
     case 32649: /* IDC_HAND */
@@ -345,18 +346,61 @@ BOOL NTAPI NtUserDrawIconEx(HDC hdc, int x, int y, HICON icon, int cx, int cy, U
     return ok;
 }
 
-void CursorSet(HCURSOR cursor)
+/* ------------------------------------------------------------------ the cursor of a thread */
+
+W32THREAD *InputCursorQueue;
+static HCURSOR g_screen_cursor;
+
+/* the cursor of a queue, kept by the thread that holds its input. a queue starts with the wait cursor, as on windows. */
+static HCURSOR queue_cursor(W32THREAD *q)
 {
-    W32THREAD *t = W32GetThread();
-    if (t)
-        t->Cursor = cursor;
+    if (!q->CursorMade) {
+        q->CursorMade = TRUE;
+        q->Cursor = CursorSystem(32514 /* IDC_WAIT */);
+    }
+    return q->Cursor;
+}
+
+static void queue_set_cursor(W32THREAD *q, HCURSOR cursor)
+{
+    CURICON *c = cursor ? lookup(cursor) : nullptr, *old = q->CursorLock;
+    q->CursorMade = TRUE;
+    q->Cursor = cursor;
+    q->CursorLock = c;
+    if (c)
+        UserReference(&c->Header);
+    if (old)
+        UserDereference(&old->Header);
+}
+
+void CursorFreeThread(W32THREAD *t)
+{
+    if (t->CursorLock) {
+        UserDereference(&t->CursorLock->Header);
+        t->CursorLock = nullptr;
+    }
+}
+
+/* the count of ShowCursor of a queue: the sum of the counts of its threads. */
+static LONG queue_level(W32THREAD *q)
+{
+    if (!W32InputAttached())
+        return q->Destroying ? 0 : q->CursorShowCount;
+    LONG level = 0;
+    for (W32THREAD *x = W32NextThread(nullptr); x; x = W32NextThread(x))
+        if (!x->Destroying && W32InputOwner(x) == q)
+            level += x->CursorShowCount;
+    return level;
+}
+
+static void show(HCURSOR cursor)
+{
+    CURICON *c = cursor ? lookup(cursor) : nullptr;
+    g_screen_cursor = cursor;
     if (!cursor) {
         HostSetCursor(MIME_CURSOR_HIDDEN);
         return;
     }
-    if (t && t->CursorShowCount < 0)
-        return;
-    CURICON *c = lookup(cursor);
     /* a cursor the program made is shown as it is, the system's are the host's own. */
     if (c && !c->System && c->Image) {
         CaptureCursorShown(cursor);
@@ -367,12 +411,125 @@ void CursorSet(HCURSOR cursor)
     CaptureCursorShown(c && !c->System && c->Image ? cursor : nullptr);
 }
 
+/*
+ * zzzUpdateCursorImage of win32kfull 26300: the screen has the cursor of the queue the mouse goes to, and none while
+ * the count of that queue is below zero. the foreground queue hides it whatever the mouse is over when its program
+ * registered the mouse for raw input with RIDEV_CAPTUREMOUSE. with no queue yet nothing changes.
+ */
+void CursorUpdateImage(void)
+{
+    W32THREAD *fg = InputForeground ? InputForeground->Thread : nullptr;
+    HCURSOR cursor = nullptr;
+    if (fg && RawInputCapturesMouse(fg->Process) && queue_level(W32InputOwner(fg)) < 0)
+        cursor = nullptr;
+    else if (!InputCursorQueue)
+        return;
+    else if (queue_level(InputCursorQueue) >= 0)
+        cursor = queue_cursor(InputCursorQueue);
+    show(cursor);
+}
+
+/* what GetCursorInfo tells: the cursor on the screen, whoever asks, and whether one shows. */
+BOOL CursorOnScreen(HCURSOR *cursor)
+{
+    *cursor = g_screen_cursor;
+    return g_screen_cursor != nullptr;
+}
+
+/*
+ * zzzSetCursor: the cursor is the queue's, and reaches the screen when the mouse goes to that queue. the first queue
+ * that sets one takes the screen while no queue has it.
+ */
+void CursorSet(HCURSOR cursor)
+{
+    W32THREAD *t = W32GetThread();
+    if (!t)
+        return;
+    W32THREAD *q = W32InputOwner(t);
+    if (queue_cursor(q) == cursor)
+        return;
+    queue_set_cursor(q, cursor);
+    if (!InputCursorQueue)
+        InputCursorQueue = q;
+    if (q == InputCursorQueue)
+        CursorUpdateImage();
+}
+
+/* zzzShowCursor: the thread keeps its count, the answer is the queue's, and the screen follows at 0 and at -1. */
+int CursorShow(W32THREAD *t, BOOL show_it)
+{
+    W32THREAD *q = W32InputOwner(t);
+    t->CursorShowCount += show_it ? 1 : -1;
+    LONG level = queue_level(q);
+    if (q == InputCursorQueue && level == (show_it ? 0 : -1))
+        CursorUpdateImage();
+    return level;
+}
+
+/*
+ * a queue joins another, before its threads move: the cursor of the one joined stays, unless the mouse goes to the
+ * one that joins, whose cursor it takes. measured on windows.
+ */
+void CursorAttached(W32THREAD *from, W32THREAD *to)
+{
+    if (InputCursorQueue != from)
+        return;
+    queue_set_cursor(to, queue_cursor(from));
+    InputCursorQueue = to;
+}
+
+/*
+ * a thread left the queue it shared and has a new one, with the wait cursor. windows gives the new queue to the
+ * thread the call names first: when that one holds the input here and the other was all it shared with, the two
+ * cursors change places.
+ */
+void CursorDetached(W32THREAD *gone, W32THREAD *asked)
+{
+    queue_set_cursor(gone, nullptr);
+    gone->CursorMade = FALSE;
+    if (gone != asked) {
+        BOOLEAN shared = FALSE;
+        for (W32THREAD *x = W32NextThread(nullptr); x && !shared; x = W32NextThread(x))
+            shared = x->InputShare == asked;
+        if (!shared) {
+            queue_set_cursor(gone, queue_cursor(asked));
+            queue_set_cursor(asked, nullptr);
+            asked->CursorMade = FALSE;
+            if (InputCursorQueue == asked)
+                InputCursorQueue = gone;
+        }
+    }
+    CursorUpdateImage();
+}
+
+/* the thread that held the input of a queue ends and another of the queue holds it from now on. */
+void CursorHeir(W32THREAD *from, W32THREAD *heir)
+{
+    queue_set_cursor(heir, queue_cursor(from));
+    if (InputCursorQueue == from)
+        InputCursorQueue = heir;
+}
+
+HCURSOR NTAPI NtUserGetCursor(void)
+{
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    HCURSOR h = t ? queue_cursor(W32InputOwner(t)) : nullptr;
+    UserLeave();
+    return h;
+}
+
 HCURSOR NTAPI NtUserSetCursor(HCURSOR cursor)
 {
     UserEnter();
     W32THREAD *t = W32GetThread();
-    HCURSOR old = t ? t->Cursor : nullptr;
-    CursorSet(cursor);
+    HCURSOR old = nullptr;
+    if (cursor && !lookup(cursor)) {
+        W32SetLastError(ERROR_INVALID_CURSOR_HANDLE);
+    } else {
+        old = t ? queue_cursor(W32InputOwner(t)) : nullptr;
+        CursorSet(cursor);
+    }
     UserLeave();
     return old;
 }

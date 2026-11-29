@@ -91,7 +91,17 @@ NTSTATUS NTAPI NtSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current)
 
 ULONG NTAPI NtGetTickCount(void)
 {
-    return (ULONG)(KiQueryInterruptTime() / 10000);
+    /* Sample the same shared clock as GetTickCount, including rollover. */
+    volatile KSYSTEM_TIME *count = &SharedUserData->TickCount;
+    LONG high;
+    ULONG low;
+    do {
+        high = count->High1Time;
+        low = count->LowPart;
+    } while (high != count->High2Time);
+    ULONG64 ticks = ((ULONG64)(ULONG)high << 32) | low;
+    ULONG m = SharedUserData->TickCountMultiplier;
+    return (ULONG)((ticks >> 24) * m + (((ticks & 0xFFFFFF) * m) >> 24));
 }
 
 static NTSTATUS copy_info(PVOID dst, const void *src, ULONG size, ULONG length, PULONG returned)
@@ -622,7 +632,10 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base)
                 t->ClientId = thread->Cid;
                 t->Priority = 8;
                 t->BasePriority = 8;
-                t->ThreadState = 5; /* waiting, as most threads are. */
+                t->ContextSwitches = (ULONG)thread->Tcb.ContextSwitches;
+                t->WaitTime = thread->Tcb.WaitTime;
+                t->ThreadState = thread->Tcb.State;
+                t->WaitReason = thread->Tcb.WaitReason;
                 t++;
             }
             ULONG chars;
@@ -1349,6 +1362,8 @@ NTSTATUS NTAPI NtQueryLicenseValue(PUNICODE_STRING name, PULONG type, PVOID data
         ULONG Value;
     } values[] = {
         {L"Kernel-ProductInfo", 0x30}, /* PRODUCT_PROFESSIONAL */
+        {L"Kernel-BrandingInfo", 0x30},
+        {L"Security-SPP-AllowBrandingOverride", 0},
     };
     UNICODE_STRING copy;
     NTSTATUS status = KiCaptureUnicodeString(&copy, name);

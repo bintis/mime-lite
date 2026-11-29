@@ -9,6 +9,7 @@ EXPORTS
     RtlCreateQueryDebugBuffer=_RtlCreateQueryDebugBuffer@8
     RtlDestroyQueryDebugBuffer=_RtlDestroyQueryDebugBuffer@4
     RtlQueryProcessDebugInformation=_RtlQueryProcessDebugInformation@12
+    MimeGetCriticalSectionOwner=_MimeGetCriticalSectionOwner@8
     EtwCreateTraceInstanceId=_EtwCreateTraceInstanceId@8
     EtwEventActivityIdControl=_EtwEventActivityIdControl@8
     EtwEventEnabled=_EtwEventEnabled@12
@@ -75,6 +76,7 @@ EXPORTS
     NtCompareTokens=_NtCompareTokens@12
     NtQuerySemaphore=_NtQuerySemaphore@20
     NtQueryEvent=_NtQueryEvent@20
+    NtQueryMutant=_NtQueryMutant@20
     NtCreateWaitCompletionPacket=_NtCreateWaitCompletionPacket@12
     NtAssociateWaitCompletionPacket=_NtAssociateWaitCompletionPacket@32
     NtCancelWaitCompletionPacket=_NtCancelWaitCompletionPacket@8

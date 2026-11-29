@@ -20,6 +20,7 @@ void NtAllocateLocallyUniqueId(void);
 void NtCompareTokens(void);
 void NtQuerySemaphore(void);
 void NtQueryEvent(void);
+void NtQueryMutant(void);
 void NtCreateWaitCompletionPacket(void);
 void NtAssociateWaitCompletionPacket(void);
 void NtCancelWaitCompletionPacket(void);
@@ -248,6 +249,9 @@ void KiInitializeSystemServices(void)
 #endif
 #ifdef MIME_SVC_NtQueryEvent
     KiRegisterService(MIME_SVC_NtQueryEvent, (void *)NtQueryEvent, STACK_ARGS(5));
+#endif
+#ifdef MIME_SVC_NtQueryMutant
+    KiRegisterService(MIME_SVC_NtQueryMutant, (void *)NtQueryMutant, STACK_ARGS(5));
 #endif
 #ifdef MIME_SVC_NtCreateWaitCompletionPacket
     KiRegisterService(MIME_SVC_NtCreateWaitCompletionPacket, (void *)NtCreateWaitCompletionPacket, STACK_ARGS(3));

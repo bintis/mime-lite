@@ -84,6 +84,9 @@
     case MIME_SVC_NtUserSetProcessWindowStation:
         v[0] = (LONG64)(LONG)a[0];
         return MxCallService(number, v);
+    case MIME_SVC_NtUserGetSendMessageReceiver:
+        v[0] = a[0];
+        return MxCallService(number, v);
     case MIME_SVC_NtUserGetThreadDesktop:
         v[0] = a[0];
         v[1] = (LONG64)(LONG)a[1];
@@ -1075,4 +1078,12 @@
         v[4] = a[4];
         v[5] = a[5];
         v[6] = a[6];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetCursor:
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserShowCursor:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserSetProcessMousewheelRoutingMode:
+        v[0] = a[0];
         return MxCallService(number, v);

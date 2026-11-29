@@ -797,9 +797,7 @@ WINUSERAPI HCURSOR WINAPI SetCursor(HCURSOR cursor)
 
 WINUSERAPI HCURSOR WINAPI GetCursor(void)
 {
-    HCURSOR c = NtUserSetCursor(nullptr);
-    NtUserSetCursor(c);
-    return c;
+    return NtUserGetCursor();
 }
 
 WINUSERAPI BOOL WINAPI GetCursorInfo(PCURSORINFO info)

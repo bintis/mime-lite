@@ -71,6 +71,8 @@ void QueuePostInput(W32THREAD *t, const MimeInputEvent *ev, WPARAM mouse_state, 
     qm->Input = *ev;
     qm->Origin = origin;
     qm->ExtraInfo = extra;
+    if (ev->type >= MIME_INPUT_MOUSE_MOVE && ev->type <= MIME_INPUT_MOUSE_WHEEL)
+        qm->Under = InputTopAt((POINT){ev->x, ev->y});
     /* raw input keeps mouse flags in the otherwise unused message payload. */
     qm->Msg.wParam = mouse_state;
     InsertTailList(&t->Input, &qm->Links);
@@ -394,6 +396,7 @@ static LRESULT send_to_thread(W32THREAD *target, WND *w, UINT msg, WPARAM wparam
     BOOLEAN block = opts && (opts->Flags & SMTO_BLOCK);
     ULONG64 deadline = opts && opts->Timeout ? now_ms() + opts->Timeout : 0;
     BOOLEAN timed_out = FALSE;
+    BOOLEAN was_in_wait = self && self->InWait;
     if (self)
         self->InWait = TRUE;
     while (!sm->Completed) {
@@ -417,15 +420,19 @@ static LRESULT send_to_thread(W32THREAD *target, WND *w, UINT msg, WPARAM wparam
         }
         BOOLEAN serve = self && !block;
         PVOID objects[2] = {&sm->Done, serve ? (PVOID)&self->Event : (PVOID)&sm->Done};
+        if (self)
+            self->Sending = sm;
         ULONG depth = UserLeaveAll();
         NTSTATUS status = KeWaitForMultipleObjects(serve ? 2 : 1, objects, WaitAny, UserRequest, UserMode, FALSE, pt,
                                                    nullptr);
         UserReenter(depth);
+        if (self)
+            self->Sending = nullptr;
         if (status == STATUS_THREAD_IS_TERMINATING && !sm->Completed)
             break;
     }
     if (self)
-        self->InWait = FALSE;
+        self->InWait = was_in_wait;
     if (!sm->Completed) {
         /* the receiver will complete the message after the sender has stopped waiting. */
         sm->Notify = TRUE;
@@ -446,6 +453,26 @@ static LRESULT send_to_thread(W32THREAD *target, WND *w, UINT msg, WPARAM wparam
         opts->Aborted = sm->Aborted;
     W32Free(sm);
     return r;
+}
+
+/*
+ * the window a thread waits on in a send, which the wait chain traversal of advapi32 follows. like win32kfull 26300, a
+ * thread that is not one of the window manager is ERROR_INVALID_PARAMETER, and one that sends nothing has none.
+ */
+HWND NTAPI NtUserGetSendMessageReceiver(DWORD thread_id)
+{
+    UserEnter();
+    W32THREAD *t = W32LookupThread((HANDLE)(ULONG_PTR)thread_id);
+    HWND hwnd = nullptr;
+    if (!t) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+    } else if (!MimeProcessMayUseUserHandles(PsGetCurrentProcess(), t->Process->Process)) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+    } else if (t->Sending && !t->Sending->Completed && WndLookup(t->Sending->Hwnd)) {
+        hwnd = t->Sending->Hwnd;
+    }
+    UserLeave();
+    return hwnd;
 }
 
 static LRESULT send_to_window(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG kind, ULONG size, SEND_OPTS *opts)
@@ -2192,6 +2219,19 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_QUERYENDSESSION:
     case WM_QUERYOPEN:
         return TRUE;
+
+    case WM_SHOWWINDOW:
+        /* xxxRealDefWindowProc: a popup or an owned window follows its owner, and only one hidden so comes back. */
+        if (!LOWORD(lparam) || (!(w->Style & WS_POPUP) && !w->Owner))
+            return 0;
+        if (wparam ? (w->Style & WS_VISIBLE) || !(w->Flags & WNDF_HIDDENPOPUP) : !(w->Style & WS_VISIBLE))
+            return 0;
+        if (wparam)
+            w->Flags &= ~WNDF_HIDDENPOPUP;
+        else
+            w->Flags |= WNDF_HIDDENPOPUP;
+        WndShow(w, wparam ? SW_SHOWNOACTIVATE : SW_HIDE);
+        return 0;
 
     case MX_WM_CLIENTSHUTDOWN:
         return ClientShutdown(w, (ULONG)wparam);

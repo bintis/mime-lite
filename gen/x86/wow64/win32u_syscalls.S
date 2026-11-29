@@ -217,6 +217,13 @@ _NtUserSetProcessWindowStation@4:
     calll *%edx
     retl $4
     .p2align 4, 0x90
+    .globl _NtUserGetSendMessageReceiver@4
+_NtUserGetSendMessageReceiver@4:
+    movl $0x41482, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
     .globl _NtUserGetThreadDesktop@8
 _NtUserGetThreadDesktop@8:
     movl $0x5107b, %eax
@@ -2015,3 +2022,24 @@ _NtGdiCreateHatchBrushInternal@12:
     movl $_Wow64SystemServiceCall, %edx
     calll *%edx
     retl $12
+    .p2align 4, 0x90
+    .globl _NtUserGetCursor@0
+_NtUserGetCursor@0:
+    movl $0x1435, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl
+    .p2align 4, 0x90
+    .globl _NtUserShowCursor@4
+_NtUserShowCursor@4:
+    movl $0x15a4, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserSetProcessMousewheelRoutingMode@4
+_NtUserSetProcessMousewheelRoutingMode@4:
+    movl $0x1579, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4

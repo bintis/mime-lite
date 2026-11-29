@@ -31,6 +31,10 @@ HRESULT CbUISettingsFactory(REFIID riid, void **factory);
 extern const WCHAR CbApiInformationClass[];
 HRESULT CbApiInformationFactory(REFIID riid, void **factory);
 
+/* designmode.c */
+extern const WCHAR CbDesignModeClass[];
+HRESULT CbDesignModeFactory(REFIID riid, void **factory);
+
 /* apartment.c: factories a program registers for itself. */
 HRESULT CbRegisteredFactory(HSTRING class_id, REFIID riid, void **factory);
 /* apartment.c: in process classes of the registry. */
@@ -52,6 +56,7 @@ typedef enum CB_ASYNC_KIND {
     CB_ASYNC_BOOL,
     CB_ASYNC_KEY_RETRIEVAL,
     CB_ASYNC_PROFILE,
+    CB_ASYNC_RADIOS,
     CB_ASYNC_KINDS,
 } CB_ASYNC_KIND;
 /* a failed operation carries the error, a finished one the flag or the object, which the operation then owns. */
@@ -62,6 +67,7 @@ typedef enum CB_VECTOR_KIND {
     CB_VECTOR_PROFILES,
     CB_VECTOR_STRINGS,
     CB_VECTOR_PACKAGES,
+    CB_VECTOR_RADIOS,
     CB_VECTOR_KINDS,
 } CB_VECTOR_KIND;
 HRESULT CbNewVectorView(CB_VECTOR_KIND kind, void **items, UINT32 count, void **view);
@@ -100,6 +106,10 @@ extern const WCHAR CbDeviceInformationClass[];
 HRESULT CbDeviceInformationFactory(REFIID riid, void **factory);
 /* the started watchers look at the endpoints again, from a pool thread. */
 void CbDeviceWatchersRefresh(void);
+
+/* radio.c: Windows.Devices.Radios.Radio. */
+extern const WCHAR CbRadioClass[];
+HRESULT CbRadioFactory(REFIID riid, void **factory);
 
 /* keycred.c: Windows.Security.Credentials.KeyCredentialManager. */
 extern const WCHAR CbKeyCredentialManagerClass[];

@@ -459,7 +459,9 @@ ADVAPI BOOL WINAPI CryptGenRandom(HCRYPTPROV handle, DWORD length, BYTE *buffer)
     return AdvGenRandom(buffer, length);
 }
 
-/* keeps the blob of a public, private or plaintext key; there is no cipher to use it with yet. */
+static BOOL import_simple(PROVIDER *p, const BYTE *data, DWORD size, DWORD flags, HCRYPTKEY exchange, HCRYPTKEY *result);
+
+/* Store asymmetric or plaintext key blobs; unwrap a SIMPLEBLOB before storing the session key. */
 static BOOL key_import(HCRYPTPROV handle, const BYTE *data, DWORD size, DWORD flags, HCRYPTKEY public_key, HCRYPTKEY *result)
 {
     PROVIDER *p = provider(handle);
@@ -487,6 +489,8 @@ static BOOL key_import(HCRYPTPROV handle, const BYTE *data, DWORD size, DWORD fl
         AdvSetError(NTE_BAD_VER);
         return FALSE;
     }
+    if (h->bType == SIMPLEBLOB)
+        return import_simple(p, data, size, flags, public_key, result);
     if (h->bType != PUBLICKEYBLOB && h->bType != PRIVATEKEYBLOB && h->bType != PLAINTEXTKEYBLOB) {
         AdvSetError(NTE_BAD_TYPE);
         return FALSE;
@@ -1117,10 +1121,162 @@ static KEY *key_object(HCRYPTKEY handle)
     return k;
 }
 
-/*
- * exports the key as the blob it came in, or its public part: an rsa private blob starts with the public header and
- * modulus.
- */
+static MimeRsa *rsa_from_blob(const KEY *k);
+static const BYTE *symmetric_bytes(const KEY *k, DWORD *size);
+
+/* The SIMPLEBLOB payload is an RSA ciphertext in little-endian order. */
+#define SIMPLE_PREFIX (sizeof(BLOBHEADER) + sizeof(DWORD))
+static void reverse_copy(BYTE *out, const BYTE *in, DWORD n)
+{
+    for (DWORD i = 0; i < n; ++i)
+        out[i] = in[n - 1 - i];
+}
+
+static BOOL session_length(DWORD alg, DWORD n)
+{
+    switch (alg) {
+    case CALG_AES_128: case CALG_3DES_112: return n == 16;
+    case CALG_AES_192: case CALG_3DES: return n == 24;
+    case CALG_AES_256: return n == 32;
+    case CALG_DES: return n == 8;
+    case CALG_RC4: case CALG_RC2: return n >= 5 && n <= 16;
+    default: return FALSE;
+    }
+}
+
+static MimeRsa *exchange_rsa(PROVIDER *p, HCRYPTKEY handle, BOOL need_private)
+{
+    KEY *k = key_object(handle);
+    if (!k || k->Provider->Name != p->Name || k->Algorithm != CALG_RSA_KEYX || k->Size < sizeof(BLOBHEADER) + 12)
+        return nullptr;
+    const BLOBHEADER *h = (const BLOBHEADER *)k->Blob;
+    const BYTE *rh = k->Blob + sizeof(*h);
+    DWORD magic = *(const DWORD *)rh, bits = *(const DWORD *)(rh + 4);
+    BOOL priv = h->bType == PRIVATEKEYBLOB;
+    if ((!priv && (h->bType != PUBLICKEYBLOB || need_private)) || magic != (priv ? 0x32415352u : RSA1_MAGIC) ||
+        bits < 512 || bits > 16384 || (bits & 15))
+        return nullptr;
+    DWORD n = bits / 8, half = n / 2;
+    if (k->Size != sizeof(*h) + 12 + (priv ? 9 * half : n))
+        return nullptr;
+    MimeRsa *rsa = rsa_from_blob(k);
+    if (!rsa || rsa->bits != bits) {
+        mime_rsa_free(rsa);
+        return nullptr;
+    }
+    if (need_private) {
+        const BYTE *primes = rh + 12 + n;
+        BYTE *big = AdvAlloc(half);
+        BOOL ok = big != nullptr;
+        for (int i = 0; ok && i < 2; ++i) {
+            reverse_copy(big, primes + i * half, half);
+            ok = mime_bn_from_bytes(i ? &rsa->q : &rsa->p, big, half);
+        }
+        if (big) {
+            SecureZeroMemory(big, half);
+            AdvFree(big);
+        }
+        rsa->private_key = TRUE;
+        if (!ok || mime_rsa_check(rsa) != MIME_CRYPTO_OK) {
+            mime_rsa_free(rsa);
+            return nullptr;
+        }
+    }
+    return rsa;
+}
+
+static BOOL export_simple(KEY *k, HCRYPTKEY exchange, DWORD flags, BYTE *data, DWORD *length)
+{
+    DWORD n = 0;
+    const BYTE *secret = symmetric_bytes(k, &n);
+    if (flags) {
+        AdvSetError(NTE_BAD_FLAGS);
+        return FALSE;
+    }
+    if (!secret || !session_length(k->Algorithm, n)) {
+        AdvSetError(NTE_BAD_TYPE);
+        return FALSE;
+    }
+    if (!k->Exportable) {
+        AdvSetError(NTE_BAD_KEY_STATE);
+        return FALSE;
+    }
+    MimeRsa *rsa = exchange_rsa(k->Provider, exchange, FALSE);
+    if (!rsa) {
+        AdvSetError(NTE_BAD_KEY);
+        return FALSE;
+    }
+    DWORD bytes = rsa->bits / 8, needed = SIMPLE_PREFIX + bytes;
+    BOOL ok = FALSE;
+    if (!data || *length < needed) {
+        *length = needed;
+        ok = !data;
+        if (!ok) AdvSetError(ERROR_MORE_DATA);
+    } else {
+        BYTE *big = AdvAlloc(bytes);
+        int st = big ? mime_rsa_pkcs1_encrypt(rsa, secret, n, big) : MIME_CRYPTO_ERR_NOMEM;
+        if (st == MIME_CRYPTO_OK) {
+            BLOBHEADER header = {SIMPLEBLOB, 2, 0, k->Algorithm};
+            DWORD alg = CALG_RSA_KEYX;
+            memcpy(data, &header, sizeof(header));
+            memcpy(data + sizeof(header), &alg, sizeof(alg));
+            reverse_copy(data + SIMPLE_PREFIX, big, bytes);
+            *length = needed;
+            ok = TRUE;
+        } else {
+            AdvSetError(st == MIME_CRYPTO_ERR_NOMEM ? ERROR_NOT_ENOUGH_MEMORY : NTE_BAD_DATA);
+        }
+        AdvFree(big);
+    }
+    mime_rsa_free(rsa);
+    return ok;
+}
+
+static BOOL import_simple(PROVIDER *p, const BYTE *data, DWORD size, DWORD flags, HCRYPTKEY exchange, HCRYPTKEY *result)
+{
+    const BLOBHEADER *h = (const BLOBHEADER *)data;
+    *result = 0;
+    /* Do not silently treat OAEP or other requested import policies as PKCS#1 v1.5. */
+    if (flags & ~1u || size < SIMPLE_PREFIX || h->reserved || *(const DWORD *)(data + sizeof(*h)) != CALG_RSA_KEYX) {
+        AdvSetError(flags & ~1u ? NTE_BAD_FLAGS : NTE_BAD_DATA);
+        return FALSE;
+    }
+    MimeRsa *rsa = exchange_rsa(p, exchange, TRUE);
+    if (!rsa) {
+        AdvSetError(NTE_BAD_KEY);
+        return FALSE;
+    }
+    DWORD bytes = rsa->bits / 8;
+    BOOL ok = FALSE;
+    if (size != SIMPLE_PREFIX + bytes) {
+        AdvSetError(NTE_BAD_DATA);
+    } else {
+        BYTE *tmp = AdvAlloc(2 * bytes + SIMPLE_PREFIX);
+        if (!tmp) {
+            AdvSetError(ERROR_NOT_ENOUGH_MEMORY);
+        } else {
+            BYTE *plain = tmp + bytes;
+            size_t n = 0;
+            reverse_copy(tmp, data + SIMPLE_PREFIX, bytes);
+            int st = mime_rsa_pkcs1_decrypt(rsa, tmp, plain + SIMPLE_PREFIX, &n);
+            if (st == MIME_CRYPTO_OK && session_length(h->aiKeyAlg, n)) {
+                BLOBHEADER header = {PLAINTEXTKEYBLOB, 2, 0, h->aiKeyAlg};
+                DWORD count = (DWORD)n;
+                memcpy(plain, &header, sizeof(header));
+                memcpy(plain + sizeof(header), &count, sizeof(count));
+                ok = key_import((HCRYPTPROV)p, plain, SIMPLE_PREFIX + count, flags, 0, result);
+            } else {
+                AdvSetError(st == MIME_CRYPTO_ERR_NOMEM ? ERROR_NOT_ENOUGH_MEMORY : NTE_BAD_DATA);
+            }
+            SecureZeroMemory(tmp, 2 * bytes + SIMPLE_PREFIX);
+            AdvFree(tmp);
+        }
+    }
+    mime_rsa_free(rsa);
+    return ok;
+}
+
+/* Export the original blob, its public part, or a wrapped session key. */
 ADVAPI BOOL WINAPI CryptExportKey(HCRYPTKEY handle, HCRYPTKEY wrap, DWORD type, DWORD flags, BYTE *data, DWORD *length)
 {
     KEY *k = key_object(handle);
@@ -1130,6 +1286,8 @@ ADVAPI BOOL WINAPI CryptExportKey(HCRYPTKEY handle, HCRYPTKEY wrap, DWORD type, 
         AdvSetError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (type == SIMPLEBLOB)
+        return export_simple(k, wrap, flags, data, length);
     if (wrap) {
         AdvSetError(NTE_BAD_KEY);
         return FALSE;

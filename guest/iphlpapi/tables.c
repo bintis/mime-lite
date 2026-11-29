@@ -269,6 +269,15 @@ DWORD NETIOAPI_API_ GetIpInterfaceEntry(PMIB_IPINTERFACE_ROW row)
     return error;
 }
 
+DWORD NETIOAPI_API_ SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW row)
+{
+    if (!row || (row->Family != AF_INET && row->Family != AF_INET6) ||
+        (!row->InterfaceLuid.Value && !row->InterfaceIndex))
+        return ERROR_INVALID_PARAMETER;
+    /* The interface snapshot is read-only; changing the host is not a guest operation. */
+    return ERROR_NOT_SUPPORTED;
+}
+
 void NETIOAPI_API_ InitializeIpInterfaceEntry(PMIB_IPINTERFACE_ROW row)
 {
     memset(row, 0xFF, sizeof(*row));
@@ -525,6 +534,17 @@ ULONG WINAPI GetIpNetTable(PMIB_IPNETTABLE table, PULONG size, BOOL order)
         return error;
     table->dwNumEntries = 0;
     return ERROR_NO_DATA;
+}
+
+/* There is no guest neighbor cache that controls the host socket data path. */
+DWORD WINAPI CreateIpNetEntry(PMIB_IPNETROW row)
+{
+    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
+}
+
+DWORD WINAPI DeleteIpNetEntry(PMIB_IPNETROW row)
+{
+    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
 }
 
 /*

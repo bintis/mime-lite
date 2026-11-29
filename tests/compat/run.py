@@ -12,6 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
     "winhttp-tls-protocols": ["kernel32", "ws2_32", "winhttp"],
+    "wsarecvmsg": ["kernel32", "ws2_32"],
+    "batch4-kernel": ["kernel32", "ntdll", "user32"],
+    "wait-chain": ["kernel32"],
+    "exit-critical-section": ["kernel32", "user32", "shell32"],
     "sparse-file-controls": ["kernel32"],
     "processor-frequency": ["kernel32", "advapi32"],
     "d3d11-fence-vblank": ["kernel32", "d3d11", "dcomp", "dwmapi"],
@@ -34,6 +38,7 @@ CASES = {
     "memory-reset": ["kernel32"],
     "acl-paths": ["kernel32", "advapi32"],
     "rsa-decode": ["kernel32", "crypt32"],
+    "crypt-key-wrap": ["kernel32", "advapi32"],
     "copyfile-sharing": ["kernel32"],
     "directory-create": ["kernel32"],
     "attribute-alias": ["kernel32"],
@@ -45,13 +50,20 @@ CASES = {
     "query-debug-buffer": ["kernel32", "ntdll"],
     "adapter-device-name": ["kernel32", "user32"],
     "iphlpapi-startup": ["kernel32", "ws2_32"],
+    "wlan-interface": ["kernel32", "iphlpapi", "shell32"],
+    "optional-network-exports": ["kernel32"],
+    "designmode": ["kernel32", "combase"],
+    "winrt-radio": ["kernel32", "combase"],
+    "ro-metadata": ["kernel32", "combase", "ole32"],
     "registry-handles": ["kernel32", "advapi32"],
     "shell32-exports": ["kernel32"],
+    "shell-localized-name": ["kernel32"],
     "window-style": ["kernel32", "user32"],
     "drawtext-calc": ["kernel32", "user32", "gdi32"],
     "tooltip-font": ["kernel32", "user32", "gdi32", "comctl32"],
     "dpi-process-default": ["kernel32", "user32"],
     "setupapi-driver-ansi": ["kernel32", "setupapi"],
+    "setupapi-create-device": ["kernel32", "shell32"],
     "smbios-layout": ["kernel32"],
     "msi-readonly-commit": ["kernel32", "ole32", "msi"],
     "msi-view-revision": ["kernel32", "ole32", "msi"],
@@ -98,6 +110,8 @@ CASES = {
     "section-reserve-view": ["kernel32", "ntdll"],
     "winhttp-autoproxy-cache": ["kernel32", "ws2_32", "winhttp"],
     "rbutton-contextmenu": ["kernel32", "user32"],
+    "vfs-deferred-open": ["kernel32", "advapi32"],
+    "oppo-ipc-and-remote": ["kernel32", "ntdll", "psapi", "imm32", "wtsapi32", "ws2_32"],
 }
 
 
@@ -189,6 +203,13 @@ def main():
                 raise SystemExit("Build Mime first; expected import libraries are missing")
             command(["lld-link", "/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib",
                      "/out:" + str(exe), obj, *imports])
+            if name == "exit-critical-section":
+                fixture = exe.with_suffix(".dll")
+                fixture_obj = exe.with_suffix(".dll.obj")
+                entry = "DllMain" if arch == "x64" else "DllMain@12"
+                command(compile_args + ["-DCOMPAT_CS_FIXTURE", "-c", HERE / (name + ".c"), "-o", fixture_obj])
+                command(["lld-link", "/dll", "/entry:" + entry, "/nodefaultlib", "/out:" + str(fixture),
+                         fixture_obj, library_directory / "kernel32.lib"])
             binaries.append(exe)
     print("Host sanitizer regression passed; built %d PE regression programs." % len(binaries))
     if not args.run:

@@ -549,6 +549,7 @@ W32KAPI HDESK NTAPI NtUserOpenDesktop(POBJECT_ATTRIBUTES attributes, DWORD flags
 W32KAPI HDESK NTAPI NtUserOpenInputDesktop(DWORD flags, BOOL inherit, ACCESS_MASK access);
 W32KAPI HWINSTA NTAPI NtUserGetProcessWindowStation(void);
 W32KAPI BOOL NTAPI NtUserSetProcessWindowStation(HWINSTA handle);
+W32KAPI HWND NTAPI NtUserGetSendMessageReceiver(DWORD thread_id);
 W32KAPI HDESK NTAPI NtUserGetThreadDesktop(DWORD tid, HDESK console);
 W32KAPI BOOL NTAPI NtUserSetThreadDesktop(HDESK handle);
 W32KAPI BOOL NTAPI NtUserCloseWindowStation(HWINSTA handle);
@@ -933,6 +934,9 @@ W32KAPI BOOL NTAPI NtUserUpdateLayeredWindow(HWND hwnd, HDC dst, POINT *dst_pos,
 W32KAPI int NTAPI NtUserSetWindowRgn(HWND hwnd, HRGN region, BOOL redraw);
 W32KAPI int NTAPI NtUserGetWindowRgnEx(HWND hwnd, HRGN region, UINT reserved);
 W32KAPI BOOL NTAPI NtUserGetCursorInfo(PCURSORINFO info);
+W32KAPI HCURSOR NTAPI NtUserGetCursor(void);
+W32KAPI int NTAPI NtUserShowCursor(BOOL show);
+W32KAPI BOOL NTAPI NtUserSetProcessMousewheelRoutingMode(int mode);
 W32KAPI BOOL NTAPI NtUserClipCursor(const RECT *rect);
 W32KAPI DWORD NTAPI NtUserMsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask,
                                                       DWORD flags);

@@ -14,6 +14,11 @@
 typedef PVOID HDEVINFO;
 typedef UINT DI_FUNCTION;
 
+typedef struct _SP_CLASSINSTALL_HEADER {
+    DWORD cbSize;
+    DI_FUNCTION InstallFunction;
+} SP_CLASSINSTALL_HEADER, *PSP_CLASSINSTALL_HEADER;
+
 #define DIGCF_DEFAULT 0x00000001
 #define DIGCF_PRESENT 0x00000002
 #define DIGCF_ALLCLASSES 0x00000004
@@ -50,6 +55,7 @@ typedef UINT DI_FUNCTION;
 #define ERROR_INVALID_DEVINST_NAME 0xE0000205
 #define ERROR_INVALID_REG_PROPERTY 0xE0000209
 #define ERROR_NO_SUCH_DEVINST 0xE000020B
+#define ERROR_NO_CLASSINSTALL_PARAMS 0xE0000215
 #define ERROR_NO_SUCH_DEVICE_INTERFACE 0xE0000225
 #define ERROR_CLASS_MISMATCH 0xE0000201
 #define DIODI_NO_ADD 0x00000001
@@ -110,6 +116,12 @@ WINSETUPAPI HDEVINFO WINAPI SetupDiGetClassDevsExA(const GUID *guid, PCSTR enume
 WINSETUPAPI HDEVINFO WINAPI SetupDiGetClassDevsExW(const GUID *guid, PCWSTR enumerator, HWND parent, DWORD flags,
                                                    HDEVINFO set, PCWSTR machine, PVOID reserved);
 WINSETUPAPI HDEVINFO WINAPI SetupDiCreateDeviceInfoList(const GUID *guid, HWND parent);
+#define DICD_GENERATE_ID 0x00000001
+#define DICD_INHERIT_CLASSDRVS 0x00000002
+WINSETUPAPI BOOL WINAPI SetupDiCreateDeviceInfoA(HDEVINFO set, PCSTR name, const GUID *guid, PCSTR description,
+                                                HWND parent, DWORD flags, PSP_DEVINFO_DATA data);
+WINSETUPAPI BOOL WINAPI SetupDiCreateDeviceInfoW(HDEVINFO set, PCWSTR name, const GUID *guid, PCWSTR description,
+                                                HWND parent, DWORD flags, PSP_DEVINFO_DATA data);
 WINSETUPAPI BOOL WINAPI SetupDiDestroyDeviceInfoList(HDEVINFO set);
 WINSETUPAPI BOOL WINAPI SetupDiEnumDeviceInfo(HDEVINFO set, DWORD index, PSP_DEVINFO_DATA data);
 WINSETUPAPI BOOL WINAPI SetupDiOpenDeviceInfoW(HDEVINFO set, PCWSTR instance, HWND parent, DWORD flags,
@@ -153,6 +165,14 @@ WINSETUPAPI HKEY WINAPI SetupDiCreateDeviceInterfaceRegKeyW(HDEVINFO set, PSP_DE
 WINSETUPAPI HKEY WINAPI SetupDiOpenDeviceInterfaceRegKey(HDEVINFO set, PSP_DEVICE_INTERFACE_DATA iface, DWORD reserved,
                                                          REGSAM access);
 WINSETUPAPI BOOL WINAPI SetupDiCallClassInstaller(DI_FUNCTION function, HDEVINFO set, PSP_DEVINFO_DATA device);
+WINSETUPAPI BOOL WINAPI SetupDiGetClassInstallParamsA(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size, PDWORD required);
+WINSETUPAPI BOOL WINAPI SetupDiGetClassInstallParamsW(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size, PDWORD required);
+WINSETUPAPI BOOL WINAPI SetupDiSetClassInstallParamsA(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size);
+WINSETUPAPI BOOL WINAPI SetupDiSetClassInstallParamsW(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size);
 
 /* ------------------------------------------------------------------ inf files, file queues, cabinets */
 

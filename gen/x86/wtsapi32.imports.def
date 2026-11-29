@@ -18,3 +18,4 @@ EXPORTS
     WTSOpenServerA@4
     WTSOpenServerExA@4
     WTSOpenServerExW@4
+    WTSWaitSystemEvent@12

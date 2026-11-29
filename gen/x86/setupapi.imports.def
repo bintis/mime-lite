@@ -12,11 +12,15 @@ EXPORTS
     SetupDefaultQueueCallbackW@16
     SetupDiBuildDriverInfoList@12
     SetupDiCallClassInstaller@12
+    SetupDiGetClassInstallParamsA@20
+    SetupDiGetClassInstallParamsW@20
     SetupDiClassGuidsFromNameA@16
     SetupDiClassGuidsFromNameExA@24
     SetupDiClassGuidsFromNameExW@24
     SetupDiClassGuidsFromNameW@16
     SetupDiCreateDevRegKeyW@28
+    SetupDiCreateDeviceInfoA@28
+    SetupDiCreateDeviceInfoW@28
     SetupDiCreateDeviceInfoList@8
     SetupDiCreateDeviceInterfaceRegKeyW@24
     SetupDiDestroyDeviceInfoList@4

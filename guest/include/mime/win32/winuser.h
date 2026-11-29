@@ -337,6 +337,10 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define SW_RESTORE 9
 #define SW_SHOWDEFAULT 10
 #define SW_FORCEMINIMIZE 11
+#define SW_PARENTCLOSING 1
+#define SW_OTHERZOOM 2
+#define SW_PARENTOPENING 3
+#define SW_OTHERUNZOOM 4
 
 #define SWP_NOSIZE 0x0001
 #define SWP_NOMOVE 0x0002
@@ -1893,6 +1897,7 @@ WINUSERAPI int WINAPI ShowCursor(BOOL show);
 WINUSERAPI BOOL WINAPI ClipCursor(const RECT *rect);
 WINUSERAPI BOOL WINAPI GetClipCursor(LPRECT rect);
 WINUSERAPI HCURSOR WINAPI SetCursor(HCURSOR cursor);
+WINUSERAPI HCURSOR WINAPI GetCursor(void);
 WINUSERAPI int WINAPI LoadStringW(HINSTANCE instance, UINT id, LPWSTR buffer, int count);
 WINUSERAPI int WINAPI GetSystemMetrics(int index);
 WINUSERAPI int WINAPI GetSystemMetricsForDpi(int index, UINT dpi);

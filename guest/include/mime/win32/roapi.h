@@ -95,6 +95,10 @@ ROAPI HRESULT WINAPI RoInitialize(RO_INIT_TYPE type);
 ROAPI void WINAPI RoUninitialize(void);
 ROAPI HRESULT WINAPI RoGetActivationFactory(HSTRING class_id, REFIID riid, void **factory);
 ROAPI HRESULT WINAPI RoActivateInstance(HSTRING class_id, IInspectable **instance);
+ROAPI HRESULT WINAPI RoResolveNamespace(HSTRING name, HSTRING windows_metadata_dir, DWORD package_count,
+                                       const HSTRING *package_dirs, DWORD *path_count, HSTRING **path_values,
+                                       DWORD *child_count, HSTRING **child_values);
+ROAPI HRESULT WINAPI RoParseTypeName(HSTRING name, DWORD *part_count, HSTRING **parts);
 
 /* factories a program serves from its own code, and the apartment it asks about. */
 typedef HRESULT(WINAPI *PFNGETACTIVATIONFACTORY)(HSTRING class_id, IActivationFactory **factory);

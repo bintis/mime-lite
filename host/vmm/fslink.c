@@ -123,12 +123,14 @@ static bool done(const Search *s)
 /* reads a directory and the ones below it, until the search is done. */
 static void walk(Search *s, const char *path, int depth)
 {
+    /* Follow a symlinked volume root at depth 0 (e.g. drive_c -> ../mime-vm/drive_c), never symlinks inside it. */
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | (depth > 0 ? O_NOFOLLOW : 0);
 #ifdef O_NOATIME
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NOATIME);
+    int fd = open(path, flags | O_NOATIME);
     if (fd < 0 && errno == EPERM)
-        fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        fd = open(path, flags);
 #else
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = open(path, flags);
 #endif
     if (fd < 0)
         return;

@@ -158,9 +158,15 @@ static void user_exception(PKTRAP_FRAME frame)
     PKTHREAD thread = KiCurrentThread();
     thread->TrapFrame = frame;
     thread->PreviousMode = UserMode;
+    BOOLEAN fault = frame->Vector == 14 && !(frame->ErrorCode & 0x8);
+    /* Capture before interrupts can switch away and restore the native TEB. Normal
+     * native faults and the assembly fast-fault path pay no additional MSR read. */
+    PVOID teb = thread->Teb;
+    BOOLEAN restore_gs = fault && frame->Cs == 0x33 && thread->Teb32 && teb &&
+                         KiReadMsr(MSR_KERNEL_GS_BASE) != (ULONG64)teb;
     KiEnableInterrupts();
 
-    if (frame->Vector == 14 && !(frame->ErrorCode & 0x8)) {
+    if (fault) {
         BOOLEAN write = (frame->ErrorCode & 0x2) != 0;
         BOOLEAN exec = (frame->ErrorCode & 0x10) != 0;
         extern char KiTimelineImage[16];
@@ -168,7 +174,9 @@ static void user_exception(PKTRAP_FRAME frame)
         BOOLEAN resolved = MmAccessFault(frame->Cr2, write, exec, UserMode);
         if (started)
             KiTimelineFault(started, 1, (ULONG)(frame->Cr2 >> 12));
-        if (resolved) {
+        if (!resolved && restore_gs)
+            KiWriteMsr(MSR_KERNEL_GS_BASE, (ULONG64)teb);
+        if (resolved || restore_gs) {
             KiExitToUserMode(frame);
             return;
         }

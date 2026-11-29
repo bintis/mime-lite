@@ -841,7 +841,7 @@ static BOOLEAN try_fast_query_c(const OBJECT_ATTRIBUTES *oa, const UNICODE_STRIN
     UNICODE_STRING sub_str = {(USHORT)(sub_chars * sizeof(WCHAR)), (USHORT)(sub_chars * sizeof(WCHAR)), (PWSTR)sub};
     BOOLEAN missing = FALSE;
     MimeFsInfo known;
-    if (FsAttrLookup(MIME_FS_VOLUME_SYSTEM, &sub_str, &missing, &known)) {
+    if (FsAttrLookup(MIME_FS_VOLUME_SYSTEM, &sub_str, &missing, &known, nullptr, nullptr)) {
         if (missing) {
             *status_out = STATUS_OBJECT_NAME_NOT_FOUND;
             return TRUE;

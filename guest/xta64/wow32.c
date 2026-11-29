@@ -1190,6 +1190,25 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
         return NtQuerySemaphore(handle32(a[0]), a[1], pointer32(a[2]), a[3], pointer32(a[4]));
     case MIME_SVC_NtQueryEvent:
         return NtQueryEvent(handle32(a[0]), a[1], pointer32(a[2]), a[3], pointer32(a[4]));
+    case MIME_SVC_NtQueryMutant: {
+        if (a[1] != 1)
+            return NtQueryMutant(handle32(a[0]), a[1], pointer32(a[2]), a[3], pointer32(a[4]));
+        if (a[3] != 2 * sizeof(ULONG))
+            return STATUS_INFO_LENGTH_MISMATCH;
+        if ((a[2] | a[4]) & (sizeof(ULONG) - 1))
+            return STATUS_DATATYPE_MISALIGNMENT;
+        PULONG out = pointer32(a[2]);
+        if (!out)
+            return STATUS_ACCESS_VIOLATION;
+        CLIENT_ID owner;
+        status = NtQueryMutant(handle32(a[0]), 1, &owner, sizeof(owner), nullptr);
+        if (NT_SUCCESS(status)) {
+            out[0] = (ULONG)(ULONG_PTR)owner.UniqueProcess;
+            out[1] = (ULONG)(ULONG_PTR)owner.UniqueThread;
+            store32(a[4], 2 * sizeof(ULONG));
+        }
+        return status;
+    }
     case MIME_SVC_NtReleaseSemaphore:
         return NtReleaseSemaphore(handle32(a[0]), a[1], pointer32(a[2]));
     case MIME_SVC_NtCreateTimer:

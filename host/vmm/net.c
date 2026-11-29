@@ -3,6 +3,10 @@
  * epoll thread queues ready sockets and raises MIME_IRQ_NET. DNS lookups run on separate threads so slow
  * resolvers never stall vCPUs.
  */
+#ifdef __APPLE__
+/* the IPv6 receive options of RFC 3542. */
+#define __APPLE_USE_RFC_3542
+#endif
 #include "vmm.h"
 
 #include <arpa/inet.h>
@@ -60,6 +64,7 @@ typedef struct NetSocket {
     bool severed; /* a remote connection aborted when the machine went offline. */
     uint64_t polled; /* the poll that listed it first, and where. */
     uint32_t polled_at;
+    uint8_t recv_info; /* the MIME_NET_OPT_RECV_* asked, a bit each from the first. */
 } NetSocket;
 
 typedef struct NetResolve {
@@ -398,6 +403,7 @@ static NetSocket *add_socket(int fd, bool stream)
         s->queued = false;
         s->remote = false;
         s->severed = false;
+        s->recv_info = 0;
         return s;
     }
     return nullptr;
@@ -480,8 +486,64 @@ static uint64_t net_send(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, ui
     return MIME_HC_STATUS_OK;
 }
 
+/* what the host told of a datagram, for the windows options its socket asked. */
+static void recv_info(const NetSocket *s, struct msghdr *msg, const struct sockaddr_storage *from, MimeNetRecvInfo *info)
+{
+    bool v6 = msg->msg_namelen >= sizeof(struct sockaddr_in6) && from->ss_family == AF_INET6 &&
+              !IN6_IS_ADDR_V4MAPPED(&((const struct sockaddr_in6 *)from)->sin6_addr);
+    uint32_t got = 0;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c; c = CMSG_NXTHDR(msg, c)) {
+        size_t offset = (const char *)c - (const char *)msg->msg_control;
+        size_t remaining = msg->msg_controllen - offset;
+        if (remaining < CMSG_LEN(0) || c->cmsg_len < CMSG_LEN(0) || c->cmsg_len > remaining) {
+            info->present |= MIME_NET_RECV_CTRUNC;
+            break;
+        }
+        const uint8_t *d = CMSG_DATA(c);
+        size_t n = c->cmsg_len - CMSG_LEN(0);
+        int v = 0;
+        if (n == sizeof(int))
+            memcpy(&v, d, sizeof(v));
+        else if (n == 1)
+            v = *d;
+        bool scalar = n == 1 || n == sizeof(int);
+        if (c->cmsg_level == IPPROTO_IP && !v6) {
+            /* linux answers IP_TOS with a byte and IP_TTL with an int, macos names both by their option. */
+            if (scalar && (c->cmsg_type == IP_TOS || c->cmsg_type == IP_RECVTOS)) {
+                info->tos = (uint8_t)v;
+                got |= MIME_NET_RECV_TOS | MIME_NET_RECV_ECN;
+            } else if (scalar && (c->cmsg_type == IP_TTL || c->cmsg_type == IP_RECVTTL)) {
+                info->ttl = (uint8_t)v;
+                got |= MIME_NET_RECV_TTL;
+            } else if (c->cmsg_type == IP_PKTINFO && n >= sizeof(struct in_pktinfo)) {
+                struct in_pktinfo p;
+                memcpy(&p, d, sizeof(p));
+                info->ifindex = (uint32_t)p.ipi_ifindex;
+                memcpy(info->to, &p.ipi_addr, 4);
+                got |= MIME_NET_RECV_PKTINFO;
+            }
+        } else if (c->cmsg_level == IPPROTO_IPV6 && v6) {
+            if (n == sizeof(int) && c->cmsg_type == IPV6_TCLASS) {
+                info->tos = (uint8_t)v;
+                got |= MIME_NET_RECV_TOS | MIME_NET_RECV_ECN;
+            } else if (n == sizeof(int) && c->cmsg_type == IPV6_HOPLIMIT) {
+                info->ttl = (uint8_t)v;
+                got |= MIME_NET_RECV_TTL;
+            } else if (c->cmsg_type == IPV6_PKTINFO && n >= sizeof(struct in6_pktinfo)) {
+                struct in6_pktinfo p;
+                memcpy(&p, d, sizeof(p));
+                info->ifindex = (uint32_t)p.ipi6_ifindex;
+                memcpy(info->to, &p.ipi6_addr, 16);
+                got |= MIME_NET_RECV_PKTINFO;
+            }
+        }
+    }
+    uint32_t asked = v6 ? (uint32_t)s->recv_info >> 4 : s->recv_info & 15u;
+    info->present |= (asked & got) | (v6 ? MIME_NET_RECV_V6 : 0);
+}
+
 static uint64_t net_recv(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, uint64_t flags, uint64_t addr_pa,
-                         uint64_t *value)
+                         uint64_t info_pa, uint64_t *value)
 {
     char dummy;
     void *data = len ? mime_vm_phys(vm, pa, len) : &dummy;
@@ -490,17 +552,26 @@ static uint64_t net_recv(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, ui
     MimeNetAddr *a = nullptr;
     if (addr_pa && !(a = guest_addr(vm, addr_pa)))
         return MIME_HC_STATUS_INVALID;
+    void *info = info_pa ? mime_vm_phys(vm, info_pa, sizeof(MimeNetRecvInfo)) : nullptr;
+    if (info_pa && (!info || s->stream))
+        return MIME_HC_STATUS_INVALID;
     if (s->severed)
         return fail(value, 10053);
     struct sockaddr_storage ss;
     struct iovec iov = {data, len};
     struct msghdr msg = {};
+    union {
+        struct cmsghdr align;
+        char bytes[256];
+    } control;
     ssize_t n;
     for (;;) {
         msg.msg_name = &ss;
         msg.msg_namelen = sizeof(ss);
         msg.msg_iov = &iov;
         msg.msg_iovlen = 1;
+        msg.msg_control = info ? control.bytes : nullptr;
+        msg.msg_controllen = info ? sizeof(control.bytes) : 0;
         memset(&ss, 0, sizeof(ss));
         n = recvmsg(s->fd, &msg, host_flags(flags));
         /* offline, datagrams from other hosts are dropped. */
@@ -521,9 +592,23 @@ static uint64_t net_recv(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, ui
         else
             memset(a, 0, sizeof(*a));
     }
-    if (!s->stream && (msg.msg_flags & MSG_TRUNC))
-        return fail(value, 10040); /* WSAEMSGSIZE, the buffer is full. */
-    *value = (uint64_t)n;
+    bool cut = !s->stream && (msg.msg_flags & MSG_TRUNC);
+    if (info) {
+        MimeNetRecvInfo received = {};
+        if (cut)
+            received.present |= MIME_NET_RECV_TRUNC;
+        if (msg.msg_flags & MSG_CTRUNC)
+            received.present |= MIME_NET_RECV_CTRUNC;
+        if (msg.msg_controllen > sizeof(control.bytes)) {
+            msg.msg_controllen = sizeof(control.bytes);
+            received.present |= MIME_NET_RECV_CTRUNC;
+        }
+        recv_info(s, &msg, &ss, &received);
+        memcpy(info, &received, sizeof(received));
+    } else if (cut) {
+        return fail(value, 10040); /* WSAEMSGSIZE for callers without MimeNetRecvInfo. */
+    }
+    *value = (uint64_t)n < len ? (uint64_t)n : len;
     return MIME_HC_STATUS_OK;
 }
 
@@ -537,12 +622,50 @@ static int sockopt_int(int fd, int level, int name, bool set, int v, uint64_t *v
     return r;
 }
 
+/*
+ * windows' receive options of a datagram socket, MIME_NET_OPT_RECV_*. a dual stack socket reports its IPv4 datagrams
+ * with the IPv4 options and its IPv6 ones with the IPv6 options, on windows as on linux.
+ */
+static uint64_t recv_option(NetSocket *s, uint32_t bit, bool set, bool on, uint64_t *value)
+{
+    if (s->stream)
+        return fail(value, 10042); /* WSAENOPROTOOPT */
+    if (!set) {
+        *value = (s->recv_info >> bit) & 1;
+        return MIME_HC_STATUS_OK;
+    }
+    static const int names[8] = {IP_PKTINFO, IP_RECVTOS, IP_RECVTTL, IP_RECVTOS,
+                                 IPV6_RECVPKTINFO, IPV6_RECVTCLASS, IPV6_RECVHOPLIMIT, IPV6_RECVTCLASS};
+    bool v6 = bit >= 4;
+    if (v6) {
+        struct sockaddr_storage ss;
+        socklen_t sl = sizeof(ss);
+        if (getsockname(s->fd, (struct sockaddr *)&ss, &sl) < 0)
+            return fail_errno(value);
+        if (ss.ss_family != AF_INET6)
+            return fail(value, 10042);
+    }
+    uint32_t flag = 1u << bit;
+    uint32_t mask = on ? s->recv_info | flag : s->recv_info & ~flag;
+    /* ECN and TOS/traffic class share one native option. Only change the affected host setting. */
+    if (flag & ((MIME_NET_RECV_ECN | MIME_NET_RECV_TOS) << (v6 ? 4 : 0)))
+        flag = (MIME_NET_RECV_ECN | MIME_NET_RECV_TOS) << (v6 ? 4 : 0);
+    bool enabled = (mask & flag) != 0;
+    if (enabled != ((s->recv_info & flag) != 0) &&
+        sockopt_int(s->fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, names[bit], true, enabled, value) < 0)
+        return fail_errno(value);
+    s->recv_info = (uint8_t)mask;
+    return MIME_HC_STATUS_OK;
+}
+
 static uint64_t net_option(NetSocket *s, uint64_t option, bool set, uint64_t v, uint64_t *value)
 {
     int fd = s->fd, r = -1;
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
     *value = 0;
+    if (option >= MIME_NET_OPT_RECV_FIRST && option <= MIME_NET_OPT_RECV_LAST)
+        return recv_option(s, (uint32_t)(option - MIME_NET_OPT_RECV_FIRST), set, v != 0, value);
     switch (option) {
     case MIME_NET_OPT_REUSEADDR:
         r = sockopt_int(fd, SOL_SOCKET, SO_REUSEADDR, set, (int)v, value);
@@ -1237,7 +1360,7 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         status = net_send(vm, s, regs[2], regs[3], regs[4], regs[5], &value);
         break;
     case MIME_HC_NET_RECV:
-        status = net_recv(vm, s, regs[2], regs[3], regs[4], regs[5], &value);
+        status = net_recv(vm, s, regs[2], regs[3], regs[4], regs[5], regs[6], &value);
         break;
     case MIME_HC_NET_SHUTDOWN: {
         int how = regs[2] == 0 ? SHUT_RD : regs[2] == 1 ? SHUT_WR : SHUT_RDWR;

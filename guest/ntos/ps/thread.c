@@ -533,7 +533,10 @@ void PspExitThread(NTSTATUS status)
             RemoveEntryList(first);
     }
 
-    if (!process->SystemProcess)
+    /* Peers can still reach stack-backed data and TLS while process termination drains.
+     * The last thread tears down the entire address space; ordinary exits still release
+     * their regions and use the existing native TEB reuse protection. */
+    if (!process->SystemProcess && !process->Terminating)
         release_user_memory(process, thread);
 
     ULONG64 s = KiAcquireDispatcherLock();
@@ -835,6 +838,43 @@ NTSTATUS NTAPI NtResumeProcess(HANDLE handle)
     return suspend_or_resume_process(handle, FALSE);
 }
 
+static NTSTATUS query_last_call(HANDLE handle, PVOID info, ULONG length, PULONG returned)
+{
+    struct {
+        ULONG_PTR FirstArgument;
+        USHORT SystemCallNumber;
+        USHORT Reserved[3];
+        ULONG64 WaitTime;
+    } out = {};
+    if (length != offsetof(typeof(out), WaitTime) && length != sizeof(out))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    PETHREAD thread;
+    NTSTATUS status = PsReferenceThreadHandle(handle, THREAD_GET_CONTEXT, &thread);
+    if (!NT_SUCCESS(status))
+        return status;
+    if (thread == PsCurrentThread()) {
+        status = STATUS_INVALID_PARAMETER;
+    } else {
+        ULONG64 lock = KiAcquireDispatcherLock();
+        if (thread->Tcb.State == Waiting && thread->Tcb.PreviousMode == UserMode) {
+            out.FirstArgument = thread->Tcb.FirstArgument;
+            out.SystemCallNumber = thread->Tcb.SystemCallNumber;
+            ULONG ticks = *(volatile ULONG *)&SharedUserData->TickCount.LowPart - thread->Tcb.WaitTime;
+            out.WaitTime = (ULONG64)ticks * KI_CLOCK_TICK_HNS;
+        } else {
+            status = STATUS_UNSUCCESSFUL;
+        }
+        KiReleaseDispatcherLock(lock);
+    }
+    ObDereferenceObject(thread);
+    if (NT_SUCCESS(status)) {
+        status = KiCopyToUser(info, &out, length);
+        if (NT_SUCCESS(status) && returned)
+            status = KiCopyToUser(returned, &length, sizeof(length));
+    }
+    return status;
+}
+
 NTSTATUS NTAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS klass, PVOID info, ULONG length,
                                         PULONG returned)
 {
@@ -859,6 +899,8 @@ NTSTATUS NTAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS klass, PV
         status = KiProbeReturnLength(returned);
     if (!NT_SUCCESS(status))
         return status;
+    if ((ULONG)klass == 21) /* ThreadLastSystemCall */
+        return query_last_call(handle, info, length, returned);
     /* ThreadSuspendCount: like windows, an exact length is checked before the handle. */
     if ((ULONG)klass == 35 && length != sizeof(ULONG))
         return STATUS_INFO_LENGTH_MISMATCH;
@@ -1112,7 +1154,8 @@ NTSTATUS NTAPI NtWaitForAlertByThreadId(PVOID hint, PLARGE_INTEGER timeout)
     if (timeout && !NT_SUCCESS(KiCopyFromUser(&t, timeout, sizeof(t))))
         return STATUS_ACCESS_VIOLATION;
     NTSTATUS status =
-        KeWaitForSingleObject(&KiCurrentThread()->AlertByIdEvent, UserRequest, UserMode, FALSE, timeout ? &t : nullptr);
+        KeWaitForSingleObject(&KiCurrentThread()->AlertByIdEvent, WrAlertByThreadId, UserMode, FALSE,
+                              timeout ? &t : nullptr);
     return status == STATUS_WAIT_0 ? STATUS_ALERTED : status;
 }
 

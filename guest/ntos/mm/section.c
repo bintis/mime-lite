@@ -615,7 +615,7 @@ NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *
         return STATUS_INVALID_IMAGE_FORMAT;
     }
     if (opt->NumberOfRvaAndSizes > IMAGE_NUMBEROF_DIRECTORY_ENTRIES ||
-        (pe32 && opt->ImageBase + opt->SizeOfImage > 0x80000000ull))
+        (pe32 && opt->ImageBase + opt->SizeOfImage > 0x100000000ull))
         return STATUS_INVALID_IMAGE_FORMAT;
     if (opt->SizeOfImage == 0 || opt->SizeOfImage > (1u << 30) || opt->SizeOfHeaders > opt->SizeOfImage)
         return STATUS_INVALID_IMAGE_FORMAT;
@@ -1506,18 +1506,32 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     NTSTATUS status = STATUS_SUCCESS;
     PMMVAD placeholder = nullptr;
     if (image) {
+        ULONG_PTR highest = ext->Highest;
+        /* Only a native DLL can use the loader's explicit high-address range in a WoW64 process. */
+        if (as->AllocationLimit && (!highest || highest >= as->AllocationLimit) &&
+            (!highest || s->Image.Machine != MIME_NATIVE_MACHINE || !(s->Image.Characteristics & IMAGE_FILE_DLL)))
+            highest = as->AllocationLimit - 1;
         if (!va)
             va = s->Image.ImageBase;
-        if (!MiRangeIsFree(as, va, va + bytes)) {
+        if ((highest && (va > highest || bytes - 1 > highest - va)) || !MiRangeIsFree(as, va, va + bytes)) {
             if (*base || !s->Image.Relocatable) {
                 MiUnlockAddressSpace(as);
                 return STATUS_CONFLICTING_ADDRESSES;
             }
-            /* reuse the section's relocated base so views there can share relocated pages. */
-            if (s->RelocBase && MiRangeIsFree(as, s->RelocBase, s->RelocBase + bytes))
-                va = s->RelocBase;
-            else
-                status = MiFindFreeRange(as, bytes, 0x10000, TRUE, &va);
+            /* Reuse relocated pages only if the cached view fits this process's address range. */
+            ULONG_PTR cached = s->RelocBase;
+            if (cached && (!highest || (cached <= highest && bytes - 1 <= highest - cached)) &&
+                MiRangeIsFree(as, cached, cached + bytes)) {
+                va = cached;
+            } else {
+                ULONG_PTR lowest = 0;
+                /* A native DLL based below the limit, such as wow64cpu, still needs a low fallback. */
+                if (as->AllocationLimit && highest >= as->AllocationLimit &&
+                    s->Image.ImageBase >= as->AllocationLimit)
+                    lowest = as->AllocationLimit;
+                status = highest ? MiFindFreeRangeEx(as, bytes, 0x10000, lowest, highest, TRUE, &va)
+                                 : MiFindFreeRange(as, bytes, 0x10000, TRUE, &va);
+            }
             relocated = TRUE;
         }
         relocated = relocated || va != s->Image.ImageBase;

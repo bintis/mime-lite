@@ -460,6 +460,7 @@ SHSTDAPI UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR file, UINT cha
 SHSTDAPI BOOL WINAPI DragQueryPoint(HDROP drop, POINT *pt);
 SHSTDAPI void WINAPI DragFinish(HDROP drop);
 SHSTDAPI void WINAPI DragAcceptFiles(HWND hwnd, BOOL accept);
+SHSTDAPI HRESULT WINAPI SHGetLocalizedName(PCWSTR path, PWSTR module, UINT chars, int *id);
 SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *info, UINT size, UINT flags);
 SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR path, DWORD attributes, SHFILEINFOA *info, UINT size, UINT flags);
 SHSTDAPI HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID id, UINT flags, SHSTOCKICONINFO *info);

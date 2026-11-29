@@ -3,6 +3,10 @@ LIBRARY setupapi.dll
 EXPORTS
     SetupDiBuildDriverInfoList
     SetupDiCallClassInstaller
+    SetupDiGetClassInstallParamsA
+    SetupDiGetClassInstallParamsW
+    SetupDiSetClassInstallParamsA
+    SetupDiSetClassInstallParamsW
     SetupDiClassGuidsFromNameA
     SetupDiClassGuidsFromNameExA
     SetupDiClassGuidsFromNameExW
@@ -12,6 +16,8 @@ EXPORTS
     SetupDiClassNameFromGuidExW
     SetupDiClassNameFromGuidW
     SetupDiCreateDevRegKeyW
+    SetupDiCreateDeviceInfoA
+    SetupDiCreateDeviceInfoW
     SetupDiCreateDeviceInfoList
     SetupDiCreateDeviceInfoListExA
     SetupDiCreateDeviceInfoListExW

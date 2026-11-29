@@ -197,6 +197,7 @@ EXPORTS
     NtUserGetRegisteredRawInputDevices=_NtUserGetRegisteredRawInputDevices@12
     NtUserGetSystemMenu=_NtUserGetSystemMenu@8
     NtUserGetThreadDesktop=_NtUserGetThreadDesktop@8
+    NtUserGetSendMessageReceiver=_NtUserGetSendMessageReceiver@4
     NtUserGetThreadState=_NtUserGetThreadState@4
     NtUserGetUpdateRect=_NtUserGetUpdateRect@12
     NtUserGetUpdateRgn=_NtUserGetUpdateRgn@12
@@ -288,3 +289,6 @@ EXPORTS
     NtUserValidateRect=_NtUserValidateRect@8
     NtUserWaitForInputIdle=_NtUserWaitForInputIdle@12
     NtUserWaitMessage=_NtUserWaitMessage@0
+    NtUserGetCursor=_NtUserGetCursor@0
+    NtUserShowCursor=_NtUserShowCursor@4
+    NtUserSetProcessMousewheelRoutingMode=_NtUserSetProcessMousewheelRoutingMode@4

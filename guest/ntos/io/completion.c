@@ -221,11 +221,18 @@ static NTSTATUS remove_packets(HANDLE handle, FILE_IO_COMPLETION_INFORMATION *ou
     if (!NT_SUCCESS(status))
         return status;
     ULONG n = 0;
+    LARGE_INTEGER absolute;
+    timeout = KiWaitDeadline(timeout, &absolute);
     status = KeWaitForSingleObject(&port->Packets, UserRequest, mode, alertable, timeout);
     while (status == STATUS_SUCCESS) {
         ULONG64 values[4];
-        if (!IopRemoveCompletionPacket(port, values))
-            break;
+        if (!IopRemoveCompletionPacket(port, values)) {
+            if (n)
+                break;
+            /* A canceled packet can leave a waiter with no item to return. */
+            status = KeWaitForSingleObject(&port->Packets, UserRequest, mode, alertable, timeout);
+            continue;
+        }
         out[n].KeyContext = (PVOID)(ULONG_PTR)values[0];
         out[n].ApcContext = (PVOID)(ULONG_PTR)values[1];
         out[n].IoStatusBlock.Pointer = (PVOID)(ULONG_PTR)values[2];

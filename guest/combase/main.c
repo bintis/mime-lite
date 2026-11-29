@@ -50,6 +50,7 @@ static const struct {
 } g_classes[] = {
     {CbUISettingsClass, CbUISettingsFactory},
     {CbApiInformationClass, CbApiInformationFactory},
+    {CbDesignModeClass, CbDesignModeFactory},
     {CbCaptureItemClass, CbCaptureItemFactory},
     {CbCaptureSessionClass, CbCaptureSessionFactory},
     {CbCapturePoolClass, CbCapturePoolFactory},
@@ -62,6 +63,7 @@ static const struct {
     {CbKeyCredentialManagerClass, CbKeyCredentialManagerFactory},
     {CbMediaDeviceClass, CbMediaDeviceFactory},
     {CbDeviceInformationClass, CbDeviceInformationFactory},
+    {CbRadioClass, CbRadioFactory},
     {CbPackageManagerClass, CbPackageManagerFactory},
     {CbProtectionPolicyManagerClass, CbProtectionPolicyManagerFactory},
 };

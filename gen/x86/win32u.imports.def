@@ -197,6 +197,7 @@ EXPORTS
     NtUserGetRegisteredRawInputDevices@12
     NtUserGetSystemMenu@8
     NtUserGetThreadDesktop@8
+    NtUserGetSendMessageReceiver@4
     NtUserGetThreadState@4
     NtUserGetUpdateRect@12
     NtUserGetUpdateRgn@12
@@ -288,3 +289,6 @@ EXPORTS
     NtUserValidateRect@8
     NtUserWaitForInputIdle@12
     NtUserWaitMessage@0
+    NtUserGetCursor@0
+    NtUserShowCursor@4
+    NtUserSetProcessMousewheelRoutingMode@4

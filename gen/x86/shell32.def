@@ -84,6 +84,7 @@ EXPORTS
     SHGetKnownFolderIDList=_SHGetKnownFolderIDList@16
     SHGetKnownFolderItem=_SHGetKnownFolderItem@20 @514
     SHGetKnownFolderPath=_SHGetKnownFolderPath@16
+    SHGetLocalizedName=_SHGetLocalizedName@16
     SHGetMalloc=_SHGetMalloc@4
     SHGetNameFromIDList=_SHGetNameFromIDList@12
     SHGetPathFromIDListA=_SHGetPathFromIDListA@8

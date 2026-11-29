@@ -6,6 +6,8 @@ EXPORTS
     WlanAllocateMemory @132
     WlanFreeMemory @148
     WlanEnumInterfaces @146
+    WlanGetInterfaceCapability
+    WlanSetInterface
     WlanQueryInterface @228
     WlanScan @240
     WlanGetNetworkBssList @157

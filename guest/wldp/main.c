@@ -2,6 +2,7 @@
  * wldp.dll: the lockdown policy of the machine. Nothing here locks the machine down, so scripts and the classes they make
  * are allowed. The script hosts ask it before they run.
  */
+#include <mime/ntapi.h>
 #include <mime/win32/ole2.h>
 #include <rtl.h>
 
@@ -46,5 +47,22 @@ DECLSPEC_EXPORT HRESULT WINAPI WldpIsDynamicCodePolicyEnabled(BOOL *enabled)
     if (!enabled)
         return E_INVALIDARG;
     *enabled = FALSE;
+    return S_OK;
+}
+
+/* Report the queried policy; this entry point does not set policy or grant permission. */
+DECLSPEC_EXPORT HRESULT WINAPI WldpQueryWindowsLockdownMode(int *mode)
+{
+    if (!mode)
+        return E_INVALIDARG;
+
+    ULONG policy[8] = {0};
+    NTSTATUS status = NtQuerySystemInformation(164 /* SystemCodeIntegrityPolicyInformation */, policy,
+                                               sizeof(policy), nullptr);
+    if (!NT_SUCCESS(status))
+        return HRESULT_FROM_NT(status);
+
+    /* The options in the first DWORD distinguish unlocked (0), trial (1), and locked (2). */
+    *mode = (policy[0] & 0x24000000) ? 2 : (policy[0] & 0x80000000) != 0;
     return S_OK;
 }

@@ -210,6 +210,17 @@ DWORD WINAPI GetIpForwardTable(PMIB_IPFORWARDTABLE table, PULONG size, BOOL orde
     return error;
 }
 
+/* Sockets follow host routes. There is no independent guest routing table to mutate. */
+DWORD WINAPI CreateIpForwardEntry(PMIB_IPFORWARDROW row)
+{
+    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
+}
+
+DWORD WINAPI DeleteIpForwardEntry(PMIB_IPFORWARDROW row)
+{
+    return row ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
+}
+
 /* ------------------------------------------------------------------ route selection */
 
 static void map_v4(SOCKADDR_INET *sa)

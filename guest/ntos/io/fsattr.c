@@ -19,7 +19,7 @@
 #define ATTR_BUCKETS 1024
 #define ATTR_MAX 4096
 #define ATTR_LIFE 5000000ll /* 500 ms in 100 ns units. */
-#define ATTR_WATCHES 24
+#define ATTR_WATCHES 48
 #define ATTR_RING 128
 #define ATTR_VISITS 32
 #define ATTR_VISIT_LIFE (20000000ll)
@@ -33,6 +33,11 @@ typedef struct ATTR_ENTRY {
     LONGLONG Born;
     BOOLEAN Missing;
     USHORT Chars;
+    /* the stored descriptor the host found nearest the name, kept after the name while SdEpoch is the one of MimeFsSecurityEpoch. */
+    BOOLEAN SdKnown;
+    USHORT SdLength;
+    ULONG SdDistance;
+    ULONG64 SdEpoch;
     MimeFsInfo Info;
     WCHAR Name[1];
 } ATTR_ENTRY;
@@ -62,6 +67,7 @@ typedef struct ATTR_CHANGE {
 static ATTR_CHANGE g_ring[ATTR_RING];
 static LONG g_seq;           /* change counter, under the lock. */
 static volatile LONG g_fills; /* host queries in flight. */
+static volatile LONG g_watch_count; /* active directory watches (for OpenInfoWatched invalidation). */
 static ATTR_WATCH g_watches[ATTR_WATCHES];
 static ULONG g_next_id = MIME_FS_WATCH_ID_ATTRIBUTES;
 static BOOLEAN g_disabled; /* the host cannot watch directories. */
@@ -185,8 +191,9 @@ static void changed_locked(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN
 
 void FsAttrChanged(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN tree)
 {
-    /* nothing cached and no query in flight. */
-    if (!__atomic_load_n(&g_entries, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_fills, __ATOMIC_ACQUIRE))
+    /* nothing cached, no query in flight, and no watched directory for OpenInfoWatched handles. */
+    if (!__atomic_load_n(&g_entries, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_fills, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&g_watch_count, __ATOMIC_ACQUIRE))
         return;
     if (!chars)
         return;
@@ -224,6 +231,7 @@ static void drop_watch(LONG slot)
     ExFreePool(w->Path);
     HalHypercallUnlocked(MIME_HC_FS_UNWATCH, w->Id, 0, 0, 0, 0, 0, nullptr);
     memset(w, 0, sizeof(*w));
+    __atomic_sub_fetch(&g_watch_count, 1, __ATOMIC_SEQ_CST);
     /* a query in flight under that directory is not kept. */
     g_ring[(ULONG)g_seq % ATTR_RING].Tree = TRUE;
     g_seq++;
@@ -306,6 +314,7 @@ static LONG make_watch(ULONG volume, const WCHAR *dir, ULONG chars, ULONG hash)
                 w->Chars = (USHORT)chars;
                 w->Path = path;
                 w->Used_At = (LONGLONG)KeQueryInterruptTime();
+                __atomic_add_fetch(&g_watch_count, 1, __ATOMIC_SEQ_CST);
                 path = nullptr;
                 result = slot;
                 FsNotifyHostStart();
@@ -320,10 +329,11 @@ static LONG make_watch(ULONG volume, const WCHAR *dir, ULONG chars, ULONG hash)
 }
 
 /*
- * an unwatched directory asked about lately gets its watch before the query, so nothing changes unseen between the
- * answer and the watch. on TRUE the caller passes the answer to FsAttrKeep, whatever it is.
+ * an unwatched directory asked about lately gets its watch before the query when promote is TRUE, so nothing changes
+ * unseen between the answer and the watch. non-attribute opens reuse existing watches without churning watch slots.
+ * on TRUE the caller passes the answer to FsAttrKeep, whatever it is.
  */
-BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token)
+BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, BOOLEAN promote, PLONG token)
 {
     ULONG chars = name->Length / sizeof(WCHAR);
     *token = 0;
@@ -333,11 +343,13 @@ BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token)
        regular-file leaf probe, without storing separator aliases in the cache. */
     if (chars > 1 && name->Buffer[chars - 1] == '\\')
         return FALSE;
+    if (!promote && !__atomic_load_n(&g_watch_count, __ATOMIC_ACQUIRE))
+        return FALSE;
     ULONG dir = parent_chars(name->Buffer, chars);
     ULONG hash = hash_of(name->Buffer, dir);
     ExAcquireFastMutex(&g_lock);
     LONG slot = watch_of(volume, name->Buffer, dir, hash);
-    if (slot < 0 && seen_lately(volume, hash))
+    if (slot < 0 && promote && seen_lately(volume, hash))
         slot = make_watch(volume, name->Buffer, dir, hash);
     BOOLEAN covered = slot >= 0;
     if (covered) {
@@ -349,9 +361,15 @@ BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token)
     return covered;
 }
 
-/* a cached answer: missing, or the attributes. */
-BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, MimeFsInfo *info)
+/*
+ * a cached answer: missing, or the attributes. stored, when asked, gets what the host said of the descriptors stored at
+ * or above the name, its bytes copied to data, or a status that is not MIME_HC_STATUS_OK when that is not known.
+ */
+BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, MimeFsInfo *info, MIMEFS_STORED *stored,
+                     PUCHAR data)
 {
+    if (stored)
+        *stored = (MIMEFS_STORED){MIME_HC_STATUS_NOT_FOUND, 0, 0, data};
     if (!__atomic_load_n(&g_entries, __ATOMIC_ACQUIRE))
         return FALSE;
     ULONG chars = name->Length / sizeof(WCHAR);
@@ -367,6 +385,12 @@ BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, Mime
         } else {
             *missing = e->Missing;
             *info = e->Info;
+            if (stored && e->SdKnown && e->SdEpoch == MimeFsSecurityEpoch()) {
+                stored->Status = MIME_HC_STATUS_OK;
+                stored->Length = e->SdLength;
+                stored->Distance = e->SdDistance;
+                memcpy(data, e->Name + e->Chars, e->SdLength);
+            }
             RemoveEntryList(&e->Lru);
             InsertHeadList(&g_lru, &e->Lru);
             g_watches[e->Watch].Used_At = (LONGLONG)KeQueryInterruptTime();
@@ -377,8 +401,12 @@ BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, Mime
     return found;
 }
 
-/* caches the answer if nothing touched the name since FsAttrBegin and the directory is still watched. */
-void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInfo *info, LONG token)
+/*
+ * caches the answer if nothing touched the name since FsAttrBegin and the directory is still watched. stored is what
+ * the host said of the stored descriptors with the answer, if it was asked, and epoch the one read before it was.
+ */
+void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInfo *info, LONG token,
+                const MIMEFS_STORED *stored, ULONG64 epoch)
 {
     ULONG chars = name->Length / sizeof(WCHAR);
     ULONG hash = hash_of(name->Buffer, chars);
@@ -386,8 +414,12 @@ void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInf
     /* a file with other names is not kept: a change made through one of them would not reach the entries of the rest. */
     if (kind == ATTR_KEEP_FILE && info && info->links > 1)
         kind = ATTR_KEEP_NOTHING;
+    if (kind != ATTR_KEEP_FILE || !stored || stored->Status != MIME_HC_STATUS_OK ||
+        stored->Length > sizeof(((MimeFsOpen *)0)->sd_data))
+        stored = nullptr;
     if (kind != ATTR_KEEP_NOTHING)
-        fresh = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(ATTR_ENTRY) + chars * sizeof(WCHAR), KI_TAG('F', 's', 'A', 'e'));
+        fresh = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(ATTR_ENTRY) + chars * sizeof(WCHAR) + (stored ? stored->Length : 0),
+                                KI_TAG('F', 's', 'A', 'e'));
     ExAcquireFastMutex(&g_lock);
     __atomic_sub_fetch(&g_fills, 1, __ATOMIC_SEQ_CST);
     LONG slot = fresh ? watch_of(volume, name->Buffer, parent_chars(name->Buffer, chars),
@@ -412,6 +444,13 @@ void FsAttrKeep(ULONG volume, PCUNICODE_STRING name, ULONG kind, const MimeFsInf
     if (info)
         fresh->Info = *info;
     memcpy(fresh->Name, name->Buffer, chars * sizeof(WCHAR));
+    fresh->SdKnown = stored != nullptr;
+    if (stored) {
+        fresh->SdLength = (USHORT)stored->Length;
+        fresh->SdDistance = stored->Distance;
+        fresh->SdEpoch = epoch;
+        memcpy(fresh->Name + chars, stored->Data, stored->Length);
+    }
     fresh->Next = g_buckets[hash % ATTR_BUCKETS];
     g_buckets[hash % ATTR_BUCKETS] = fresh;
     InsertHeadList(&g_lru, &fresh->Lru);
@@ -451,6 +490,38 @@ void FsAttrHostChange(ULONG id, ULONG action, const WCHAR *name, ULONG chars, BO
         break;
     }
     ExReleaseFastMutex(&g_lock);
+}
+
+/*
+ * for an answer that is kept elsewhere, the attributes a handle had at its open: TRUE with a token when the directory
+ * of the name is watched. FsAttrUnchanged then tells whether the answer still holds, as an entry here would.
+ */
+BOOLEAN FsAttrWatched(ULONG volume, PCUNICODE_STRING name, PLONG token)
+{
+    ULONG chars = name->Length / sizeof(WCHAR);
+    if (g_disabled || (KiOptions & KI_OPT_NO_ATTR_CACHE) || !chars || chars > 400)
+        return FALSE;
+    if (chars > 1 && name->Buffer[chars - 1] == '\\')
+        return FALSE;
+    ULONG dir = parent_chars(name->Buffer, chars);
+    ExAcquireFastMutex(&g_lock);
+    BOOLEAN watched = watch_of(volume, name->Buffer, dir, hash_of(name->Buffer, dir)) >= 0;
+    *token = g_seq;
+    ExReleaseFastMutex(&g_lock);
+    return watched;
+}
+
+BOOLEAN FsAttrUnchanged(ULONG volume, PCUNICODE_STRING name, LONG token)
+{
+    ULONG chars = name->Length / sizeof(WCHAR);
+    if (g_disabled || (KiOptions & KI_OPT_NO_ATTR_CACHE) || !chars || (chars > 1 && name->Buffer[chars - 1] == '\\'))
+        return FALSE;
+    ULONG dir = parent_chars(name->Buffer, chars);
+    ExAcquireFastMutex(&g_lock);
+    BOOLEAN same = watch_of(volume, name->Buffer, dir, hash_of(name->Buffer, dir)) >= 0 &&
+                   !crossed(volume, hash_of(name->Buffer, chars), token);
+    ExReleaseFastMutex(&g_lock);
+    return same;
 }
 
 BOOLEAN FsAttrIsHostWatch(ULONG id)

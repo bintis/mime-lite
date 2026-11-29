@@ -8,6 +8,9 @@
 
 typedef struct { void *Routine; unsigned char StackArgs, Implemented; unsigned short Reserved; } SERVICE;
 void NtGdiAbortPath(void);
+void NtUserGetCursor(void);
+void NtUserShowCursor(void);
+void NtUserSetProcessMousewheelRoutingMode(void);
 void NtGdiAddFontMemResourceEx(void);
 void NtGdiAddFontResourceW(void);
 void NtGdiAlphaBlend(void);
@@ -206,6 +209,7 @@ void NtUserGetRawInputDeviceList(void);
 void NtUserGetRegisteredRawInputDevices(void);
 void NtUserGetSystemMenu(void);
 void NtUserGetThreadDesktop(void);
+void NtUserGetSendMessageReceiver(void);
 void NtUserGetThreadState(void);
 void NtUserGetUpdateRect(void);
 void NtUserGetUpdateRgn(void);
@@ -1290,6 +1294,10 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtUserGetSystemMenu has no syscall number"
 #endif
+#ifdef MIME_SVC_NtUserGetSendMessageReceiver
+    table[MIME_SVC_NtUserGetSendMessageReceiver & 0xFFF] =
+        (SERVICE){(void *)NtUserGetSendMessageReceiver, STACK_ARGS(1), 1, 0};
+#endif
 #ifdef MIME_SVC_NtUserGetThreadDesktop
     table[MIME_SVC_NtUserGetThreadDesktop & 0xFFF] = (SERVICE){(void *)NtUserGetThreadDesktop, STACK_ARGS(2), 1, 0};
 #else
@@ -1749,5 +1757,20 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserWaitMessage & 0xFFF] = (SERVICE){(void *)NtUserWaitMessage, STACK_ARGS(0), 1, 0};
 #else
 #warning "NtUserWaitMessage has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetCursor
+    table[MIME_SVC_NtUserGetCursor & 0xFFF] = (SERVICE){(void *)NtUserGetCursor, STACK_ARGS(0), 1, 0};
+#else
+#warning "NtUserGetCursor has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserShowCursor
+    table[MIME_SVC_NtUserShowCursor & 0xFFF] = (SERVICE){(void *)NtUserShowCursor, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserShowCursor has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetProcessMousewheelRoutingMode
+    table[MIME_SVC_NtUserSetProcessMousewheelRoutingMode & 0xFFF] = (SERVICE){(void *)NtUserSetProcessMousewheelRoutingMode, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserSetProcessMousewheelRoutingMode has no syscall number"
 #endif
 }

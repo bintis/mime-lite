@@ -77,16 +77,24 @@ NTSTATUS W32CaptureString(PUNICODE_STRING user, PWSTR *out, SIZE_T *chars)
     return STATUS_SUCCESS;
 }
 
+/*
+ * UserSetLastError of win32kbase 26300: the error goes in the teb, and for a 32-bit program in the teb of its 32-bit
+ * code too, 0x2000 further, where its LastErrorValue is at 0x34.
+ */
 void W32SetLastError(ULONG error)
 {
     PUCHAR teb = PsGetCurrentThreadTeb();
-    if (teb)
-        MimeCopyToUser(teb + FIELD_OFFSET(TEB, LastErrorValue), &error, sizeof(error));
+    if (!teb)
+        return;
+    MimeCopyToUser(teb + FIELD_OFFSET(TEB, LastErrorValue), &error, sizeof(error));
+    W32PROCESS *p = PsGetProcessWin32Process(PsGetCurrentProcess());
+    if (p && p->Wow)
+        MimeCopyToUser(teb + 0x2000 + 0x34, &error, sizeof(error));
 }
 
 DWORD W32TickCount(void)
 {
-    return (DWORD)(KeQueryInterruptTime() / 10000);
+    return NtGetTickCount();
 }
 
 /* ------------------------------------------------------------------ the user lock */
@@ -322,6 +330,17 @@ static void detach(W32THREAD *t)
     InputKeysChanged();
 }
 
+W32THREAD *W32NextThread(W32THREAD *after)
+{
+    PLIST_ENTRY e = after ? after->Links.Flink : g_threads.Flink;
+    return e != &g_threads ? CONTAINING_RECORD(e, W32THREAD, Links) : nullptr;
+}
+
+BOOLEAN W32InputAttached(void)
+{
+    return g_attached != 0;
+}
+
 /*
  * attached threads share one input state, as windows shares their queue: the key state lives in the thread the group is
  * attached to, and the focus, active window and capture read as the group's.
@@ -330,13 +349,18 @@ BOOL W32AttachInput(W32THREAD *a, W32THREAD *b, BOOL attach)
 {
     W32THREAD *ra = W32InputOwner(a), *rb = W32InputOwner(b);
     if (attach) {
-        if (ra != rb)
+        if (ra != rb) {
+            CursorAttached(ra, rb);
             move_sharers(ra, rb);
+            CursorUpdateImage();
+        }
         return TRUE;
     }
     if (ra != rb)
         return FALSE;
-    detach(a->InputShare ? a : b);
+    W32THREAD *gone = a->InputShare ? a : b;
+    detach(gone);
+    CursorDetached(gone, a);
     return TRUE;
 }
 
@@ -361,8 +385,12 @@ static void leave_group(W32THREAD *t)
 {
     InputKeysChanged();
     if (t->InputShare) {
+        W32THREAD *queue = t->InputShare;
         t->InputShare = nullptr;
         g_attached--;
+        /* its count leaves the sum of the queue. */
+        if (queue == InputCursorQueue)
+            CursorUpdateImage();
         return;
     }
     W32THREAD *heir = nullptr;
@@ -374,6 +402,7 @@ static void leave_group(W32THREAD *t)
     if (!heir)
         return;
     memcpy(heir->KeyState, t->KeyState, sizeof(t->KeyState));
+    CursorHeir(t, heir);
     move_sharers(t, heir);
     /* move_sharers counted t as a sharer it is not. */
     t->InputShare = nullptr;
@@ -454,9 +483,8 @@ static NTSTATUS NTAPI thread_callout(PETHREAD thread, BOOLEAN initialize)
         InputForeground = nullptr;
     InputKeysChanged();
     HostReleaseCursor(thread);
-    /* otherwise a thread that hid the pointer leaves it hidden for the next program. */
-    if (InputCursorHidden && (t->CursorShowCount < 0 || !t->Cursor))
-        HostSetCursor(MIME_CURSOR_ARROW);
+    InputCursorThreadGone(t);
+    CursorFreeThread(t);
     WinStaFreeThread(t);
     RemoveEntryList(&t->Links);
     PsSetThreadWin32Thread(thread, nullptr, t);
@@ -523,33 +551,6 @@ WNDPROC W32ClientProc(W32PROCESS *p, ULONG fnid)
     return p->Client.Procs[fnid];
 }
 
-ULONG_PTR NTAPI NtUserGetThreadState(ULONG routine)
-{
-    UserEnter();
-    /* routine 15 asks whether the thread has a queue yet, without giving it one. */
-    W32THREAD *t = routine == 15 ? PsGetCurrentThreadWin32Thread() : W32GetThread();
-    ULONG_PTR v = 0;
-    if (t) {
-        switch (routine) {
-        case 0: /* focus */
-            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Focus));
-            break;
-        case 1: /* active */
-            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Active));
-            break;
-        case 2: /* capture */
-            v = (ULONG_PTR)W32SharedWindow(t, offsetof(W32THREAD, Capture));
-            break;
-        case 14: /* thread has a queue */
-        case 15:
-            v = 1;
-            break;
-        }
-    }
-    UserLeave();
-    return v;
-}
-
 /* ------------------------------------------------------------------ waiting for a process to be idle */
 
 #define WIDLE_TIMEOUT 0x102u
@@ -588,7 +589,8 @@ static ULONG image_subsystem(HANDLE pid)
 ULONG NTAPI NtUserWaitForInputIdle(ULONG_PTR process_id, DWORD timeout, BOOL remote_handle)
 {
     HANDLE pid = (HANDLE)process_id;
-    LONG64 deadline = timeout == 0xFFFFFFFFu ? -1 : (LONG64)W32TickCount() + timeout;
+    /* Message timestamps use the shared tick clock, but polling needs a monotonic deadline. */
+    LONG64 deadline = timeout == 0xFFFFFFFFu ? -1 : (LONG64)(KeQueryInterruptTime() / 10000) + timeout;
     PEPROCESS target = nullptr;
     if (!NT_SUCCESS(PsLookupProcessByProcessId(pid, &target))) {
         W32SetLastError(ERROR_INVALID_PARAMETER);
@@ -633,7 +635,7 @@ ULONG NTAPI NtUserWaitForInputIdle(ULONG_PTR process_id, DWORD timeout, BOOL rem
         LARGE_INTEGER step;
         step.QuadPart = -(LONGLONG)WIDLE_POLL_MS * 10000;
         if (deadline >= 0) {
-            LONG64 left = deadline - (LONG64)W32TickCount();
+            LONG64 left = deadline - (LONG64)(KeQueryInterruptTime() / 10000);
             if (left <= 0) {
                 result = WIDLE_TIMEOUT;
                 break;

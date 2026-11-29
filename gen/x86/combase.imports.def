@@ -5,6 +5,8 @@ EXPORTS
     RoCaptureErrorContext@4
     RoFailFastWithErrorContext@4
     RoGetActivationFactory@12
+    RoResolveNamespace@32
+    RoParseTypeName@12
     RoGetApartmentIdentifier@4
     RoGetBufferMarshaler@4
     RoGetParameterizedTypeInstanceIID@20

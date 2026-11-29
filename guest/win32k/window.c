@@ -236,24 +236,173 @@ static void link_window(WND *parent, WND *w, HWND after)
     link_after(parent, w, above);
 }
 
-/* owned windows stay above their owner. */
-static void raise_owned(WND *owner)
+/*
+ * ZOrderByOwner of win32kfull: a top level window moves with the windows it owns, and with its owners when it
+ * leaves their tree. measured on windows 11 with zorder/probe.c of scratch/fl-vst in the research repository.
+ */
+#define OWNER_DEPTH 32
+
+static BOOLEAN is_message_window(const WND *w)
 {
-    for (WND *c = g_desktop->LastChild; c;) {
-        WND *prev = c->Prev;
-        if (c->Owner == owner && c->Prev != nullptr) {
-            WND *o = owner;
-            BOOLEAN below = FALSE;
-            for (WND *x = owner->Next; x; x = x->Next)
-                if (x == c)
-                    below = TRUE;
-            if (below) {
-                unlink_window(c);
-                link_after(g_desktop, c, o->Prev);
+    return (w->ExStyle & 0x80000000u) != 0;
+}
+
+static BOOLEAN owned_by(const WND *c, const WND *owner)
+{
+    return c->Owner == owner && c != owner && c->Parent == g_desktop && !is_message_window(c) &&
+           !(c->Flags & WNDF_DESTROYING);
+}
+
+static WND *owner_of(const WND *w)
+{
+    WND *o = w->Owner;
+    return o && o != w && o->Parent == g_desktop && !is_message_window(o) ? o : nullptr;
+}
+
+static WND *tree_root(WND *w)
+{
+    for (ULONG depth = 0; owner_of(w) && depth < OWNER_DEPTH; depth++)
+        w = owner_of(w);
+    return w;
+}
+
+static BOOLEAN listed(WND *const *list, ULONG n, const WND *w)
+{
+    for (ULONG i = 0; i < n; i++)
+        if (list[i] == w)
+            return TRUE;
+    return FALSE;
+}
+
+/* the windows w owns, each after those it owns itself, in the order they have, then w. */
+static ULONG owned_group(WND *w, WND **out, ULONG n, ULONG max, ULONG depth)
+{
+    if (depth < OWNER_DEPTH)
+        for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+            if (owned_by(c, w) && !listed(out, n, c))
+                n = owned_group(c, out, n, max, depth + 1);
+    if (n < max && !listed(out, n, w))
+        out[n++] = w;
+    return n;
+}
+
+/*
+ * the tree of the owner at the top of the chain of w. the branch of w comes first when the tree goes to the top,
+ * and last, next to its owners, when it goes to the bottom or after another window.
+ */
+static ULONG owner_tree(WND *w, WND **out, ULONG max, BOOLEAN branch_first)
+{
+    WND *chain[OWNER_DEPTH];
+    ULONG links = 0, n = 0;
+    for (WND *c = w; c && links < OWNER_DEPTH; c = owner_of(c))
+        chain[links++] = c;
+    if (branch_first)
+        n = owned_group(w, out, n, max, 0);
+    for (ULONG k = 1; k < links; k++) {
+        ULONG i = branch_first ? k : links - k;
+        for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+            if (owned_by(c, chain[i]) && c != chain[i - 1] && !listed(out, n, c))
+                n = owned_group(c, out, n, max, 0);
+        if (branch_first && n < max)
+            out[n++] = chain[i];
+    }
+    if (!branch_first) {
+        n = owned_group(w, out, n, max, 0);
+        for (ULONG i = 1; i < links && n < max; i++)
+            out[n++] = chain[i];
+    }
+    return n;
+}
+
+static void zorder_alone(WND *w, HWND after)
+{
+    if (after == HWND_TOPMOST)
+        w->ExStyle |= WS_EX_TOPMOST;
+    else if (after == HWND_NOTOPMOST)
+        w->ExStyle &= ~WS_EX_TOPMOST;
+    WND *parent = w->Parent;
+    unlink_window(w);
+    link_window(parent, w, after);
+}
+
+static void zorder_top_level(WND *w, HWND after)
+{
+    ULONG max = 0;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+        max++;
+    WND *stack_buf[64];
+    WND **list = 2 * max <= RTL_NUMBER_OF(stack_buf) ? stack_buf : W32Alloc(2 * max * sizeof(WND *));
+    if (!list) {
+        zorder_alone(w, after);
+        return;
+    }
+    ULONG n = 0;
+    WND *target = after && after != HWND_TOPMOST && after != HWND_NOTOPMOST && after != HWND_BOTTOM ? WndLookup(after)
+                                                                                                  : nullptr;
+    if (target && (target->Parent != g_desktop || is_message_window(target)))
+        target = nullptr;
+    if (after == HWND_NOTOPMOST) {
+        /* a window that is not topmost stays where it is. its whole tree leaves the band with it, in its order. */
+        if (w->ExStyle & WS_EX_TOPMOST) {
+            WND **members = list + max;
+            ULONG count = owned_group(tree_root(w), members, 0, max, 0);
+            for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+                if (listed(members, count, c))
+                    list[n++] = c;
+            for (ULONG i = n; i; i--) {
+                list[i - 1]->ExStyle &= ~WS_EX_TOPMOST;
+                unlink_window(list[i - 1]);
+                link_window(g_desktop, list[i - 1], HWND_TOP);
             }
         }
-        c = prev;
+    } else if (after == HWND_BOTTOM) {
+        n = owner_tree(w, list, max, FALSE);
+        BOOLEAN leaves = (w->ExStyle & WS_EX_TOPMOST) != 0;
+        for (ULONG i = 0; i < n; i++) {
+            if (leaves)
+                list[i]->ExStyle &= ~WS_EX_TOPMOST;
+            unlink_window(list[i]);
+            link_window(g_desktop, list[i], HWND_BOTTOM);
+        }
+    } else if (!target) {
+        if (after == HWND_TOPMOST) {
+            n = owned_group(w, list, 0, max, 0);
+            for (ULONG i = 0; i < n; i++)
+                list[i]->ExStyle |= WS_EX_TOPMOST;
+        }
+        n = owner_tree(w, list, max, TRUE);
+        for (ULONG i = n; i; i--) {
+            unlink_window(list[i - 1]);
+            link_window(g_desktop, list[i - 1], HWND_TOP);
+        }
+    } else if (target != w) {
+        /* a window already under the other one stays, and so does one told to go under a window it owns. */
+        n = owned_group(w, list, 0, max, 0);
+        if (w->Prev != target && !listed(list, n, target)) {
+            /* inside its tree the window moves with what it owns, outside the whole tree follows. */
+            if (tree_root(w) != tree_root(target))
+                n = owner_tree(w, list, max, FALSE);
+            for (ULONG i = 0; i < n; i++)
+                unlink_window(list[i]);
+            /* what goes under a window that is not topmost is not either, and between two topmost ones it is. */
+            if (!(target->ExStyle & WS_EX_TOPMOST)) {
+                for (ULONG i = 0; i < n; i++)
+                    list[i]->ExStyle &= ~WS_EX_TOPMOST;
+            } else if (target->Next && (target->Next->ExStyle & WS_EX_TOPMOST)) {
+                for (ULONG i = 0; i < n; i++)
+                    list[i]->ExStyle |= WS_EX_TOPMOST;
+            }
+            WND *above = target;
+            for (ULONG pass = 0; pass < 2; pass++)
+                for (ULONG i = 0; i < n; i++)
+                    if ((!(list[i]->ExStyle & WS_EX_TOPMOST)) == pass) {
+                        link_after(g_desktop, list[i], above);
+                        above = list[i];
+                    }
+        }
     }
+    if (list != stack_buf)
+        W32Free(list);
 }
 
 static void offset_tree(WND *w, LONG dx, LONG dy)
@@ -756,6 +905,60 @@ static void copy_surface_bits(SURFACE *s, const REGION *dst, LONG dx, LONG dy)
     SurfaceMarkDirty(s, &dst->Extents);
 }
 
+static void fill_surface(SURFACE *s, const RECT *r, ULONG px)
+{
+    for (LONG y = r->top; y < r->bottom; y++) {
+        PULONG row = (PULONG)(s->Bits + (SIZE_T)y * s->Stride);
+        for (LONG x = r->left; x < r->right; x++)
+            row[x] = px;
+    }
+}
+
+/*
+ * a top level window whose client area moves in it, as when its frame changes: the frame windows draws is not in the
+ * redirection surface, which still holds what it held there, the white a window with a border starts with, and the
+ * pixels of the client area that stay valid move with it unless SWP_NOCOPYBITS. measured on windows.
+ */
+static void client_bits(WND *w, const RECT *old_window, const RECT *old_client, UINT flags)
+{
+    SURFACE *s = w->Surface;
+    LONG old_x = old_client->left - old_window->left, old_y = old_client->top - old_window->top;
+    LONG new_x = w->ClientRect.left - w->WindowRect.left, new_y = w->ClientRect.top - w->WindowRect.top;
+    if (!s || s->Bpp != 32 || (w->LayerFlags & MIME_LAYER_UPDATE) || (old_x == new_x && old_y == new_y))
+        return;
+    RECT bounds = {0, 0, s->Width, s->Height};
+    RECT client = {old_x, old_y, old_x + (old_client->right - old_client->left), old_y + (old_client->bottom - old_client->top)};
+    if (flags & SWP_FRAMECHANGED) {
+        REGION frame;
+        RgnInit(&frame);
+        RECT window = {0, 0, old_window->right - old_window->left, old_window->bottom - old_window->top};
+        RgnSetRect(&frame, &window);
+        RgnCombineRect(&frame, &frame, &client, RGN_DIFF);
+        RgnCombineRect(&frame, &frame, &bounds, RGN_AND);
+        for (ULONG i = 0; i < frame.Count; i++)
+            fill_surface(s, &frame.Rects[i], 0xFFFFFFFFu);
+        RgnFree(&frame);
+    }
+    if (!(flags & SWP_NOCOPYBITS)) {
+        LONG width = W32Min(client.right - client.left, w->ClientRect.right - w->ClientRect.left);
+        LONG height = W32Min(client.bottom - client.top, w->ClientRect.bottom - w->ClientRect.top);
+        RECT to = {new_x, new_y, new_x + width, new_y + height}, from = {old_x, old_y, old_x + width, old_y + height};
+        RectOffset(&from, new_x - old_x, new_y - old_y);
+        REGION kept;
+        RgnInit(&kept);
+        RgnSetRect(&kept, &to);
+        RgnCombineRect(&kept, &kept, &bounds, RGN_AND);
+        RgnCombineRect(&kept, &kept, &from, RGN_AND);
+        RectOffset(&bounds, new_x - old_x, new_y - old_y);
+        RgnCombineRect(&kept, &kept, &bounds, RGN_AND);
+        if (!RgnIsEmpty(&kept))
+            copy_surface_bits(s, &kept, new_x - old_x, new_y - old_y);
+        RgnFree(&kept);
+    }
+    RECT all = {0, 0, s->Width, s->Height};
+    SurfaceMarkDirty(s, &all);
+}
+
 void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT flags)
 {
     if (!w || w == g_desktop)
@@ -851,15 +1054,10 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     }
 
     if (!(pos.flags & SWP_NOZORDER) && w->Parent) {
-        if (pos.hwndInsertAfter == HWND_TOPMOST)
-            w->ExStyle |= WS_EX_TOPMOST;
-        else if (pos.hwndInsertAfter == HWND_NOTOPMOST)
-            w->ExStyle &= ~WS_EX_TOPMOST;
-        WND *parent = w->Parent;
-        unlink_window(w);
-        link_window(parent, w, pos.hwndInsertAfter);
-        if (parent == g_desktop)
-            raise_owned(w);
+        if (w->Parent != g_desktop || is_message_window(w) || (pos.flags & SWP_NOOWNERZORDER))
+            zorder_alone(w, pos.hwndInsertAfter);
+        else
+            zorder_top_level(w, pos.hwndInsertAfter);
     }
 
     if (pos.flags & SWP_SHOWWINDOW)
@@ -870,12 +1068,16 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     BOOLEAN visible = WndIsVisible(w);
 
     if (WndIsTopLevel(w)) {
+        if (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
+            w->ShownInactive = (pos.flags & SWP_SHOWWINDOW) && (pos.flags & SWP_NOACTIVATE) && InputForeground != w;
         if (visible && !(w->Style & WS_MINIMIZE)) {
             WndEnsureSurface(w);
         } else if (w->Present) {
             PaintRetireSurface(w->Present);
             w->Present = nullptr;
         }
+        if (visible && !(w->Style & WS_MINIMIZE) && !(pos.flags & SWP_SHOWWINDOW))
+            client_bits(w, &old_screen, &old_client_screen, pos.flags);
         if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
             w->Flags |= WNDF_FRAME_DIRTY;
             WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -922,11 +1124,11 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             }
         }
     }
-    (void)old_client_screen;
     RgnFree(&old_vis);
 
+    /* a visible top level window placed without SWP_NOACTIVATE becomes active, as BringWindowToTop makes it. */
     if (!(pos.flags & SWP_NOACTIVATE) && WndIsTopLevel(w) && visible && !(w->ExStyle & WS_EX_NOACTIVATE) &&
-        (pos.flags & SWP_SHOWWINDOW))
+        ((pos.flags & SWP_SHOWWINDOW) || w->Thread == W32GetThread()))
         WndActivate(w, FALSE);
     if ((pos.flags & SWP_HIDEWINDOW) && WndIsTopLevel(w) && InputForeground == w) {
         /* hand activation to the owner or the next visible window. */
@@ -1450,6 +1652,46 @@ BOOLEAN WndCanMinimize(WND *w)
     return !(W32Display.NoMinimize && WndIsTopLevel(w));
 }
 
+/*
+ * xxxShowOwnedWindows: the top level windows a window owns are told that it closes or opens, and the default
+ * processing of WM_SHOWWINDOW hides the visible ones and shows the ones it hid.
+ */
+void WndShowOwned(WND *owner, UINT cmd)
+{
+    if ((owner->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+        return;
+    ULONG count = 0;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+        count++;
+    HWND *list = count ? W32Alloc(count * sizeof(HWND)) : nullptr;
+    if (!list)
+        return;
+    count = 0;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+        list[count++] = WndHandle(c);
+    BOOLEAN show = cmd >= SW_PARENTOPENING;
+    UserReference(&owner->Header);
+    for (ULONG i = 0; i < count && alive(owner); i++) {
+        WND *c = (WND *)UserLookup(list[i], USER_TYPE_WINDOW);
+        if (!c || c == owner || (c->Flags & WNDF_DESTROYING))
+            continue;
+        /* the owner at the top of the chain, which stops at an overlapped window. */
+        WND *top = c->Owner;
+        while (top && top != owner && top->Owner) {
+            ULONG kind = top->Style & (WS_CHILD | WS_POPUP);
+            if (!kind || kind == (WS_CHILD | WS_POPUP))
+                break;
+            top = top->Owner;
+        }
+        if (top != owner)
+            continue;
+        if (show ? (c->Flags & WNDF_HIDDENPOPUP) != 0 : (c->Style & WS_VISIBLE) != 0)
+            MsgSend(c, WM_SHOWWINDOW, show, cmd);
+    }
+    UserDereference(&owner->Header);
+    W32Free(list);
+}
+
 void WndShow(WND *w, int cmd)
 {
     if (!w || w == g_desktop || (UINT)cmd > SW_FORCEMINIMIZE)
@@ -1494,6 +1736,13 @@ void WndShow(WND *w, int cmd)
         break;
     }
     BOOLEAN state_changed = old_state != new_state;
+    /*
+     * xxxShowWindowEx: a window that is already shown is left as it is and does not become active, by SW_SHOW
+     * whatever its state, and by the commands that restore when it is neither an icon nor maximized.
+     */
+    if (was_visible && (cmd == SW_SHOW || (!old_state && (cmd == SW_SHOWNORMAL || cmd == SW_RESTORE ||
+                                                          cmd == SW_SHOWNOACTIVATE))))
+        goto done;
     if (state_changed && (HookCbt(w, HCBT_MINMAX, (WPARAM)WndHandle(w), cmd, 0) || !alive(w)))
         goto done;
     if (state_changed && (old_state & WS_MINIMIZE)) {
@@ -1513,6 +1762,18 @@ void WndShow(WND *w, int cmd)
         if (!old_state)
             w->NormalRect = rect;
         if (new_state == WS_MINIMIZE) {
+            WndShowOwned(w, SW_PARENTCLOSING);
+            if (!alive(w))
+                goto done;
+            /* a window that goes to an icon gives its focus to its parent, or to none. */
+            W32THREAD *self = W32GetThread();
+            for (WND *f = self ? WndLookup(self->Focus) : nullptr; f; f = f->Parent)
+                if (f == w) {
+                    WndSetFocus(WndIsTopLevel(w) ? nullptr : w->Parent);
+                    break;
+                }
+            if (!alive(w))
+                goto done;
             WndEnsureSurface(w);
             if (old_state & WS_MAXIMIZE)
                 w->Flags |= WNDF_RESTORETOMAX;
@@ -1544,17 +1805,30 @@ void WndShow(WND *w, int cmd)
             goto done;
         flags |= show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
     }
+    BOOLEAN restored = state_changed && (old_state & WS_MINIMIZE);
     if (state_changed || show != was_visible) {
-        if (show && !noactivate && WndIsTopLevel(w))
+        /* a top level window comes to the top when it is activated, shown by SW_SHOWNA, or restored from an icon. */
+        if (show && WndIsTopLevel(w) && (!noactivate || cmd == SW_SHOWNA || restored))
             flags &= ~SWP_NOZORDER;
         WndSetPos(w, (WND *)HWND_TOP, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, flags);
         if (!alive(w))
             goto done;
+        if (restored) {
+            WndShowOwned(w, SW_PARENTOPENING);
+            if (!alive(w))
+                goto done;
+        }
     }
     if (show && new_state == WS_MINIMIZE && noactivate)
         deactivate_minimized(w);
     else if (show && !noactivate && WndIsTopLevel(w))
         WndActivate(w, FALSE);
+    /* xxxMinMaximizeEx: a window restored from an icon takes the focus, and a top level one is told it is active. */
+    if (restored && !noactivate && alive(w)) {
+        WndSetFocus(w);
+        if (alive(w) && !(w->Style & WS_CHILD))
+            MsgSend(w, WM_ACTIVATE, WA_ACTIVE, 0);
+    }
 done:
     UserDereference(&w->Header);
 }
@@ -1628,6 +1902,14 @@ void WndCenterOnOwner(WND *w)
 
 /* the host already focused and raised this window; do not ask it to raise again. */
 BOOLEAN WndActivatedByHost;
+/*
+ * the window the host last said it focused, and one the program activated since that the host has not focused yet: a
+ * focus the host gives a window before it handled the request for the next one must not take the activation back.
+ */
+WND *WndHostFocus, *WndHostPending;
+/* the window the program activated last, and when, which a focus the host moves elsewhere at once does not undo. */
+WND *WndGuestActivated;
+ULONG WndGuestActivatedTick;
 
 /*
  * WM_ACTIVATEAPP goes to every top level window of the thread that loses the activation and of the one that gets it,
@@ -1685,17 +1967,26 @@ void WndActivate(WND *w, BOOLEAN click)
         w->Thread->Active = WndHandle(w);
     ImeFocusChanged();
     if (WndIsTopLevel(w)) {
-        WND *parent = w->Parent;
-        unlink_window(w);
-        link_window(parent, w, HWND_TOP);
-        raise_owned(w);
+        zorder_top_level(w, HWND_TOP);
     }
     WndUpdateHostConfig(w, !WndActivatedByHost);
+    WndHostPending = WndActivatedByHost || WndHostFocus == w ? nullptr : w;
+    w->ShownInactive = FALSE;
+    if (!WndActivatedByHost) {
+        WndGuestActivated = w;
+        WndGuestActivatedTick = W32TickCount();
+    }
     if (!old || old->Thread != w->Thread)
         WndSendActivateApp(w->Thread, TRUE, old && old->Thread ? old->Thread->Tid : nullptr);
     MsgSendEvent(w, WM_NCACTIVATE, TRUE, (LPARAM)WndHandle(old));
     MsgSendEvent(w, WM_ACTIVATE, MAKEWPARAM(click ? WA_CLICKACTIVE : WA_ACTIVE, (w->Style & WS_MINIMIZE) != 0),
                  (LPARAM)WndHandle(old));
+    /* an icon that becomes active takes no focus, and a focus left in another window goes. */
+    if (alive(w) && (w->Style & WS_MINIMIZE) && w->Thread && w->Thread == W32GetThread()) {
+        WND *focus = WndLookup(w->Thread->Focus);
+        if (focus && WndTopLevel(focus) != w)
+            WndSetFocus(nullptr);
+    }
 done:
     UserDereference(&w->Header);
 }
@@ -1780,6 +2071,51 @@ WND *WndFromPoint(WND *top, POINT pt)
     }
 }
 
+/* a window of the calling thread that answers HTTRANSPARENT lets the point through to what is under it. */
+static BOOLEAN transparent_to(WND *w, POINT at)
+{
+    if (w->Thread != W32GetThread())
+        return FALSE;
+    UserReference(&w->Header);
+    LONG hit = (LONG)MsgSend(w, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+    BOOLEAN gone = w->Header.Destroyed;
+    UserDereference(&w->Header);
+    return gone || hit == HTTRANSPARENT;
+}
+
+/*
+ * xxxDCEWindowHitTestIndirect: the deepest visible window under pt in the caller's units; windows of the calling thread
+ * are asked with WM_NCHITTEST and HTTRANSPARENT passes the point to the sibling under it, or to its parent.
+ */
+HWND WndWindowFromPoint(POINT pt)
+{
+    HWND found = nullptr;
+    DpiPixelConvert(&pt, DpiCurrentAwareness(), DPI_PHYSICAL);
+    WND *desktop = WndDesktop();
+    for (WND *c = desktop ? desktop->FirstChild : nullptr; c && !found; c = c->Next) {
+        POINT at = pt;
+        DpiPixelConvert(&at, DPI_PHYSICAL, c->Awareness);
+        if (!(c->Style & WS_VISIBLE) || (c->Style & WS_MINIMIZE) || (c->ExStyle & WS_EX_TRANSPARENT) ||
+            (c->ExStyle & 0x80000000u) || !RectContains(&c->WindowRect, at.x, at.y) || !LayerHitTest(c, at))
+            continue;
+        WND *w = WndFromPoint(c, at);
+        while (w && transparent_to(w, at)) {
+            if (w == c || w->Header.Destroyed) {
+                w = nullptr;
+                break;
+            }
+            WND *below = nullptr;
+            for (WND *s = w->Next; s && !below; s = s->Next)
+                if ((s->Style & WS_VISIBLE) && RectContains(&s->WindowRect, at.x, at.y))
+                    below = s;
+            w = below ? WndFromPoint(below, at) : w->Parent;
+        }
+        if (w)
+            found = WndHandle(w);
+    }
+    return found;
+}
+
 /* destruction. */
 
 static void free_window(WND *w)
@@ -1807,6 +2143,12 @@ static void free_window(WND *w)
     }
     if (InputForeground == w)
         InputSetForeground(nullptr);
+    if (WndHostFocus == w)
+        WndHostFocus = nullptr;
+    if (WndHostPending == w)
+        WndHostPending = nullptr;
+    if (WndGuestActivated == w)
+        WndGuestActivated = nullptr;
     MenuWindowDestroyed(w);
     ClipboardWindowDestroyed(w);
     DndWindowDestroyed(w);

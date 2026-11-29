@@ -4,6 +4,8 @@
  */
 #include "ntdll_private.h"
 
+BOOLEAN NTAPI RtlDllShutdownInProgress(void);
+
 /* ------------------------------------------------------------------ critical sections */
 
 /*
@@ -42,6 +44,33 @@ static HANDLE get_event(PRTL_CRITICAL_SECTION cs)
 
 static LIST_ENTRY g_cs_list = {&g_cs_list, &g_cs_list};
 static RTL_SRWLOCK g_cs_list_lock;
+
+#ifndef _WIN64
+/* Best-effort diagnostic: no heap allocation on the heap lock's contention path and no links to a stack that
+ * can disappear on NtTerminateThread. A hash collision can hide an edge, but cannot report the wrong waiter. */
+static DECLSPEC_ALIGN(8) ULONG64 g_cs_waits[1024];
+
+static ULONG64 *wait_slot(HANDLE tid)
+{
+    return &g_cs_waits[((ULONG_PTR)tid >> 2) % RTL_NUMBER_OF(g_cs_waits)];
+}
+
+HANDLE NTAPI MimeGetCriticalSectionOwner(HANDLE tid, HANDLE event)
+{
+    ULONG64 *slot = wait_slot(tid);
+    ULONG64 wait = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    PVOID section = (PVOID)(ULONG_PTR)(wait >> 32);
+    if ((ULONG)wait != (ULONG_PTR)tid || !section)
+        return nullptr;
+    RTL_CRITICAL_SECTION cs;
+    SIZE_T read;
+    if (!NT_SUCCESS(NtReadVirtualMemory(NtCurrentProcess(), section, &cs, sizeof(cs), &read)) ||
+        read != sizeof(cs) || cs.LockSemaphore != event || cs.LockCount <= 0 || cs.RecursionCount <= 0 ||
+        __atomic_load_n(slot, __ATOMIC_ACQUIRE) != wait)
+        return nullptr;
+    return cs.OwningThread;
+}
+#endif
 
 /* linked in the process list. without memory the section simply gets none. */
 static void add_debug_info(PRTL_CRITICAL_SECTION cs)
@@ -149,8 +178,22 @@ NTDLL_EXPORT NTSTATUS NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION cs)
             goto owned;
         YieldProcessor();
     }
-    if (__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQUIRE) != 0)
-        NtWaitForSingleObject(get_event(cs), FALSE, nullptr);
+    if (__atomic_add_fetch(&cs->LockCount, 1, __ATOMIC_ACQUIRE) != 0) {
+        /* A contended lock during process detach must not hold ExitProcess open. The loader is already
+         * detaching, so RtlExitUserProcess skips callbacks; the kernel retains the original process exit status. */
+        if (RtlDllShutdownInProgress())
+            RtlExitUserProcess(STATUS_SUCCESS);
+        HANDLE event = get_event(cs);
+#ifndef _WIN64
+        ULONG64 *slot = wait_slot(self);
+        ULONG64 wait = ((ULONG64)(ULONG_PTR)cs << 32) | (ULONG_PTR)self;
+        __atomic_store_n(slot, wait, __ATOMIC_RELEASE);
+#endif
+        NtWaitForSingleObject(event, FALSE, nullptr);
+#ifndef _WIN64
+        __atomic_compare_exchange_n(slot, &wait, 0, FALSE, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+#endif
+    }
 owned:
     cs->OwningThread = self;
     cs->RecursionCount = 1;
