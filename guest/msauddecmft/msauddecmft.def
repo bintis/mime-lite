@@ -1,0 +1,4 @@
+LIBRARY MSAudDecMFT.dll
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE
