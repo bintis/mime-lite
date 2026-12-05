@@ -153,6 +153,36 @@ static ULONG config_read(ULONG bus, ULONG devfn, ULONG offset)
     return value;
 }
 
+#define PCI_CONFIGURATION 4
+
+/*
+ * the configuration space of a device from the bus driver's own reading, HalGetBusDataByOffset as drivers call it: a
+ * slot with no device answers the invalid vendor id alone, as windows does.
+ */
+ULONG NTAPI HalGetBusDataByOffset(ULONG type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length)
+{
+    if (type != PCI_CONFIGURATION || bus > 0xFF || offset >= 0x100)
+        return 0;
+    ULONG devfn = (slot & 0x1F) << 3 | (slot >> 5 & 7);
+    if ((config_read(bus, devfn, 0) & 0xFFFF) == 0xFFFF) {
+        if (offset == 0 && length >= 2) {
+            *(PUSHORT)buffer = 0xFFFF;
+            return 2;
+        }
+        return 0;
+    }
+    if (length > 0x100 - offset)
+        length = 0x100 - offset;
+    for (ULONG i = 0; i < length; i++)
+        ((PUCHAR)buffer)[i] = (UCHAR)(config_read(bus, devfn, offset + i) >> ((offset + i) % 4 * 8));
+    return length;
+}
+
+ULONG NTAPI HalGetBusData(ULONG type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)
+{
+    return HalGetBusDataByOffset(type, bus, slot, buffer, 0, length);
+}
+
 /* the extended space is only in memory, at the window of the mcfg, and only where no guest memory is. */
 static void find_ecam(void)
 {

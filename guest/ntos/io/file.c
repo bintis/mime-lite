@@ -12,6 +12,8 @@
 #define IO_WRITE_TO_END (-1LL)
 /* the longest scatter or gather request, in pages. */
 #define IO_MAX_SEGMENTS (64 * 1024)
+/* Windows IO_NO_PARAMETER_CHECKING (bit 8): IoCreateFileEx sets it unconditionally (verified in 26300). */
+#define IO_NO_PARAMETER_CHECKING_ 0x0100
 
 static NTSTATUS store_iosb(PIO_STATUS_BLOCK user, const IO_STATUS_BLOCK *iosb)
 {
@@ -36,6 +38,16 @@ NTSTATUS NTAPI IoCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUT
                             ULONG options, PVOID ea, ULONG ea_length, ULONG create_file_type, PVOID parameters,
                             ULONG flags)
 {
+    if (flags & IO_NO_PARAMETER_CHECKING_) {
+        PKTHREAD t_ = KiCurrentThread();
+        KPROCESSOR_MODE old_ = t_->PreviousMode;
+        t_->PreviousMode = KernelMode;
+        NTSTATUS st_ = IoCreateFile(handle, access, attributes, iosb, allocation, file_attributes, share, disposition,
+                                    options, ea, ea_length, create_file_type, parameters,
+                                    flags & ~IO_NO_PARAMETER_CHECKING_);
+        t_->PreviousMode = old_;
+        return st_;
+    }
     KPROCESSOR_MODE mode = KeGetPreviousMode();
     OBJECT_ATTRIBUTES oa;
     UNICODE_STRING name;
@@ -131,6 +143,35 @@ NTSTATUS NTAPI NtOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES
     return IoCreateFile(handle, access, attributes, iosb, nullptr, 0, share, FILE_OPEN, options, nullptr, 0, 0, nullptr, 0);
 }
 
+/* an open for the caller, checked in its mode, whose handle is the kernel's. */
+static NTSTATUS open_for_caller(POBJECT_ATTRIBUTES attributes, ACCESS_MASK access, ULONG options, PHANDLE handle)
+{
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING name;
+    NTSTATUS status = ObCaptureObjectAttributes(attributes, &oa, &name);
+    if (!NT_SUCCESS(status))
+        return status;
+    oa.Attributes |= OBJ_KERNEL_HANDLE;
+    IO_STATUS_BLOCK iosb = {};
+    *handle = nullptr;
+    ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    status = oa.ObjectName ? IopCreateFile(handle, access, &oa, &iosb, 0, share, FILE_OPEN, options, KeGetPreviousMode())
+                           : STATUS_OBJECT_NAME_INVALID;
+    KiFreeCapturedString(&name);
+    return status;
+}
+
+/* the file opened to be deleted when the open closes, in the caller's mode; the open of a link deletes the link. */
+NTSTATUS NTAPI NtDeleteFile(POBJECT_ATTRIBUTES attributes)
+{
+    HANDLE handle;
+    NTSTATUS status = open_for_caller(attributes, DELETE, FILE_DELETE_ON_CLOSE | FILE_OPEN_REPARSE_POINT, &handle);
+    if (NT_SUCCESS(status))
+        ZwClose(handle);
+    return status;
+}
+
+
 #define ZW_WRAP(call)                                                                                             \
     PKTHREAD t_ = KiCurrentThread();                                                                              \
     KPROCESSOR_MODE old_ = t_->PreviousMode;                                                                      \
@@ -179,13 +220,16 @@ static void unlock_file(PFILE_OBJECT file)
 }
 
 /* a user mode caller needs every right of all in the handle, and one of any when some are given. */
-static NTSTATUS reference_file_for(HANDLE handle, ACCESS_MASK all, ACCESS_MASK any, PFILE_OBJECT *file, PCSTR service)
+static NTSTATUS reference_file_for(HANDLE handle, ACCESS_MASK all, ACCESS_MASK any, PFILE_OBJECT *file, PCSTR service,
+                                   PACCESS_MASK rights)
 {
     KPROCESSOR_MODE mode = KeGetPreviousMode();
     ACCESS_MASK granted = 0;
     NTSTATUS status = ObReferenceHandle(handle, IoFileObjectTypeObject, mode, (PVOID *)file, &granted);
     if (!NT_SUCCESS(status))
         return status;
+    if (rights)
+        *rights = ObHandleRights(*file, granted);
     /* with none of them the first one is reported as missing. */
     if (any && !(ObHandleRights(*file, granted) & any))
         all |= any & (~any + 1);
@@ -197,7 +241,7 @@ static NTSTATUS reference_file_for(HANDLE handle, ACCESS_MASK all, ACCESS_MASK a
     return STATUS_SUCCESS;
 }
 
-#define reference_file(handle, all, any, file) reference_file_for(handle, all, any, file, __func__)
+#define reference_file(handle, all, any, file) reference_file_for(handle, all, any, file, __func__, nullptr)
 
 /* a class or a length windows refuses before it makes a request counts nothing. */
 static BOOLEAN reached_driver(NTSTATUS status)
@@ -240,7 +284,7 @@ static NTSTATUS rw_file(BOOLEAN write, HANDLE handle, HANDLE event, PVOID apc_ro
 {
     PFILE_OBJECT file;
     NTSTATUS status = reference_file_for(handle, write ? 0 : FILE_READ_DATA, write ? FILE_WRITE_OR_APPEND : 0, &file,
-                                         write ? "NtWriteFile" : "NtReadFile");
+                                         write ? "NtWriteFile" : "NtReadFile", nullptr);
     if (!NT_SUCCESS(status))
         return status;
     IopCountOperation(write ? IO_COUNT_WRITE : IO_COUNT_READ, TRUE);
@@ -553,19 +597,30 @@ static NTSTATUS query_access(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID info, U
 }
 
 /* the attributes of a file and the state of a pipe are told to a handle that may read the attributes. */
+/*
+ * IopQueryOperationLength and IopQueryOperationAccess: the least length of each class and the rights it needs. a
+ * class with no length is not one a program may query, and windows refuses both before the request is made.
+ */
+static const UCHAR g_query_length[0x54] = {
+    0, 0, 0, 0, 40, 24, 8, 4, 4, 8, 0, 0, 0, 0, 8, 0,
+    4, 4, 104, 0, 0, 8, 32, 8, 40, 16, 24, 0, 16, 72, 0, 0,
+    56, 16, 56, 8, 0, 0, 0, 0, 0, 4, 0, 4, 20, 12, 32, 16,
+    8, 8, 0, 1, 0, 2, 12, 116, 0, 0, 8, 24, 0, 0, 36, 0,
+    0, 0, 0, 8, 72, 0, 96, 4, 0, 0, 4, 4, 4, 104, 0, 0,
+    0, 0, 16, 0,
+};
+static const ACCESS_MASK g_query_access[0x54] = {
+    0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8,
+    0, 0, 0x80, 0, 0, 0, 0, 0x80, 0x80, 0x80, 0, 0, 0, 0, 0, 0,
+    0, 0, 0x80, 0x80, 0, 0, 0, 0, 0, 0x80, 0x80, 0x1, 0x1, 0x80, 0, 0x80,
+    0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0x80, 0x80, 0, 0x88, 0, 0, 0, 0x80, 0, 0x80, 0x80, 0, 0,
+    0, 0, 0x80, 0,
+};
+
 static ACCESS_MASK query_rights(FILE_INFORMATION_CLASS klass)
 {
-    switch ((ULONG)klass) {
-    case FileBasicInformation:
-    case FileAllInformation:
-    case FilePipeInformation:
-    case FilePipeLocalInformation:
-    case FileNetworkOpenInformation:
-    case FileAttributeTagInformation:
-        return FILE_READ_ATTRIBUTES;
-    default:
-        return 0;
-    }
+    return (ULONG)klass < RTL_NUMBER_OF(g_query_access) ? g_query_access[klass] : 0;
 }
 
 static ACCESS_MASK set_rights(FILE_INFORMATION_CLASS klass)
@@ -588,9 +643,33 @@ static ACCESS_MASK set_rights(FILE_INFORMATION_CLASS klass)
     }
 }
 
+/* IopGetFileVolumeNameInformation: the name of the file's device, as much of it as fits. */
+static NTSTATUS query_volume_name(PFILE_OBJECT file, PUCHAR buf, ULONG length, ULONG *written)
+{
+    WCHAR name[256];
+    UNICODE_STRING device = {};
+    NTSTATUS status = file->DeviceObject ? ObpQueryNameString(file->DeviceObject, &device, name, RTL_NUMBER_OF(name))
+                                         : STATUS_INVALID_DEVICE_REQUEST;
+    if (!NT_SUCCESS(status))
+        return status;
+    ULONG room = length - sizeof(ULONG), copy = device.Length;
+    if (room < copy)
+        copy = room & ~1u;
+    *(PULONG)buf = device.Length;
+    memcpy(buf + sizeof(ULONG), device.Buffer, copy);
+    *written = sizeof(ULONG) + copy;
+    return copy < device.Length ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI NtQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID info, ULONG length,
                                       FILE_INFORMATION_CLASS klass)
 {
+    if (KeGetPreviousMode() == UserMode) {
+        if ((ULONG)klass >= RTL_NUMBER_OF(g_query_length) || !g_query_length[klass])
+            return STATUS_INVALID_INFO_CLASS;
+        if (length < g_query_length[klass])
+            return STATUS_INFO_LENGTH_MISMATCH;
+    }
     if (klass == FileAccessInformation)
         return query_access(handle, iosb, info, length);
     PFILE_OBJECT file;
@@ -603,7 +682,8 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOI
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     ULONG written = 0;
-    status = query_file(file, buf, length, klass, &written);
+    status = klass == FileVolumeNameInformation ? query_volume_name(file, buf, length, &written)
+                                                : query_file(file, buf, length, klass, &written);
     if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) {
         if (KeGetPreviousMode() == UserMode) {
             NTSTATUS st = KiCopyToUser(info, buf, written);
@@ -628,6 +708,36 @@ NTSTATUS NTAPI ZwQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOI
                                       FILE_INFORMATION_CLASS klass)
 {
     ZW_WRAP(NtQueryInformationFile(handle, iosb, info, length, klass));
+}
+
+/* the information of a file object a driver holds, with no handle and no check of the rights. */
+NTSTATUS NTAPI IoQueryFileInformation(PFILE_OBJECT file, FILE_INFORMATION_CLASS klass, ULONG length, PVOID info,
+                                      PULONG returned)
+{
+    ULONG written = 0;
+    NTSTATUS status = klass == FileVolumeNameInformation ? query_volume_name(file, info, length, &written)
+                                                         : query_file(file, info, length, klass, &written);
+    *returned = written;
+    return status;
+}
+
+NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE handle, PIO_STATUS_BLOCK iosb)
+{
+    ZW_WRAP(NtFlushBuffersFile(handle, iosb));
+}
+
+/*
+ * IoCreateFile with the context of a driver that opens below a filter. the device hint and the extra create
+ * parameters are for filter stacks, which mime's file systems do not have, so the open is the plain one.
+ */
+NTSTATUS NTAPI IoCreateFileEx(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb,
+                              PLARGE_INTEGER allocation, ULONG file_attributes, ULONG share, ULONG disposition,
+                              ULONG options, PVOID ea, ULONG ea_length, ULONG create_file_type, PVOID parameters,
+                              ULONG flags, PVOID driver_context)
+{
+    (void)driver_context;
+    return IoCreateFile(handle, access, attributes, iosb, allocation, file_attributes, share, disposition, options, ea,
+                        ea_length, create_file_type, parameters, flags | IO_NO_PARAMETER_CHECKING_);
 }
 
 /*
@@ -832,6 +942,55 @@ NTSTATUS NTAPI NtSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID 
     ExFreePool(buf);
     ObDereferenceObject(file);
     return status;
+}
+
+/*
+ * the information of a file object a driver holds set from the kernel, the information its own. the classes that
+ * bypass the access check are the plain ones here, where a kernel caller is not checked anyway.
+ */
+NTSTATUS NTAPI IoSetInformation(PFILE_OBJECT file, FILE_INFORMATION_CLASS klass, ULONG length, PVOID info)
+{
+    switch ((ULONG)klass) {
+    case 56: /* FileRenameInformationBypassAccessCheck. */
+        klass = FileRenameInformation;
+        break;
+    case 57: /* FileLinkInformationBypassAccessCheck. */
+        klass = FileLinkInformation;
+        break;
+    case 66: /* FileRenameInformationExBypassAccessCheck. */
+        klass = FileRenameInformationEx;
+        break;
+    case 73: /* FileLinkInformationExBypassAccessCheck. */
+        klass = FileLinkInformationEx;
+        break;
+    case 75: /* FileCaseSensitiveInformationForceAccessCheck. */
+        klass = 71;
+        break;
+    default:
+        break;
+    }
+    if (klass == FileModeInformation) {
+        if (length < sizeof(ULONG))
+            return STATUS_INFO_LENGTH_MISMATCH;
+        ULONG mode = *(PULONG)info;
+        /* FO_WRITE_THROUGH and FO_SEQUENTIAL_ONLY follow the mode; the alert bit only with write through, as windows has it. */
+        if (!(file->Flags & FO_NO_INTERMEDIATE_BUFFERING))
+            file->Flags = mode & FILE_WRITE_THROUGH ? file->Flags | 0x10 : file->Flags & ~0x10u;
+        file->Flags = mode & FILE_SEQUENTIAL_ONLY ? file->Flags | 0x20 : file->Flags & ~0x20u;
+        if (mode & FILE_WRITE_THROUGH)
+            file->Flags = mode & FILE_SYNCHRONOUS_IO_ALERT ? file->Flags | FO_ALERTABLE_IO : file->Flags & ~FO_ALERTABLE_IO;
+        return STATUS_SUCCESS;
+    }
+    if ((klass == FileRenameInformation || klass == FileRenameInformationEx || klass == FileLinkInformation ||
+         klass == FileLinkInformationEx) &&
+        file->DeviceObject && file->DeviceObject->DeviceType == FILE_DEVICE_DISK_FILE_SYSTEM)
+        return retarget_file(file, info, length, klass, ~(ACCESS_MASK)0);
+    IO_STACK_LOCATION params;
+    memset(&params, 0, sizeof(params));
+    params.Parameters.SetFile.Length = length;
+    params.Parameters.SetFile.FileInformationClass = klass;
+    IO_STATUS_BLOCK io = {};
+    return IopSynchronousRequest(file, IRP_MJ_SET_INFORMATION, 0, info, length, &params, &io);
 }
 
 /* opens the named file just long enough to ask its file system. */
@@ -1053,7 +1212,7 @@ NTSTATUS NTAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, PVOID parameters
 }
 
 /* a device or file system control with buffered input and output, completed before it returns. */
-static NTSTATUS buffered_control(PFILE_OBJECT file, UCHAR major, HANDLE event, PVOID apc_context,
+static NTSTATUS buffered_control(PFILE_OBJECT file, ACCESS_MASK rights, UCHAR major, HANDLE event, PVOID apc_context,
                                  PIO_STATUS_BLOCK iosb, ULONG code, PVOID input, ULONG in_len, PVOID output,
                                  ULONG out_len)
 {
@@ -1062,7 +1221,8 @@ static NTSTATUS buffered_control(PFILE_OBJECT file, UCHAR major, HANDLE event, P
     PUCHAR buf = nullptr;
     ULONG size = in_len > out_len ? in_len : out_len;
     if (IopIsLoadedDriverDevice(file)) {
-        status = IopDriverControl(file, major, code, input, in_len, output, out_len, KeGetPreviousMode(), &io);
+        status = IopDriverControl(file, major, code, input, in_len, output, out_len, KeGetPreviousMode(), rights,
+                                  &io);
     } else {
         buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, size ? size : 1, KI_TAG('I', 'o', 'C', 't'));
         if (!buf)
@@ -1102,7 +1262,8 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
                                      ULONG out_len)
 {
     PFILE_OBJECT file;
-    NTSTATUS status = reference_file(handle, control_rights(code), 0, &file);
+    ACCESS_MASK rights = 0;
+    NTSTATUS status = reference_file_for(handle, control_rights(code), 0, &file, __func__, &rights);
     if (!NT_SUCCESS(status))
         return status;
     IopCountOperation(IO_COUNT_OTHER, TRUE);
@@ -1122,7 +1283,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     else if (IopIsNetbt(file))
         status = NetbtDeviceControl(file, event, routine, apc_context, iosb, code, input, in_len, output, out_len);
     else
-        status = buffered_control(file, IRP_MJ_DEVICE_CONTROL, event, apc_context, iosb, code, input, in_len, output,
+        status = buffered_control(file, rights, IRP_MJ_DEVICE_CONTROL, event, apc_context, iosb, code, input, in_len, output,
                                   out_len);
     IopCountDone();
     ObDereferenceObject(file);
@@ -1134,7 +1295,8 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
                                ULONG out_len)
 {
     PFILE_OBJECT file;
-    NTSTATUS status = reference_file(handle, control_rights(code), 0, &file);
+    ACCESS_MASK rights = 0;
+    NTSTATUS status = reference_file_for(handle, control_rights(code), 0, &file, __func__, &rights);
     if (!NT_SUCCESS(status))
         return status;
     IopCountOperation(IO_COUNT_OTHER, TRUE);
@@ -1145,7 +1307,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
     if (IopIsNamedPipe(file))
         status = NpfsFsControl(file, event, routine, apc_context, iosb, code, input, in_len, output, out_len);
     else
-        status = buffered_control(file, IRP_MJ_FILE_SYSTEM_CONTROL, event, apc_context, iosb, code, input, in_len,
+        status = buffered_control(file, rights, IRP_MJ_FILE_SYSTEM_CONTROL, event, apc_context, iosb, code, input, in_len,
                                   output, out_len);
     IopCountDone();
     ObDereferenceObject(file);
@@ -1210,6 +1372,24 @@ NTSTATUS NTAPI NtCancelIoFileEx(HANDLE handle, PIO_STATUS_BLOCK request, PIO_STA
     IO_STATUS_BLOCK io = {{status}, 0};
     store_iosb(iosb, &io);
     return status;
+}
+
+/*
+ * mime keeps no list of the synchronous requests a thread is blocked in: the sockets, pipes and files it waits on
+ * are all asynchronous below the call, which windows does not cancel here either. what is left is the answer of a
+ * thread with nothing to cancel, STATUS_NOT_FOUND, measured on windows 11 for a thread waiting in select.
+ */
+NTSTATUS NTAPI NtCancelSynchronousIoFile(HANDLE thread_handle, PIO_STATUS_BLOCK request, PIO_STATUS_BLOCK iosb)
+{
+    PETHREAD thread;
+    NTSTATUS status = PsReferenceThreadHandle(thread_handle, THREAD_TERMINATE, &thread);
+    if (!NT_SUCCESS(status))
+        return status;
+    ObDereferenceObject(thread);
+    (void)request;
+    IO_STATUS_BLOCK io = {{STATUS_NOT_FOUND}, 0};
+    store_iosb(iosb, &io);
+    return STATUS_NOT_FOUND;
 }
 
 #define COPY_CHUNK_BUFFER (64 * 1024)
@@ -1277,5 +1457,256 @@ NTSTATUS NTAPI NtCopyFileChunk(HANDLE source, HANDLE dest, HANDLE event, PIO_STA
             ObDereferenceObject(ev);
         }
     }
+    return status;
+}
+
+/*
+ * the extended attributes of a file from its file system, the list of names asked copied in and the entries copied
+ * out, with the restart, single entry and index of the scan in the flags of the request.
+ */
+NTSTATUS NTAPI NtQueryEaFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, BOOLEAN single,
+                             PVOID ea_list, ULONG ea_list_length, PULONG ea_index, BOOLEAN restart)
+{
+    KPROCESSOR_MODE mode = KeGetPreviousMode();
+    PFILE_OBJECT file;
+    NTSTATUS status = reference_file(handle, FILE_READ_EA, 0, &file);
+    if (!NT_SUCCESS(status))
+        return status;
+    PUCHAR out = ExAllocatePool2(POOL_FLAG_NON_PAGED, length ? length : 1, KI_TAG('I', 'o', 'E', 'a'));
+    PUCHAR list = ea_list_length ? ExAllocatePool2(POOL_FLAG_NON_PAGED, ea_list_length, KI_TAG('I', 'o', 'E', 'a'))
+                                 : nullptr;
+    ULONG index = 0;
+    if (!out || (ea_list_length && !list))
+        status = STATUS_INSUFFICIENT_RESOURCES;
+    else if (ea_list_length)
+        status = mode == UserMode ? KiCopyFromUser(list, ea_list, ea_list_length)
+                                  : (memcpy(list, ea_list, ea_list_length), STATUS_SUCCESS);
+    if (NT_SUCCESS(status) && ea_index)
+        status = mode == UserMode ? KiCopyFromUser(&index, ea_index, sizeof(index)) : (index = *ea_index, STATUS_SUCCESS);
+    IO_STATUS_BLOCK io = {};
+    if (NT_SUCCESS(status)) {
+        IO_STACK_LOCATION params;
+        memset(&params, 0, sizeof(params));
+        params.Flags = (restart ? SL_RESTART_SCAN : 0) | (single ? SL_RETURN_SINGLE_ENTRY : 0) |
+                       (ea_index ? SL_INDEX_SPECIFIED : 0);
+        params.Parameters.Others.Argument1 = (PVOID)(ULONG_PTR)length;
+        params.Parameters.Others.Argument2 = list;
+        params.Parameters.Others.Argument3 = (PVOID)(ULONG_PTR)ea_list_length;
+        params.Parameters.Others.Argument4 = (PVOID)(ULONG_PTR)index;
+        status = IopSynchronousRequest(file, IRP_MJ_QUERY_EA, 0, out, length, &params, &io);
+        ULONG written = (ULONG)(io.Information < length ? io.Information : length);
+        if ((NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) && written) {
+            NTSTATUS copied = mode == UserMode ? KiCopyToUser(buffer, out, written)
+                                               : (memcpy(buffer, out, written), STATUS_SUCCESS);
+            if (!NT_SUCCESS(copied))
+                status = copied;
+        }
+    }
+    io.Status = status;
+    store_iosb(iosb, &io);
+    if (out)
+        ExFreePool(out);
+    if (list)
+        ExFreePool(list);
+    ObDereferenceObject(file);
+    return status;
+}
+
+NTSTATUS NTAPI IoCheckEaBufferValidity(PVOID buffer, ULONG length, PULONG error_offset);
+NTSTATUS NTAPI IoCheckQuotaBufferValidity(PVOID quota, ULONG length, PULONG error_offset);
+
+/* a caller's buffer copied into pool, or a kernel caller's used as it is. */
+static NTSTATUS capture_buffer(KPROCESSOR_MODE mode, PVOID from, ULONG length, PUCHAR *out)
+{
+    *out = nullptr;
+    if (!length)
+        return STATUS_SUCCESS;
+    PUCHAR copy = ExAllocatePool2(POOL_FLAG_NON_PAGED, length, KI_TAG('I', 'o', 'E', 'a'));
+    if (!copy)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    NTSTATUS status = mode == UserMode ? KiCopyFromUser(copy, from, length) : (memcpy(copy, from, length), STATUS_SUCCESS);
+    if (!NT_SUCCESS(status)) {
+        ExFreePool(copy);
+        return status;
+    }
+    *out = copy;
+    return STATUS_SUCCESS;
+}
+
+/* extended attributes written to a file, the list checked first: a bad entry's offset comes back in the status block. */
+NTSTATUS NTAPI NtSetEaFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length)
+{
+    KPROCESSOR_MODE mode = KeGetPreviousMode();
+    PFILE_OBJECT file;
+    NTSTATUS status = reference_file(handle, FILE_WRITE_EA, 0, &file);
+    if (!NT_SUCCESS(status))
+        return status;
+    PUCHAR eas;
+    status = capture_buffer(mode, buffer, length, &eas);
+    IO_STATUS_BLOCK io = {};
+    if (NT_SUCCESS(status)) {
+        ULONG offset = 0;
+        status = IoCheckEaBufferValidity(eas, length, &offset);
+        if (!NT_SUCCESS(status)) {
+            io.Information = offset;
+        } else {
+            IO_STACK_LOCATION params;
+            memset(&params, 0, sizeof(params));
+            params.Parameters.Others.Argument1 = (PVOID)(ULONG_PTR)length;
+            status = IopSynchronousRequest(file, IRP_MJ_SET_EA, 0, eas, length, &params, &io);
+        }
+    }
+    io.Status = status;
+    store_iosb(iosb, &io);
+    if (eas)
+        ExFreePool(eas);
+    ObDereferenceObject(file);
+    return status;
+}
+
+NTSTATUS NTAPI ZwSetEaFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length);
+
+/* the quota entries of the volume of a file, all or those of the sids listed, from a start or where the last left off. */
+NTSTATUS NTAPI NtQueryQuotaInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length,
+                                           BOOLEAN single, PVOID sid_list, ULONG sid_list_length, PVOID start_sid,
+                                           BOOLEAN restart)
+{
+    KPROCESSOR_MODE mode = KeGetPreviousMode();
+    PFILE_OBJECT file;
+    NTSTATUS status = reference_file(handle, 0, 0, &file);
+    if (!NT_SUCCESS(status))
+        return status;
+    PUCHAR out = ExAllocatePool2(POOL_FLAG_NON_PAGED, length ? length : 1, KI_TAG('I', 'o', 'Q', 'q'));
+    PUCHAR list = nullptr, start = nullptr;
+    status = out ? capture_buffer(mode, sid_list, sid_list_length, &list) : STATUS_INSUFFICIENT_RESOURCES;
+    if (NT_SUCCESS(status) && start_sid) {
+        UCHAR head[2];
+        status = mode == UserMode ? KiCopyFromUser(head, start_sid, sizeof(head)) : (memcpy(head, start_sid, 2), STATUS_SUCCESS);
+        if (NT_SUCCESS(status))
+            status = head[1] > 15 ? STATUS_INVALID_SID : capture_buffer(mode, start_sid, 8 + 4 * (ULONG)head[1], &start);
+    }
+    IO_STATUS_BLOCK io = {};
+    if (NT_SUCCESS(status)) {
+        IO_STACK_LOCATION params;
+        memset(&params, 0, sizeof(params));
+        params.Flags = (restart ? SL_RESTART_SCAN : 0) | (single ? SL_RETURN_SINGLE_ENTRY : 0);
+        params.Parameters.Others.Argument1 = (PVOID)(ULONG_PTR)length;
+        params.Parameters.Others.Argument2 = list;
+        params.Parameters.Others.Argument3 = (PVOID)(ULONG_PTR)sid_list_length;
+        params.Parameters.Others.Argument4 = start;
+        status = IopSynchronousRequest(file, IRP_MJ_QUERY_QUOTA, 0, out, length, &params, &io);
+        ULONG written = (ULONG)(io.Information < length ? io.Information : length);
+        if ((NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) && written) {
+            NTSTATUS copied = mode == UserMode ? KiCopyToUser(buffer, out, written) : (memcpy(buffer, out, written), STATUS_SUCCESS);
+            if (!NT_SUCCESS(copied))
+                status = copied;
+        }
+    }
+    io.Status = status;
+    store_iosb(iosb, &io);
+    if (out)
+        ExFreePool(out);
+    if (list)
+        ExFreePool(list);
+    if (start)
+        ExFreePool(start);
+    ObDereferenceObject(file);
+    return status;
+}
+
+/* quota entries written to the volume of a file, the list checked first as the ea list is. */
+NTSTATUS NTAPI NtSetQuotaInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length)
+{
+    KPROCESSOR_MODE mode = KeGetPreviousMode();
+    PFILE_OBJECT file;
+    NTSTATUS status = reference_file(handle, 0, 0, &file);
+    if (!NT_SUCCESS(status))
+        return status;
+    PUCHAR quota;
+    status = capture_buffer(mode, buffer, length, &quota);
+    IO_STATUS_BLOCK io = {};
+    if (NT_SUCCESS(status)) {
+        ULONG offset = 0;
+        status = IoCheckQuotaBufferValidity(quota, length, &offset);
+        if (!NT_SUCCESS(status)) {
+            io.Information = offset;
+        } else {
+            IO_STACK_LOCATION params;
+            memset(&params, 0, sizeof(params));
+            params.Parameters.Others.Argument1 = (PVOID)(ULONG_PTR)length;
+            status = IopSynchronousRequest(file, IRP_MJ_SET_QUOTA, 0, quota, length, &params, &io);
+        }
+    }
+    io.Status = status;
+    store_iosb(iosb, &io);
+    if (quota)
+        ExFreePool(quota);
+    ObDereferenceObject(file);
+    return status;
+}
+
+/* the volume information of a file object a driver holds, asked of the file system without a handle. */
+NTSTATUS NTAPI IoQueryVolumeInformation(PFILE_OBJECT file, FS_INFORMATION_CLASS klass, ULONG length, PVOID info,
+                                        PULONG returned)
+{
+    IO_STACK_LOCATION params;
+    memset(&params, 0, sizeof(params));
+    params.Parameters.QueryVolume.Length = length;
+    params.Parameters.QueryVolume.FsInformationClass = klass;
+    IO_STATUS_BLOCK io = {};
+    NTSTATUS status = IopSynchronousRequest(file, IRP_MJ_QUERY_VOLUME_INFORMATION, 0, info, length, &params, &io);
+    *returned = (ULONG)io.Information;
+    return status;
+}
+
+/* a query of a file by its name, opened and closed for the caller, of the classes windows allows that for. */
+NTSTATUS NTAPI NtQueryInformationByName(POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb, PVOID info,
+                                        ULONG length, FILE_INFORMATION_CLASS klass)
+{
+    if (klass != 68 && klass != 70 && klass != 71 && klass != 77) /* the stat, stat lx, case sensitive, stat basic. */
+        return STATUS_INVALID_PARAMETER;
+    if ((ULONG)klass >= RTL_NUMBER_OF(g_query_length) || length < g_query_length[klass])
+        return STATUS_INFO_LENGTH_MISMATCH;
+    HANDLE handle;
+    NTSTATUS status = open_for_caller(attributes, FILE_READ_ATTRIBUTES, 0, &handle);
+    if (!NT_SUCCESS(status))
+        return status;
+    PFILE_OBJECT file;
+    status = ObReferenceObjectByHandle(handle, 0, IoFileObjectTypeObject, KernelMode, (PVOID *)&file, nullptr);
+    ZwClose(handle);
+    if (!NT_SUCCESS(status))
+        return status;
+    PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, length, KI_TAG('I', 'o', 'Q', 'n'));
+    ULONG written = 0;
+    status = buf ? query_file(file, buf, length, klass, &written) : STATUS_INSUFFICIENT_RESOURCES;
+    if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) {
+        NTSTATUS copied = KeGetPreviousMode() == UserMode ? KiCopyToUser(info, buf, written)
+                                                          : (memcpy(info, buf, written), STATUS_SUCCESS);
+        if (!NT_SUCCESS(copied))
+            status = copied;
+    }
+    IO_STATUS_BLOCK io = {.Status = status, .Information = written};
+    store_iosb(iosb, &io);
+    if (buf)
+        ExFreePool(buf);
+    ObDereferenceObject(file);
+    return status;
+}
+
+/*
+ * the information of a file by name for a driver, checked as the kernel unless the options force the caller's
+ * check. a kernel caller may also ask for case sensitivity through the class that forces the check.
+ */
+NTSTATUS NTAPI IoQueryInformationByName(POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb, PVOID info, ULONG length,
+                                        FILE_INFORMATION_CLASS klass, ULONG options, PVOID driver_context)
+{
+    PKTHREAD thread = KiCurrentThread();
+    KPROCESSOR_MODE mode = thread->PreviousMode;
+    if (!(options & 0x100)) /* IO_FORCE_ACCESS_CHECK. */
+        thread->PreviousMode = KernelMode;
+    if (thread->PreviousMode == KernelMode && klass == 75)
+        klass = 71;
+    NTSTATUS status = NtQueryInformationByName(attributes, iosb, info, length, klass);
+    thread->PreviousMode = mode;
     return status;
 }

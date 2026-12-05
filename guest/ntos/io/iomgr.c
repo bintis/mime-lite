@@ -4,9 +4,9 @@
  */
 #include "../ntos.h"
 
-POBJECT_TYPE IoDeviceObjectType;
-POBJECT_TYPE IoDriverObjectType;
-POBJECT_TYPE IoFileObjectTypeObject;
+KI_ALMOSTRO POBJECT_TYPE IoDeviceObjectType;
+KI_ALMOSTRO POBJECT_TYPE IoDriverObjectType;
+KI_ALMOSTRO POBJECT_TYPE IoFileObjectTypeObject;
 
 /* carried through ObLookupObjectName into IopParseDevice. */
 typedef struct _OPEN_PACKET {
@@ -86,11 +86,17 @@ NTSTATUS IoCreateDriver(PCWSTR name, PDRIVER_INITIALIZE init, PDRIVER_OBJECT *ou
     return STATUS_SUCCESS;
 }
 
+static PDEVOBJ_EXTENSION device_extension_of(PDEVICE_OBJECT device)
+{
+    return device->DeviceObjectExtension;
+}
+
 NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension_size, PUNICODE_STRING name, ULONG type,
                               ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *out)
 {
     PDEVICE_OBJECT device;
-    ULONG size = sizeof(DEVICE_OBJECT) + ((extension_size + 15) & ~15u);
+    ULONG object_extension = sizeof(DEVICE_OBJECT) + ((extension_size + 15) & ~15u);
+    ULONG size = object_extension + sizeof(DEVOBJ_EXTENSION);
     NTSTATUS status = ObCreateObject(IoDeviceObjectType, nullptr, KernelMode, size, (PVOID *)&device);
     if (!NT_SUCCESS(status))
         return status;
@@ -107,6 +113,11 @@ NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension_size, PUNIC
     device->SectorSize = 512;
     if (extension_size)
         device->DeviceExtension = device + 1;
+    PDEVOBJ_EXTENSION ext = (PDEVOBJ_EXTENSION)((PUCHAR)device + object_extension);
+    ext->Type = IO_TYPE_DEVICE_OBJECT_EXTENSION;
+    ext->Size = sizeof(*ext);
+    ext->DeviceObject = device;
+    device->DeviceObjectExtension = ext;
     KeInitializeEvent(&device->DeviceLock, SynchronizationEvent, TRUE);
     device->NextDevice = driver->DeviceObject;
     driver->DeviceObject = device;
@@ -132,6 +143,7 @@ void NTAPI IoDeleteDevice(PDEVICE_OBJECT device)
         link = &(*link)->NextDevice;
     if (*link)
         *link = device->NextDevice;
+    PoRunDownDeviceObject(device);
     /* a named device leaves the namespace with its last reference, as on windows. */
     ObMakeTemporaryObject(device);
     ObDereferenceObject(device);
@@ -149,12 +161,37 @@ PDEVICE_OBJECT NTAPI IoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_
     PDEVICE_OBJECT top = IoGetAttachedDevice(target);
     top->AttachedDevice = source;
     source->StackSize = (CCHAR)(top->StackSize + 1);
+    if (device_extension_of(source))
+        device_extension_of(source)->AttachedTo = top;
     return top;
 }
 
 void NTAPI IoDetachDevice(PDEVICE_OBJECT target)
 {
+    PDEVICE_OBJECT above = target->AttachedDevice;
+    if (above && device_extension_of(above))
+        device_extension_of(above)->AttachedTo = nullptr;
     target->AttachedDevice = nullptr;
+}
+
+/* the next device down the stack, referenced. */
+PDEVICE_OBJECT NTAPI IoGetLowerDeviceObject(PDEVICE_OBJECT device)
+{
+    PDEVOBJ_EXTENSION ext = device_extension_of(device);
+    PDEVICE_OBJECT lower = ext ? ext->AttachedTo : nullptr;
+    if (lower)
+        ObReferenceObject(lower);
+    return lower;
+}
+
+/* the device at the bottom of the stack, referenced. */
+PDEVICE_OBJECT NTAPI IoGetDeviceAttachmentBaseRef(PDEVICE_OBJECT device)
+{
+    PDEVOBJ_EXTENSION ext;
+    while ((ext = device_extension_of(device)) && ext->AttachedTo)
+        device = ext->AttachedTo;
+    ObReferenceObject(device);
+    return device;
 }
 
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT file)
@@ -179,6 +216,9 @@ PIRP NTAPI IoAllocateIrp(CCHAR stack_size, BOOLEAN charge_quota)
 
 void NTAPI IoFreeIrp(PIRP irp)
 {
+    /* an extension too big for the irp's own field came from the pool. */
+    if ((irp->AllocationFlags & IRP_EXTENSION_POOL) && irp->Tail.Overlay.IrpExtension)
+        ExFreePool(irp->Tail.Overlay.IrpExtension);
     ExFreePool(irp);
 }
 
@@ -212,6 +252,22 @@ void FASTCALL IofCompleteRequest(PIRP irp, CCHAR boost)
             if (stack->CompletionRoutine(dev, irp, stack->Context) == STATUS_MORE_PROCESSING_REQUIRED)
                 return;
         }
+    }
+    /* an associated irp goes with its mdls, and the last one to finish completes its master. */
+    if (irp->Flags & IRP_ASSOCIATED_IRP) {
+        PIRP master = irp->AssociatedIrp.MasterIrp;
+        for (PMDL mdl = irp->MdlAddress, next; mdl; mdl = next) {
+            next = mdl->Next;
+            IoFreeMdl(mdl);
+        }
+        IoFreeIrp(irp);
+        if (__atomic_sub_fetch(&master->AssociatedIrp.IrpCount, 1, __ATOMIC_ACQ_REL) == 0)
+            IofCompleteRequest(master, boost);
+        return;
+    }
+    if (irp->AllocationFlags & IRP_MIME_THREADED) {
+        IopCompleteThreadedIrp(irp, boost);
+        return;
     }
     if (irp->UserIosb)
         *irp->UserIosb = irp->IoStatus;
@@ -400,8 +456,11 @@ NTSTATUS IopDriverReadWrite(PFILE_OBJECT file, BOOLEAN write, PVOID buffer, ULON
  * buffered requests share one pool copy, direct ones copy the input and lock the output, and the rest pass the
  * caller's pointers.
  */
+#define SL_READ_ACCESS_GRANTED 0x01
+#define SL_WRITE_ACCESS_GRANTED 0x04
+
 NTSTATUS IopDriverControl(PFILE_OBJECT file, UCHAR major, ULONG code, PVOID input, ULONG in_len, PVOID output,
-                          ULONG out_len, KPROCESSOR_MODE mode, PIO_STATUS_BLOCK iosb)
+                          ULONG out_len, KPROCESSOR_MODE mode, ACCESS_MASK rights, PIO_STATUS_BLOCK iosb)
 {
     ULONG method = code & 3, flags = 0, copy_back = 0;
     PUCHAR system = nullptr;
@@ -432,6 +491,9 @@ NTSTATUS IopDriverControl(PFILE_OBJECT file, UCHAR major, ULONG code, PVOID inpu
     IO_STACK_LOCATION params;
     memset(&params, 0, sizeof(params));
     params.MajorFunction = major;
+    /* what the handle may do, for IoValidateDeviceIoControlAccess. */
+    params.Flags = (rights & FILE_READ_DATA ? SL_READ_ACCESS_GRANTED : 0) |
+                   (rights & FILE_WRITE_DATA ? SL_WRITE_ACCESS_GRANTED : 0);
     params.Parameters.DeviceIoControl.IoControlCode = code;
     params.Parameters.DeviceIoControl.InputBufferLength = in_len;
     params.Parameters.DeviceIoControl.OutputBufferLength = out_len;
@@ -583,6 +645,8 @@ static void file_close(PEPROCESS process, PVOID object, ULONG handle_count)
         IopSynchronousRequest(file, IRP_MJ_CLEANUP, 0, nullptr, 0, nullptr, nullptr);
 }
 
+void FsRtlpFreeFileObjectExtension(PFILE_OBJECT file);
+
 static void file_delete(PVOID object)
 {
     PFILE_OBJECT file = object;
@@ -593,6 +657,7 @@ static void file_delete(PVOID object)
     if (file->FileName.Buffer)
         ExFreePool(file->FileName.Buffer);
     IopReleaseCompletion(file);
+    FsRtlpFreeFileObjectExtension(file);
 }
 
 static PVOID file_wait_object(PVOID object)
@@ -803,47 +868,6 @@ NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access
     return STATUS_SUCCESS;
 }
 
-PIRP NTAPI IoBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG length,
-                                        PLARGE_INTEGER offset, PKEVENT event, PIO_STATUS_BLOCK iosb)
-{
-    PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
-    if (!irp)
-        return nullptr;
-    irp->UserBuffer = buffer;
-    irp->AssociatedIrp.SystemBuffer = buffer;
-    irp->UserEvent = event;
-    irp->UserIosb = iosb;
-    irp->Tail.Overlay.Thread = PsCurrentThread();
-    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
-    stack->MajorFunction = (UCHAR)major;
-    if (major == IRP_MJ_READ || major == IRP_MJ_WRITE) {
-        stack->Parameters.Read.Length = length;
-        if (offset)
-            stack->Parameters.Read.ByteOffset = *offset;
-    }
-    return irp;
-}
-
-PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT device, PVOID input, ULONG in_len, PVOID output,
-                                         ULONG out_len, BOOLEAN internal, PKEVENT event, PIO_STATUS_BLOCK iosb)
-{
-    PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
-    if (!irp)
-        return nullptr;
-    irp->UserBuffer = output;
-    irp->AssociatedIrp.SystemBuffer = input;
-    irp->UserEvent = event;
-    irp->UserIosb = iosb;
-    irp->Tail.Overlay.Thread = PsCurrentThread();
-    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
-    stack->MajorFunction = internal ? IRP_MJ_INTERNAL_DEVICE_CONTROL : IRP_MJ_DEVICE_CONTROL;
-    stack->Parameters.DeviceIoControl.IoControlCode = code;
-    stack->Parameters.DeviceIoControl.InputBufferLength = in_len;
-    stack->Parameters.DeviceIoControl.OutputBufferLength = out_len;
-    stack->Parameters.DeviceIoControl.Type3InputBuffer = input;
-    return irp;
-}
-
 void IoInitialize(void)
 {
     OBJECT_TYPE_INITIALIZER init = {};
@@ -865,6 +889,7 @@ void IoInitialize(void)
     IopInitializeWaitPackets();
     ExInitializeWorkerFactory();
     IopInitializeNull();
+    IopInitializeTpm();
     IopInitializeNamedPipes();
     IopInitializeConsole();
     IopInitializeKsec();

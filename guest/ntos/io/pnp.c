@@ -210,8 +210,25 @@ void IopPnpEachDevice(void (*visit)(PCWSTR instance, PCWSTR klass))
         ExFreePool(copy);
 }
 
+/* the path drivers know an interface by, without its \\??\\ prefix. */
+static void interface_path(const DEVINTERFACE *i, PWSTR out, SIZE_T chars)
+{
+    if (i->Reference[0])
+        _snwprintf(out, chars, L"%s\\%s", i->Link, i->Reference);
+    else
+        _snwprintf(out, chars, L"%s", i->Link);
+}
+
+static void notify(const DEVINTERFACE *i, BOOLEAN arrival)
+{
+    WCHAR path[LINK_CHARS + REFERENCE_CHARS + 2];
+    interface_path(i, path, RTL_NUMBER_OF(path));
+    IopPnpInterfaceChanged(&i->Class, path, arrival);
+}
+
 static void remove_interface(DEVINTERFACE *i)
 {
+    notify(i, FALSE);
     WCHAR path[LINK_CHARS + 16] = L"\\GLOBAL??\\";
     wcscat(path, i->Link);
     UNICODE_STRING name;
@@ -280,6 +297,7 @@ NTSTATUS NTAPI MimePnpAddInterfaceRef(PCWSTR instance, const GUID *klass, PCWSTR
     NTSTATUS status = IoCreateSymbolicLink(&link, &target);
     if (NT_SUCCESS(status)) {
         InsertTailList(&d->Interfaces, &i->Links);
+        notify(i, TRUE);
         changed();
     } else {
         ExFreePool(i);
@@ -291,6 +309,109 @@ NTSTATUS NTAPI MimePnpAddInterfaceRef(PCWSTR instance, const GUID *klass, PCWSTR
 NTSTATUS NTAPI MimePnpAddInterface(PCWSTR instance, const GUID *klass, PCWSTR device)
 {
     return MimePnpAddInterfaceRef(instance, klass, device, nullptr);
+}
+
+static BOOLEAN path_matches(const DEVINTERFACE *i, PCWSTR path);
+
+/* \\??\\ and the path of each interface of the class, then an empty string; the characters it takes. */
+ULONG IopPnpInterfaceList(const GUID *klass, PWSTR out, ULONG capacity)
+{
+    ULONG at = 0;
+    WCHAR path[LINK_CHARS + REFERENCE_CHARS + 2];
+    lock();
+    for (LIST_ENTRY *e = g_devnodes.Flink; e != &g_devnodes; e = e->Flink) {
+        DEVNODE *d = CONTAINING_RECORD(e, DEVNODE, Links);
+        for (LIST_ENTRY *f = d->Interfaces.Flink; f != &d->Interfaces; f = f->Flink) {
+            DEVINTERFACE *i = CONTAINING_RECORD(f, DEVINTERFACE, Links);
+            if (memcmp(&i->Class, klass, sizeof(GUID)))
+                continue;
+            interface_path(i, path, RTL_NUMBER_OF(path));
+            ULONG n = (ULONG)wcslen(path);
+            if (at + 4 + n + 1 < capacity) {
+                memcpy(out + at, L"\\??\\", 4 * sizeof(WCHAR));
+                memcpy(out + at + 4, path, (n + 1) * sizeof(WCHAR));
+            }
+            at += 4 + n + 1;
+        }
+    }
+    unlock();
+    if (at < capacity)
+        out[at] = 0;
+    return at + 1;
+}
+
+/* calls back for each interface of the class, from a copy taken under the lock. */
+void IopPnpEachInterface(const GUID *klass, NTSTATUS(NTAPI *visit)(PVOID context, PCWSTR path), PVOID context)
+{
+    ULONG chars = IopPnpInterfaceList(klass, nullptr, 0) + 64;
+    PWSTR list = ExAllocatePool2(POOL_FLAG_PAGED, chars * sizeof(WCHAR), KI_TAG('P', 'n', 'p', 'L'));
+    if (!list)
+        return;
+    if (IopPnpInterfaceList(klass, list, chars) <= chars)
+        for (PWSTR p = list; *p; p += wcslen(p) + 1)
+            visit(context, p + 4);
+    ExFreePool(list);
+}
+
+/* a \\??\\ or \\\\?\\ path of one of the interfaces. */
+BOOLEAN IopPnpInterfaceExists(PCUNICODE_STRING link)
+{
+    WCHAR path[LINK_CHARS + REFERENCE_CHARS + 8];
+    ULONG n = link->Length / sizeof(WCHAR);
+    if (n < 4 || n >= RTL_NUMBER_OF(path))
+        return FALSE;
+    memcpy(path, link->Buffer + 4, (n - 4) * sizeof(WCHAR));
+    path[n - 4] = 0;
+    BOOLEAN found = FALSE;
+    lock();
+    for (LIST_ENTRY *e = g_devnodes.Flink; e != &g_devnodes && !found; e = e->Flink) {
+        DEVNODE *d = CONTAINING_RECORD(e, DEVNODE, Links);
+        for (LIST_ENTRY *f = d->Interfaces.Flink; f != &d->Interfaces && !found; f = f->Flink)
+            found = path_matches(CONTAINING_RECORD(f, DEVINTERFACE, Links), path);
+    }
+    unlock();
+    return found;
+}
+
+/*
+ * the interface of another class the same device registered with the same reference string, named in the form the
+ * given name has.
+ */
+NTSTATUS NTAPI IoGetDeviceInterfaceAlias(PUNICODE_STRING link, const GUID *klass, PUNICODE_STRING alias)
+{
+    if (!link || !link->Buffer || !link->Length || link->Length > link->MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+    WCHAR path[LINK_CHARS + REFERENCE_CHARS + 8];
+    ULONG n = link->Length / sizeof(WCHAR);
+    if (n < 5 || n >= RTL_NUMBER_OF(path) || link->Buffer[0] != L'\\' || link->Buffer[3] != L'\\' ||
+        !((link->Buffer[1] == L'?' && link->Buffer[2] == L'?') || (link->Buffer[1] == L'\\' && link->Buffer[2] == L'?')))
+        return STATUS_INVALID_PARAMETER;
+    memcpy(path, link->Buffer + 4, (n - 4) * sizeof(WCHAR));
+    path[n - 4] = 0;
+    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+    lock();
+    for (LIST_ENTRY *e = g_devnodes.Flink; e != &g_devnodes; e = e->Flink) {
+        DEVNODE *d = CONTAINING_RECORD(e, DEVNODE, Links);
+        DEVINTERFACE *from = nullptr;
+        for (LIST_ENTRY *f = d->Interfaces.Flink; f != &d->Interfaces && !from; f = f->Flink)
+            if (path_matches(CONTAINING_RECORD(f, DEVINTERFACE, Links), path))
+                from = CONTAINING_RECORD(f, DEVINTERFACE, Links);
+        if (!from)
+            continue;
+        for (LIST_ENTRY *f = d->Interfaces.Flink; f != &d->Interfaces; f = f->Flink) {
+            DEVINTERFACE *i = CONTAINING_RECORD(f, DEVINTERFACE, Links);
+            if (memcmp(&i->Class, klass, sizeof(GUID)) || !same(i->Reference, from->Reference))
+                continue;
+            WCHAR out[LINK_CHARS + REFERENCE_CHARS + 8];
+            memcpy(out, link->Buffer, 4 * sizeof(WCHAR));
+            interface_path(i, out + 4, RTL_NUMBER_OF(out) - 4);
+            status = RtlCreateUnicodeString(alias, out) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+        break;
+    }
+    unlock();
+    return status;
 }
 
 /* ------------------------------------------------------------------ NtPlugPlayControl */

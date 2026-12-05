@@ -98,6 +98,12 @@ static void random_bytes(PUCHAR out, ULONG length)
     }
 }
 
+/* the generator for the kernel's cng, which windows gives its providers from ksecdd too. */
+void NTAPI MimeRandomBytes(PVOID out, ULONG length)
+{
+    random_bytes(out, length);
+}
+
 /* ------------------------------------------------------------ RtlEncryptMemory */
 
 static UCHAR g_memory_key[32];

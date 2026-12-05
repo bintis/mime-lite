@@ -37,6 +37,7 @@
 #define WSAEFAULT 10014
 #define WSAENOTSOCK 10038
 #define WSAEMSGSIZE 10040
+#define WSAEADDRNOTAVAIL 10049
 #define WSAEISCONN 10056
 #define WSAENOTCONN 10057
 #define WSAESHUTDOWN 10058
@@ -132,6 +133,7 @@ typedef struct AFD_SOCKET {
     BOOLEAN ShutRead;
     BOOLEAN ShutWrite;
     BOOLEAN Hup;    /* the peer ended the stream */
+    BOOLEAN PeerClosed; /* the peer ended the stream, maybe with data still to read */
     BOOLEAN Broken; /* the connection broke */
     BOOLEAN ConnectFailed;
     BOOLEAN ConnectReport; /* FD_CONNECT is due */
@@ -449,6 +451,8 @@ static void observe(AFD_SOCKET *s, ULONG revents, LONG error)
         }
         if (revents & MIME_NET_HUP)
             s->Hup = TRUE;
+        if (revents & (MIME_NET_HUP | MIME_NET_RDHUP))
+            s->PeerClosed = TRUE;
     } else if (revents & MIME_NET_ERROR) {
         s->SoError = error;
     }
@@ -466,7 +470,8 @@ static ULONG conditions(AFD_SOCKET *s, ULONG revents, LONG *errors)
                 c |= FD_READ;
             if ((revents & MIME_NET_WRITE) && !s->ShutWrite && !s->Broken)
                 c |= FD_WRITE;
-            if ((s->Hup || s->Broken) && !(revents & MIME_NET_READ)) {
+            /* measured on windows 11: FD_CLOSE comes with the end of the stream, data still unread or not. */
+            if (s->Hup || s->Broken || s->PeerClosed) {
                 c |= FD_CLOSE;
                 errors[FD_CLOSE_BIT] = s->Broken ? s->BrokenError : 0;
             }
@@ -780,12 +785,12 @@ static ULONG wants(AFD_SOCKET *s)
     if ((sel & (FD_READ | FD_OOB | FD_ACCEPT)) && !ended)
         w |= MIME_NET_READ;
     /*
-     * FD_CLOSE is reported once the data is read, so a socket with unread data has nothing to watch for: the
-     * watch would fire again and again until the program reads. reading restarts the service.
+     * FD_CLOSE waits for the end of the stream. with data unread, a read watch would fire again and again until the
+     * program reads, so only the end is watched then.
      */
     if ((sel & FD_CLOSE) && !s->CloseReported && s->Type == SOCK_STREAM && s->State == MIME_AFD_STATE_CONNECTED &&
-        !ended && !(s->PollRevents & MIME_NET_READ))
-        w |= MIME_NET_READ;
+        !ended && !s->PeerClosed)
+        w |= (s->PollRevents & MIME_NET_READ) ? MIME_NET_RDHUP : MIME_NET_READ | MIME_NET_RDHUP;
     if ((sel & FD_WRITE) && (s->State == MIME_AFD_STATE_CONNECTED || s->Type == SOCK_DGRAM))
         w |= MIME_NET_WRITE;
     return w;
@@ -1377,6 +1382,9 @@ static NTSTATUS start_request(AFD_SOCKET *s, AFD_REQUEST *r, LIST_ENTRY *list, B
     if (!may_pend) {
         service(s);
         unlock();
+        /* a non blocking send tells what part went before the host blocked: the program sends the rest, not all again. */
+        if (r->Kind == AFD_SEND && r->Transferred)
+            return immediate(r, STATUS_SUCCESS, r->Transferred);
         return immediate(r, STATUS_AFD_WOULD_BLOCK, 0);
     }
     r->Pending = TRUE;
@@ -1482,6 +1490,32 @@ static NTSTATUS transfer(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send, HANDLE 
     return start_request(s, r, send ? &s->Senders : &s->Receivers, may_pend);
 }
 
+/*
+ * measured on windows 11: a connect to the unspecified address, or a stream connect to port 0, fails at once with
+ * WSAEADDRNOTAVAIL, a datagram one to port 0 of another address is accepted.
+ */
+static BOOLEAN connect_address_unavailable(const MIME_AFD_ADDRESS *a, const AFD_SOCKET *s)
+{
+    static const UCHAR zero[16];
+    USHORT port = (USHORT)(a->Data[0] << 8 | a->Data[1]);
+    BOOLEAN unspecified = a->Family == 2 ? !memcmp(a->Data + 2, zero, 4) : !memcmp(a->Data + 6, zero, 16);
+    return unspecified || (s->Type == SOCK_STREAM && !port);
+}
+
+/*
+ * a connect that fails at once leaves the socket failed as windows does: select reports it in its except set, and
+ * AFD polls report the failed connect, until the next connect. a select already waiting on the socket ends at once,
+ * which programs use to wake the thread that waits.
+ */
+static NTSTATUS connect_failed_now(AFD_SOCKET *s, LONG error)
+{
+    s->ConnectFailed = TRUE;
+    s->ConnectError = error;
+    service_native_polls();
+    wake_pollers();
+    return MimeAfdStatus(error);
+}
+
 static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID apc, PVOID context,
                            PIO_STATUS_BLOCK iosb, PVOID input, ULONG in_len)
 {
@@ -1510,6 +1544,8 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
         status = MimeAfdStatus((c.AfdFlags & MIME_AFD_OVERLAPPED) ? WSAEINVAL : WSAEALREADY);
     else if (s->State == MIME_AFD_STATE_LISTENING)
         status = MimeAfdStatus(WSAEINVAL);
+    else if (connect_address_unavailable(&c.Address, s))
+        status = connect_failed_now(s, WSAEADDRNOTAVAIL);
     if (!NT_SUCCESS(status)) {
         unlock();
         return immediate(r, status, 0);
@@ -1517,8 +1553,9 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
     g_addr = c.Address;
     LONG e = host(MIME_HC_NET_CONNECT, s->Host, pa(&g_addr), 0, 0, 0, nullptr);
     if (e && e != WSAEWOULDBLOCK) {
+        status = connect_failed_now(s, e);
         unlock();
-        return immediate(r, MimeAfdStatus(e), 0);
+        return immediate(r, status, 0);
     }
     s->Bound = TRUE;
     s->ConnectFailed = FALSE;
@@ -1604,6 +1641,9 @@ static ULONG poll_result(AFD_SOCKET *s, ULONG revents)
             r |= MIME_AFD_POLL_READ | MIME_AFD_POLL_DATA;
         if (revents & MIME_NET_WRITE)
             r |= MIME_AFD_POLL_WRITE;
+        /* measured: a datagram socket whose connect failed stays writable, in the except set, with POLLERR and POLLHUP. */
+        if (s->ConnectFailed)
+            r |= MIME_AFD_POLL_EXCEPT | MIME_AFD_POLL_ERROR | MIME_AFD_POLL_HUP;
         return r;
     }
     switch (s->State) {
@@ -1730,7 +1770,12 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
             host(MIME_HC_NET_POLL, pa(hp), n, TRUE, 0, 0, &ignored);
         unlock();
         LARGE_INTEGER timeout = {.QuadPart = -left};
-        NTSTATUS wait = KeWaitForSingleObject(&waiter.Wake, UserRequest, UserMode, FALSE, left < 0 ? nullptr : &timeout);
+        /* alertable as the wait of mswsock: an APC ends the call, ws2_32 runs it and polls again for the time left. */
+        NTSTATUS wait = KeWaitForSingleObject(&waiter.Wake, UserRequest, UserMode, TRUE, left < 0 ? nullptr : &timeout);
+        if (wait == STATUS_USER_APC) {
+            status = STATUS_USER_APC;
+            break;
+        }
         if (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT)
             status = wait;
     }
@@ -1744,7 +1789,9 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
             ObDereferenceObject(files[i]);
     }
     if (NT_SUCCESS(status)) {
-        status = KiCopyToUser(output, p, size);
+        NTSTATUS copied = KiCopyToUser(output, p, size);
+        if (!NT_SUCCESS(copied))
+            status = copied;
         *information = size;
     }
     ExFreePool(files);

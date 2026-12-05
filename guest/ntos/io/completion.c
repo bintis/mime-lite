@@ -4,7 +4,7 @@
  */
 #include "../ntos.h"
 
-POBJECT_TYPE IoCompletionObjectType;
+KI_ALMOSTRO POBJECT_TYPE IoCompletionObjectType;
 
 struct WAIT_PACKET;
 
@@ -15,6 +15,9 @@ typedef struct IO_COMPLETION_PACKET {
     PVOID ApcContext;
     IO_STATUS_BLOCK IoStatus;
     struct WAIT_PACKET *Owner;
+    /* a mini packet of a driver: kept by the driver and handed back to this callback once taken. */
+    void(NTAPI *MiniCallback)(PVOID packet, PVOID context);
+    PVOID MiniContext;
 } IO_COMPLETION_PACKET;
 
 static void packet_taken(IO_COMPLETION_PACKET *p);
@@ -51,7 +54,10 @@ static void completion_delete(PVOID object)
         IO_COMPLETION_PACKET *p = CONTAINING_RECORD(RemoveHeadList(&port->Queue), IO_COMPLETION_PACKET, Links);
         p->Links.Flink = nullptr;
         packet_taken(p);
-        ExFreePool(p);
+        if (p->MiniCallback)
+            p->MiniCallback(p, p->MiniContext);
+        else
+            ExFreePool(p);
     }
 }
 
@@ -74,6 +80,7 @@ static IO_COMPLETION_PACKET *new_packet(PVOID key, PVOID apc_context, NTSTATUS s
     p->IoStatus.Status = status;
     p->IoStatus.Information = information;
     p->Owner = nullptr;
+    p->MiniCallback = nullptr;
     return p;
 }
 
@@ -97,6 +104,76 @@ static NTSTATUS queue_packet(IO_COMPLETION *port, PVOID key, PVOID apc_context, 
         return STATUS_INSUFFICIENT_RESOURCES;
     insert_packet(port, p);
     return STATUS_SUCCESS;
+}
+
+PVOID NTAPI IoAllocateMiniCompletionPacket(void(NTAPI *callback)(PVOID packet, PVOID context), PVOID context)
+{
+    IO_COMPLETION_PACKET *p = new_packet(nullptr, nullptr, STATUS_SUCCESS, 0);
+    if (p) {
+        p->MiniCallback = callback;
+        p->MiniContext = context;
+    }
+    return p;
+}
+
+void NTAPI IoFreeMiniCompletionPacket(PVOID packet)
+{
+    ExFreePool(packet);
+}
+
+/* a mini packet in the driver's own memory, laid out as the i/o manager's, handed to the callback once taken. */
+void NTAPI IoInitializeMiniCompletionPacket(PVOID packet, void(NTAPI *callback)(PVOID packet, PVOID context),
+                                            PVOID context)
+{
+    IO_COMPLETION_PACKET *p = packet;
+    memset(p, 0, sizeof(*p));
+    p->MiniCallback = callback;
+    p->MiniContext = context;
+}
+
+/* a packet still in the port's queue taken back out; FALSE once a thread has it. */
+BOOLEAN NTAPI IoCancelMiniCompletionPacket(PVOID object, PVOID packet)
+{
+    IO_COMPLETION *port = object;
+    IO_COMPLETION_PACKET *p = packet;
+    ULONG64 state = KiAcquireRawLock(&port->Lock);
+    BOOLEAN queued = p->Links.Flink != nullptr;
+    if (queued) {
+        RemoveEntryList(&p->Links);
+        p->Links.Flink = nullptr;
+        port->Count--;
+    }
+    KiReleaseRawLock(&port->Lock, state);
+    return queued;
+}
+
+/* a packet a driver queues to a port object, in a mini packet of its own or a new one. */
+NTSTATUS NTAPI IoSetIoCompletionEx(PVOID port, PVOID key, PVOID apc_context, NTSTATUS status, ULONG_PTR information,
+                                   BOOLEAN quota, PVOID mini)
+{
+    IO_COMPLETION_PACKET *p = mini;
+    if (!p)
+        return queue_packet(port, key, apc_context, status, information);
+    p->KeyContext = key;
+    p->ApcContext = apc_context;
+    p->IoStatus.Status = status;
+    p->IoStatus.Information = information;
+    p->Owner = nullptr;
+    insert_packet(port, p);
+    return STATUS_SUCCESS;
+}
+
+/* the boost and the wake of a waiter the last two ask for are the scheduler's, which queues them alike. */
+NTSTATUS NTAPI IoSetIoCompletionEx3(PVOID port, PVOID key, PVOID apc_context, NTSTATUS status, ULONG_PTR information,
+                                    BOOLEAN quota, PVOID mini, BOOLEAN boost, BOOLEAN wake)
+{
+    return IoSetIoCompletionEx(port, key, apc_context, status, information, quota, mini);
+}
+
+NTSTATUS NTAPI IoSetIoCompletion(PVOID port, PVOID key, PVOID apc_context, NTSTATUS status, ULONG_PTR information,
+                                 BOOLEAN quota)
+{
+    return IoSetIoCompletionEx(port, key, apc_context, status, information, quota, nullptr);
 }
 
 NTSTATUS IopQueueCompletion(PVOID port, PVOID key, PVOID apc_context, NTSTATUS status, ULONG_PTR information)
@@ -232,15 +309,17 @@ BOOLEAN IopRemoveCompletionPacket(PVOID object, ULONG64 values[4])
     values[1] = (ULONG64)(ULONG_PTR)p->ApcContext;
     values[2] = (ULONG64)(ULONG_PTR)p->IoStatus.Pointer;
     values[3] = p->IoStatus.Information;
-    ExFreePool(p);
+    if (p->MiniCallback)
+        p->MiniCallback(p, p->MiniContext);
+    else
+        ExFreePool(p);
     return TRUE;
 }
 
 /* waits in the caller's mode for up to count packets of a port, into a kernel buffer. */
-static NTSTATUS remove_from(IO_COMPLETION *port, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,
-                            PLARGE_INTEGER timeout, BOOLEAN alertable)
+static NTSTATUS remove_in(IO_COMPLETION *port, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,
+                          PLARGE_INTEGER timeout, BOOLEAN alertable, KPROCESSOR_MODE mode)
 {
-    KPROCESSOR_MODE mode = KeGetPreviousMode();
     ULONG n = 0;
     *removed = 0;
     /*
@@ -274,6 +353,22 @@ static NTSTATUS remove_from(IO_COMPLETION *port, FILE_IO_COMPLETION_INFORMATION 
     }
     *removed = n;
     return n ? STATUS_SUCCESS : status;
+}
+
+static NTSTATUS remove_from(IO_COMPLETION *port, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,
+                            PLARGE_INTEGER timeout, BOOLEAN alertable)
+{
+    return remove_in(port, out, count, removed, timeout, alertable, KeGetPreviousMode());
+}
+
+/*
+ * a driver's wait on a port object it holds, in the mode it names: up to count packets into its array of completion
+ * information. the array of entries is the queue's own work space in windows, which mime's port does without.
+ */
+NTSTATUS NTAPI IoRemoveIoCompletion(PVOID port, FILE_IO_COMPLETION_INFORMATION *info, PVOID entries, ULONG count,
+                                    PULONG removed, KPROCESSOR_MODE mode, PLARGE_INTEGER timeout, BOOLEAN alertable)
+{
+    return remove_in(port, info, count, removed, timeout, alertable, mode);
 }
 
 static NTSTATUS remove_packets(HANDLE handle, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,

@@ -1,0 +1,441 @@
+#include "../ntos.h"
+#include <mime/ntrtlsec.h>
+
+/*
+ * the checks a server makes before it sends a request for a client, with the i/o manager's tables of the least length
+ * and the rights each information class takes, and the smaller irp routines that go with them.
+ */
+#define STATUS_INVALID_DEVICE_REQUEST_ ((NTSTATUS)0xC0000010L)
+#define STATUS_INVALID_INFO_CLASS_ ((NTSTATUS)0xC0000003L)
+#define STATUS_QUOTA_LIST_INCONSISTENT_ ((NTSTATUS)0xC0000266L)
+#define STATUS_DATATYPE_MISALIGNMENT_ ((NTSTATUS)0x80000002L)
+#define STATUS_INVALID_DEVICE_STATE_ ((NTSTATUS)0xC0000718L)
+
+/* IopQueryOperationLength, IopSetOperationLength and the file system ones, as windows 11 26300 has them. */
+static const UCHAR g_query_length[0x54] = {
+    0, 0, 0, 0, 40, 24, 8, 4, 4, 8, 0, 0, 0, 0, 8, 0, 4, 4, 104, 0, 0, 8, 32, 8, 40, 16, 24, 0,
+    16, 72, 0, 0, 56, 16, 56, 8, 0, 0, 0, 0, 0, 4, 0, 4, 20, 12, 32, 16, 8, 8, 0, 1, 0, 2, 12, 116,
+    0, 0, 8, 24, 0, 0, 36, 0, 0, 0, 0, 8, 72, 0, 96, 4, 0, 0, 4, 4, 4, 104, 0, 0, 0, 0, 16, 0,
+};
+static const UCHAR g_set_length[0x54] = {
+    0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 24, 24, 0, 1, 8, 0, 4, 0, 0, 8, 8, 0, 0, 8, 0, 16, 0, 8,
+    0, 72, 16, 24, 56, 0, 0, 0, 16, 0, 0, 8, 8, 4, 16, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 16, 0, 0, 4, 24, 0, 8, 0, 16, 0, 4, 24, 0, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0,
+};
+static const UCHAR g_query_fs_length[0x10] = {0, 24, 0, 24, 8, 16, 48, 32, 64, 12, 4, 28, 4, 16, 96, 16};
+static const UCHAR g_set_fs_length[0x10] = {0, 0, 8, 0, 0, 0, 48, 0, 64, 0, 4, 0, 0, 0, 0, 0};
+
+/* the rights each class takes; all of them for the one class no handle may ask for. */
+static const ULONG g_query_access[0x54] = {
+    0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8, 0, 0, 0x80, 0, 0, 0, 0, 0x80, 0x80, 0x80, 0, 0,
+    0, 0, 0, 0, 0, 0, 0x80, 0x80, 0, 0, 0, 0, 0, 0x80, 0x80, 0x1, 0x1, 0x80, 0, 0x80, 0, 0, 0, 0x80, ~0u, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x80, 0, 0x88, 0, 0, 0, 0x80, 0, 0x80, 0x80, 0, 0, 0, 0, 0x80, 0,
+};
+static const ULONG g_set_access[0x54] = {
+    0, 0, 0, 0, 0x100, 0, 0, 0, 0, 0, 0x10000, 0, 0, 0x10000, 0, 0, 0, 0, 0, 0x2, 0x2, 0, 0, 0x100, 0, 0x100, 0, 0,
+    0, 0, 0, 0x2, 0, 0, 0, 0, 0x2, 0, 0, 0x2, 0x10000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ~0u, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0x10000, 0x10000, 0, 0x100, 0, 0, 0, 0, 0, 0, 0, 0, 0x100, 0, 0, 0, 0, 0, 0, 0,
+};
+static const ULONG g_query_fs_access[0x10] = {0, 0, 0, 0, 0, 0, 0x1, 0, 0, 0, 0x80, 0, 0, 0, 0, 0};
+static const ULONG g_set_fs_access[0x10] = {0, 0, 0x2, 0, 0, 0, 0x2, 0, 0x2, 0, 0x100, 0, 0, 0, 0, 0};
+
+ULONG NTAPI SeQuerySecurityAccessMask(SECURITY_INFORMATION info, PACCESS_MASK mask)
+{
+    ULONG m = 0;
+    if (info & 0x10000) /* BACKUP_SECURITY_INFORMATION */
+        m = READ_CONTROL | ACCESS_SYSTEM_SECURITY;
+    if (info & 0x1F7)
+        m |= READ_CONTROL;
+    if (info & SACL_SECURITY_INFORMATION)
+        m |= ACCESS_SYSTEM_SECURITY;
+    *mask = m;
+    return m;
+}
+
+ULONG NTAPI SeSetSecurityAccessMask(SECURITY_INFORMATION info, PACCESS_MASK mask)
+{
+    ULONG m = 0;
+    if (info & 0x10000)
+        m = WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY;
+    if (info & 0x13)
+        m |= WRITE_OWNER;
+    if (info & 0x1A4)
+        m |= WRITE_DAC;
+    if (info & 0x48)
+        m |= ACCESS_SYSTEM_SECURITY;
+    if ((info & 0x1F8) && (info & 0x50000000))
+        m |= ACCESS_SYSTEM_SECURITY;
+    *mask = m;
+    return m;
+}
+
+static NTSTATUS needs(ACCESS_MASK granted, ACCESS_MASK wanted)
+{
+    return wanted && (~granted & wanted) ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+}
+
+/* whether a handle with the access granted may make the request, by its major function and parameters. */
+NTSTATUS NTAPI IoCheckFunctionAccess(ACCESS_MASK granted, UCHAR major, UCHAR minor, ULONG code, PVOID arg1, PVOID arg2)
+{
+    ACCESS_MASK mask;
+    switch (major) {
+    case IRP_MJ_CREATE:
+    case IRP_MJ_CLOSE:
+        return STATUS_SUCCESS;
+    case IRP_MJ_READ:
+    case IRP_MJ_DIRECTORY_CONTROL:
+        return granted & FILE_READ_DATA ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_WRITE:
+        return granted & (FILE_WRITE_DATA | FILE_APPEND_DATA) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_QUERY_INFORMATION:
+        return needs(granted, g_query_access[*(PULONG)arg1]);
+    case IRP_MJ_SET_INFORMATION:
+        return needs(granted, g_set_access[*(PULONG)arg1]);
+    case IRP_MJ_QUERY_EA:
+        return granted & FILE_READ_EA ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_SET_EA:
+        return granted & FILE_WRITE_EA ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_FLUSH_BUFFERS:
+        return granted & FILE_WRITE_DATA ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_QUERY_VOLUME_INFORMATION:
+        return needs(granted, g_query_fs_access[*(PULONG)arg2]);
+    case IRP_MJ_SET_VOLUME_INFORMATION:
+        return needs(granted, g_set_fs_access[*(PULONG)arg2]);
+    case IRP_MJ_FILE_SYSTEM_CONTROL:
+    case IRP_MJ_DEVICE_CONTROL:
+    case IRP_MJ_INTERNAL_DEVICE_CONTROL: {
+        ULONG wanted = (code >> 14) & 3;
+        return wanted && !(wanted & granted) ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+    }
+    case IRP_MJ_LOCK_CONTROL:
+        return granted & (FILE_READ_DATA | FILE_WRITE_DATA) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    case IRP_MJ_QUERY_SECURITY:
+        SeQuerySecurityAccessMask(*(PULONG)arg1, &mask);
+        return mask & ~granted ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+    case IRP_MJ_SET_SECURITY:
+        SeSetSecurityAccessMask(*(PULONG)arg1, &mask);
+        return mask & ~granted ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+    default:
+        return STATUS_INVALID_DEVICE_REQUEST_;
+    }
+}
+
+static NTSTATUS check_length(const UCHAR *table, ULONG count, ULONG klass, ULONG length)
+{
+    if (klass >= count || !table[klass])
+        return STATUS_INVALID_INFO_CLASS_;
+    return length < table[klass] ? STATUS_INFO_LENGTH_MISMATCH : STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IoCheckQuerySetFileInformation(ULONG klass, ULONG length, BOOLEAN set)
+{
+    return check_length(set ? g_set_length : g_query_length, 0x54, klass, length);
+}
+
+NTSTATUS NTAPI IoCheckQuerySetVolumeInformation(ULONG klass, ULONG length, BOOLEAN set)
+{
+    return check_length(set ? g_set_fs_length : g_query_fs_length, 0x10, klass, length);
+}
+
+typedef struct {
+    ULONG NextEntryOffset;
+    ULONG SidLength;
+    LARGE_INTEGER ChangeTime, QuotaUsed, QuotaThreshold, QuotaLimit;
+    UCHAR Sid[1];
+} FILE_QUOTA_INFORMATION_;
+
+/* a list of quota entries, each with a valid sid of its stated length and aligned on eight bytes. */
+NTSTATUS NTAPI IoCheckQuotaBufferValidity(FILE_QUOTA_INFORMATION_ *quota, ULONG length, PULONG error_offset)
+{
+    if (length > 0x7FFFFFFF) {
+        *error_offset = 0;
+        return STATUS_INVALID_PARAMETER;
+    }
+    if ((ULONG_PTR)quota & 7) {
+        *error_offset = 0;
+        return STATUS_DATATYPE_MISALIGNMENT_;
+    }
+    FILE_QUOTA_INFORMATION_ *at = quota;
+    while (length >= 0x34 && RtlValidSid(at->Sid)) {
+        ULONG sid = RtlLengthSid(at->Sid), entry = sid + 40;
+        if (length < entry || at->SidLength != sid)
+            break;
+        ULONG next = at->NextEntryOffset;
+        if (!next)
+            return STATUS_SUCCESS;
+        if (entry > next || (next & 7) || (LONG)next < 0 || length < next)
+            break;
+        length -= next;
+        at = (FILE_QUOTA_INFORMATION_ *)((PUCHAR)at + next);
+    }
+    *error_offset = (ULONG)((PUCHAR)at - (PUCHAR)quota);
+    return STATUS_QUOTA_LIST_INCONSISTENT_;
+}
+
+/* an irp a driver sends for the current thread; mime keeps no list of a thread's irps to cancel at its exit. */
+void NTAPI IoQueueThreadIrp(PIRP irp)
+{
+    InitializeListHead(&irp->ThreadListEntry);
+}
+
+/* a device that wants an extension with each irp gets two stack locations' room for it. */
+USHORT NTAPI IoSizeOfIrpEx(PDEVICE_OBJECT device, CCHAR stack_size)
+{
+    if (device && (device == (PDEVICE_OBJECT)-1 || (device->Flags & DO_DEVICE_IRP_REQUIRES_EXTENSION)))
+        stack_size += 2;
+    return (USHORT)(sizeof(IRP) + stack_size * sizeof(IO_STACK_LOCATION));
+}
+
+void NTAPI IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack_size);
+
+/* the extension is made from pool when first asked for, freed by IoCleanupIrp. */
+void NTAPI IoInitializeIrpEx(PIRP irp, PDEVICE_OBJECT device, USHORT size, CCHAR stack_size)
+{
+    IoInitializeIrp(irp, size, stack_size);
+}
+
+/* the priority of paging i/o: high for the hint of paging, none for other irps. */
+ULONG NTAPI IoGetPagingIoPriority(PIRP irp)
+{
+    if (!(irp->Flags & IRP_PAGING_IO))
+        return 0; /* IoPagingPriorityInvalid. */
+    ULONG hint = (irp->Flags >> 17) & 7;
+    if (!hint)
+        return 1; /* IoPagingPriorityNormal. */
+    return hint == 5 ? 2 : 1;
+}
+
+/*
+ * a storage driver hears when a thread waiting on one of its requests gains priority. mime never boosts a thread's
+ * i/o, so the callback is kept, at most once per driver, and not called.
+ */
+#define DRVO_BOOST_CALLBACK 0x200
+
+typedef struct {
+    PDRIVER_OBJECT Driver;
+    PVOID Callback;
+} PRIORITY_CALLBACK;
+
+static PRIORITY_CALLBACK g_priority_callbacks[8];
+static KSPIN_LOCK g_priority_lock;
+
+NTSTATUS NTAPI IoRegisterPriorityCallback(PDRIVER_OBJECT driver, PVOID callback)
+{
+    if (driver->Flags & DRVO_BOOST_CALLBACK)
+        return STATUS_INVALID_DEVICE_STATE_;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_priority_lock, &irql);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_priority_callbacks); i++) {
+        if (!g_priority_callbacks[i].Driver) {
+            g_priority_callbacks[i] = (PRIORITY_CALLBACK){driver, callback};
+            driver->Flags |= DRVO_BOOST_CALLBACK;
+            KeReleaseSpinLock(&g_priority_lock, irql);
+            return STATUS_SUCCESS;
+        }
+    }
+    KeReleaseSpinLock(&g_priority_lock, irql);
+    return STATUS_INVALID_PARAMETER;
+}
+
+void NTAPI IoUnregisterPriorityCallback(PDRIVER_OBJECT driver)
+{
+    if (!(driver->Flags & DRVO_BOOST_CALLBACK))
+        return;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_priority_lock, &irql);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_priority_callbacks); i++)
+        if (g_priority_callbacks[i].Driver == driver)
+            g_priority_callbacks[i] = (PRIORITY_CALLBACK){};
+    driver->Flags &= ~DRVO_BOOST_CALLBACK;
+    KeReleaseSpinLock(&g_priority_lock, irql);
+}
+
+/* a boost of the thread's i/o priority while it holds what others wait on; i/o runs unprioritized here. */
+NTSTATUS NTAPI IoBoostThreadIo(PETHREAD thread, ULONG priority, UCHAR mode, ULONG reserved)
+{
+    return reserved ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+}
+
+/* the disk under a mounted file system's volume device. */
+NTSTATUS NTAPI IoGetDiskDeviceObject(PDEVICE_OBJECT fs_device, PDEVICE_OBJECT *disk)
+{
+    if (fs_device->Vpb)
+        return STATUS_INVALID_PARAMETER;
+    PVPB vpb = ((DEVOBJ_EXTENSION *)fs_device->DeviceObjectExtension)->Vpb;
+    if (!vpb)
+        return STATUS_INVALID_PARAMETER;
+    if (!vpb->ReferenceCount || !(vpb->Flags & 1 /* VPB_MOUNTED */))
+        return (NTSTATUS)0xC000026EL; /* STATUS_VOLUME_DISMOUNTED. */
+    *disk = vpb->RealDevice;
+    ObReferenceObject(*disk);
+    return STATUS_SUCCESS;
+}
+
+/* which kinds of symbolic links the machine follows: local to local and to remote, remote to both; all of them. */
+NTSTATUS NTAPI IoGetSymlinkSupportInformation(PUCHAR info, ULONG length)
+{
+    if (length < 4)
+        return STATUS_INVALID_PARAMETER;
+    info[0] = info[1] = info[2] = info[3] = 1;
+    return STATUS_SUCCESS;
+}
+
+/* the status of a paging request goes to the caller's block and event, and its irp goes; the mdl stays the caller's. */
+static NTSTATUS NTAPI paging_done(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    *irp->UserIosb = irp->IoStatus;
+    KeSetEvent(irp->UserEvent, IO_NO_INCREMENT, FALSE);
+    IoFreeIrp(irp);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS page_request(PFILE_OBJECT file, PMDL mdl, PLARGE_INTEGER offset, PKEVENT event, PIO_STATUS_BLOCK iosb,
+                             BOOLEAN write)
+{
+    file = (PFILE_OBJECT)((ULONG_PTR)file & ~(ULONG_PTR)3);
+    mdl = (PMDL)((ULONG_PTR)mdl & ~(ULONG_PTR)3);
+    PDEVICE_OBJECT device = IoGetRelatedDeviceObject(file);
+    PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
+    if (!irp)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    irp->Flags = IRP_PAGING_IO | IRP_NOCACHE | (write ? 0x40 /* IRP_SYNCHRONOUS_PAGING_IO */ : IRP_INPUT_OPERATION);
+    irp->MdlAddress = mdl;
+    irp->UserBuffer = (PUCHAR)mdl->StartVa + mdl->ByteOffset;
+    irp->UserEvent = event;
+    irp->UserIosb = iosb;
+    irp->RequestorMode = KernelMode;
+    irp->Tail.Overlay.Thread = PsCurrentThread();
+    irp->Tail.Overlay.OriginalFileObject = file;
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = write ? IRP_MJ_WRITE : IRP_MJ_READ;
+    stack->FileObject = file;
+    stack->Parameters.Read.Length = mdl->ByteCount;
+    stack->Parameters.Read.ByteOffset = *offset;
+    IoSetCompletionRoutine(irp, paging_done, nullptr, TRUE, TRUE, TRUE);
+    return IofCallDriver(device, irp);
+}
+
+/* a page of a file read for the memory manager; the event says when the status block holds the answer. */
+NTSTATUS NTAPI IoPageRead(PFILE_OBJECT file, PMDL mdl, PLARGE_INTEGER offset, PKEVENT event, PIO_STATUS_BLOCK iosb)
+{
+    return page_request(file, mdl, offset, event, iosb, FALSE);
+}
+
+NTSTATUS NTAPI IoSynchronousPageWriteEx(PFILE_OBJECT file, PMDL mdl, PLARGE_INTEGER offset, PKEVENT event,
+                                        UCHAR priority, PVOID reserved, PIO_STATUS_BLOCK iosb)
+{
+    return page_request(file, mdl, offset, event, iosb, TRUE);
+}
+
+NTSTATUS NTAPI IoSynchronousPageWrite(PFILE_OBJECT file, PMDL mdl, PLARGE_INTEGER offset, PKEVENT event,
+                                      PIO_STATUS_BLOCK iosb)
+{
+    return page_request(file, mdl, offset, event, iosb, TRUE);
+}
+
+/*
+ * what needs a device node: the plug and play manager's resets, ejects, resources, dependencies and target device
+ * notifications. mime's devices have none, so the calls fail as windows fails them for such an object.
+ */
+NTSTATUS NTAPI IoRequestDeviceRemovalForReset(PDEVICE_OBJECT pdo, ULONG flags)
+{
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS NTAPI IoRequestDeviceEjectEx(PDEVICE_OBJECT pdo, PVOID callback, PVOID context, PDRIVER_OBJECT driver)
+{
+    return pdo ? STATUS_INVALID_DEVICE_REQUEST : STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS NTAPI IoAssignResources(PUNICODE_STRING registry, PUNICODE_STRING class_name, PDRIVER_OBJECT driver,
+                                 PDEVICE_OBJECT device, PVOID requested, PVOID *allocated)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI IoReportTargetDeviceChange(PDEVICE_OBJECT pdo, PVOID notification)
+{
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS NTAPI IoDuplicateDependency(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    return source && target ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS NTAPI IoSetDependency(PDEVICE_OBJECT dependent, PDEVICE_OBJECT provider, ULONG flags)
+{
+    if (!dependent || !provider || !(flags & 3) || (flags & ~3u))
+        return STATUS_INVALID_PARAMETER;
+    if (dependent == provider)
+        return STATUS_UNSUCCESSFUL;
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI IoTestDependency(PDEVICE_OBJECT dependent, PDEVICE_OBJECT provider, PBOOLEAN direct,
+                                PBOOLEAN indirect)
+{
+    if (!dependent || !provider || dependent == provider)
+        return STATUS_INVALID_PARAMETER;
+    *(PULONG)direct = 0;
+    *(PULONG)indirect = 0;
+    return STATUS_SUCCESS;
+}
+
+/* the input/output memory management unit of a device's domain, which the guest's devices are not given. */
+NTSTATUS NTAPI IoGetIommuInterfaceEx(ULONG version, ULONG64 flags, PVOID interface)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(0x121, 1, KeGetCurrentIrql(), 0, 0);
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* the inline encryption of a storage adapter, which none of mime's has; no irp carries its extension. */
+NTSTATUS NTAPI IoSetAdapterCryptoEngineExtension(PIRP irp, PVOID extension)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI IoGetAdapterCryptoEngineExtension(PIRP irp, PVOID *extension)
+{
+    return STATUS_NOT_FOUND;
+}
+
+NTSTATUS NTAPI IoClearAdapterCryptoEngineExtension(PIRP irp)
+{
+    return STATUS_NOT_FOUND;
+}
+
+/* the state directory of a device, kept for its device node; none of mime's devices has one. */
+NTSTATUS NTAPI IoGetDeviceDirectory(PDEVICE_OBJECT pdo, ULONG type, ULONG flags, PVOID reserved, PHANDLE handle)
+{
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS NTAPI FsRtlIssueDeviceIoControl(PDEVICE_OBJECT device, ULONG code, UCHAR flags, PVOID in, ULONG in_size,
+                                         PVOID out, ULONG out_size, PULONG_PTR information);
+
+/*
+ * the partitions of a disk in pool the caller frees. windows reads the table from the disk's first sectors; the
+ * disks here are the host's, which tell their layout instead, and a disk that cannot is not a partitioned one.
+ */
+NTSTATUS NTAPI IoReadPartitionTableEx(PDEVICE_OBJECT device, PVOID *layout)
+{
+    *layout = nullptr;
+    for (ULONG size = 0x1000; size <= 0x100000; size *= 2) {
+        PVOID buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, KI_TAG('I', 'o', 'P', 't'));
+        if (!buffer)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        ULONG_PTR got = 0;
+        NTSTATUS status = FsRtlIssueDeviceIoControl(device, 0x00070050 /* IOCTL_DISK_GET_DRIVE_LAYOUT_EX */, 0,
+                                                    nullptr, 0, buffer, size, &got);
+        if (NT_SUCCESS(status)) {
+            *layout = buffer;
+            return STATUS_SUCCESS;
+        }
+        ExFreePool(buffer);
+        if (status != STATUS_BUFFER_TOO_SMALL && status != STATUS_BUFFER_OVERFLOW)
+            return status;
+    }
+    return STATUS_INSUFFICIENT_RESOURCES;
+}

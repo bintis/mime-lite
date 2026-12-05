@@ -2,6 +2,7 @@
 #include "../se/se.h"
 
 #define SE_LOAD_DRIVER_PRIVILEGE 10
+#define SERVICE_KERNEL_DRIVER_ 0x1
 #define SERVICE_FILE_SYSTEM_DRIVER 0x2
 #define SERVICE_RECOGNIZER_DRIVER 0x8
 
@@ -162,6 +163,7 @@ static NTSTATUS load_driver(PUNICODE_STRING key_name)
         status = IopCreateDriverObject(&name, key_name, &service, module, &driver);
         if (NT_SUCCESS(status)) {
             ObDereferenceObject(driver);
+            IopCallDriverReinitializationRoutines(FALSE);
         } else {
             KiLogPrintf("driver %wZ from %wZ failed: %08x", &name, &image, status);
             MmUnloadSystemImage(module);
@@ -268,6 +270,231 @@ NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING key)
 NTSTATUS NTAPI ZwUnloadDriver(PUNICODE_STRING key)
 {
     return run_request(key, TRUE);
+}
+
+#define SERVICES_KEY L"\\Registry\\Machine\\System\\CurrentControlSet\\Services"
+#define CONTROL_KEY L"\\Registry\\Machine\\System\\CurrentControlSet\\Control"
+#define REG_BINARY 3
+#define REG_MULTI_SZ 7
+#define BOOT_DRIVERS_MAX 256
+
+typedef struct {
+    WCHAR Name[64];
+    ULONG Start, Group, Tag, Order;
+} BOOT_DRIVER;
+
+typedef struct {
+    BOOT_DRIVER *Items;
+    ULONG Count;
+    WCHAR *Groups;
+    ULONG GroupsLength;
+} BOOT_LIST;
+
+/* the place of a group in ServiceGroupOrder\List, the groups that are not there and no group at all after them. */
+static ULONG group_index(const BOOT_LIST *list, PCWSTR group)
+{
+    ULONG index = 0;
+    for (const WCHAR *at = list->Groups; list->Groups && at < list->Groups + list->GroupsLength / sizeof(WCHAR) && *at;
+         at += wcslen(at) + 1, index++)
+        if (!_wcsicmp(at, group))
+            return index;
+    return 0xFFFF + (*group ? 0 : 1);
+}
+
+/* the place of a tag in the group's GroupOrderList vector, a count then the tags; one that is not there goes last. */
+static ULONG tag_index(PCWSTR group, ULONG tag)
+{
+    ULONG vector[65], type, length;
+    if (!*group || !NT_SUCCESS(read_value(CONTROL_KEY L"\\GroupOrderList", group, &type, vector, sizeof(vector), &length)) ||
+        type != REG_BINARY || length < sizeof(ULONG))
+        return 0xFFFF;
+    for (ULONG i = 0; i < vector[0] && i + 1 < length / sizeof(ULONG); i++)
+        if (vector[i + 1] == tag)
+            return i;
+    return 0xFFFF;
+}
+
+/* the enumeration holds the registry, so it only keeps the names; the values are read after. */
+static void NTAPI collect_name(PVOID context, PCWSTR name, ULONG name_chars)
+{
+    BOOT_LIST *list = context;
+    if (list->Count == BOOT_DRIVERS_MAX || name_chars >= RTL_NUMBER_OF(list->Items[0].Name))
+        return;
+    BOOT_DRIVER *d = &list->Items[list->Count++];
+    memcpy(d->Name, name, name_chars * sizeof(WCHAR));
+    d->Name[name_chars] = 0;
+}
+
+/* a driver of boot or system start gets its place, the others are dropped. */
+static BOOLEAN classify_driver(BOOT_LIST *list, BOOT_DRIVER *d, ULONG order)
+{
+    WCHAR key[RTL_NUMBER_OF(SERVICES_KEY) + 66];
+    _snwprintf(key, RTL_NUMBER_OF(key), SERVICES_KEY L"\\%ls", d->Name);
+    ULONG type, kind = 0, start = 4, length;
+    if (!NT_SUCCESS(read_value(key, L"Type", &type, &kind, sizeof(kind), &length)) || type != REG_DWORD ||
+        !(kind & (SERVICE_KERNEL_DRIVER_ | SERVICE_FILE_SYSTEM_DRIVER)) ||
+        !NT_SUCCESS(read_value(key, L"Start", &type, &start, sizeof(start), &length)) || type != REG_DWORD || start > 1)
+        return FALSE;
+    WCHAR group[128] = {};
+    if (!NT_SUCCESS(read_value(key, L"Group", &type, group, sizeof(group) - sizeof(WCHAR), &length)) ||
+        type != REG_SZ)
+        group[0] = 0;
+    group[RTL_NUMBER_OF(group) - 1] = 0;
+    ULONG tag = 0;
+    if (!NT_SUCCESS(read_value(key, L"Tag", &type, &tag, sizeof(tag), &length)) || type != REG_DWORD)
+        tag = 0;
+    d->Start = start;
+    d->Group = group_index(list, group);
+    d->Tag = tag_index(group, tag);
+    d->Order = order;
+    return TRUE;
+}
+
+static BOOLEAN boot_before(const BOOT_DRIVER *a, const BOOT_DRIVER *b)
+{
+    if (a->Start != b->Start)
+        return a->Start < b->Start;
+    if (a->Group != b->Group)
+        return a->Group < b->Group;
+    if (a->Tag != b->Tag)
+        return a->Tag < b->Tag;
+    return a->Order < b->Order;
+}
+
+/* a driver of the system mime ships is served by mime's own kernel, so only the ones programs installed are loaded. */
+static BOOLEAN shipped_image(PCWSTR key, PCUNICODE_STRING service)
+{
+    UNICODE_STRING image = {};
+    if (!NT_SUCCESS(image_path(key, service, &image)))
+        return FALSE;
+    PFILE_OBJECT file;
+    BOOLEAN shipped = FALSE;
+    if (NT_SUCCESS(IopOpenFileObject(&image, FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_NON_DIRECTORY_FILE, &file))) {
+        shipped = IoGetRomFile(file) != nullptr;
+        ObDereferenceObject(file);
+    } else {
+        /* an image that is not there is a driver of the system mime leaves out. */
+        shipped = TRUE;
+    }
+    ExFreePool(image.Buffer);
+    return shipped;
+}
+
+/* the key the host blocks a driver by: its service, and the stamp and size of its image, which an update changes. */
+static BOOLEAN driver_key(PCWSTR key, PCUNICODE_STRING service, char *out, ULONG size)
+{
+    UNICODE_STRING image = {};
+    if (!NT_SUCCESS(image_path(key, service, &image)))
+        return FALSE;
+    PFILE_OBJECT file;
+    BOOLEAN ok = FALSE;
+    if (NT_SUCCESS(IopOpenFileObject(&image, FILE_READ_DATA | SYNCHRONIZE, FILE_NON_DIRECTORY_FILE, &file))) {
+        UCHAR *headers = ExAllocatePool2(POOL_FLAG_PAGED, PAGE_SIZE, KI_TAG('I', 'o', 'B', 'k'));
+        ULONG got = 0;
+        if (headers && NT_SUCCESS(IoReadFileObject(file, headers, PAGE_SIZE, 0, &got)) && got >= sizeof(IMAGE_DOS_HEADER)) {
+            ULONG at = (ULONG)((PIMAGE_DOS_HEADER)headers)->e_lfanew;
+            if (at <= got - sizeof(IMAGE_NT_HEADERS64) && *(PULONG)(headers + at) == IMAGE_NT_SIGNATURE) {
+                PIMAGE_NT_HEADERS64 nt = (PIMAGE_NT_HEADERS64)(headers + at);
+                mime_format(out, size, "%wZ:%08x:%x", service, nt->FileHeader.TimeDateStamp,
+                            nt->OptionalHeader.SizeOfImage);
+                ok = TRUE;
+            }
+        }
+        if (headers)
+            ExFreePool(headers);
+        ObDereferenceObject(file);
+    }
+    ExFreePool(image.Buffer);
+    return ok;
+}
+
+static BOOLEAN driver_blocked(const char *key)
+{
+    SIZE_T n = strlen(key);
+    for (const char *at = HalBootInfo->blocked_drivers; *at;) {
+        const char *end = strchr(at, '\n');
+        SIZE_T length = end ? (SIZE_T)(end - at) : strlen(at);
+        if (length == n && !_strnicmp(at, key, n))
+            return TRUE;
+        if (!end)
+            break;
+        at = end + 1;
+    }
+    return FALSE;
+}
+
+/*
+ * IopInitializeBootDrivers and IopInitializeSystemDrivers: the drivers whose Start is boot or system, the boot ones
+ * first, each kind in the order of ServiceGroupOrder\List and of the tags of GroupOrderList, the ones without a
+ * group last. a driver that fails is left stopped, the others still load.
+ */
+void IopInitializeSystemDrivers(void)
+{
+    /* a boot that broke elsewhere than in a driver's start leaves out the drivers programs installed, once. */
+    if (HalBootInfo->last_boot_failed) {
+        KiLogPrintf("the last boot did not finish, the drivers programs installed are not loaded this time");
+        return;
+    }
+    BOOT_LIST list = {};
+    list.Items = ExAllocatePool2(POOL_FLAG_PAGED, BOOT_DRIVERS_MAX * sizeof(*list.Items), KI_TAG('I', 'o', 'B', 'd'));
+    WCHAR *groups = ExAllocatePool2(POOL_FLAG_PAGED, 8192, KI_TAG('I', 'o', 'B', 'g'));
+    if (!list.Items || !groups)
+        goto done;
+    ULONG type, length;
+    if (NT_SUCCESS(read_value(CONTROL_KEY L"\\ServiceGroupOrder", L"List", &type, groups, 8192 - 2 * sizeof(WCHAR),
+                              &length)) &&
+        type == REG_MULTI_SZ) {
+        groups[length / sizeof(WCHAR)] = groups[length / sizeof(WCHAR) + 1] = 0;
+        list.Groups = groups;
+        list.GroupsLength = length;
+    }
+    CmEnumerateSubkeys(SERVICES_KEY, collect_name, &list);
+    ULONG kept = 0;
+    for (ULONG i = 0; i < list.Count; i++)
+        if (classify_driver(&list, &list.Items[i], i))
+            list.Items[kept++] = list.Items[i];
+    list.Count = kept;
+    for (ULONG i = 1; i < list.Count; i++)
+        for (ULONG j = i; j && boot_before(&list.Items[j], &list.Items[j - 1]); j--) {
+            BOOT_DRIVER t = list.Items[j];
+            list.Items[j] = list.Items[j - 1];
+            list.Items[j - 1] = t;
+        }
+    BOOLEAN boot_reinit_called = FALSE;
+    for (ULONG i = 0; i < list.Count; i++) {
+        if (list.Items[i].Start > 0 && !boot_reinit_called) {
+            IopCallBootDriverReinitializationRoutines();
+            boot_reinit_called = TRUE;
+        }
+        WCHAR key[RTL_NUMBER_OF(SERVICES_KEY) + 66];
+        _snwprintf(key, RTL_NUMBER_OF(key), SERVICES_KEY L"\\%ls", list.Items[i].Name);
+        UNICODE_STRING name;
+        RtlInitUnicodeString(&name, key);
+        UNICODE_STRING service = service_name(&name);
+        if (shipped_image(key, &service))
+            continue;
+        /* the host learns which driver starts, so a boot it breaks blocks that driver from then on. */
+        static char block[160];
+        BOOLEAN keyed = driver_key(key, &service, block, sizeof(block));
+        if (keyed && driver_blocked(block)) {
+            KiLogPrintf("the driver %wZ broke a boot before, it is not loaded", &service);
+            continue;
+        }
+        if (keyed)
+            HalHypercall(MIME_HC_BOOT_STATUS, MIME_BOOT_DRIVER_START, HalPhysicalOf(block), strlen(block), 0, 0, 0,
+                         nullptr);
+        load_driver(&name);
+        if (keyed)
+            HalHypercall(MIME_HC_BOOT_STATUS, MIME_BOOT_DRIVER_DONE, 0, 0, 0, 0, 0, nullptr);
+    }
+    if (!boot_reinit_called)
+        IopCallBootDriverReinitializationRoutines();
+    IopCallDriverReinitializationRoutines(TRUE);
+done:
+    if (list.Items)
+        ExFreePool(list.Items);
+    if (groups)
+        ExFreePool(groups);
 }
 
 /*
