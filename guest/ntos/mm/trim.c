@@ -116,8 +116,11 @@ static void sweep_when_quiet(void)
     g_sweep_seen = MmFreedSinceSweep();
 }
 
+void MiInitializePartitions(void);
+
 static void worker(PVOID context)
 {
+    MiInitializePartitions();
     g_low = make_condition(L"\\KernelObjects\\LowMemoryCondition");
     g_high = make_condition(L"\\KernelObjects\\HighMemoryCondition");
     if (!g_low || !g_high)

@@ -489,6 +489,13 @@ NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJ
     return ObReferenceHandleAccess(handle, access, type, mode, object, "ObReferenceObjectByHandle");
 }
 
+NTSTATUS NTAPI ObReferenceObjectByHandleWithTag(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
+                                                KPROCESSOR_MODE mode, ULONG tag, PVOID *object, PVOID info)
+{
+    (void)tag, (void)info;
+    return ObReferenceHandleAccess(handle, access, type, mode, object, "ObReferenceObjectByHandleWithTag");
+}
+
 static void close_object_handle(PEPROCESS process, PVOID object)
 {
     OBJECT_HEADER *header = OBJECT_TO_HEADER(object);
@@ -1320,3 +1327,39 @@ BOOLEAN NTAPI ExEnumHandleTable(PHANDLE_TABLE table, EX_ENUMERATE_HANDLE_ROUTINE
         }
     }
 }
+
+typedef struct _OBJECT_HANDLE_INFORMATION {
+    ULONG HandleAttributes;
+    ACCESS_MASK GrantedAccess;
+} OBJECT_HANDLE_INFORMATION, *POBJECT_HANDLE_INFORMATION;
+
+BOOLEAN NTAPI ObpEnumFindHandleProcedure(PHANDLE_TABLE table, WIN_HANDLE_TABLE_ENTRY *entry, HANDLE handle,
+                                         PVOID context)
+{
+    (void)table, (void)handle;
+    const ULONG64 *ctx = context;
+    ULONG64 header = (ULONG64)(((LONG64)entry->LowValue >> 20) << 4);
+    PVOID object = (PVOID)(header + WIN_OBJECT_HEADER_SIZE);
+    if (ctx[0] && header != ctx[0])
+        return FALSE;
+    if (ctx[1] && OBJECT_TO_HEADER(object)->Type != (POBJECT_TYPE)ctx[1])
+        return FALSE;
+    const OBJECT_HANDLE_INFORMATION *criteria = (const OBJECT_HANDLE_INFORMATION *)ctx[2];
+    if (criteria) {
+        ULONG attrs = (ULONG)((entry->LowValue >> 17) & 7);
+        ACCESS_MASK access = (ACCESS_MASK)(entry->HighValue & WIN_GRANTED_ACCESS_BITS);
+        if (attrs != criteria->HandleAttributes || access != (criteria->GrantedAccess & WIN_GRANTED_ACCESS_BITS))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+#ifndef __x86_64__
+/* the first handle of a process to an object, or to any object of a type, with the attributes and access asked. */
+BOOLEAN NTAPI ObFindHandleForObject(PEPROCESS process, PVOID object, POBJECT_TYPE type,
+                                    POBJECT_HANDLE_INFORMATION criteria, PHANDLE handle)
+{
+    ULONG64 ctx[3] = {object ? (ULONG64)object - WIN_OBJECT_HEADER_SIZE : 0, (ULONG64)type, (ULONG64)criteria};
+    return ExEnumHandleTable(&process->HandleTable, ObpEnumFindHandleProcedure, ctx, handle);
+}
+#endif

@@ -721,6 +721,12 @@ NTSTATUS MmCreateAddressSpace(PMMADDRESS_SPACE as)
         return STATUS_INSUFFICIENT_RESOURCES;
     as->Root = HalPhysmap(as->RootPhys);
     MiInitializeProcessRoot(as->Root);
+    return MiMapSharedPages(as);
+}
+
+/* the pages every address space shows read only, the system process's too: drivers read the user one at boot. */
+NTSTATUS MiMapSharedPages(PMMADDRESS_SPACE as)
+{
     PMMVAD vad = vad_create(MIME_USER_KUSER_SHARED, MIME_USER_KUSER_SHARED + PAGE_SIZE, MiVadShared, PAGE_READONLY, 0);
     if (!vad || !NT_SUCCESS(MiInsertVad(as, vad)))
         return STATUS_INSUFFICIENT_RESOURCES;

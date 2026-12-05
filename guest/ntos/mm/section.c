@@ -16,8 +16,7 @@
 #define STATUS_MAPPED_ALIGNMENT ((NTSTATUS)0xC0000220L)
 #endif
 
-POBJECT_TYPE MmSectionType;
-POBJECT_TYPE *MmSectionObjectType = &MmSectionType;
+KI_ALMOSTRO POBJECT_TYPE MmSectionType;
 
 static void forget_file_image(PSECTION s);
 static void write_back_detach(PSECTION s);
@@ -497,8 +496,13 @@ NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *
     if (nt->Signature != IMAGE_NT_SIGNATURE)
         return STATUS_INVALID_IMAGE_PROTECT;
     BOOLEAN pe32 = nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386;
-    SIZE_T optional_size = pe32 ? sizeof(IMAGE_OPTIONAL_HEADER32) : sizeof(IMAGE_OPTIONAL_HEADER64);
-    if (nt->FileHeader.SizeOfOptionalHeader < optional_size ||
+    /*
+     * MiVerifyImageHeader of ntoskrnl 26300 wants an optional header that is a multiple of 8 and reads only the
+     * directories NumberOfRvaAndSizes counts, so a header may stop after the last one it has: one with 11 directories
+     * is 200 bytes.
+     */
+    SIZE_T fixed_size = pe32 ? offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory) : offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory);
+    if (nt->FileHeader.SizeOfOptionalHeader < fixed_size || (nt->FileHeader.SizeOfOptionalHeader & 7) ||
         length - dos->e_lfanew - nt_offset < nt->FileHeader.SizeOfOptionalHeader)
         return STATUS_INVALID_IMAGE_FORMAT;
     IMAGE_OPTIONAL_HEADER64 normalized;
@@ -533,7 +537,8 @@ NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *
     if (opt->NumberOfRvaAndSizes > IMAGE_NUMBEROF_DIRECTORY_ENTRIES ||
         (pe32 && opt->ImageBase + opt->SizeOfImage > 0x80000000ull))
         return STATUS_INVALID_IMAGE_FORMAT;
-    if (opt->SizeOfImage == 0 || opt->SizeOfImage > (1u << 30) || opt->SizeOfHeaders > opt->SizeOfImage)
+    /* MiVerifyImageHeader: an image of up to 0x77000000 bytes. */
+    if (opt->SizeOfImage == 0 || opt->SizeOfImage > 0x77000000u || opt->SizeOfHeaders > opt->SizeOfImage)
         return STATUS_INVALID_IMAGE_FORMAT;
     SIZE_T sections_end = (SIZE_T)dos->e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) +
                           nt->FileHeader.SizeOfOptionalHeader +
@@ -920,6 +925,45 @@ static const UCHAR g_extension_page[] = {
 static PSECTION g_rom_images[64];
 static NTSTATUS create_copied_image(PFILE_OBJECT file, ULONG flags, PSECTION *out);
 
+/*
+ * Windows 11 appends the retpoline/import-optimization stub page at ImageBase + SizeOfImage only when the
+ * x64 image's LoadConfig carries a Dynamic Value Relocation Table (DynamicValueRelocTableSection != 0 or
+ * DynamicValueRelocTable != 0), not for every Guard CF image.
+ */
+static BOOLEAN image_has_dvrt(const UCHAR *data, ULONG64 size, const IMAGE_NT_HEADERS64 *nt)
+{
+    if (nt->OptionalHeader.Magic != 0x20B)
+        return FALSE;
+    IMAGE_DATA_DIRECTORY lc = image_directory(nt, 10 /* IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG */);
+    if (!lc.VirtualAddress)
+        return FALSE;
+    const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    ULONG64 off = ~0ull;
+    if (lc.VirtualAddress < nt->OptionalHeader.SizeOfHeaders) {
+        off = lc.VirtualAddress;
+    } else {
+        for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            ULONG va = sec[i].VirtualAddress;
+            ULONG raw = sec[i].SizeOfRawData;
+            if (lc.VirtualAddress >= va && lc.VirtualAddress - va < raw) {
+                off = (ULONG64)sec[i].PointerToRawData + (lc.VirtualAddress - va);
+                break;
+            }
+        }
+    }
+    if (off == ~0ull || off + 0xE6 > size)
+        return FALSE;
+    ULONG lc_size = 0;
+    memcpy(&lc_size, data + off, sizeof(lc_size));
+    if (lc_size < 0xE6)
+        return FALSE;
+    ULONG64 dvrt = 0;
+    USHORT dvrt_sec = 0;
+    memcpy(&dvrt, data + off + 0xC0, sizeof(dvrt));
+    memcpy(&dvrt_sec, data + off + 0xE4, sizeof(dvrt_sec));
+    return dvrt != 0 || dvrt_sec != 0;
+}
+
 /* built lazily from file data the guest can read in place. takes ownership of ref. */
 static NTSTATUS create_source_image(PFILE_OBJECT file, ULONG64 pa, ULONG64 size, PVOID ref, ULONG flags, PSECTION *out)
 {
@@ -936,8 +980,7 @@ static NTSTATUS create_source_image(PFILE_OBJECT file, ULONG64 pa, ULONG64 size,
     for (USHORT i = 0; NT_SUCCESS(status) && i < nt->FileHeader.NumberOfSections; i++)
         if ((ULONG64)sec[i].PointerToRawData + sec[i].SizeOfRawData > size)
             status = STATUS_INVALID_IMAGE_FORMAT;
-    /* an image built with control flow guard gets a page of stubs after it, as windows gives every such image. */
-    BOOLEAN extended = (info.DllCharacteristics & 0x4000) != 0;
+    BOOLEAN extended = (info.DllCharacteristics & 0x4000) != 0 && image_has_dvrt(data, size, nt);
     PSECTION s = nullptr;
     if (NT_SUCCESS(status))
         status = alloc_section(info.SizeOfImage + (extended ? PAGE_SIZE : 0), &s);
@@ -2012,11 +2055,34 @@ NTSTATUS NTAPI ZwCreateSection(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRI
 
 NTSTATUS NTAPI NtOpenSection(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
+    if (KeGetPreviousMode() == UserMode) {
+        HANDLE probe;
+        if (!handle || !KiIsUserRange(handle, sizeof(HANDLE)) ||
+            !NT_SUCCESS(KiCopyFromUser(&probe, handle, sizeof(probe))) ||
+            !NT_SUCCESS(KiCopyToUser(handle, &probe, sizeof(probe))))
+            return STATUS_ACCESS_VIOLATION;
+        if (!attributes)
+            return STATUS_INVALID_PARAMETER;
+        if ((ULONG_PTR)attributes & 3)
+            return STATUS_DATATYPE_MISALIGNMENT;
+        if (!KiIsUserRange(attributes, sizeof(OBJECT_ATTRIBUTES)))
+            return STATUS_ACCESS_VIOLATION;
+    }
     OBJECT_ATTRIBUTES oa;
     UNICODE_STRING name;
     NTSTATUS status = ObCaptureObjectAttributes(attributes, &oa, &name);
     if (!NT_SUCCESS(status))
         return status;
+    if (KeGetPreviousMode() == UserMode) {
+        if (oa.Length != sizeof(OBJECT_ATTRIBUTES)) {
+            KiFreeCapturedString(&name);
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (!oa.ObjectName) {
+            KiFreeCapturedString(&name);
+            return STATUS_OBJECT_PATH_SYNTAX_BAD;
+        }
+    }
     BOOLEAN refused = ObRefuseOpenLink(&oa);
     HANDLE h;
     status = ObOpenObjectByName(&oa, MmSectionType, KeGetPreviousMode(), nullptr, access, nullptr, &h);
@@ -2338,4 +2404,60 @@ void MiInitializeSections(void)
     ExInitializeFastMutex(&g_write_back_lock);
     ExInitializeFastMutex(&g_image_base_lock);
     g_image_base_seed = MiRandom();
+}
+
+NTSTATUS NTAPI ZwCreateSection(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+                               PLARGE_INTEGER maximum_size, ULONG protect, ULONG allocation, HANDLE file_handle);
+NTSTATUS NTAPI ZwMapViewOfSection(HANDLE section_handle, HANDLE process_handle, PVOID *base, ULONG_PTR zero_bits,
+                                  SIZE_T commit_size, PLARGE_INTEGER offset, PSIZE_T view_size, SECTION_INHERIT inherit,
+                                  ULONG allocation_type, ULONG protect);
+
+/* the section of a file object or handle as a referenced object, the services' work done through kernel handles. */
+NTSTATUS NTAPI MmCreateSection(PVOID *out, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PLARGE_INTEGER size,
+                               ULONG protect, ULONG allocation, HANDLE file_handle, PFILE_OBJECT file)
+{
+    HANDLE opened = nullptr;
+    NTSTATUS status;
+    if (file && !file_handle) {
+        status = ObOpenObjectByPointer(file, OBJ_KERNEL_HANDLE, nullptr, 0, IoFileObjectTypeObject, KernelMode, &opened);
+        if (!NT_SUCCESS(status))
+            return status;
+        file_handle = opened;
+    }
+    OBJECT_ATTRIBUTES oa;
+    if (attributes) {
+        oa = *attributes;
+        oa.Attributes |= OBJ_KERNEL_HANDLE;
+    } else {
+        InitializeObjectAttributes(&oa, nullptr, OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    }
+    HANDLE section;
+    status = ZwCreateSection(&section, access, &oa, size, protect, allocation, file_handle);
+    if (opened)
+        ObCloseHandle(opened, KernelMode);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = ObReferenceObjectByHandle(section, 0, MmSectionType, KernelMode, out, nullptr);
+    ObCloseHandle(section, KernelMode);
+    return status;
+}
+
+NTSTATUS NTAPI MmMapViewOfSection(PVOID section, PEPROCESS process, PVOID *base, ULONG_PTR zero_bits, SIZE_T commit_size,
+                                  PLARGE_INTEGER offset, PSIZE_T view_size, SECTION_INHERIT inherit,
+                                  ULONG allocation_type, ULONG protect)
+{
+    HANDLE section_handle, process_handle;
+    NTSTATUS status = ObOpenObjectByPointer(section, OBJ_KERNEL_HANDLE, nullptr, 0, MmSectionType, KernelMode,
+                                            &section_handle);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = ObOpenObjectByPointer(process, OBJ_KERNEL_HANDLE, nullptr, 0, PsProcessTypeObject, KernelMode,
+                                   &process_handle);
+    if (NT_SUCCESS(status)) {
+        status = ZwMapViewOfSection(section_handle, process_handle, base, zero_bits, commit_size, offset, view_size,
+                                    inherit, allocation_type, protect);
+        ObCloseHandle(process_handle, KernelMode);
+    }
+    ObCloseHandle(section_handle, KernelMode);
+    return status;
 }

@@ -1,0 +1,362 @@
+#include "../ntos.h"
+
+/* memory manager routines drivers import that the rest of mm lacked. */
+#define STATUS_NOT_SUPPORTED_ ((NTSTATUS)0xC00000BBL)
+#define SECURE_TAG KI_TAG('M', 'm', 'S', 'c')
+#define STATUS_INVALID_VIEW_SIZE_ ((NTSTATUS)0xC000001FL)
+
+PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T size, PHYSICAL_ADDRESS lowest, PHYSICAL_ADDRESS highest,
+                                                   PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache);
+PMDL NTAPI MmAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T bytes,
+                                   MEMORY_CACHING_TYPE cache, ULONG flags);
+NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID section, PVOID *base, PSIZE_T size);
+
+/* every machine mime runs on addresses physical memory past 4 GB. */
+KI_ALMOSTRO BOOLEAN Mm64BitPhysicalAddress = TRUE;
+
+/* the one node of the machine. */
+PMDL NTAPI MmAllocateNodePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T bytes,
+                                       MEMORY_CACHING_TYPE cache, ULONG node, ULONG flags)
+{
+    return MmAllocatePagesForMdlEx(low, high, skip, bytes, cache, flags);
+}
+
+/*
+ * the range of the current process stays as it is while the handle lives. mime changes no protection of a user
+ * range behind a driver's back, so the handle only records the range, after it was checked to be user memory.
+ */
+typedef struct {
+    PVOID Address;
+    SIZE_T Size;
+} SECURED;
+
+HANDLE NTAPI MmSecureVirtualMemory(PVOID address, SIZE_T size, ULONG probe)
+{
+    ULONG_PTR start = (ULONG_PTR)address, end = start + size;
+    if (!size || end < start || end > MmUserProbeAddress)
+        return nullptr;
+    SECURED *s = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*s), SECURE_TAG);
+    if (!s)
+        return nullptr;
+    s->Address = address;
+    s->Size = size;
+    return s;
+}
+
+HANDLE NTAPI MmSecureVirtualMemoryEx(PVOID address, SIZE_T size, ULONG probe, ULONG flags)
+{
+    return MmSecureVirtualMemory(address, size, probe);
+}
+
+void NTAPI MmUnsecureVirtualMemory(HANDLE handle)
+{
+    if (handle)
+        ExFreePoolWithTag(handle, SECURE_TAG);
+}
+
+/* a view of the whole section, the only kind mime's system views are; an offset or size past it is refused. */
+NTSTATUS NTAPI MmMapViewInSystemSpaceEx(PVOID section, PVOID *base, PSIZE_T size, PLARGE_INTEGER offset, ULONG_PTR flags)
+{
+    SIZE_T whole;
+    PVOID view;
+    NTSTATUS status = MmMapViewInSystemSpace(section, &view, &whole);
+    if (!NT_SUCCESS(status))
+        return status;
+    ULONG64 at = offset ? (ULONG64)offset->QuadPart : 0;
+    if (at & (PAGE_SIZE - 1) || at > whole || (*size && *size > whole - at))
+        return STATUS_INVALID_VIEW_SIZE_;
+    *base = (PUCHAR)view + at;
+    if (!*size)
+        *size = whole - (SIZE_T)at;
+    return STATUS_SUCCESS;
+}
+
+/* the pages of the lists are read ahead by the paging of their files, which mime does as the pages are touched. */
+NTSTATUS NTAPI MmPrefetchPages(ULONG count, PVOID *lists)
+{
+    return STATUS_SUCCESS;
+}
+
+/* kernel memory here is never written to a page file, so a range is never clean behind the caller. */
+BOOLEAN NTAPI MmSetAddressRangeModified(PVOID address, SIZE_T length)
+{
+    return TRUE;
+}
+
+/* every frame of ram is mapped cached by the pool and mdls alike. */
+BOOLEAN NTAPI MmAreMdlPagesCached(PMDL mdl)
+{
+    return TRUE;
+}
+
+/* memory is added by the host, never by a driver. */
+NTSTATUS NTAPI MmAddPhysicalMemory(PPHYSICAL_ADDRESS start, PLARGE_INTEGER bytes)
+{
+    return STATUS_NOT_SUPPORTED_;
+}
+
+NTSTATUS NTAPI MmRotatePhysicalView(PVOID address, PSIZE_T bytes, PMDL mdl, ULONG direction, PVOID copy, PVOID context)
+{
+    return STATUS_NOT_SUPPORTED_;
+}
+
+/*
+ * the mdl takes the frames of the pages each element names, one page per element, locked as MmProbeAndLockPages
+ * locks them.
+ */
+void NTAPI MmProbeAndLockSelectedPages(PMDL mdl, PVOID *segments, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
+{
+    ULONG pages = (mdl->ByteCount + mdl->ByteOffset + PAGE_SIZE - 1) / PAGE_SIZE;
+    PULONG_PTR frames = (PULONG_PTR)(mdl + 1);
+    UCHAR raw[sizeof(MDL) + sizeof(ULONG_PTR)];
+    for (ULONG i = 0; i < pages; i++) {
+        PMDL one = (PMDL)raw;
+        MmCreateMdl(one, segments[i], PAGE_SIZE);
+        MmProbeAndLockPages(one, mode, operation);
+        frames[i] = ((PULONG_PTR)(one + 1))[0];
+    }
+    mdl->MdlFlags |= MDL_PAGES_LOCKED;
+}
+
+/*
+ * pages of an mdl put in place of a driver's code: the mdl is checked as windows checks it, but mime maps no other
+ * pages under a loaded driver, so the change itself is not done.
+ */
+NTSTATUS NTAPI MmChangeImageProtection(PMDL mdl, PVOID address, SIZE_T size, ULONG protection)
+{
+    if (protection - 1 > 1 || size != (ULONG)size || (mdl->MdlFlags & 7) != MDL_PAGES_LOCKED || mdl->ByteOffset ||
+        (mdl->ByteCount & (PAGE_SIZE - 1)))
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* the driver verifier finds no driver suspect while it is off, and mime never turns it on. */
+BOOLEAN NTAPI MmIsDriverSuspectForVerifier(PDRIVER_OBJECT driver)
+{
+    return FALSE;
+}
+
+void NTAPI MmFreePagesFromMdl(PMDL mdl);
+
+/* the flags may only ask to keep the pages zeroed, and the mdl must start on a page. */
+void NTAPI MmFreePagesFromMdlEx(PMDL mdl, ULONG flags)
+{
+    if ((flags & ~1u) || (mdl->ByteOffset & (PAGE_SIZE - 1)))
+        KeBugCheckEx(0x1A, 0x122E, (ULONG_PTR)mdl, flags, mdl->ByteOffset);
+    MmFreePagesFromMdl(mdl);
+}
+
+NTSTATUS NTAPI MmRemovePhysicalMemory(PPHYSICAL_ADDRESS start, PLARGE_INTEGER bytes)
+{
+    if ((ULONGLONG)start->QuadPart >> PAGE_SHIFT >= ((ULONGLONG)start->QuadPart >> PAGE_SHIFT) + (bytes->QuadPart >> PAGE_SHIFT))
+        return STATUS_INVALID_PARAMETER_MIX;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/*
+ * the memory partitions of windows. mime keeps all its memory in the system partition, \KernelObjects\MemoryPartition0,
+ * which can be opened but not divided: no other is made and every class of management known is unsupported.
+ */
+#define MEMORY_PARTITION_ALL_ACCESS 0x1F0003
+
+BOOLEAN SepSinglePrivilegeCheck(ULONG luid, KPROCESSOR_MODE mode);
+
+KI_ALMOSTRO POBJECT_TYPE PsPartitionType;
+
+void MiInitializePartitions(void)
+{
+    OBJECT_TYPE_INITIALIZER init = {};
+    init.ValidAccessMask = MEMORY_PARTITION_ALL_ACCESS;
+    ObSetGenericMapping(&init, 0x20001, 0x20002, 0x20000, MEMORY_PARTITION_ALL_ACCESS);
+    PsPartitionType = ObCreateObjectType(L"Partition", &init);
+    if (!PsPartitionType)
+        return;
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\KernelObjects\\MemoryPartition0");
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &name, OBJ_PERMANENT | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    PVOID partition;
+    if (!NT_SUCCESS(ObCreateObject(PsPartitionType, &oa, KernelMode, sizeof(ULONG64), &partition)))
+        return;
+    memset(partition, 0, sizeof(ULONG64));
+    HANDLE h;
+    if (NT_SUCCESS(ObInsertObjectNamed(partition, &oa, MEMORY_PARTITION_ALL_ACCESS, KernelMode, &h)))
+        ZwClose(h);
+}
+
+NTSTATUS NTAPI NtOpenPartition(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING name;
+    NTSTATUS status = ObCaptureObjectAttributes(attributes, &oa, &name);
+    if (!NT_SUCCESS(status))
+        return status;
+    HANDLE h;
+    status = ObOpenObjectByName(&oa, PsPartitionType, KeGetPreviousMode(), nullptr, access, nullptr, &h);
+    if (NT_SUCCESS(status))
+        status = ObStoreHandle(handle, h);
+    KiFreeCapturedString(&name);
+    return status;
+}
+
+/* a new partition takes memory from its parent, which needs the right to lock memory; mime makes none. */
+NTSTATUS NTAPI NtCreatePartition(HANDLE parent, PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+                                 ULONG node)
+{
+    if (!SepSinglePrivilegeCheck(4 /* SE_LOCK_MEMORY_PRIVILEGE */, KeGetPreviousMode()))
+        return STATUS_PRIVILEGE_NOT_HELD;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* the memory partitions of windows, which mime does not divide its memory into: every class known is unsupported. */
+NTSTATUS NTAPI NtManagePartition(HANDLE target, HANDLE source, ULONG klass, PVOID information, ULONG length)
+{
+    if (klass >= 15)
+        return STATUS_INVALID_INFO_CLASS;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* banked video memory of the vdm, gone from windows: the export is left and supports nothing. */
+NTSTATUS NTAPI MmSetBankedSection(HANDLE process, PVOID address, ULONG bank_length, BOOLEAN read_write,
+                                  PVOID bank_routine, PVOID context)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* no driver maps i/o space in mime that another could still be using. */
+BOOLEAN NTAPI MmIsIoSpaceActive(PHYSICAL_ADDRESS start, SIZE_T bytes)
+{
+    return FALSE;
+}
+
+typedef void(NTAPI *MM_MDL_ROUTINE)(PVOID context, PVOID address);
+
+/*
+ * the pages of the mdl in system space for as long as the routine runs: an mdl of nonpaged pool or already mapped is
+ * given as it is, others are mapped and unmapped around the call. writable data only, never executable.
+ */
+NTSTATUS NTAPI MmMapMdl(PMDL mdl, ULONG protection, MM_MDL_ROUTINE routine, PVOID context)
+{
+    ULONG base = protection & 0xFF;
+    if ((base != PAGE_READONLY && base != PAGE_READWRITE) || (protection & ~(0xFFu | PAGE_NOCACHE | PAGE_WRITECOMBINE)))
+        return STATUS_INVALID_PAGE_PROTECTION;
+    if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) {
+        routine(context, mdl->MappedSystemVa);
+        return STATUS_SUCCESS;
+    }
+    MEMORY_CACHING_TYPE cache = protection & PAGE_NOCACHE ? MmNonCached
+                                : protection & PAGE_WRITECOMBINE ? MmWriteCombined
+                                                                 : MmCached;
+    PVOID address = MmMapLockedPagesSpecifyCache(mdl, KernelMode, cache, nullptr, FALSE, 32 /* HighPagePriority */);
+    if (!address)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    routine(context, address);
+    MmUnmapLockedPages(address, mdl);
+    return STATUS_SUCCESS;
+}
+
+/* the largest file section the memory manager makes: 2^54 bytes, as windows tells. */
+ULONG64 NTAPI MmGetMaximumFileSectionSize(void)
+{
+    return 0x40000000000000ull;
+}
+
+/*
+ * a file system's own log is not to be written back by the modified page writer. mime's memory manager writes back
+ * no section of a file system's streams, so the answer is that none will be.
+ */
+BOOLEAN NTAPI MmDisableModifiedWriteOfSection(PSECTION_OBJECT_POINTERS pointers)
+{
+    return TRUE;
+}
+
+/* the pages of a buffer in another process, probed and locked while attached to it. */
+void NTAPI MmProbeAndLockProcessPages(PMDL mdl, PEPROCESS process, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
+{
+    PKPROCESS saved;
+    KeStackAttachProcess(&process->Pcb, &saved);
+    MmProbeAndLockPages(mdl, mode, operation == IoReadAccess ? IoReadAccess : IoWriteAccess);
+    KeUnstackDetachProcess(&saved);
+}
+
+NTSTATUS NTAPI ZwQuerySection(HANDLE section, ULONG klass, PVOID info, SIZE_T length, PSIZE_T returned);
+
+/*
+ * what a section object holds, by the classes of NtQuerySection: basic, image, and the image one with the load
+ * configuration's flags after it.
+ */
+NTSTATUS NTAPI MmGetSectionInformation(PVOID section, ULONG klass, PVOID info)
+{
+    static const UCHAR sizes[] = {24, 64, 0, 0, 72};
+    if (klass >= RTL_NUMBER_OF(sizes) || !sizes[klass])
+        return STATUS_INVALID_PARAMETER;
+    HANDLE h;
+    NTSTATUS status = ObOpenObjectByPointer(section, OBJ_KERNEL_HANDLE, nullptr, SECTION_QUERY, MmSectionType,
+                                            KernelMode, &h);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = ZwQuerySection(h, klass == 4 ? 1 : klass, info, klass == 4 ? 64 : sizes[klass], nullptr);
+    if (NT_SUCCESS(status) && klass == 4)
+        memset((PUCHAR)info + 64, 0, 8);
+    ZwClose(h);
+    return status;
+}
+
+/* a process's working set limits; mime's host pages the guest, so they bound nothing. */
+NTSTATUS NTAPI MmAdjustWorkingSetSize(SIZE_T minimum, SIZE_T maximum, ULONG system_cache, BOOLEAN increase)
+{
+    return STATUS_SUCCESS;
+}
+
+/*
+ * ranges of large physical runs a partition hands out for a virtual machine's memory. mime runs no partitions of
+ * memory, so there are none to hand out or query.
+ */
+NTSTATUS NTAPI MmAllocateMemoryRanges(PVOID ranges)
+{
+    return *(PULONG)ranges != 1 ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI MmQueryMemoryRanges(PVOID ranges)
+{
+    return *(PULONG)ranges != 1 ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI MmFreeMemoryRanges(PVOID ranges)
+{
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* whether the pages are known to be zero without reading them; mime keeps no list of zeroed pages, so none are. */
+BOOLEAN NTAPI MmMdlPagesAreZero(PMDL mdl)
+{
+    return FALSE;
+}
+
+/* a range of persistent memory a driver wants kept at one caching type; the host decides that here. */
+NTSTATUS NTAPI MmSetPermanentCacheAttribute(PHYSICAL_ADDRESS start, LARGE_INTEGER size, MEMORY_CACHING_TYPE cache,
+                                            ULONG flags)
+{
+    if (!size.QuadPart)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS NTAPI MmMapViewInSessionSpace(PVOID section, PVOID *base, PSIZE_T size)
+{
+    return MmMapViewInSystemSpace(section, base, size);
+}
+
+NTSTATUS NTAPI MmUnmapViewInSessionSpace(PVOID base)
+{
+    return MmUnmapViewInSystemSpace(base);
+}
+
+/* pages of the system partition, the only one mime has. */
+PMDL NTAPI MmAllocatePartitionNodePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip,
+                                                SIZE_T total, MEMORY_CACHING_TYPE cache, ULONG node, ULONG flags,
+                                                PVOID partition)
+{
+    if (partition && partition != (PVOID)-2 && partition != (PVOID)-1)
+        return nullptr;
+    return MmAllocateNodePagesForMdlEx(low, high, skip, total, cache, node, flags);
+}

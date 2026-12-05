@@ -236,7 +236,7 @@ static const MimeRomEntry *row_file(PCSTR path)
         wide[n++] = (WCHAR)(UCHAR)*p;
     }
     const MimeRomEntry *rom = n < RTL_NUMBER_OF(wide) ? HalRomFind(wide, n) : nullptr;
-    return rom && rom->genuine ? rom : nullptr;
+    return rom && rom->genuine && !rom->size ? rom : nullptr;
 }
 
 static void row_path(const SYSTEM_IMAGE_ROW *row, CHAR *path, SIZE_T size)

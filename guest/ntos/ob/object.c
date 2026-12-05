@@ -54,6 +54,7 @@ POBJECT_TYPE ObCreateObjectType(PCWSTR name, const OBJECT_TYPE_INITIALIZER *init
     type->Index = reference ? (ULONG)reference->Index - OB_TYPE_FIRST_INDEX : g_type_extra++;
     if (type->Index < OB_TYPE_SLOTS)
         g_types[type->Index] = type;
+    ExpNoteObjectType(type);
     return type;
 }
 
@@ -267,6 +268,9 @@ static void remove_from_directory(OBJECT_HEADER *h);
 
 static void delete_object(OBJECT_HEADER *h)
 {
+#ifdef __x86_64__
+    ULONG64 took = KiForeignEnter(nullptr, nullptr);
+#endif
     PVOID body = HEADER_TO_OBJECT(h);
     if (h->Directory)
         remove_from_directory(h);
@@ -277,6 +281,9 @@ static void delete_object(OBJECT_HEADER *h)
     ObpFreeSecurity(h);
     __atomic_sub_fetch(&h->Type->TotalObjects, 1, __ATOMIC_RELAXED);
     ExFreePool(h);
+#ifdef __x86_64__
+    KiForeignLeave(took);
+#endif
 }
 
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID object)

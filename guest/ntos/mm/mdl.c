@@ -176,3 +176,190 @@ NTSTATUS NTAPI MmProtectMdlSystemAddress(PMDL mdl, ULONG protect)
         MiMapPage(MiKernelRoot(), (ULONG_PTR)va + i * PAGE_SIZE, MDL_PFNS(mdl)[i] << PAGE_SHIFT, attrs);
     return STATUS_SUCCESS;
 }
+
+/*
+ * reserved mappings: system addresses a driver takes once with MmAllocateMappingAddress and maps the pages of one mdl
+ * after another into. the range keeps its size and tag here.
+ */
+#define RESERVED_MAPPINGS 64
+#define MDL_PARTIAL_HAS_BEEN_MAPPED 0x0020
+
+typedef struct RESERVED_MAPPING {
+    PUCHAR Base;
+    SIZE_T Pages;
+    ULONG Tag;
+} RESERVED_MAPPING;
+
+static RESERVED_MAPPING g_reserved[RESERVED_MAPPINGS];
+static KSPIN_LOCK g_reserved_lock;
+
+static RESERVED_MAPPING *find_reserved(PVOID base, ULONG tag)
+{
+    for (ULONG i = 0; i < RESERVED_MAPPINGS; i++)
+        if (g_reserved[i].Base && g_reserved[i].Base == base && g_reserved[i].Tag == tag)
+            return &g_reserved[i];
+    return nullptr;
+}
+
+static void unmap_range(PUCHAR base, SIZE_T pages)
+{
+    for (SIZE_T i = 0; i < pages; i++)
+        MiUnmapPage(MiKernelRoot(), (ULONG_PTR)base + i * PAGE_SIZE, 0);
+}
+
+/* the pages of an mdl at base, the ones past them up to the end of the range unmapped. */
+static void map_mdl_at(PUCHAR base, SIZE_T room, PMDL mdl, ULONG64 attrs)
+{
+    SIZE_T pages = MDL_PAGES(mdl);
+    if (pages > room)
+        pages = room;
+    unmap_range(base, room);
+    for (SIZE_T i = 0; i < pages; i++)
+        MiMapPage(MiKernelRoot(), (ULONG_PTR)base + i * PAGE_SIZE, MDL_PFNS(mdl)[i] << PAGE_SHIFT, attrs);
+}
+
+PVOID NTAPI MmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
+{
+    SIZE_T pages = BYTES_TO_PAGES(bytes);
+    if (!pages || !tag)
+        return nullptr;
+    PUCHAR base = MmAllocateSystemVa(pages);
+    if (!base)
+        return nullptr;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_reserved_lock, &irql);
+    for (ULONG i = 0; i < RESERVED_MAPPINGS; i++) {
+        if (!g_reserved[i].Base) {
+            g_reserved[i] = (RESERVED_MAPPING){base, pages, tag};
+            KeReleaseSpinLock(&g_reserved_lock, irql);
+            return base;
+        }
+    }
+    KeReleaseSpinLock(&g_reserved_lock, irql);
+    MmFreeSystemVa(base, pages);
+    return nullptr;
+}
+
+PVOID NTAPI MmAllocateMappingAddressEx(SIZE_T bytes, ULONG tag, ULONG flags)
+{
+    return flags ? nullptr : MmAllocateMappingAddress(bytes, tag);
+}
+
+void NTAPI MmFreeMappingAddress(PVOID base, ULONG tag)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_reserved_lock, &irql);
+    RESERVED_MAPPING *r = find_reserved(base, tag);
+    RESERVED_MAPPING taken = r ? *r : (RESERVED_MAPPING){};
+    if (r)
+        r->Base = nullptr;
+    KeReleaseSpinLock(&g_reserved_lock, irql);
+    if (!taken.Base)
+        return;
+    unmap_range(taken.Base, taken.Pages);
+    MmFreeSystemVa(taken.Base, taken.Pages);
+}
+
+PVOID NTAPI MmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl, MEMORY_CACHING_TYPE cache)
+{
+    RESERVED_MAPPING *r = find_reserved(base, tag);
+    if (!r || MDL_PAGES(mdl) > r->Pages)
+        return nullptr;
+    map_mdl_at(r->Base, r->Pages, mdl, MM_KERNEL_RW | (cache == MmCached ? 0 : MM_PTE_UNCACHED));
+    mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
+    return r->Base + mdl->ByteOffset;
+}
+
+void NTAPI MmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
+{
+    RESERVED_MAPPING *r = find_reserved(base, tag);
+    if (!r)
+        return;
+    unmap_range(r->Base, MDL_PAGES(mdl) < r->Pages ? MDL_PAGES(mdl) : r->Pages);
+    mdl->MdlFlags &= ~MDL_PARTIAL_HAS_BEEN_MAPPED;
+}
+
+/*
+ * the window windows keeps for writing a crash dump, which MmMapMemoryDumpMdl maps the pages of an mdl into, each call
+ * in place of the last. drivers use it to look at physical pages with no mapping of their own.
+ */
+#define DUMP_WINDOW_PAGES 16
+#define MDL_PARTIAL 0x0010
+#define DUMP_UNMAP 2
+
+static PUCHAR g_dump_window;
+
+static void map_dump(PUCHAR base, SIZE_T room, PMDL mdl, ULONG flags)
+{
+    mdl->MappedSystemVa = base + mdl->ByteOffset;
+    if (flags & DUMP_UNMAP) {
+        unmap_range(base, room);
+        mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
+        return;
+    }
+    map_mdl_at(base, room, mdl, MM_KERNEL_RW);
+    mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL;
+}
+
+void NTAPI MmMapMemoryDumpMdl(PMDL mdl)
+{
+    if (!g_dump_window) {
+        PUCHAR window = MmAllocateSystemVa(DUMP_WINDOW_PAGES);
+        if (!window || !__atomic_compare_exchange_n(&g_dump_window, &(PUCHAR){nullptr}, window, FALSE, __ATOMIC_ACQ_REL,
+                                                    __ATOMIC_ACQUIRE)) {
+            if (window)
+                MmFreeSystemVa(window, DUMP_WINDOW_PAGES);
+            if (!g_dump_window)
+                return;
+        }
+    }
+    map_dump(g_dump_window, DUMP_WINDOW_PAGES, mdl, 0);
+}
+
+/* the caller's window, one MmAllocateMappingAddress gave of the size it says. */
+NTSTATUS NTAPI MmMapMemoryDumpMdlEx(PVOID base, ULONG pages, PMDL mdl, ULONG flags)
+{
+    if (flags & ~DUMP_UNMAP)
+        return STATUS_INVALID_PARAMETER_4;
+    map_dump(base, pages, mdl, flags);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * the mdl moved forward by some bytes: its offset and count shrink, the frames of the pages left behind leave the
+ * array. a system mapping moves along.
+ */
+NTSTATUS NTAPI MmAdvanceMdl(PMDL mdl, ULONG bytes)
+{
+    if (bytes >= mdl->ByteCount)
+        return STATUS_INVALID_PARAMETER_2;
+    ULONG offset = mdl->ByteOffset + bytes, skipped = offset >> PAGE_SHIFT;
+    SIZE_T pages = MDL_PAGES(mdl);
+    if (skipped) {
+        memmove(MDL_PFNS(mdl), MDL_PFNS(mdl) + skipped, (pages - skipped) * sizeof(ULONG64));
+        mdl->StartVa = (PUCHAR)mdl->StartVa + ((SIZE_T)skipped << PAGE_SHIFT);
+    }
+    mdl->ByteOffset = offset & (PAGE_SIZE - 1);
+    mdl->ByteCount -= bytes;
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
+        mdl->MappedSystemVa = (PUCHAR)mdl->MappedSystemVa + bytes;
+    return STATUS_SUCCESS;
+}
+
+PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T size, PHYSICAL_ADDRESS lowest, PHYSICAL_ADDRESS highest,
+                                                   PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache);
+void NTAPI MmFreeContiguousMemorySpecifyCache(PVOID va, SIZE_T size, MEMORY_CACHING_TYPE cache);
+
+/* memory the processor does not cache, for a device that reads it behind the cache's back. */
+PVOID NTAPI MmAllocateNonCachedMemory(SIZE_T bytes)
+{
+    if (bytes > 0xFFFFFFFF)
+        return nullptr;
+    PHYSICAL_ADDRESS none = {}, any = {.QuadPart = -1};
+    return MmAllocateContiguousMemorySpecifyCache(bytes, none, any, none, MmNonCached);
+}
+
+void NTAPI MmFreeNonCachedMemory(PVOID base, SIZE_T bytes)
+{
+    MmFreeContiguousMemorySpecifyCache(base, bytes, MmNonCached);
+}

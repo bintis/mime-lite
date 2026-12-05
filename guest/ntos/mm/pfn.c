@@ -734,17 +734,67 @@ void NTAPI MmFreeContiguousMemory(PVOID va)
     ExFreePool(va);
 }
 
+/* every frame of the machine's ram meets any bounds a driver asks for, and the pool's mappings are cached. */
+PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T size, PHYSICAL_ADDRESS lowest, PHYSICAL_ADDRESS highest,
+                                                   PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache)
+{
+    (void)lowest, (void)boundary, (void)cache;
+    return MmAllocateContiguousMemory(size, highest);
+}
+
+void NTAPI MmFreeContiguousMemorySpecifyCache(PVOID va, SIZE_T size, MEMORY_CACHING_TYPE cache)
+{
+    (void)size, (void)cache;
+    MmFreeContiguousMemory(va);
+}
+
 LARGE_INTEGER NTAPI MmGetPhysicalAddress(PVOID va)
 {
     LARGE_INTEGER r;
-    if ((ULONG_PTR)va >= MIME_KVA_SYSTEM && (ULONG_PTR)va < MIME_KVA_SYSTEM + MIME_KVA_SYSTEM_SIZE) {
-        if (!(MiReadPte(MiKernelRoot(), (ULONG_PTR)va) & MM_PTE_VALID))
-            MiSystemImageFault((ULONG_PTR)va);
-        r.QuadPart = (LONGLONG)((MiReadPte(MiKernelRoot(), (ULONG_PTR)va) & MM_PTE_ADDR_MASK) + ((ULONG_PTR)va & 0xFFF));
+    ULONG_PTR v = (ULONG_PTR)va;
+#ifdef __x86_64__
+    /* Windows MmGetPhysicalAddress masks BaseAddress >> 9 with 0x7FFFFFFFF8, ignoring bits 63:48. */
+    ULONG64 *table = (ULONG64 *)HalPhysmap(KiReadCr3() & MM_PTE_ADDR_MASK);
+    for (int level = 0; level < 4; level++) {
+        ULONG idx = (ULONG)((v >> (39 - 9 * level)) & 0x1FF);
+        ULONG64 e = table[idx];
+        if (!(e & MM_PTE_VALID)) {
+            if (v >= MIME_KVA_SYSTEM && v < MIME_KVA_SYSTEM + MIME_KVA_SYSTEM_SIZE && MiSystemImageFault(v)) {
+                e = table[idx];
+                if (e & MM_PTE_VALID) {
+                    if (level == 3 || !MI_PTE_IS_TABLE(e, level)) {
+                        ULONG shift = 39 - 9 * level;
+                        ULONG64 mask = (1ull << shift) - 1;
+                        r.QuadPart = (LONGLONG)(((e & MM_PTE_ADDR_MASK) & ~mask) | (v & mask));
+                        return r;
+                    }
+                    table = (ULONG64 *)HalPhysmap(e & MM_PTE_ADDR_MASK);
+                    continue;
+                }
+            }
+            r.QuadPart = 0;
+            return r;
+        }
+        if (level == 3 || !MI_PTE_IS_TABLE(e, level)) {
+            ULONG shift = 39 - 9 * level;
+            ULONG64 mask = (1ull << shift) - 1;
+            r.QuadPart = (LONGLONG)(((e & MM_PTE_ADDR_MASK) & ~mask) | (v & mask));
+            return r;
+        }
+        table = (ULONG64 *)HalPhysmap(e & MM_PTE_ADDR_MASK);
+    }
+    r.QuadPart = 0;
+    return r;
+#else
+    if (v >= MIME_KVA_SYSTEM && v < MIME_KVA_SYSTEM + MIME_KVA_SYSTEM_SIZE) {
+        if (!(MiReadPte(MiKernelRoot(), v) & MM_PTE_VALID))
+            MiSystemImageFault(v);
+        r.QuadPart = (LONGLONG)((MiReadPte(MiKernelRoot(), v) & MM_PTE_ADDR_MASK) + (v & 0xFFF));
         return r;
     }
     r.QuadPart = (LONGLONG)HalPhysicalOf(va);
     return r;
+#endif
 }
 
 void MmInitialize(MimeBootInfo *boot)
@@ -794,4 +844,8 @@ void MmInitialize(MimeBootInfo *boot)
 
     void MiInitializeKernelTables(MimeBootInfo * boot);
     MiInitializeKernelTables(boot);
+#ifdef __x86_64__
+    void MiMapPfnDatabase(ULONG64 db_phys, ULONG64 ram_base, ULONG64 db_bytes);
+    MiMapPfnDatabase(db_phys, g_ram_base, db_bytes);
+#endif
 }

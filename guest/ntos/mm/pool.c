@@ -306,7 +306,7 @@ PVOID NTAPI ExAllocatePool2(POOL_FLAGS flags, SIZE_T size, ULONG tag)
 {
     PVOID p = pool_alloc(size, tag, !(flags & POOL_FLAG_UNINITIALIZED), !!(flags & POOL_FLAG_PAGED));
     if (!p && (flags & POOL_FLAG_RAISE_ON_FAILURE))
-        KeBugCheckEx(0x00000041, size, 0, 0, 0); /* MUST_SUCCEED_POOL_EMPTY. */
+        ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
     return p;
 }
 

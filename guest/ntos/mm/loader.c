@@ -363,11 +363,17 @@ static NTSTATUS read_whole_file(PCUNICODE_STRING path, PUCHAR *data, ULONG *size
         *volume = ~0u;
     ULONG64 file_size;
     status = IoQueryFileSize(file, &file_size);
-    /* a kernel image of microsoft's is never run: for the loader there is no such driver, as before the file was. */
+    /* a kernel image of microsoft's is never run: for the loader there is no such driver, as before the file was.
+     * a dual entry (both rom->size and rom->genuine) has Mime's own kernel image in the ROM while exposing Microsoft's
+     * signed file on disk through mimefs. */
     const MimeRomEntry *rom = IoGetRomFile(file);
-    if (NT_SUCCESS(status) && rom && rom->genuine)
+    if (NT_SUCCESS(status) && rom && rom->genuine && !rom->size)
         status = STATUS_OBJECT_NAME_NOT_FOUND;
-    if (NT_SUCCESS(status) && (file_size == 0 || file_size > 64 * 1024 * 1024))
+    if (NT_SUCCESS(status) && rom && rom->size) {
+        file_size = rom->size;
+    }
+    /* no size of its own, past the one MiVerifyImageHeader gives an image; a protected driver may be over 100 MB. */
+    if (NT_SUCCESS(status) && (file_size == 0 || file_size > 0x77000000u))
         status = STATUS_INVALID_IMAGE_FORMAT;
     if (NT_SUCCESS(status)) {
         *data = ExAllocatePool2(POOL_FLAG_NON_PAGED, file_size, KI_TAG('M', 'm', 'L', 'd'));
@@ -375,12 +381,16 @@ static NTSTATUS read_whole_file(PCUNICODE_STRING path, PUCHAR *data, ULONG *size
             status = STATUS_INSUFFICIENT_RESOURCES;
     }
     if (NT_SUCCESS(status)) {
-        ULONG got = 0;
-        status = IoReadFileObject(file, *data, (ULONG)file_size, 0, &got);
-        if (NT_SUCCESS(status) && got != file_size)
-            status = STATUS_END_OF_FILE;
-        if (!NT_SUCCESS(status))
-            ExFreePool(*data);
+        if (rom && rom->size) {
+            memcpy(*data, HalPhysmap(HalRomPhysical(rom)), (SIZE_T)file_size);
+        } else {
+            ULONG got = 0;
+            status = IoReadFileObject(file, *data, (ULONG)file_size, 0, &got);
+            if (NT_SUCCESS(status) && got != file_size)
+                status = STATUS_END_OF_FILE;
+            if (!NT_SUCCESS(status))
+                ExFreePool(*data);
+        }
         *size = (ULONG)file_size;
     }
     if (NT_SUCCESS(status))
@@ -402,10 +412,53 @@ static void free_image_pages(PUCHAR base, SIZE_T pages)
 
 static NTSTATUS load_image(PCUNICODE_STRING path, ULONG depth, PKLDR_DATA_TABLE_ENTRY *out);
 
-/* the module an import names: loaded already, or a driver of System32\drivers that is loaded for it. */
+/*
+ * the contracts of extensions that kernel images import, with the host the api set schema of windows 11 26300 gives
+ * each on a client. a contract the schema gives no host is not listed: its imports stay what the file binds them to.
+ * a name is a contract up to its last number.
+ */
+static const struct {
+    const char *Contract, *Host;
+} g_extension_hosts[] = {
+    {"ext-ms-win-accel-api-km-l1-1", "winaccel.sys"},  {"ext-ms-win-fs-clfs-l1-1", "clfs.sys"},
+    {"ext-ms-win-ntos-clipsp-l1-1", "clipsp.sys"},     {"ext-ms-win-ntos-globmerger-l1-1", "globmerger.sys"},
+    {"ext-ms-win-ntos-kcminitcfg-l1-1", "cmimcext.sys"}, {"ext-ms-win-ntos-tm-l1-1", "tm.sys"},
+    {"ext-ms-win-ntos-ucode-l1-1", "ntosext.sys"},     {"ext-ms-win-ntos-werkernel-l1-1", "werkernel.sys"},
+};
+
+/*
+ * the file an import names stands for: the host of a contract, and kd.dll for kdcom.dll, since the loader of windows
+ * gives the kernel the debugger transport of the boot options under that name, kd.dll when there is no debugger.
+ * nullptr for a contract without a host.
+ */
+static const char *import_host(const char *dll)
+{
+    if (!_stricmp(dll, "kdcom.dll"))
+        return "kd.dll";
+    if (_strnicmp(dll, "ext-ms-", 7) && _strnicmp(dll, "api-ms-", 7))
+        return dll;
+    SIZE_T length = strlen(dll);
+    if (length > 4 && !_stricmp(dll + length - 4, ".dll"))
+        length -= 4;
+    while (length && dll[length - 1] != '-')
+        length--;
+    if (length)
+        length--;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_extension_hosts); i++)
+        if (strlen(g_extension_hosts[i].Contract) == length && !_strnicmp(dll, g_extension_hosts[i].Contract, length))
+            return g_extension_hosts[i].Host;
+    return nullptr;
+}
+
+/* the module an import names: loaded already, or a file of System32\drivers or System32 that is loaded for it. */
 static PKLDR_DATA_TABLE_ENTRY import_module(const char *dll, ULONG depth, NTSTATUS *status)
 {
     *status = STATUS_SUCCESS;
+    dll = import_host(dll);
+    if (!dll) {
+        *status = STATUS_DLL_NOT_FOUND;
+        return nullptr;
+    }
     PKLDR_DATA_TABLE_ENTRY m = module_by_name(dll);
     if (m)
         return m;
@@ -413,14 +466,22 @@ static PKLDR_DATA_TABLE_ENTRY import_module(const char *dll, ULONG depth, NTSTAT
         *status = STATUS_DLL_NOT_FOUND;
         return nullptr;
     }
-    WCHAR path[128] = L"\\SystemRoot\\System32\\drivers\\";
-    ULONG at = (ULONG)wcslen(path);
-    for (ULONG i = 0; dll[i]; i++)
-        path[at++] = (WCHAR)(UCHAR)dll[i];
-    path[at] = 0;
-    UNICODE_STRING name;
-    RtlInitUnicodeString(&name, path);
-    *status = load_image(&name, depth + 1, &m);
+    /* a library of the kernel is in System32, a driver in System32\drivers. */
+    static const WCHAR *const places[] = {L"\\SystemRoot\\System32\\drivers\\", L"\\SystemRoot\\System32\\"};
+    for (ULONG place = 0; place < RTL_NUMBER_OF(places); place++) {
+        WCHAR path[128];
+        wcscpy(path, places[place]);
+        ULONG at = (ULONG)wcslen(path);
+        for (ULONG i = 0; dll[i]; i++)
+            path[at++] = (WCHAR)(UCHAR)dll[i];
+        path[at] = 0;
+        UNICODE_STRING name;
+        RtlInitUnicodeString(&name, path);
+        *status = load_image(&name, depth + 1, &m);
+        if (*status != STATUS_OBJECT_NAME_NOT_FOUND && *status != STATUS_OBJECT_PATH_NOT_FOUND &&
+            *status != STATUS_NO_SUCH_FILE)
+            break;
+    }
     if (*status == STATUS_IMAGE_ALREADY_LOADED)
         *status = m ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
     if (!NT_SUCCESS(*status)) {
@@ -431,7 +492,14 @@ static PKLDR_DATA_TABLE_ENTRY import_module(const char *dll, ULONG depth, NTSTAT
     NTSTATUS(NTAPI * initialize)(PUNICODE_STRING) =
         (NTSTATUS(NTAPI *)(PUNICODE_STRING))find_export_in(m, "DllInitialize", 0, FALSE, 0);
     if (initialize) {
-        UNICODE_STRING registry = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services");
+        /* MiFormDllRegistryPath of ntoskrnl 26300: the services key and the name of the file without its extension. */
+        WCHAR key[128] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
+        ULONG at = (ULONG)wcslen(key);
+        for (ULONG i = 0; dll[i] && dll[i] != '.' && at < RTL_NUMBER_OF(key) - 1; i++)
+            key[at++] = (WCHAR)(UCHAR)dll[i];
+        key[at] = 0;
+        UNICODE_STRING registry;
+        RtlInitUnicodeString(&registry, key);
         initialize(&registry);
     }
     return m;
@@ -614,6 +682,81 @@ NTSTATUS MmLoadExportDriver(const char *name)
     return status;
 }
 
+/*
+ * the sections of the kernel that are marked to be discarded go once the system has started, the fixups, the
+ * resources and the guard table among them: MiFreeDriverInitialization of ntoskrnl 26300 frees them for every image
+ * its loader brought, and a driver that reads one there faults.
+ */
+void MiFreeKernelInitialization(void)
+{
+    PUCHAR base = g_kernel_module->DllBase;
+    PIMAGE_NT_HEADERS64 nt = image_headers(base);
+    PIMAGE_SECTION_HEADER section = IMAGE_FIRST_SECTION(nt);
+    for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (!(section[i].Characteristics & IMAGE_SCN_MEM_DISCARDABLE))
+            continue;
+        ULONG_PTR va = (ULONG_PTR)base + section[i].VirtualAddress;
+        ULONG_PTR end = (ULONG_PTR)base + ROUND_TO_PAGES(section[i].VirtualAddress + section[i].Misc.VirtualSize);
+        for (; va < end; va += PAGE_SIZE)
+            if (MiReadPte(MiKernelRoot(), va) & MM_PTE_VALID)
+                MiUnmapPage(MiKernelRoot(), va, 0);
+    }
+}
+
+/* an image mime loaded, by its file name. */
+PKLDR_DATA_TABLE_ENTRY MiFindLoadedImage(const char *name)
+{
+    return module_by_name(name);
+}
+
+/* whether mime has a file of its own, in the rom, at this place of System32. */
+static BOOLEAN own_file(PCWSTR directory, const char *name)
+{
+    WCHAR path[160];
+    wcscpy(path, directory);
+    ULONG at = (ULONG)wcslen(path);
+    for (ULONG i = 0; name[i] && at < RTL_NUMBER_OF(path) - 1; i++)
+        path[at++] = (WCHAR)(UCHAR)name[i];
+    const MimeRomEntry *rom = HalRomFind(path, at);
+    return rom && rom->size != 0;
+}
+
+/*
+ * the imports of the kernel itself. the loader of windows loads the images the kernel imports from and writes their
+ * addresses into its table before the kernel runs. here the images of mime are loaded once files can be read, and
+ * the table, which is read only, is written through the map of physical memory. an import whose image or routine
+ * mime does not have stays as the file has it: the name, or the routine of the kernel that stands for an extension
+ * that is not there.
+ */
+void MiBindKernelImports(void)
+{
+    PUCHAR base = g_kernel_module->DllBase;
+    IMAGE_DATA_DIRECTORY imports = image_headers(base)->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!imports.VirtualAddress)
+        return;
+    for (PIMAGE_IMPORT_DESCRIPTOR d = (PIMAGE_IMPORT_DESCRIPTOR)(base + imports.VirtualAddress); d->Name; d++) {
+        const char *host = import_host((const char *)base + d->Name);
+        if (!host)
+            continue;
+        PKLDR_DATA_TABLE_ENTRY from = module_by_name(host);
+        NTSTATUS status;
+        if (!from && (own_file(L"\\Windows\\System32\\drivers\\", host) || own_file(L"\\Windows\\System32\\", host)))
+            from = import_module(host, 0, &status);
+        if (!from)
+            continue;
+        PIMAGE_THUNK_DATA64 names = (PIMAGE_THUNK_DATA64)(base + d->OriginalFirstThunk);
+        PIMAGE_THUNK_DATA64 table = (PIMAGE_THUNK_DATA64)(base + d->FirstThunk);
+        for (; names->u1.AddressOfData; names++, table++) {
+            if (IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal))
+                continue;
+            PIMAGE_IMPORT_BY_NAME by_name = (PIMAGE_IMPORT_BY_NAME)(base + names->u1.AddressOfData);
+            PVOID target = find_export_in(from, by_name->Name, 0, FALSE, 0);
+            if (target)
+                *(PULONG64)HalPhysmap(HalPhysicalOf(table)) = (ULONG64)target;
+        }
+    }
+}
+
 /* the image's pages go, the record leaves the list and stays for readers that may still hold it. */
 void MmUnloadSystemImage(PKLDR_DATA_TABLE_ENTRY m)
 {
@@ -623,6 +766,7 @@ void MmUnloadSystemImage(PKLDR_DATA_TABLE_ENTRY m)
     RemoveEntryList(&m->InLoadOrderLinks);
     InitializeListHead(&m->InLoadOrderLinks);
     MiForgetLoadedModule(m);
+    MiRememberUnloadedDriver(&m->BaseDllName, m->DllBase, m->SizeOfImage);
     ExReleaseFastMutex(&g_modules_lock);
     unpin_file(m);
     free_image_pages(m->DllBase, BYTES_TO_PAGES(m->SizeOfImage));

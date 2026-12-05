@@ -362,6 +362,39 @@ static NTSTATUS check_rights(HANDLE handle, ACCESS_MASK granted, ACCESS_MASK nee
     return STATUS_SUCCESS;
 }
 
+/* the read, modify and store of an object's descriptor, one at a time. */
+static NTSTATUS set_security(PVOID object, ULONG info, PVOID descriptor, KPROCESSOR_MODE mode)
+{
+    SD_BLOB *modification = nullptr;
+    NTSTATUS status = SeSdCapture(descriptor, mode, &modification);
+    if (!NT_SUCCESS(status))
+        return status;
+    const OBJECT_TYPE *type = OBJECT_TO_HEADER(object)->Type;
+    static FAST_MUTEX set_lock;
+    static BOOLEAN set_ready;
+    if (!set_ready) {
+        ExInitializeFastMutex(&set_lock);
+        set_ready = TRUE;
+    }
+    ExAcquireFastMutex(&set_lock);
+    SD_BLOB *old = nullptr;
+    status = ObReferenceSecurity(object, &old);
+    if (NT_SUCCESS(status) && !old)
+        status = SeSdSystemDefault(mapping_of(type), type == ObDirectoryType, &old);
+    SD_BLOB *next = nullptr;
+    if (NT_SUCCESS(status))
+        status = SeSdSet(info, modification, old, mapping_of(type), mode, &next);
+    if (old)
+        SeSdDereference(old);
+    if (NT_SUCCESS(status)) {
+        status = ObStoreSecurity(object, next);
+        SeSdDereference(next);
+    }
+    ExReleaseFastMutex(&set_lock);
+    SeSdDereference(modification);
+    return status;
+}
+
 NTSTATUS NTAPI NtSetSecurityObject(HANDLE handle, ULONG info, PVOID descriptor)
 {
     KPROCESSOR_MODE mode = KeGetPreviousMode();
@@ -373,36 +406,8 @@ NTSTATUS NTAPI NtSetSecurityObject(HANDLE handle, ULONG info, PVOID descriptor)
     if (!NT_SUCCESS(status))
         return status;
     status = check_rights(handle, granted, SeSdWriteRights(info));
-    SD_BLOB *modification = nullptr;
     if (NT_SUCCESS(status))
-        status = SeSdCapture(descriptor, mode, &modification);
-    if (NT_SUCCESS(status)) {
-        const OBJECT_TYPE *type = OBJECT_TO_HEADER(object)->Type;
-        /* serializes the read, modify and store of the descriptor. */
-        static FAST_MUTEX set_lock;
-        static BOOLEAN set_ready;
-        if (!set_ready) {
-            ExInitializeFastMutex(&set_lock);
-            set_ready = TRUE;
-        }
-        ExAcquireFastMutex(&set_lock);
-        SD_BLOB *old = nullptr;
-        status = ObReferenceSecurity(object, &old);
-        if (NT_SUCCESS(status) && !old)
-            status = SeSdSystemDefault(mapping_of(type), type == ObDirectoryType, &old);
-        SD_BLOB *next = nullptr;
-        if (NT_SUCCESS(status))
-            status = SeSdSet(info, modification, old, mapping_of(type), mode, &next);
-        if (old)
-            SeSdDereference(old);
-        if (NT_SUCCESS(status)) {
-            status = ObStoreSecurity(object, next);
-            SeSdDereference(next);
-        }
-        ExReleaseFastMutex(&set_lock);
-    }
-    if (modification)
-        SeSdDereference(modification);
+        status = set_security(object, info, descriptor, mode);
     ObDereferenceObject(object);
     return status;
 }
@@ -476,4 +481,74 @@ NTSTATUS NTAPI ZwSetSecurityObject(HANDLE handle, ULONG info, PVOID descriptor)
     NTSTATUS status = NtSetSecurityObject(handle, info, descriptor);
     t->PreviousMode = old;
     return status;
+}
+
+/* ---------------------------------------------------------------- driver interface */
+
+/*
+ * a descriptor handed to a driver is the data of a blob, which ObReferenceSecurityDescriptor and
+ * ObDereferenceSecurityDescriptor count as windows counts the entries of its descriptor cache.
+ */
+static SD_BLOB *blob_of(PSECURITY_DESCRIPTOR descriptor)
+{
+    return CONTAINING_RECORD(descriptor, SD_BLOB, Data);
+}
+
+/* the default method of the object's type, applied with the rights of the kernel. */
+NTSTATUS NTAPI ObSetSecurityObjectByPointer(PVOID object, SECURITY_INFORMATION info, PSECURITY_DESCRIPTOR descriptor)
+{
+    return set_security(object, info, descriptor, KernelMode);
+}
+
+/* an object nobody gave a descriptor answers with none, but for a securable type, which gets the system's default. */
+NTSTATUS NTAPI ObGetObjectSecurity(PVOID object, PSECURITY_DESCRIPTOR *descriptor, PBOOLEAN allocated)
+{
+    *descriptor = nullptr;
+    *allocated = FALSE;
+    SD_BLOB *sd = nullptr;
+    NTSTATUS status = ObReferenceSecurity(object, &sd);
+    const OBJECT_TYPE *type = OBJECT_TO_HEADER(object)->Type;
+    if (NT_SUCCESS(status) && !sd && securable(type))
+        status = SeSdSystemDefault(mapping_of(type), type == ObDirectoryType, &sd);
+    if (NT_SUCCESS(status) && sd)
+        *descriptor = sd->Data;
+    return status;
+}
+
+void NTAPI ObReleaseObjectSecurity(PSECURITY_DESCRIPTOR descriptor, BOOLEAN allocated)
+{
+    if (!descriptor)
+        return;
+    if (allocated)
+        ExFreePool(descriptor);
+    else
+        SeSdDereference(blob_of(descriptor));
+}
+
+void NTAPI ObReferenceSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor, ULONG count)
+{
+    if (__atomic_fetch_add(&blob_of(descriptor)->Refs, (LONG)count, __ATOMIC_RELAXED) <= 0)
+        __fastfail(0xE); /* FAST_FAIL_INVALID_REFERENCE_COUNT. */
+}
+
+void NTAPI ObDereferenceSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor, ULONG count)
+{
+    SD_BLOB *sd = blob_of(descriptor);
+    LONG left = __atomic_sub_fetch(&sd->Refs, (LONG)count, __ATOMIC_ACQ_REL);
+    if (left < 0)
+        __fastfail(0xE);
+    if (left == 0)
+        ExFreePool(sd);
+}
+
+/* a kept copy of the descriptor that counts ref_bias references, the input left to its caller. */
+NTSTATUS NTAPI ObLogSecurityDescriptor(PSECURITY_DESCRIPTOR input, PSECURITY_DESCRIPTOR *output, ULONG ref_bias)
+{
+    SD_BLOB *sd;
+    NTSTATUS status = SeSdCapture(input, KernelMode, &sd);
+    if (!NT_SUCCESS(status))
+        return status == STATUS_INVALID_SECURITY_DESCR ? status : STATUS_INSUFFICIENT_RESOURCES;
+    sd->Refs = (LONG)ref_bias;
+    *output = sd->Data;
+    return STATUS_SUCCESS;
 }
