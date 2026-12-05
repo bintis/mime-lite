@@ -161,6 +161,8 @@ struct MimeVm {
 
     pthread_mutex_t fs_lock;
     pthread_mutex_t window_lock; /* separate Linux window lock for slow memory map changes. */
+    int tpm_fd;                  /* inherited /dev/tpmrm0 descriptor, or -1 without a hardware TPM 2.0. */
+    pthread_mutex_t tpm_lock;
     MimeFsHandle **fs_handles[MIME_VMM_FS_CHUNKS];
     uint32_t fs_handle_slots; /* in the chunks made so far. */
     uint32_t fs_handle_next;  /* where the search for a free slot starts. */
@@ -197,6 +199,8 @@ static inline MimeFsHandle **mime_fs_handle_slot(MimeVm *vm, uint32_t index)
 /* machine.c, shared by every host. */
 uint64_t mime_unix_to_filetime(struct timespec ts);
 bool mime_vm_init_boot(MimeVm *vm);
+/* the guest's boot record, see MIME_HC_BOOT_STATUS. */
+void mime_vm_boot_status(MimeVm *vm, uint64_t what, const char *key, size_t length);
 
 /* vm.c on macOS, linux/kvm.c on linux. */
 void mime_host_volume_label(char *out, size_t size);

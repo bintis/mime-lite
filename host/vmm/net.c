@@ -769,6 +769,10 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
     }
     if (revents & POLLOUT)
         r |= MIME_NET_WRITE;
+#ifndef __APPLE__
+    if ((revents & (POLLRDHUP | POLLHUP)) && s->stream && !s->listening)
+        r |= MIME_NET_RDHUP;
+#endif
     if (revents & (POLLERR | POLLHUP)) {
         int e = 0;
         socklen_t el = sizeof(e);
@@ -801,6 +805,9 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         socks[i] = lookup(entries[i].socket);
         fds[i].fd = socks[i] ? socks[i]->fd : -1;
         fds[i].events = POLLIN | POLLOUT;
+#ifndef __APPLE__
+        fds[i].events |= POLLRDHUP;
+#endif
         fds[i].revents = 0;
         if (socks[i] && socks[i]->polled == generation) {
             fds[i].fd = -1;
@@ -829,7 +836,9 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         e->error = error;
         bool read_done = e->revents & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
         bool write_done = e->revents & (MIME_NET_WRITE | MIME_NET_ERROR | MIME_NET_INVALID);
-        if (((e->events & MIME_NET_READ) && read_done) || ((e->events & MIME_NET_WRITE) && write_done))
+        bool hup_done = e->revents & (MIME_NET_RDHUP | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
+        if (((e->events & MIME_NET_READ) && read_done) || ((e->events & MIME_NET_WRITE) && write_done) ||
+            ((e->events & MIME_NET_RDHUP) && hup_done))
             ready++;
         if (!arm || !socks[i])
             continue;
@@ -847,7 +856,7 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
             ev.events |= EPOLLIN;
         if (e->events & MIME_NET_WRITE)
             ev.events |= EPOLLOUT;
-        if ((e->events & (MIME_NET_READ | MIME_NET_WRITE)) &&
+        if ((e->events & (MIME_NET_READ | MIME_NET_WRITE | MIME_NET_RDHUP)) &&
             epoll_ctl(g_kq, EPOLL_CTL_MOD, fds[i].fd, &ev) != 0 && errno == ENOENT)
             epoll_ctl(g_kq, EPOLL_CTL_ADD, fds[i].fd, &ev);
 #endif

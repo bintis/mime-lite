@@ -3,6 +3,7 @@
  * an irqfd routed as MSI; port-write hypercalls exchange registers through kvm_run.
  */
 #include "../vmm/vmm.h"
+#include "../codec.h"
 #include "../vmm/pci.h"
 
 #include "../rom.h"
@@ -301,6 +302,11 @@ static bool load_cpuid(MimeVm *vm)
             e->edx |= host[3] & (1u << 28);
             e->ecx |= host[2] & (1u << 3);
         }
+        if (e->function == 6) {
+            /* kvm clears Hardware Coordination Feedback (APERF/MPERF) even when the host processor supports it. */
+            host_cpuid(6, 0, host);
+            e->ecx |= host[2] & 1u;
+        }
         if (e->function == 7) {
             /* kvm emulates features of its own, umip on this processor: the guest has none the host lacks. */
             host_cpuid(7, e->index, host);
@@ -430,6 +436,32 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     }
     struct kvm_enable_cap triple = {.cap = KVM_CAP_X86_TRIPLE_FAULT_EVENT};
     int triple_event = ioctl(vm->vm_fd, KVM_ENABLE_CAP, &triple) == 0;
+#ifdef KVM_X86_SET_MSR_FILTER
+    /*
+     * No paravirtual hypervisor is advertised in CPUID, so Hyper-V (0x40000000..0x400001ff) and KVM
+     * (0x4b564d00..0x4b564d0f, 0x11..0x12) synthetic MSRs must fault with #GP(0) just like on bare metal.
+     */
+    static uint8_t msr_deny_bitmap[0x200 / 8];
+    struct kvm_msr_filter msr_filter = {
+        .flags = KVM_MSR_FILTER_DEFAULT_ALLOW,
+        .ranges = {
+            {.flags = KVM_MSR_FILTER_READ | KVM_MSR_FILTER_WRITE,
+             .nmsrs = 0x200,
+             .base = 0x40000000u,
+             .bitmap = msr_deny_bitmap},
+            {.flags = KVM_MSR_FILTER_READ | KVM_MSR_FILTER_WRITE,
+             .nmsrs = 0x10,
+             .base = 0x4b564d00u,
+             .bitmap = msr_deny_bitmap},
+            {.flags = KVM_MSR_FILTER_READ | KVM_MSR_FILTER_WRITE,
+             .nmsrs = 2,
+             .base = 0x11u,
+             .bitmap = msr_deny_bitmap},
+        },
+    };
+    if (ioctl(vm->vm_fd, KVM_X86_SET_MSR_FILTER, &msr_filter) != 0)
+        mime_warn("KVM_X86_SET_MSR_FILTER failed: %s", strerror(errno));
+#endif
     if (!triple_event)
         mime_error("kvm cannot report the state of a triple fault: %s", strerror(errno));
     g_xapic = host_wants_xapic(vm->vcpu_count);
@@ -518,6 +550,7 @@ void mime_vm_shutdown(MimeVm *vm)
      */
     mime_audio_close_all();
     mime_camera_close_all();
+    mime_codec_close_all();
     mime_vk_close_all();
     mime_gpu_close_all();
 }
@@ -802,7 +835,6 @@ static void *vcpu_main(void *arg)
         vm->boot->boot_filetime = mime_unix_to_filetime(now);
         vm->boot->boot_counter = __rdtsc();
     }
-
     /* the boot CPU waits for all vCPUs to exist; secondary CPUs wait for the guest to start them. */
     pthread_mutex_lock(&vm->lock);
     vm->vcpus_created++;

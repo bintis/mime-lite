@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "../codec.h"
 #include "input_queue.h"
 
 #include "../identity.h"
@@ -243,6 +244,7 @@ void mime_vm_destroy(MimeVm *vm)
     }
     mime_fs_close_all(vm);
     mime_net_close_all();
+    mime_codec_close_all();
     /* vulkan connections import guest memory into the driver: they go before it is unmapped. */
     mime_vk_close_all();
     mime_lazy_free(&vm->rom);

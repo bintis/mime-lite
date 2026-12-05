@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "../codec.h"
 
 #include <sys/mman.h>
 
@@ -12,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef struct LineBuffer {
     char data[4096];
@@ -237,7 +239,12 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         mime_vm_request_stop(vm, 2);
         break;
     }
+    case MIME_HC_BOOT_STATUS:
+        mime_vm_boot_status(vm, regs[1], regs[3] ? mime_vm_phys(vm, regs[2], regs[3]) : nullptr, regs[3]);
+        break;
     case MIME_HC_HALT:
+        /* a machine that powers off on its own booted well. */
+        mime_vm_boot_status(vm, MIME_BOOT_ACCEPTED, nullptr, 0);
         if (regs[2]) {
             memcpy(vm->restart_by, &regs[3], 16);
             vm->restart_by[16] = 0;
@@ -613,6 +620,53 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_CAMERA_CLOSE:
         mime_camera_close(regs[1]);
+        break;
+    case MIME_HC_TPM: {
+        uint64_t op = regs[1];
+        if (op == MIME_TPM_OP_PRESENT) {
+            value = vm->tpm_fd >= 0 ? 1 : 0;
+            break;
+        }
+        if (op == MIME_TPM_OP_SUBMIT) {
+            if (vm->tpm_fd < 0) {
+                status = MIME_HC_STATUS_UNSUPPORTED;
+                break;
+            }
+            uint64_t in_pa = regs[2], in_len = regs[3], out_pa = regs[4], out_cap = regs[5];
+            if (!in_len || in_len > 4096 || !out_cap || out_cap > 4096) {
+                status = MIME_HC_STATUS_INVALID;
+                break;
+            }
+            const uint8_t *in = mime_vm_phys(vm, in_pa, (size_t)in_len);
+            uint8_t *out = mime_vm_phys(vm, out_pa, (size_t)out_cap);
+            if (!in || !out) {
+                status = MIME_HC_STATUS_INVALID;
+                break;
+            }
+            uint8_t cmd_copy[4096], rsp[4096];
+            memcpy(cmd_copy, in, (size_t)in_len);
+            pthread_mutex_lock(&vm->tpm_lock);
+            ssize_t w = write(vm->tpm_fd, cmd_copy, (size_t)in_len);
+            ssize_t r = (w == (ssize_t)in_len) ? read(vm->tpm_fd, rsp, sizeof(rsp)) : -1;
+            pthread_mutex_unlock(&vm->tpm_lock);
+            if (r < 10) {
+                status = MIME_HC_STATUS_IO_ERROR;
+                break;
+            }
+            if ((uint64_t)r > out_cap) {
+                value = (uint64_t)r;
+                status = MIME_HC_STATUS_NO_MEMORY;
+                break;
+            }
+            memcpy(out, rsp, (size_t)r);
+            value = (uint64_t)r;
+            break;
+        }
+        status = MIME_HC_STATUS_INVALID;
+        break;
+    }
+    case MIME_HC_CODEC:
+        status = mime_codec_hcall(vm, regs, &value);
         break;
     case MIME_HC_CAMERA_CONTROL:
         status = mime_camera_control(vm, regs[1]);

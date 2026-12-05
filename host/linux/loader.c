@@ -20,8 +20,20 @@
 #define PTE_D (1ull << 6)
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ull
 
+#define IMAGE_SCN_CNT_UNINITIALIZED_DATA 0x00000080u
+#define IMAGE_SCN_MEM_DISCARDABLE 0x02000000u
 #define IMAGE_SCN_MEM_EXECUTE 0x20000000u
 #define IMAGE_SCN_MEM_WRITE 0x80000000u
+
+/*
+ * the kernel of windows has sections that only pad the next one to a large page, Pad1 to Pad4, with nothing in the
+ * file and marked to be discarded: MiFreeKernelPadSections of ntoskrnl 26300 frees them while the system starts, so
+ * their addresses are not mapped on a running machine. they are never mapped here.
+ */
+static bool is_padding(uint32_t chars)
+{
+    return (chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA) && (chars & IMAGE_SCN_MEM_DISCARDABLE);
+}
 
 typedef struct TableAlloc {
     MimeVm *vm;
@@ -170,18 +182,28 @@ bool mime_vm_load_kernel(MimeVm *vm)
     uint8_t *image = mime_vm_phys(vm, kernel_phys, span);
     if (!image)
         goto out;
-    memset(image, 0, span);
+    memset(image, 0, MIME_ALIGN_UP((uint64_t)headers_size, MIME_PAGE_SIZE));
     memcpy(image, file, MIME_MIN((size_t)headers_size, file_size));
 
+    /*
+     * the image is as large as the kernel of windows and mostly empty. the memory of the machine starts as zeros, and
+     * what a section has past its bytes of the file stays zeros when nothing can write it, so only the bytes of the
+     * file and the sections that can be written are cleared: the host backs no memory for the rest.
+     */
     for (uint16_t i = 0; i < nsections; i++) {
         const uint8_t *s = sections + i * 40;
         uint32_t vsize = rd32(s + 8);
         uint32_t rva = rd32(s + 12);
         uint32_t raw_size = rd32(s + 16);
         uint32_t raw_ptr = rd32(s + 20);
+        uint32_t chars = rd32(s + 36);
         uint32_t copy = MIME_MIN(raw_size, vsize ? vsize : raw_size);
         if ((uint64_t)rva + MIME_MAX(vsize, copy) > span || (uint64_t)raw_ptr + copy > file_size)
             goto out;
+        if (is_padding(chars))
+            continue;
+        uint64_t clear = chars & IMAGE_SCN_MEM_WRITE ? MIME_MAX(vsize, copy) : copy;
+        memset(image + rva, 0, MIME_MIN(MIME_ALIGN_UP(clear, MIME_PAGE_SIZE), span - rva));
         memcpy(image + rva, file + raw_ptr, copy);
     }
 
@@ -191,14 +213,20 @@ bool mime_vm_load_kernel(MimeVm *vm)
         goto out;
     }
 
-    /* page tables follow the kernel: 256 kernel root entries, a 2 MiB-page RAM physmap, ROM and kernel pages. */
+    /*
+     * page tables follow the kernel: pre-populate only the kernel PML4 slots Mime actually maps (physmap, self-map,
+     * KUSER_SHARED_DATA, kernel, system VA), leaving unused kernel PML4 slots unmapped as on Windows.
+     */
     uint64_t tables = MIME_ALIGN_UP(kernel_phys + span, 1ull << 21);
-    uint64_t table_pages = 1 + 256 + (vm->ram_size >> 30) + 2 + (boot->rom_size >> 21) + 2 + (span >> 21) + 10;
+    uint64_t table_pages = 1 + 16 + (vm->ram_size >> 30) + 2 + (boot->rom_size >> 21) + 2 + (span >> 21) + 10;
     TableAlloc ta = {vm, tables, tables + table_pages * MIME_PAGE_SIZE};
     uint64_t root = alloc_table(&ta);
     uint64_t *root_table = table_ptr(&ta, root);
-    for (int i = 256; i < 512; i++)
-        root_table[i] = alloc_table(&ta) | PTE_P | PTE_RW | PTE_A;
+    static const int kernel_slots[] = {256, 495, 496, 498, 499, 501};
+    for (size_t i = 0; i < sizeof(kernel_slots) / sizeof(kernel_slots[0]); i++)
+        root_table[kernel_slots[i]] = alloc_table(&ta) | PTE_P | PTE_RW | PTE_A;
+    /* slot 493 (0x1ED) is the recursive self-map PML4 entry (PTE_BASE = 0xFFFFF68000000000), as on Windows. */
+    root_table[493] = root | PTE_P | PTE_RW | PTE_A | PTE_D | PTE_NX;
     map_physmap(&ta, root, boot->ram_base, boot->ram_size);
     map_rom(&ta, root, boot->rom_phys, MIME_ALIGN_UP(boot->rom_size, MIME_PAGE_SIZE));
     map_windows(&ta, root);
@@ -212,6 +240,8 @@ bool mime_vm_load_kernel(MimeVm *vm)
         uint32_t vsize = rd32(s + 8);
         uint32_t rva = rd32(s + 12);
         uint32_t chars = rd32(s + 36);
+        if (is_padding(chars))
+            continue;
         uint64_t attrs = PTE_G | PTE_D;
         if (!(chars & IMAGE_SCN_MEM_EXECUTE))
             attrs |= PTE_NX;

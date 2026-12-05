@@ -52,6 +52,63 @@ static void parse_uuid(const char *text, uint8_t out[16])
     }
 }
 
+/*
+ * the boot manager's record, state/boot-status: "pending" from the start of a boot until the guest accepts it or
+ * powers off, "driver <key>" while a driver programs installed starts. a boot that a driver broke leaves its key there,
+ * which goes to state/boot-blocked for the kernel to leave that driver out from then on, as startup repair disables
+ * it; an update of the driver gives it another key.
+ */
+static void boot_record(MimeVm *vm, const char *name, char *path, size_t size)
+{
+    mime_path_join(path, size, vm->paths->state, name);
+}
+
+static void boot_status(MimeVm *vm)
+{
+    char path[MIME_PATH_MAX], blocked_path[MIME_PATH_MAX];
+    boot_record(vm, "boot-status", path, sizeof(path));
+    boot_record(vm, "boot-blocked", blocked_path, sizeof(blocked_path));
+    size_t size = 0, blocked_size = 0;
+    char *text = mime_read_file(path, &size);
+    char *blocked = mime_read_file(blocked_path, &blocked_size);
+    vm->boot->last_boot_failed = text && ((size >= 7 && !memcmp(text, "pending", 7)) || (size > 7 && !memcmp(text, "driver ", 7)));
+    if (text && size > 7 && !memcmp(text, "driver ", 7)) {
+        char *grown = realloc(blocked, blocked_size + size - 7 + 2);
+        if (grown) {
+            blocked = grown;
+            memcpy(blocked + blocked_size, text + 7, size - 7);
+            blocked_size += size - 7;
+            blocked[blocked_size++] = '\n';
+            mime_write_file(blocked_path, blocked, blocked_size);
+        }
+        /* that driver is left out now, so the boot need not lose the others. */
+        vm->boot->last_boot_failed = 0;
+    }
+    if (blocked) {
+        size_t keep = blocked_size < sizeof(vm->boot->blocked_drivers) - 1 ? blocked_size : sizeof(vm->boot->blocked_drivers) - 1;
+        memcpy(vm->boot->blocked_drivers, blocked, keep);
+        vm->boot->blocked_drivers[keep] = 0;
+    }
+    free(text);
+    free(blocked);
+    mime_write_file(path, "pending", 7);
+}
+
+void mime_vm_boot_status(MimeVm *vm, uint64_t what, const char *key, size_t length)
+{
+    char path[MIME_PATH_MAX];
+    boot_record(vm, "boot-status", path, sizeof(path));
+    if (what == MIME_BOOT_ACCEPTED) {
+        mime_write_file(path, "accepted", 8);
+    } else if (what == MIME_BOOT_DRIVER_DONE) {
+        mime_write_file(path, "pending", 7);
+    } else if (what == MIME_BOOT_DRIVER_START && key && length && length < 256 && !memchr(key, '\n', length)) {
+        char text[264] = "driver ";
+        memcpy(text + 7, key, length);
+        mime_write_file(path, text, 7 + length);
+    }
+}
+
 static void fill_identity(MimeVm *vm)
 {
     MimeBootInfo *boot = vm->boot;
@@ -104,6 +161,7 @@ bool mime_vm_init_boot(MimeVm *vm)
     boot->magic = MIME_BOOT_MAGIC;
     boot->version = MIME_ABI_VERSION;
     boot->size = sizeof(MimeBootInfo);
+    boot_status(vm);
     boot->ram_base = MIME_RAM_BASE;
     boot->ram_size = vm->ram_size;
     boot->shared_phys = MIME_RAM_BASE + MIME_LAYOUT_SHARED;

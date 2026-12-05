@@ -204,16 +204,24 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
     }
     /* memory past the host's goes to a page file on disk, as on windows, and swapon is root only. */
     int pagefile = mime_pagefile_prepare(paths);
+    /* hardware TPM 2.0 resource manager, root/tss only. */
+    int tpm_fd = open("/dev/tpmrm0", O_RDWR | O_CLOEXEC);
     /* everything else, the files of the machine and the machine itself, is the user's. */
     bool saved = mime_invoker_drop() && mime_paths_ensure(paths) && mime_firmware_save(paths, firmware, size) &&
                  mime_pci_save(paths, pci, pci_size);
     free(firmware);
     free(pci);
     if (!saved) {
+        if (tpm_fd >= 0)
+            close(tpm_fd);
         mime_pagefile_release(pagefile, false);
         return 1;
     }
+    mime_instance_set_tpm_fd(tpm_fd);
     int r = machine_up(paths, false);
+    mime_instance_set_tpm_fd(-1);
+    if (tpm_fd >= 0)
+        close(tpm_fd);
     mime_pagefile_release(pagefile, r == 0);
     return r;
 #else
@@ -395,8 +403,9 @@ static int machine_down(const MimePaths *paths, const MimeIpcStop *stop, bool qu
     MimeIpcHeader h;
     void *payload;
     /* the daemon closes the connection once the guest has powered off. */
-    uint64_t guest_ms = MIME_SHUTDOWN_DEFAULT_MS;
-    uint64_t give_up = mime_now_ns() + (guest_ms + 20000) * 1000000ull;
+    bool force = (stop->flags & MIME_SHUTDOWN_FORCE) != 0;
+    uint64_t wait_ms = force ? 10000 : (MIME_SHUTDOWN_DEFAULT_MS + 20000);
+    uint64_t give_up = mime_now_ns() + wait_ms * 1000000ull;
     for (;;) {
         struct pollfd p = {.fd = fd, .events = POLLIN};
         int64_t left = (int64_t)(give_up - mime_now_ns()) / 1000000;
@@ -407,10 +416,13 @@ static int machine_down(const MimePaths *paths, const MimeIpcStop *stop, bool qu
         free(payload);
     }
     close(fd);
-    uint64_t deadline = mime_now_ns() + 10ull * 1000000000ull;
+    uint64_t deadline = mime_now_ns() + (force ? 1ull : 10ull) * 1000000000ull;
     while (pid > 0 && kill(pid, 0) == 0 && mime_now_ns() < deadline)
         usleep(2000);
     if (pid > 0 && kill(pid, 0) == 0) {
+        /* capture vCPU state in vmm.log before killing a wedged VM so deadlocks can be diagnosed. */
+        kill(pid, SIGUSR1);
+        usleep(300000);
         kill(pid, SIGKILL);
         /* the lock goes with the process, which a machine starting next waits for. */
         deadline = mime_now_ns() + 2ull * 1000000000ull;

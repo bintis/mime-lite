@@ -469,7 +469,66 @@ typedef struct MimeBootInfo {
     uint32_t gpu_count;
     uint32_t wheel_lines; /* the lines a notch of the wheel scrolls on the host, 0 when its desktop has no such setting. */
     MimeBootGpu gpus[MIME_BOOT_GPUS];
+    /* the last boot of this machine stopped before the guest accepted it, as a driver that broke the kernel does. */
+    uint32_t last_boot_failed;
+    uint32_t pad2;
+    /* the drivers a boot broke in while they started, "service:timestamp:size" lines the kernel leaves out. */
+    char blocked_drivers[1024];
 } MimeBootInfo;
+
+/* MIME_HC_TPM operations. */
+enum {
+    MIME_TPM_OP_PRESENT = 0, /* () -> 1 when the host exposed a hardware TPM 2.0, 0 otherwise */
+    MIME_TPM_OP_SUBMIT = 1,  /* (in_pa, in_len, out_pa, out_cap) -> response bytes */
+};
+
+/* MIME_HC_CODEC operations (host-accelerated Media Foundation H.264 / AAC decoders). */
+enum {
+    MIME_CODEC_ID_H264 = 1,
+    MIME_CODEC_ID_AAC  = 2,
+};
+
+enum {
+    MIME_CODEC_OP_OPEN = 0,        /* (op, cfg_pa, cfg_len, 0, 0, 0) -> handle */
+    MIME_CODEC_OP_CLOSE = 1,       /* (op, handle, 0, 0, 0, 0) */
+    MIME_CODEC_OP_FLUSH = 2,       /* (op, handle, 0, 0, 0, 0) */
+    MIME_CODEC_OP_DRAIN = 3,       /* (op, handle, 0, 0, 0, 0) */
+    MIME_CODEC_OP_SEND_CHUNK = 4,  /* (op, handle, data_pa, len, reset, 0) -> buffered bytes */
+    MIME_CODEC_OP_SEND_COMMIT = 5, /* (op, handle, pts, duration, 0, 0) -> 0 ok / 1 again */
+    MIME_CODEC_OP_RECV = 6,        /* (op, handle, info_pa, 0, 0, 0) -> 0 ready / 1 need_more / 2 eof */
+    MIME_CODEC_OP_READ_CHUNK = 7,  /* (op, handle, offset, out_pa, len, 0) -> bytes read */
+};
+
+typedef struct MimeCodecConfig {
+    uint32_t codec_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t out_float;
+    uint32_t extradata_len;
+    uint32_t reserved;
+} MimeCodecConfig;
+
+typedef struct MimeCodecFrameInfo {
+    int64_t pts;
+    int64_t duration;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t sample_rate;
+    uint32_t channels;
+    uint32_t data_size;
+    uint32_t format_changed;
+    uint32_t reserved;
+} MimeCodecFrameInfo;
+
+/* MIME_HC_BOOT_STATUS */
+enum {
+    MIME_BOOT_ACCEPTED = 0,      /* the boot went well. */
+    MIME_BOOT_DRIVER_START = 1,  /* (pa, len) the key of a driver programs installed, about to start. */
+    MIME_BOOT_DRIVER_DONE = 2,   /* its entry returned. */
+};
 
 /*
  * embedded kernel, drivers, programs and mime's own DLLs. files are page-aligned for direct guest mapping; DLLs use 4K
@@ -580,6 +639,7 @@ typedef struct MimeReportRun {
 enum {
     MIME_HC_LOG = 0x01,         /* (pa, len) */
     MIME_HC_PANIC = 0x02,       /* (pa, len) */
+    MIME_HC_BOOT_STATUS = 0x03,   /* (MIME_BOOT_*, pa, len) the boot record the host keeps, see MimeBootInfo.blocked_drivers */
     MIME_HC_HALT = 0x04,        /* (exit_code, restart, asker[2]) machine powered off; restart starts it again, asker is the image name of who asked */
     MIME_HC_CTRL_RECV = 0x05,   /* (pa, capacity) -> length, 0 when empty */
     MIME_HC_CTRL_SEND = 0x06,   /* (pa, len) */
@@ -631,6 +691,8 @@ enum {
     MIME_HC_FS_SPARSE = 0x71,    /* handle, MIME_FS_SPARSE_* op, start, end, pa and capacity in MimeFsRange entries: allocates the holes of the file, zeroes a range of it, punching what whole MIME_FS_SPARSE_UNIT pieces it covers when the op says so, or lists the ranges that hold data and returns their count. */
     MIME_HC_FS_OBJECT_ID = 0x6F, /* handle, pa of 16 bytes and create: the object id stored with the file. with create, the bytes at pa are stored when it has none. MIME_HC_STATUS_NOT_FOUND for a file without one, MIME_HC_STATUS_INVALID where none can be stored. */
     MIME_HC_FS_WINDOW_LOST = 0xA0, /* (pa of MimeWindowLost) the next range of window pages whose file lost them, after MIME_IRQ_WINDOW */
+    MIME_HC_TPM = 0xA1,            /* (MIME_TPM_OP_*, in_pa, in_len, out_pa, out_cap) host TPM 2.0 passthrough (/dev/tpmrm0 + WBCL) */
+    MIME_HC_CODEC = 0xA2,          /* (MIME_CODEC_OP_*, ...) host H.264 / AAC codec decode for Media Foundation MFTs */
 
     MIME_HC_WIN_CREATE = 0x20,  /* (window_id) */
     MIME_HC_WIN_DESTROY = 0x21, /* (window_id) */
@@ -794,11 +856,12 @@ enum {
     MIME_NET_HUP = 1u << 2,     /* the stream ended and nothing is left to read. */
     MIME_NET_ERROR = 1u << 3,   /* the pending socket error, taken into error. */
     MIME_NET_INVALID = 1u << 4, /* no such socket. */
+    MIME_NET_RDHUP = 1u << 5,   /* the peer ended the stream, data may still wait. linux only. */
 };
 
 typedef struct MimeNetPoll {
     uint32_t socket;
-    uint16_t events; /* MIME_NET_READ and MIME_NET_WRITE to count and watch, revents has every state. */
+    uint16_t events; /* MIME_NET_READ, MIME_NET_WRITE and MIME_NET_RDHUP to count and watch, revents has every state. */
     uint16_t revents;
     int32_t error;
 } MimeNetPoll;
