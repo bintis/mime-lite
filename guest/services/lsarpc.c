@@ -94,6 +94,89 @@ long WINAPI lsarpc_LsarOpenPolicy2_s(LSAPR_SERVER_NAME SystemName, LSAPR_OBJECT_
     return 0;
 }
 
+static BOOL policy_string(RPC_UNICODE_STRING *out, const WCHAR *text)
+{
+    size_t n = text ? wcslen(text) : 0;
+    out->Length = (unsigned short)(n * sizeof(WCHAR));
+    out->MaximumLength = (unsigned short)((n + (n ? 1 : 0)) * sizeof(WCHAR));
+    out->Buffer = nullptr;
+    if (!n)
+        return TRUE;
+    out->Buffer = MIDL_user_allocate(out->MaximumLength);
+    if (!out->Buffer)
+        return FALSE;
+    memcpy(out->Buffer, text, out->MaximumLength);
+    return TRUE;
+}
+
+/*
+ * what a workgroup machine answers, measured on windows: its account domain is the computer and its sid, the
+ * primary and dns domains are WORKGROUP with no sid, and the server is a primary one.
+ */
+static long query_policy(LSAR_HANDLE handle, POLICY_INFORMATION_CLASS klass, LSAPR_POLICY_INFORMATION **out)
+{
+    *out = nullptr;
+    if (!policy_of(handle))
+        return (long)STATUS_INVALID_HANDLE_;
+    if (klass != PolicyPrimaryDomainInformation && klass != PolicyAccountDomainInformation &&
+        klass != PolicyLsaServerRoleInformation && klass != PolicyDnsDomainInformation &&
+        klass != PolicyDnsDomainInformationInt && klass != PolicyLocalAccountDomainInformation)
+        return (long)STATUS_INVALID_PARAMETER_;
+    LSAPR_POLICY_INFORMATION *info = MIDL_user_allocate(sizeof(*info));
+    if (!info)
+        return (long)STATUS_NO_MEMORY_;
+    memset(info, 0, sizeof(*info));
+    *out = info;
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1], user[64];
+    DWORD chars = RTL_NUMBER_OF(computer);
+    if (!GetComputerNameW(computer, &chars))
+        computer[0] = 0;
+    BYTE sid[68];
+    BOOL ok = TRUE;
+    switch (klass) {
+    case PolicyAccountDomainInformation:
+    case PolicyLocalAccountDomainInformation: {
+        LSAPR_POLICY_ACCOUNT_DOM_INFO *a = klass == PolicyAccountDomainInformation ? &info->PolicyAccountDomainInfo
+                                                                                    : &info->PolicyLocalAccountDomainInfo;
+        ok = policy_string(&a->DomainName, computer);
+        if (ok && LsaMachineUser(sid, user)) {
+            sid[1]--;
+            DWORD size = 8 + sid[1] * sizeof(DWORD);
+            a->DomainSid = MIDL_user_allocate(size);
+            ok = a->DomainSid != nullptr;
+            if (ok)
+                memcpy(a->DomainSid, sid, size);
+        }
+        break;
+    }
+    case PolicyPrimaryDomainInformation:
+        ok = policy_string(&info->PolicyPrimaryDomainInfo.Name, L"WORKGROUP");
+        break;
+    case PolicyLsaServerRoleInformation:
+        info->PolicyServerRoleInfo.LsaServerRole = PolicyServerRolePrimary;
+        break;
+    default: {
+        LSAPR_POLICY_DNS_DOMAIN_INFO *d = klass == PolicyDnsDomainInformation ? &info->PolicyDnsDomainInfo
+                                                                               : &info->PolicyDnsDomainInfoInt;
+        ok = policy_string(&d->Name, L"WORKGROUP");
+        break;
+    }
+    }
+    return ok ? 0 : (long)STATUS_NO_MEMORY_;
+}
+
+long WINAPI lsarpc_LsarQueryInformationPolicy_s(LSAR_HANDLE PolicyHandle, POLICY_INFORMATION_CLASS InformationClass,
+                                                LSAPR_POLICY_INFORMATION **PolicyInformation)
+{
+    return query_policy(PolicyHandle, InformationClass, PolicyInformation);
+}
+
+long WINAPI lsarpc_LsarQueryInformationPolicy2_s(LSAR_HANDLE PolicyHandle, POLICY_INFORMATION_CLASS InformationClass,
+                                                 LSAPR_POLICY_INFORMATION **PolicyInformation)
+{
+    return query_policy(PolicyHandle, InformationClass, PolicyInformation);
+}
+
 long WINAPI lsarpc_LsarClose_s(LSAR_HANDLE *ObjectHandle)
 {
     if (!policy_of(*ObjectHandle))
@@ -312,10 +395,10 @@ long WINAPI lsarpc_CredrDelete_s(LSAPR_SERVER_NAME ServerName, unsigned short *T
         return (long)STATUS_NOT_IMPLEMENTED_;                              \
     }
 #define UNSERVED \
-    X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) \
+    X(1) X(2) X(3) X(4) X(5) X(6) X(8) X(9) X(10) X(11) X(12) \
     X(13) X(14) X(15) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(24) \
     X(25) X(26) X(27) X(28) X(29) X(30) X(34) X(35) X(36) X(37) X(38) X(39) \
-    X(40) X(41) X(42) X(43) X(45) X(46) X(47) X(48) X(49) X(50) X(51) X(52) \
+    X(40) X(41) X(42) X(43) X(45) X(47) X(48) X(49) X(50) X(51) X(52) \
     X(53) X(54) X(55) X(56) X(57) X(58) X(59) \
     X(67) X(68) X(70) X(71) X(72) X(73) X(74) X(75) X(76) \
     X(77) X(78) X(79) X(80) X(81) X(83) X(84) X(85) X(86) X(87) X(88) \

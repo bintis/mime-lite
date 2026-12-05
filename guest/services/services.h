@@ -379,6 +379,15 @@ DWORD NotifyAttach(CLIENT *client, HANDLE pipe);
 void NotifyFlush(CLIENT *client);
 
 /* access.c */
+/* the parts of a descriptor windows' manager reads and writes, the protected and unprotected flags left out. */
+#define SCM_SECURITY_INFORMATION 0x9Fu
+#define PROCESS_TRUST_LABEL_SECURITY_INFORMATION_ 0x80u
+NTSYSAPI NTSTATUS NTAPI RtlQuerySecurityObject(PSECURITY_DESCRIPTOR object, DWORD information,
+                                               PSECURITY_DESCRIPTOR result, ULONG length, PULONG needed);
+NTSYSAPI NTSTATUS NTAPI RtlSetSecurityObject(DWORD information, PSECURITY_DESCRIPTOR modification,
+                                             PSECURITY_DESCRIPTOR *object, const GENERIC_MAPPING *mapping,
+                                             HANDLE token);
+NTSYSAPI BOOLEAN NTAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR sd, ULONG length, DWORD required);
 void AccessInit(void);
 PSECURITY_DESCRIPTOR AccessDefaultServiceSd(void);
 extern PSECURITY_DESCRIPTOR g_manager_sd;
@@ -390,7 +399,9 @@ BOOL AccessClientIsAdmin(HANDLE pipe);
 DWORD AccessReadSd(SERVICE *s);
 DWORD AccessWriteSd(SERVICE *s);
 DWORD AccessQuerySd(PSECURITY_DESCRIPTOR sd, DWORD information, void *out, DWORD size, DWORD *needed);
-DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sd, DWORD information, PSECURITY_DESCRIPTOR modification);
+DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sd, DWORD information, PSECURITY_DESCRIPTOR modification,
+                  const GENERIC_MAPPING *mapping, HANDLE token);
+DWORD AccessClientToken(HANDLE pipe, HANDLE *token);
 HANDLE AccessServiceToken(SERVICE *s, const WCHAR *const *sid_names, DWORD sid_count, PSECURITY_DESCRIPTOR *process_sd,
                           DWORD *error);
 PVOID AccessAcquirePrivilege(const WCHAR *name);
@@ -437,9 +448,12 @@ DWORD MainRpcRequest(DWORD pid, DWORD op, SCM_WRITER *request, SCM_WRITER *reply
 void RpcStart(void);
 /* lsalookup.c: the lookup interface of the lsa over ncalrpc:[lsapolicylookup]. */
 void LsaLookupStart(void);
+void SamStart(void);
 BOOL LsaMachineUser(BYTE sid[68], WCHAR name[64]);
 /* lsarpc.c: the policy interface of the lsa over ncalrpc:[LSARPC_ENDPOINT]. */
 void LsaPolicyStart(void);
+/* sspirpc.c: the sspi interface over ncalrpc:[lsasspirpc] and \SECURITY\LSA_AUTHENTICATION_INITIALIZED. */
+void SspiRpcStart(void);
 void DpapiStart(void);
 /* dpapi.c: blobs of the data protection service for the security authority itself, in memory of MIDL_user_allocate. */
 DWORD DpapiProtect(DWORD flags, const WCHAR *description, const BYTE *in, DWORD in_size, const BYTE *entropy,

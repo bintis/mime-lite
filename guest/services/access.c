@@ -26,12 +26,13 @@ static PSECURITY_DESCRIPTOR g_default_service_sd;
 /*
  * windows' default descriptors. the manager lets everyone connect, interactive users and services list and read, the
  * system also change the boot configuration, and administrators do everything. a service lets the system and
- * administrators do what they need, and interactive users and services query, interrogate and send user controls.
+ * administrators do what they need, and interactive users and services query, interrogate and send user controls;
+ * everyone is audited for failed attempts at any right.
  */
 static const WCHAR g_manager_sddl[] =
     L"O:SYG:SYD:(A;;CC;;;AU)(A;;CCLCRPRC;;;IU)(A;;CCLCRPRC;;;SU)(A;;CCLCRPWPRC;;;SY)(A;;KA;;;BA)(A;;CC;;;AC)";
 static const WCHAR g_service_sddl[] = L"O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
-                                      L"(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+                                      L"(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)";
 
 /*
  * the privileges by luid, the table services.exe matches RequiredPrivileges against. LookupPrivilegeValueW of microsoft's
@@ -214,7 +215,10 @@ DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, con
     DWORD length = sizeof(privileges), got = 0;
     BOOL allowed = FALSE;
     ok = AccessCheck(sd, token, mask, &map, &privileges, &length, &got, &allowed);
-    error = ok ? (allowed ? 0 : ERROR_ACCESS_DENIED) : GetLastError();
+    /* a refusal carries its reason, ERROR_PRIVILEGE_NOT_HELD for the system security right without the privilege. */
+    error = ok ? (allowed ? 0 : GetLastError()) : GetLastError();
+    if (ok && !allowed && !error)
+        error = ERROR_ACCESS_DENIED;
     CloseHandle(token);
     if (!error)
         *granted = got;
@@ -249,39 +253,20 @@ DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars)
     return error;
 }
 
-/* the security information must only name the four parts that exist. */
+/* RtlQuerySecurityObject as windows' manager answers with it, a malformed descriptor being ERROR_GEN_FAILURE. */
 DWORD AccessQuerySd(PSECURITY_DESCRIPTOR sd, DWORD information, void *out, DWORD size, DWORD *needed)
 {
-    BOOL present, defaulted;
-    PSID owner = nullptr, group = nullptr;
-    PVOID dacl = nullptr, sacl = nullptr;
-    BYTE absolute[SECURITY_DESCRIPTOR_MIN_LENGTH_];
-    if (!InitializeSecurityDescriptor(absolute, 1))
-        return GetLastError();
-    if (information & OWNER_SECURITY_INFORMATION) {
-        GetSecurityDescriptorOwner(sd, &owner, &defaulted);
-        SetSecurityDescriptorOwner(absolute, owner, defaulted);
-    }
-    if (information & GROUP_SECURITY_INFORMATION) {
-        GetSecurityDescriptorGroup(sd, &group, &defaulted);
-        SetSecurityDescriptorGroup(absolute, group, defaulted);
-    }
-    if (information & DACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted);
-        SetSecurityDescriptorDacl(absolute, present, dacl, defaulted);
-    }
-    if (information & SACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorSacl(sd, &present, &sacl, &defaulted);
-        SetSecurityDescriptorSacl(absolute, present, sacl, defaulted);
-    }
-    DWORD length = size;
-    if (MakeSelfRelativeSD(absolute, out, &length)) {
-        *needed = length;
-        return ERROR_SUCCESS;
-    }
-    DWORD error = GetLastError();
+    ULONG length = 0;
+    memset(out, 0, size);
+    NTSTATUS status = RtlQuerySecurityObject(sd, information, out, size, &length);
     *needed = length;
-    return error == ERROR_INSUFFICIENT_BUFFER ? ERROR_INSUFFICIENT_BUFFER : error;
+    if (NT_SUCCESS(status))
+        return ERROR_SUCCESS;
+    if (status == STATUS_BUFFER_TOO_SMALL)
+        return ERROR_INSUFFICIENT_BUFFER;
+    if (status == (NTSTATUS)0xC00000E7)
+        return ERROR_GEN_FAILURE;
+    return RtlNtStatusToDosError(status);
 }
 
 /* ------------------------------------------------------------------ service process tokens */
@@ -801,50 +786,43 @@ DWORD AccessRemovePrivileges(HANDLE token, const WCHAR *const *lists, DWORD coun
     return 0;
 }
 
-/* replaces the descriptor parts the information names with the modification's. */
-DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sdp, DWORD information, PSECURITY_DESCRIPTOR modification)
+/*
+ * RtlSetSecurityObject over a heap copy, as windows' manager merges a modification, so protected and auto inherited
+ * flags carry over. the token gives the owner a client may set.
+ */
+DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sdp, DWORD information, PSECURITY_DESCRIPTOR modification,
+                  const GENERIC_MAPPING *mapping, HANDLE token)
 {
-    BOOL present = FALSE, defaulted = FALSE;
-    PSID owner = nullptr, group = nullptr;
-    PVOID dacl = nullptr, sacl = nullptr;
-    BOOL dacl_present = FALSE, sacl_present = FALSE;
-    PSECURITY_DESCRIPTOR old = *sdp;
-    GetSecurityDescriptorOwner(old, &owner, &defaulted);
-    GetSecurityDescriptorGroup(old, &group, &defaulted);
-    GetSecurityDescriptorDacl(old, &dacl_present, &dacl, &defaulted);
-    GetSecurityDescriptorSacl(old, &sacl_present, &sacl, &defaulted);
-    if (information & OWNER_SECURITY_INFORMATION)
-        GetSecurityDescriptorOwner(modification, &owner, &defaulted);
-    if (information & GROUP_SECURITY_INFORMATION)
-        GetSecurityDescriptorGroup(modification, &group, &defaulted);
-    if (information & DACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorDacl(modification, &present, &dacl, &defaulted);
-        dacl_present = present;
+    HANDLE heap = GetProcessHeap();
+    DWORD length = GetSecurityDescriptorLength(*sdp);
+    PSECURITY_DESCRIPTOR object = HeapAlloc(heap, 0, length);
+    if (!object)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(object, *sdp, length);
+    NTSTATUS status = RtlSetSecurityObject(information, modification, &object, mapping, token);
+    if (!NT_SUCCESS(status)) {
+        HeapFree(heap, 0, object);
+        return RtlNtStatusToDosError(status);
     }
-    if (information & SACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorSacl(modification, &present, &sacl, &defaulted);
-        sacl_present = present;
-    }
-    BYTE absolute[SECURITY_DESCRIPTOR_MIN_LENGTH_];
-    if (!InitializeSecurityDescriptor(absolute, 1))
-        return GetLastError();
-    SetSecurityDescriptorOwner(absolute, owner, FALSE);
-    SetSecurityDescriptorGroup(absolute, group, FALSE);
-    SetSecurityDescriptorDacl(absolute, dacl_present, dacl, FALSE);
-    SetSecurityDescriptorSacl(absolute, sacl_present, sacl, FALSE);
-    DWORD length = 0;
-    MakeSelfRelativeSD(absolute, nullptr, &length);
-    if (!length)
-        return GetLastError();
+    length = GetSecurityDescriptorLength(object);
     PSECURITY_DESCRIPTOR fresh = LocalAlloc(0, length);
+    if (fresh)
+        memcpy(fresh, object, length);
+    HeapFree(heap, 0, object);
     if (!fresh)
         return ERROR_NOT_ENOUGH_MEMORY;
-    if (!MakeSelfRelativeSD(absolute, fresh, &length)) {
-        DWORD error = GetLastError();
-        LocalFree(fresh);
-        return error;
-    }
-    LocalFree(old);
+    LocalFree(*sdp);
     *sdp = fresh;
     return ERROR_SUCCESS;
+}
+
+/* the token of the client, for the owner of a descriptor it sets. */
+DWORD AccessClientToken(HANDLE pipe, HANDLE *token)
+{
+    if (!impersonate(pipe))
+        return GetLastError();
+    BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, token);
+    DWORD error = ok ? 0 : GetLastError();
+    RevertToSelf();
+    return error;
 }

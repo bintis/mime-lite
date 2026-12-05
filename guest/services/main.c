@@ -1096,10 +1096,13 @@ static DWORD op_query_security(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w
     SCHANDLE *h = handle_any(cl, id);
     if (!h)
         return ERROR_INVALID_HANDLE;
+    if (!information || (information & ~SCM_SECURITY_INFORMATION))
+        return ERROR_INVALID_PARAMETER;
     DWORD access = 0;
-    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION))
+    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+                       LABEL_SECURITY_INFORMATION))
         access |= READ_CONTROL;
-    if (information & SACL_SECURITY_INFORMATION)
+    if (information & (SACL_SECURITY_INFORMATION | PROCESS_TRUST_LABEL_SECURITY_INFORMATION_))
         access |= ACCESS_SYSTEM_SECURITY;
     if (!need(h, access))
         return ERROR_ACCESS_DENIED;
@@ -1127,10 +1130,11 @@ static DWORD op_query_security(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w
     return error;
 }
 
-static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
+/* only the low bits of the information count, so the protected and unprotected flags are left to the descriptor. */
+static DWORD op_set_security(CONN *c, CLIENT *cl, SCM_READER *r)
 {
     UINT64 id = ScmGetU64(r);
-    DWORD information = ScmGetU32(r);
+    DWORD information = ScmGetU32(r) & SCM_SECURITY_INFORMATION;
     UINT32 length;
     const void *bytes = ScmGetBytes(r, &length);
     if (r->Failed || !bytes)
@@ -1140,35 +1144,39 @@ static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
     SCHANDLE *h = handle_any(cl, id);
     if (!h)
         return ERROR_INVALID_HANDLE;
-    DWORD access = 0;
-    if (information & DACL_SECURITY_INFORMATION)
-        access |= WRITE_DAC;
-    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
-        access |= WRITE_OWNER;
-    if (information & SACL_SECURITY_INFORMATION)
-        access |= ACCESS_SYSTEM_SECURITY;
-    if (!access || (information & ~(OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
-                                    SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)))
-        return ERROR_INVALID_PARAMETER;
-    if (!need(h, access))
-        return ERROR_ACCESS_DENIED;
+    if (!information)
+        return ERROR_SUCCESS;
     PSECURITY_DESCRIPTOR modification = LocalAlloc(0, length);
     if (!modification)
         return ERROR_NOT_ENOUGH_MEMORY;
     memcpy(modification, bytes, length);
-    if (!IsValidSecurityDescriptor(modification)) {
-        LocalFree(modification);
-        return ERROR_INVALID_SECURITY_DESCR_;
-    }
-    DWORD error;
-    if (h->Kind == SCH_SERVICE) {
+    /* the owner and group offsets of a self relative descriptor. */
+    const DWORD *offsets = modification;
+    DWORD error = ERROR_SUCCESS;
+    if (length < 20 || !RtlValidRelativeSecurityDescriptor(modification, length, information) ||
+        ((information & OWNER_SECURITY_INFORMATION) && !offsets[1]) ||
+        ((information & GROUP_SECURITY_INFORMATION) && !offsets[2]))
+        error = ERROR_INVALID_PARAMETER;
+    DWORD access = 0;
+    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION))
+        access |= WRITE_OWNER;
+    if (information & DACL_SECURITY_INFORMATION)
+        access |= WRITE_DAC;
+    if (information & (SACL_SECURITY_INFORMATION | PROCESS_TRUST_LABEL_SECURITY_INFORMATION_))
+        access |= ACCESS_SYSTEM_SECURITY;
+    if (!error && !need(h, access))
+        error = ERROR_ACCESS_DENIED;
+    HANDLE token = nullptr;
+    if (!error && (information & OWNER_SECURITY_INFORMATION))
+        error = AccessClientToken(c->Pipe, &token);
+    if (!error && h->Kind == SCH_SERVICE) {
         error = AccessReadSd(h->Service);
         if (!error)
-            error = AccessSetSd(&h->Service->Sd, information, modification);
+            error = AccessSetSd(&h->Service->Sd, information, modification, &g_service_mapping, token);
         if (!error)
             error = AccessWriteSd(h->Service);
-    } else {
-        error = AccessSetSd(&g_manager_sd, information, modification);
+    } else if (!error) {
+        error = AccessSetSd(&g_manager_sd, information, modification, &g_manager_mapping, token);
         if (!error) {
             HKEY key = nullptr;
             if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder\\Security", 0,
@@ -1179,6 +1187,8 @@ static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
             }
         }
     }
+    if (token)
+        CloseHandle(token);
     LocalFree(modification);
     return error;
 }
@@ -1328,7 +1338,7 @@ static DWORD handle_request(CONN *c, DWORD op, SCM_READER *r, SCM_WRITER *w, KEE
             error = op_query_security(c, cl, r, w);
             break;
         case SCM_OP_SET_SECURITY:
-            error = op_set_security(cl, r);
+            error = op_set_security(c, cl, r);
             break;
         case SCM_OP_LOCK_DATABASE:
             error = op_lock(c, cl, r);
@@ -1593,7 +1603,9 @@ void entry(void)
     SvcCreateSessionReadyEvent();
     RpcStart();
     LsaLookupStart();
+    SamStart();
     LsaPolicyStart();
+    SspiRpcStart();
     DpapiStart();
     AppInfoStart();
     ScheduleStart();

@@ -69,10 +69,13 @@ void TimerInit(void)
 /* ------------------------------------------------------------------ boot start */
 
 static HANDLE g_autostart_event;
+NTSYSAPI NTSTATUS NTAPI NtInitializeRegistry(USHORT flag);
 
+/* the drivers of automatic start are the manager's to load, as ScAutoStartServices does; the kernel loads the earlier ones. */
 static BOOL autostart_candidate(SERVICE *s)
 {
-    return DbLoadRecord(s) && (s->Type & (SERVICE_WIN32 | SERVICE_USER_SERVICE)) && !(s->Type & SERVICE_USERSERVICE_INSTANCE) &&
+    return DbLoadRecord(s) && (s->Type & (SERVICE_WIN32 | SERVICE_USER_SERVICE | SERVICE_DRIVER)) &&
+           !(s->Type & SERVICE_USERSERVICE_INSTANCE) &&
            !(s->Type & SERVICE_USER_SERVICE) && s->Start == SERVICE_AUTO_START;
 }
 
@@ -300,6 +303,8 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
     ScheduleWaitRegistered(5000);
     if (g_autostart_event)
         SetEvent(g_autostart_event);
+    /* ScAcceptTheBoot: the services started, so the drivers of this boot are good, CM_BOOT_FLAG_ACCEPTED of set 1. */
+    NtInitializeRegistry(0x1000 + 1);
     if (delayed && delayed_count) {
         sort_services(delayed, delayed_count);
         DELAYED *d = SvcAllocZero(sizeof(*d));
