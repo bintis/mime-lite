@@ -320,6 +320,1220 @@
 "Dll"="WINTRUST.DLL"
 "FuncName"="CryptSIPVerifyIndirectData"
 
+
+; wintrust trust providers and subject interface packages, as windows 11 26300 registers them.
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\CertCheck\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\CertCheck\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCheckCert"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="HTTPSCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="HTTPSCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{7801EBD0-CF4B-11D0-851F-0060979387EA}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{7801EBD0-CF4B-11D0-851F-0060979387EA}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="WintrustCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Certificate\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="GenericChainCertificateTrust"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Certificate\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="GenericChainCertificateTrust"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverCleanupPolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverCleanupPolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverCleanupPolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverCleanupPolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Cleanup\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Cleanup\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubCleanup"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\DiagnosticPolicy\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubDumpStructure"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\DiagnosticPolicy\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubDumpStructure"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="HTTPSFinalProv"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="HTTPSFinalProv"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="ConfigCiFinalPolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="ConfigCiFinalPolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubAuthenticode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverFinalPolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverFinalPolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="GenericChainFinalProv"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="GenericChainFinalProv"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubDefCertInit"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubDefCertInit"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverInitializePolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverInitializePolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverInitializePolicy"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="DriverInitializePolicy"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Initialization\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Initialization\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubInitialize"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Message\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Message\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadMessage"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{189A3842-3041-11D1-85E1-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{31D1ADC1-D329-11D1-8ED8-0080C76516C6}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{573E31F8-AABA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{6078065b-8f22-4b13-bd9b-5b762776f386}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{64B9D180-8DA2-11CF-8736-00AA00A485EB}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{C6B2E8D0-E005-11CF-A134-00C04FD7BF43}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{D41E4F1D-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}]
+"$DLL"="C:\\Windows\\System32\\WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Signature\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Signature\{FC451C16-AC75-11D1-B4B8-00C04FB66EA0}]
+"$DLL"="WINTRUST.DLL"
+"$Function"="SoftpubLoadSignature"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.4.1.311.10.3.3]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.4.1.311.10.3.3]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.5.5.7.3.1]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.5.5.7.3.1]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.5.5.7.3.2]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Usages\1.3.6.1.5.5.7.3.2]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\Microsoft\Cryptography\Providers\Trust\Usages\2.16.840.1.113730.4.1]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\Usages\2.16.840.1.113730.4.1]
+"$DLL"="WINTRUST.DLL"
+"CallbackAllocFunction"="SoftpubLoadDefUsageCallData"
+"CallbackFreeFunction"="SoftpubFreeDefUsageCallData"
+"DefaultId"="{573E31F8-AABA-11D0-8CCB-00C04FC295EE}"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllCreateIndirectData\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPCreateIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetCaps\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetCaps"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSealedDigest\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSealedDigest"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllGetSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPGetSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllPutSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPPutSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllRemoveSignedDataMsg\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPRemoveSignedDataMsg"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{18B3C141-AE0D-40F9-9465-E542AFC1ABC7}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{9BA61D3F-E73A-11D0-8CD2-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AAB9-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AABA-8E78-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{DE351A42-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{DE351A43-8E59-11D0-8C47-00C04FC295EE}]
+"Dll"="WINTRUST.DLL"
+"FuncName"="CryptSIPVerifyIndirectData"
+
+
+; wintrust and crypt32 ASN.1 OID encoders/decoders (EncodingType 1), as windows 11 26300 registers them.
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CertDllVerifyCTLUsage\DEFAULT]
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CertDllVerifyCTLUsage\DEFAULT]
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CertDllVerifyRevocation\DEFAULT]
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CertDllVerifyRevocation\DEFAULT]
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2000]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2000]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2001]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2001]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2002]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2002]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2003]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2003]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2004]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2004]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2005]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2005]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2006]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2006]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2007]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2007]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2008]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2008]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2009]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2009]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2010]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2010]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2011]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2011]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2012]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2012]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2130]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2130]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2221]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2221]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2222]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2222]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2223]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Decode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\#2223]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Decode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.1]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.1]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Decode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.12.2.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Decode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.10]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.10]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.11]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.11]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.12]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.12]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.15]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.15]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.20]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.20]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.25]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.25]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.26]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.26]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.27]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.27]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.28]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.28]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.30]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.30]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.1.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeDecode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllDecodeObject\1.3.6.1.4.1.311.2.4.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeDecode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2000]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2000]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2001]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2001]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2002]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2002]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2003]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2003]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2004]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2004]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2005]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2005]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2006]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2006]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2007]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2007]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2008]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2008]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2009]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2009]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2010]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2010]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2011]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2011]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2012]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2012]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2130]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2130]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2221]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2221]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2222]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2222]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2223]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Encode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\#2223]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Encode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.1]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.1]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatNameValueEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Encode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.12.2.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1CatMemberInfo2Encode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.10]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.10]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpAgencyInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.11]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.11]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcStatementTypeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.12]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.12]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSpOpusInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.15]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.15]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcPeImageDataEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.20]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.20]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.25]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.25]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.26]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.26]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcMinimalCriteriaInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.27]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.27]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcFinancialCriteriaInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.28]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.28]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcLinkEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.30]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.30]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcSigInfoEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.1.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SpcIndirectDataContentEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.2]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1IntentToSealAttributeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.3]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingSignatureAttributeEncode"
+[HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeEncode"
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 1\CryptDllEncodeObject\1.3.6.1.4.1.311.2.4.4]
+"Dll"="WINTRUST.DLL"
+"FuncName"="WVTAsn1SealingTimestampAttributeEncode"
+
 ; user account control is on. the kernel reads DeclineElevationPrompts here and finds none.
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System]
 "EnableLUA"=dword:00000001
