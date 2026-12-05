@@ -340,6 +340,11 @@ static HRESULT machine_state(ULONG *state)
         return hr;
     for (ULONG i = 0; i < count; i++)
         *state |= items[i].State;
+    /* the machine reaches as far as its best interface: netprofm reads a local bit before the internet one. */
+    if (*state & NP_STATE_IPV4_INTERNET)
+        *state &= ~NP_STATE_IPV4_LOCAL;
+    if (*state & NP_STATE_IPV6_INTERNET)
+        *state &= ~NP_STATE_IPV6_LOCAL;
     LocalFree(items);
     return S_OK;
 }

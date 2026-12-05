@@ -82,6 +82,25 @@ static HANDLE thread_event(void)
     return t->event;
 }
 
+/*
+ * waits for the event of a blocking request alertably, as mswsock does: an APC queued to the thread runs and the wait
+ * goes on for what is left of the timeout.
+ */
+static DWORD wait_alertable(HANDLE event, DWORD timeout)
+{
+    ULONGLONG deadline = timeout == INFINITE ? 0 : GetTickCount64() + timeout;
+    for (;;) {
+        DWORD left = INFINITE;
+        if (timeout != INFINITE) {
+            ULONGLONG current = GetTickCount64();
+            left = current >= deadline ? 0 : (DWORD)(deadline - current);
+        }
+        DWORD r = WaitForSingleObjectEx(event, left, TRUE);
+        if (r != WAIT_IO_COMPLETION)
+            return r;
+    }
+}
+
 /* waits for a blocking request, cancelling after timeout milliseconds. */
 static NTSTATUS afd_call(HANDLE h, ULONG code, void *in, ULONG in_len, void *out, ULONG out_len, DWORD timeout,
                          ULONG_PTR *information)
@@ -94,7 +113,7 @@ static NTSTATUS afd_call(HANDLE h, ULONG code, void *in, ULONG in_len, void *out
     io.Information = 0;
     NTSTATUS status = NtDeviceIoControlFile(h, event, nullptr, nullptr, &io, code, in, in_len, out, out_len);
     if (status == STATUS_PENDING) {
-        if (WaitForSingleObject(event, timeout ? timeout : INFINITE) == WAIT_TIMEOUT) {
+        if (wait_alertable(event, timeout ? timeout : INFINITE) == WAIT_TIMEOUT) {
             IO_STATUS_BLOCK cancel;
             NtCancelIoFileEx(h, &io, &cancel);
             WaitForSingleObject(event, INFINITE);
@@ -299,16 +318,6 @@ static int from_address(const MIME_AFD_ADDRESS *a, struct sockaddr *addr, int *l
     memcpy(addr, a, need);
     *len = need;
     return 0;
-}
-
-static BOOL address_is_any(const MIME_AFD_ADDRESS *a)
-{
-    const SOCKADDR_IN *in = (const SOCKADDR_IN *)a;
-    const SOCKADDR_IN6 *in6 = (const SOCKADDR_IN6 *)a;
-    static const BYTE zero[16] = {};
-    if (a->Family == AF_INET)
-        return in->sin_addr.S_un.S_addr == 0;
-    return !memcmp(&in6->sin6_addr, zero, 16);
 }
 
 /* ------------------------------------------------------------------ creation and closing */
@@ -559,8 +568,6 @@ int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen)
     memset(&c, 0, sizeof(c));
     if ((error = to_address(sock, name, namelen, &c.Address)))
         return fail(sock, error);
-    if (sock->type == SOCK_STREAM && address_is_any(&c.Address))
-        return fail(sock, WSAEADDRNOTAVAIL);
     error = MimeAfdError(socket_call(sock, IOCTL_AFD_CONNECT, &c, sizeof(c), nullptr, 0, nullptr));
     return error ? fail(sock, error) : succeed(sock);
 }
@@ -915,8 +922,6 @@ static BOOL WSAAPI connect_ex(SOCKET s, const struct sockaddr *name, int namelen
         error = WSAEOPNOTSUPP;
     else
         error = to_address(sock, name, namelen, &c.Address);
-    if (!error && address_is_any(&c.Address))
-        error = WSAEADDRNOTAVAIL;
     if (!error) {
         c.AfdFlags = MIME_AFD_OVERLAPPED;
         c.Length = send_buffer ? send_length : 0;
@@ -1201,13 +1206,24 @@ static PVOID extension(const GUID *id)
 
 /* ------------------------------------------------------------------ select and poll */
 
+/* the kernel ends a poll early with STATUS_USER_APC to run an APC, and the poll goes on for what is left. */
 static int run_poll(MIME_AFD_POLL *p, ULONG count)
 {
     HANDLE h = helper_handle();
     if (!h)
         return WSAENETDOWN;
     ULONG size = sizeof(*p) + count * sizeof(MIME_AFD_POLL_ENTRY);
-    return MimeAfdError(afd_call(h, IOCTL_AFD_POLL, p, size, p, size, 0, nullptr));
+    LONGLONG timeout = p->Timeout;
+    ULONGLONG deadline = timeout < 0 ? 0 : GetTickCount64() + (ULONGLONG)timeout;
+    for (;;) {
+        NTSTATUS status = afd_call(h, IOCTL_AFD_POLL, p, size, p, size, 0, nullptr);
+        if (status != STATUS_USER_APC)
+            return MimeAfdError(status);
+        if (timeout >= 0) {
+            ULONGLONG current = GetTickCount64();
+            p->Timeout = current >= deadline ? 0 : (LONGLONG)(deadline - current);
+        }
+    }
 }
 
 int WSAAPI select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, const struct timeval *timeout)
