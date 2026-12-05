@@ -191,6 +191,7 @@ typedef struct ETW_REGISTRATION {
     WCHAR Image[ETW_IMAGE_CHARS];
     ETW_GUID_ENTRY *Guid;
     LIST_ENTRY GuidLink;
+    PVOID Kernel; /* the registration of EtwRegister this one stands for, see etwkm.c. */
 } ETW_REGISTRATION;
 
 typedef struct ETW_NOTIFICATION {
@@ -274,9 +275,11 @@ static void lock(void)
     KeAcquireGuardedMutex(&g_lock);
 }
 
+/* the enable callbacks of kernel providers queued under the lock run once it is released. */
 static void unlock(void)
 {
     KeReleaseGuardedMutex(&g_lock);
+    EtwpDeliverKernelEnables();
 }
 
 static ULONG64 qpc(void)
@@ -434,6 +437,9 @@ static BOOLEAN enable_covers(const ETW_ENABLE *e, const ETW_REGISTRATION *r)
     ETW_SESSION *session = session_by_id(e->Logger);
     if (session && (session->LogFileMode & MODE_PRIVATE_LOGGER) && session->StarterProcess != r->ProcessId)
         return FALSE;
+    /* the filters of processes do not apply to a provider of the kernel, which every other session hears. */
+    if (r->Kernel)
+        return TRUE;
     if (e->Packages)
         return FALSE;
     if (e->Executables[0] && !names_hold(e->Executables, r->Image))
@@ -511,6 +517,12 @@ static ETW_PROCESS *find_process(HANDLE pid, BOOLEAN create)
 /* queues the packet for the notification thread of the process of the registration, and wakes it. */
 static void notify(ETW_REGISTRATION *r, const UCHAR *packet)
 {
+    if (r->Kernel) {
+        EtwpQueueKernelEnable(r->Kernel, (const GUID *)(packet + NP_SOURCE), get32(packet, NP_IS_ENABLED),
+                              get16(packet, NP_LOGGER), packet[NP_LEVEL], get32(packet, NP_PROPERTY),
+                              get64(packet, NP_ANY), get64(packet, NP_ALL));
+        return;
+    }
     ETW_PROCESS *p = find_process(r->ProcessId, TRUE);
     ETW_NOTIFICATION *n = p ? ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*n), ETW_TAG) : nullptr;
     if (!n)
@@ -532,7 +544,7 @@ static void notify_guid(ETW_GUID_ENTRY *g, USHORT logger, ULONG control, const G
         ETW_REGISTRATION *r = CONTAINING_RECORD(e, ETW_REGISTRATION, GuidLink);
         if (changed && !enable_covers(changed, r))
             continue;
-        if (r->Kind != 2 && r->Kind != 3)
+        if (!r->Kernel && r->Kind != 2 && r->Kind != 3)
             continue;
         build_enable_packet(r, logger, control, source, packet);
         notify(r, packet);
@@ -1258,6 +1270,7 @@ static void NTAPI logger_thread(PVOID context)
     for (;;) {
         LARGE_INTEGER timeout = {.QuadPart = -wait};
         KeWaitForSingleObject(&g_wake, Executive, KernelMode, FALSE, &timeout);
+        EtwpDrainKernelEvents();
         lock();
         ULONG64 now = qpc(), f = frequency(), next = f / 4;
         for (ULONG i = 0; i < ETW_SESSION_SLOTS; i++) {
@@ -2193,6 +2206,75 @@ void EtwWriteProviderEvent(const GUID *provider)
     write_event(&r, nullptr, block);
 }
 
+/* ------------------------------------------------------------------ kernel providers */
+
+/*
+ * the registration EtwRegister of etwkm.c makes: one of no process, which every session that enables the guid reaches.
+ * the enable it starts with is queued as later ones are, and its callback runs once the lock is released.
+ */
+PVOID EtwpRegisterKernelProvider(const GUID *provider, PVOID kernel)
+{
+    ETW_REGISTRATION *r = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*r), ETW_TAG);
+    if (!r)
+        return nullptr;
+    r->Provider = *provider;
+    r->Kernel = kernel;
+    lock();
+    r->Guid = find_guid(provider, TRUE);
+    BOOLEAN linked = r->Guid != nullptr;
+    if (linked) {
+        InsertTailList(&r->Guid->Registrations, &r->GuidLink);
+        UCHAR packet[NP_ENABLE_SIZE];
+        if (build_enable_packet(r, 0, 1, nullptr, packet))
+            notify(r, packet);
+    }
+    unlock();
+    if (!linked) {
+        ExFreePool(r);
+        return nullptr;
+    }
+    return r;
+}
+
+/* no enable is queued for the provider once this returns. */
+void EtwpUnregisterKernelProvider(PVOID registration)
+{
+    ETW_REGISTRATION *r = registration;
+    lock();
+    RemoveEntryList(&r->GuidLink);
+    drop_guid_if_unused(r->Guid);
+    unlock();
+    ExFreePool(r);
+}
+
+/*
+ * a record a kernel provider wrote, an EVENT_HEADER and what follows it: each session that enables its provider takes
+ * it when it wants the event, as it takes those of user mode.
+ */
+void EtwpLogKernelEvent(const UCHAR *record)
+{
+    ETW_REGISTRATION r = {.Kernel = (PVOID)record};
+    memcpy(&r.Provider, record + 24, sizeof(GUID));
+    USHORT id = get16(record, 40);
+    UCHAR level = record[44];
+    ULONG64 keyword = get64(record, 48);
+    lock();
+    ETW_GUID_ENTRY *g = find_guid(&r.Provider, FALSE);
+    for (LIST_ENTRY *e = g ? g->Enables.Flink : nullptr; g && e != &g->Enables; e = e->Flink) {
+        ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
+        ETW_SESSION *s = session_by_id(en->Logger);
+        if (s && enable_covers(en, &r) && wants(en, id, level, keyword))
+            append(s, record, get16(record, 0));
+    }
+    unlock();
+}
+
+/* wakes the logger thread, which takes the events written above APC_LEVEL. callable up to DISPATCH_LEVEL. */
+void EtwpWakeLogger(void)
+{
+    KeSetEvent(&g_wake, 0, FALSE);
+}
+
 /* ------------------------------------------------------------------ */
 
 void ExpInitializeEtw(void)
@@ -2272,4 +2354,17 @@ NTSTATUS NTAPI NtTraceControl(ULONG code, PVOID in, ULONG in_len, PVOID out, ULO
     default:
         return STATUS_NOT_SUPPORTED;
     }
+}
+
+/*
+ * a buffer a driver filled itself, handed to a session that takes such buffers. mime's sessions fill their own and
+ * take none from outside.
+ */
+NTSTATUS NTAPI EtwSendTraceBuffer(USHORT logger, PVOID buffer, ULONG lost, ULONG64 context1, ULONG64 context2)
+{
+    if (logger >= ETW_MAX_LOGGERS)
+        return STATUS_INVALID_HANDLE;
+    if (!session_by_id(logger))
+        return (NTSTATUS)0xC0000296L; /* STATUS_WMI_INSTANCE_NOT_FOUND. */
+    return STATUS_INVALID_HANDLE;
 }

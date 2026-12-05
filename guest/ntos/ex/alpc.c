@@ -1166,6 +1166,57 @@ NTSTATUS NTAPI NtAlpcCreateSecurityContext(HANDLE port_handle, ULONG flags, PVOI
     return status;
 }
 
+/*
+ * a driver's security context of a thread on a port, with the quality of service the attribute names or the
+ * port's own; its handle goes back in the attribute.
+ */
+NTSTATUS NTAPI AlpcCreateSecurityContext(HANDLE port_handle, PETHREAD thread, ULONG flags,
+                                         ALPC_SECURITY_ATTRIBUTE *attribute)
+{
+    if (flags)
+        return STATUS_INVALID_PARAMETER;
+    ALPC_PORT *port;
+    NTSTATUS status = ObReferenceHandle(port_handle, ExAlpcPortType, KernelMode, (PVOID *)&port, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
+    const ALPC_QOS *qos = attribute && attribute->QoS ? attribute->QoS : &port->Attributes.SecurityQos;
+    ALPC_CONTEXT *c = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), TAG_ALPC);
+    if (!c) {
+        ObDereferenceObject(port);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    memset(c, 0, sizeof(*c));
+    c->Token = SepReferenceEffectiveToken(thread ? thread : PsCurrentThread());
+    c->Level = qos->ImpersonationLevel;
+    c->EffectiveOnly = qos->EffectiveOnly;
+    c->Id = g_object_ids++ * 4;
+    InsertTailList(&port->Contexts, &c->Links);
+    attribute->ContextHandle = c->Id;
+    ObDereferenceObject(port);
+    return STATUS_SUCCESS;
+}
+
+/* the size of the attributes before the ones asked for; too small a buffer is told the size. */
+NTSTATUS NTAPI AlpcInitializeMessageAttribute(ULONG attributes, PULONG buffer, SIZE_T size, PSIZE_T required)
+{
+    *required = attributes_size(attributes, FALSE);
+    if (*required > size)
+        return STATUS_BUFFER_TOO_SMALL;
+    if (buffer) {
+        buffer[1] = 0;
+        buffer[0] = attributes;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* the one attribute asked for in a buffer that has it, after the attributes above it. */
+PVOID NTAPI AlpcGetMessageAttribute(PULONG buffer, ULONG attribute)
+{
+    if (!(buffer[0] & attribute) || (attribute & (attribute - 1)))
+        return nullptr;
+    return (PUCHAR)buffer + attributes_size(buffer[0] & (0u - 2 * attribute), FALSE);
+}
+
 static NTSTATUS drop_context(HANDLE port_handle, HANDLE context, BOOLEAN revoke)
 {
     ALPC_PORT *port;

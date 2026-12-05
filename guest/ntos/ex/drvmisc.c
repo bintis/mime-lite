@@ -135,6 +135,16 @@ HANDLE NTAPI PsGetProcessInheritedFromUniqueProcessId(PEPROCESS process)
     return process->InheritedFromUniqueProcessId;
 }
 
+BOOLEAN NTAPI PsIsProtectedProcess(PEPROCESS process)
+{
+    return (process->Protection & 7) != 0;
+}
+
+BOOLEAN NTAPI PsIsProtectedProcessLight(PEPROCESS process)
+{
+    return (process->Protection & 7) == 1;
+}
+
 ULONG NTAPI PsGetProcessSessionId(PEPROCESS process)
 {
     return process->SessionId;
@@ -146,37 +156,334 @@ PVOID NTAPI PsGetProcessWow64Process(PEPROCESS process)
     return process->Wow64Peb;
 }
 
+PVOID NTAPI PsGetCurrentProcessWow64Process(void)
+{
+    return PsCurrentProcess()->Wow64Peb;
+}
+
+USHORT NTAPI PsWow64GetProcessMachine(PEPROCESS process)
+{
+    return process->Wow64Peb ? process->Machine : IMAGE_FILE_MACHINE_AMD64;
+}
+
+PVOID NTAPI PsGetProcessDebugPort(PEPROCESS process)
+{
+    return process->DebugPort;
+}
+
+BOOLEAN NTAPI PsIsProcessBeingDebugged(PEPROCESS process)
+{
+    return process->DebugPort != nullptr;
+}
+
+BOOLEAN NTAPI PsGetProcessExitProcessCalled(PEPROCESS process)
+{
+    return process->Terminating || process->Exited;
+}
+
+LONGLONG NTAPI PsGetProcessCreateTimeQuadPart(PEPROCESS process)
+{
+    return (LONGLONG)process->CreateTime;
+}
+
+PVOID NTAPI PsGetProcessSectionBaseAddress(PEPROCESS process)
+{
+    return process->SectionBaseAddress;
+}
+
+UCHAR NTAPI PsGetProcessPriorityClass(PEPROCESS process)
+{
+    return process->PriorityClass;
+}
+
+UCHAR NTAPI PsGetProcessProtection(PEPROCESS process)
+{
+    return process->Protection;
+}
+
+UCHAR NTAPI PsGetProcessSignatureLevel(PEPROCESS process, PUCHAR section_level)
+{
+    if (section_level)
+        *section_level = process->SectionSignatureLevel;
+    return process->SignatureLevel;
+}
+
+ULONG64 NTAPI PsGetProcessSequenceNumber(PEPROCESS process)
+{
+    return process->SequenceNumber;
+}
+
+PVOID NTAPI PsGetProcessJob(PEPROCESS process)
+{
+    return process->Job;
+}
+
+ULONG NTAPI PsGetProcessActiveThreadCount(PEPROCESS process)
+{
+    return (ULONG)process->ThreadCount;
+}
+
+BOOLEAN NTAPI PsIsSystemProcess(PEPROCESS process)
+{
+    return process->SystemProcess;
+}
+
+ULONG NTAPI PsGetCurrentProcessSessionId(void)
+{
+    return PsCurrentProcess()->SessionId;
+}
+
+PVOID NTAPI PsGetCurrentProcessWin32Process(void)
+{
+    return PsCurrentProcess()->Win32Process;
+}
+
+PEPROCESS NTAPI PsGetCurrentThreadProcess(void)
+{
+    return PsCurrentProcess();
+}
+
+HANDLE NTAPI PsGetCurrentThreadProcessId(void)
+{
+    return PsCurrentThread()->Cid.UniqueProcess;
+}
+
+KPROCESSOR_MODE NTAPI PsGetCurrentThreadPreviousMode(void)
+{
+    return KiCurrentThread()->PreviousMode;
+}
+
+PVOID NTAPI PsGetCurrentThreadStackBase(void)
+{
+    return KiCurrentThread()->StackBase;
+}
+
+PVOID NTAPI PsGetCurrentThreadStackLimit(void)
+{
+    return KiCurrentThread()->StackLimit;
+}
+
+BOOLEAN NTAPI PsIsSystemThread(PETHREAD thread)
+{
+    return thread->SystemThread;
+}
+
+LONGLONG NTAPI PsGetThreadCreateTime(PETHREAD thread)
+{
+    return (LONGLONG)thread->CreateTime;
+}
+
+/* STATUS_PENDING while the thread runs, as windows answers before its exit. */
+NTSTATUS NTAPI PsGetThreadExitStatus(PETHREAD thread)
+{
+    return thread->Tcb.State == Terminated ? thread->ExitStatus : STATUS_PENDING;
+}
+
+BOOLEAN NTAPI PsIsThreadImpersonating(PETHREAD thread)
+{
+    return thread->ImpersonationToken != nullptr;
+}
+
+/* a thread of the client id, and its process when it is the one the id names. */
+NTSTATUS NTAPI PsLookupProcessThreadByCid(PCLIENT_ID cid, PEPROCESS *process, PETHREAD *thread)
+{
+    PETHREAD t;
+    NTSTATUS status = PsLookupThreadByThreadId(cid->UniqueThread, &t);
+    if (!NT_SUCCESS(status))
+        return status;
+    if (t->Cid.UniqueProcess != cid->UniqueProcess) {
+        ObDereferenceObject(t);
+        return STATUS_INVALID_CID;
+    }
+    if (process) {
+        *process = (PEPROCESS)t->Tcb.Process;
+        ObReferenceObject(*process);
+    }
+    *thread = t;
+    return STATUS_SUCCESS;
+}
+
+/* a free build: FALSE, with the version of the kernel. */
+BOOLEAN NTAPI PsGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
+{
+    if (major)
+        *major = MIME_NT_MAJOR_VERSION;
+    if (minor)
+        *minor = MIME_NT_MINOR_VERSION;
+    if (build)
+        *build = MIME_NT_BUILD_NUMBER & 0xFFFF;
+    if (csd)
+        RtlInitUnicodeString(csd, L"");
+    return FALSE;
+}
+
+BOOLEAN NTAPI KeIsAttachedProcess(void)
+{
+    PKTHREAD thread = KiCurrentThread();
+    return thread->ApcStateProcess != thread->Process;
+}
+
+BOOLEAN NTAPI KeAreApcsDisabled(void)
+{
+    PKTHREAD thread = KiCurrentThread();
+    return thread->KernelApcDisable != 0 || thread->SpecialApcDisable != 0;
+}
+
+BOOLEAN NTAPI KeIsExecutingDpc(void)
+{
+    return KeGetCurrentPrcb()->InDpc;
+}
+
+ULONGLONG NTAPI KeQueryUnbiasedInterruptTime(void)
+{
+    return KeQueryInterruptTime() - SharedUserData->InterruptTimeBias;
+}
+
+ULONGLONG NTAPI KeQueryInterruptTimePrecise(PULONG64 qpc)
+{
+    LARGE_INTEGER counter = KeQueryPerformanceCounter(nullptr);
+    if (qpc)
+        *qpc = (ULONG64)counter.QuadPart;
+    return KeQueryInterruptTime();
+}
+
+ULONGLONG NTAPI KeQueryUnbiasedInterruptTimePrecise(PULONG64 qpc)
+{
+    return KeQueryInterruptTimePrecise(qpc) - SharedUserData->InterruptTimeBias;
+}
+
+LONG NTAPI KeReadStateMutant(PKMUTANT mutant)
+{
+    return mutant->Header.SignalState;
+}
+
+LONG NTAPI KeReadStateSemaphore(PKSEMAPHORE semaphore)
+{
+    return semaphore->Header.SignalState;
+}
+
+/* the extended state of a thread is the kernel's to keep on x64, so there is nothing to save. */
+NTSTATUS NTAPI KeSaveFloatingPointState(PVOID state)
+{
+    (void)state;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI KeRestoreFloatingPointState(PVOID state)
+{
+    (void)state;
+    return STATUS_SUCCESS;
+}
+
+/* a busy wait of the processor for a number of microseconds. */
+void NTAPI KeStallExecutionProcessor(ULONG microseconds)
+{
+    LARGE_INTEGER frequency;
+    LONGLONG start = KeQueryPerformanceCounter(&frequency).QuadPart;
+    LONGLONG ticks = (LONGLONG)((ULONG64)microseconds * (ULONG64)frequency.QuadPart / 1000000);
+    while (KeQueryPerformanceCounter(nullptr).QuadPart - start < ticks)
+        KiPause();
+}
+
+BOOLEAN NTAPI ObIsKernelHandle(HANDLE handle)
+{
+    ULONG_PTR h = (ULONG_PTR)handle;
+    return (h & 0xFFFFFFFF80000000ull) == 0xFFFFFFFF80000000ull && h <= 0xFFFFFFFFFFFFFFFDull;
+}
+
 /* the process stays until the release, or the acquisition fails when it is ending. */
 NTSTATUS NTAPI PsAcquireProcessExitSynchronization(PEPROCESS process)
 {
-    if (process->Exited)
-        return STATUS_PROCESS_IS_TERMINATING;
-    ObReferenceObject(process);
-    return STATUS_SUCCESS;
+    extern BOOLEAN FASTCALL ExAcquireRundownProtection(PVOID ref);
+    return ExAcquireRundownProtection(&process->RundownProtect) ? STATUS_SUCCESS : STATUS_PROCESS_IS_TERMINATING;
 }
 
 void NTAPI PsReleaseProcessExitSynchronization(PEPROCESS process)
 {
-    ObDereferenceObject(process);
+    extern void FASTCALL ExReleaseRundownProtection(PVOID ref);
+    ExReleaseRundownProtection(&process->RundownProtect);
 }
 
+NTSTATUS PspGetContextThreadDirect(PETHREAD thread, PCONTEXT context);
+NTSTATUS PspSetContextThreadDirect(PETHREAD thread, PCONTEXT context);
 NTSTATUS NTAPI NtGetContextThread(HANDLE handle, PCONTEXT context);
+NTSTATUS NTAPI NtSetContextThread(HANDLE handle, PCONTEXT context);
 
-NTSTATUS NTAPI PsGetContextThread(PETHREAD thread, PCONTEXT context, KPROCESSOR_MODE mode)
+#ifdef __x86_64__
+__attribute__((section("PAGE")))
+#endif
+NTSTATUS NTAPI PspGetContextThreadInternal(PETHREAD thread, PCONTEXT context, KPROCESSOR_MODE buffer_mode,
+                                           KPROCESSOR_MODE context_mode, BOOLEAN check)
 {
+    (void)context_mode, (void)check;
+#ifdef __x86_64__
+    ULONG64 took = KiForeignEnter(nullptr, nullptr);
+    PKTHREAD current = KiCurrentThread();
+    KPROCESSOR_MODE old = current->PreviousMode;
+    current->PreviousMode = buffer_mode;
+    NTSTATUS status = PspGetContextThreadDirect(thread, context);
+    current->PreviousMode = old;
+    KiForeignLeave(took);
+    return status;
+#else
     HANDLE handle;
     NTSTATUS status =
         ObOpenObjectByPointer(thread, OBJ_KERNEL_HANDLE, nullptr, THREAD_GET_CONTEXT, PsThreadTypeObject, KernelMode, &handle);
-    if (!NT_SUCCESS(status))
-        return status;
+    if (NT_SUCCESS(status)) {
+        PKTHREAD current = KiCurrentThread();
+        KPROCESSOR_MODE old = current->PreviousMode;
+        current->PreviousMode = buffer_mode;
+        status = NtGetContextThread(handle, context);
+        current->PreviousMode = old;
+        ObCloseHandle(handle, KernelMode);
+    }
+    return status;
+#endif
+}
+
+#ifdef __x86_64__
+__attribute__((section("PAGE")))
+#endif
+NTSTATUS NTAPI PspSetContextThreadInternal(PETHREAD thread, PCONTEXT context, KPROCESSOR_MODE buffer_mode,
+                                           KPROCESSOR_MODE context_mode, BOOLEAN check)
+{
+    (void)context_mode, (void)check;
+#ifdef __x86_64__
+    ULONG64 took = KiForeignEnter(nullptr, nullptr);
     PKTHREAD current = KiCurrentThread();
     KPROCESSOR_MODE old = current->PreviousMode;
-    current->PreviousMode = mode;
-    status = NtGetContextThread(handle, context);
+    current->PreviousMode = buffer_mode;
+    NTSTATUS status = PspSetContextThreadDirect(thread, context);
     current->PreviousMode = old;
-    ObCloseHandle(handle, KernelMode);
+    KiForeignLeave(took);
     return status;
+#else
+    HANDLE handle;
+    NTSTATUS status =
+        ObOpenObjectByPointer(thread, OBJ_KERNEL_HANDLE, nullptr, THREAD_SET_CONTEXT, PsThreadTypeObject, KernelMode, &handle);
+    if (NT_SUCCESS(status)) {
+        PKTHREAD current = KiCurrentThread();
+        KPROCESSOR_MODE old = current->PreviousMode;
+        current->PreviousMode = buffer_mode;
+        status = NtSetContextThread(handle, context);
+        current->PreviousMode = old;
+        ObCloseHandle(handle, KernelMode);
+    }
+    return status;
+#endif
 }
+
+#ifndef __x86_64__
+NTSTATUS NTAPI PsGetContextThread(PETHREAD thread, PCONTEXT context, KPROCESSOR_MODE mode)
+{
+    return PspGetContextThreadInternal(thread, context, mode, mode, TRUE);
+}
+
+NTSTATUS NTAPI PsSetContextThread(PETHREAD thread, PCONTEXT context, KPROCESSOR_MODE mode)
+{
+    return PspSetContextThreadInternal(thread, context, mode, mode, TRUE);
+}
+#endif
 
 PIRP NTAPI IoGetTopLevelIrp(void)
 {
@@ -253,6 +560,47 @@ void NTAPI MmUnmapIoSpace(PVOID base, SIZE_T size)
     for (SIZE_T i = 0; i < pages; i++)
         MiUnmapPage(MiKernelRoot(), (ULONG_PTR)va + i * PAGE_SIZE, 0);
     MmFreeSystemVa(va, pages);
+}
+
+typedef struct _PHYSICAL_MEMORY_RANGE {
+    LARGE_INTEGER BaseAddress;
+    LARGE_INTEGER NumberOfBytes;
+} PHYSICAL_MEMORY_RANGE, *PPHYSICAL_MEMORY_RANGE;
+
+/* the ram of the machine as one range, and the empty one that ends the list, in pool the caller frees. */
+PPHYSICAL_MEMORY_RANGE NTAPI MmGetPhysicalMemoryRanges(void)
+{
+    PPHYSICAL_MEMORY_RANGE ranges =
+        ExAllocatePool2(POOL_FLAG_NON_PAGED, 2 * sizeof(*ranges), KI_TAG('M', 'm', 'P', 'h'));
+    if (!ranges)
+        return nullptr;
+    ranges[0].BaseAddress.QuadPart = (LONGLONG)HalBootInfo->ram_base;
+    ranges[0].NumberOfBytes.QuadPart = (LONGLONG)HalBootInfo->ram_size;
+    return ranges;
+}
+
+PPHYSICAL_MEMORY_RANGE NTAPI MmGetPhysicalMemoryRangesEx(PVOID partition)
+{
+    return partition ? nullptr : MmGetPhysicalMemoryRanges();
+}
+
+PPHYSICAL_MEMORY_RANGE NTAPI MmGetPhysicalMemoryRangesEx2(PVOID partition, ULONG flags)
+{
+    return partition || flags ? nullptr : MmGetPhysicalMemoryRanges();
+}
+
+/* ram is mapped whole in system space, the address of which a physical one has. */
+PVOID NTAPI MmGetVirtualForPhysical(LARGE_INTEGER address)
+{
+    ULONG64 pa = (ULONG64)address.QuadPart;
+    if (pa < HalBootInfo->ram_base || pa - HalBootInfo->ram_base >= HalBootInfo->ram_size)
+        return nullptr;
+    return HalPhysmap(pa);
+}
+
+BOOLEAN NTAPI MmIsNonPagedSystemAddressValid(PVOID address)
+{
+    return (ULONG_PTR)address > MIME_USER_ADDRESS_LIMIT && MmIsAddressValid(address);
 }
 
 NTSTATUS NTAPI MmUnmapViewOfSection(PEPROCESS process, PVOID base)
@@ -391,4 +739,635 @@ static NTSTATUS file_dos_name(PFILE_OBJECT file, POBJECT_NAME_INFORMATION *out)
     info->Name.MaximumLength = (USHORT)((length + 1) * sizeof(WCHAR));
     *out = info;
     return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ the rest of what drivers of other vendors import */
+
+#if defined(__x86_64__)
+/* inline in the headers, a function of the kernel for drivers of x64, exported under its name. */
+void NTAPI KiExportInitializeSpinLock(PKSPIN_LOCK lock)
+{
+    *lock = 0;
+}
+#endif
+
+SIZE_T NTAPI RtlCompareMemory(const void *a, const void *b, SIZE_T length)
+{
+    const UCHAR *x = a, *y = b;
+    SIZE_T i = 0;
+    while (i < length && x[i] == y[i])
+        i++;
+    return i;
+}
+
+#define RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE 1
+#define RTL_DUPLICATE_UNICODE_STRING_ALLOCATE_NULL_STRING 2
+
+NTSTATUS NTAPI RtlDuplicateUnicodeString(ULONG flags, PCUNICODE_STRING source, PUNICODE_STRING target)
+{
+    if (!source || !target || (flags & ~3u) || (source->Length & 1) || source->Length > source->MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+    BOOLEAN terminate = (flags & RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE) != 0;
+    if (!source->Length && !(flags & RTL_DUPLICATE_UNICODE_STRING_ALLOCATE_NULL_STRING)) {
+        target->Length = target->MaximumLength = 0;
+        target->Buffer = nullptr;
+        return STATUS_SUCCESS;
+    }
+    ULONG size = source->Length + (terminate || !source->Length ? sizeof(WCHAR) : 0);
+    if (size > 0xFFFF)
+        return STATUS_NAME_TOO_LONG;
+    target->Buffer = ExAllocatePool2(POOL_FLAG_PAGED, size, KI_TAG('U', 's', 't', 'r'));
+    if (!target->Buffer)
+        return STATUS_NO_MEMORY;
+    memcpy(target->Buffer, source->Buffer, source->Length);
+    if (size > source->Length)
+        target->Buffer[source->Length / sizeof(WCHAR)] = 0;
+    target->Length = source->Length;
+    target->MaximumLength = (USHORT)size;
+    return STATUS_SUCCESS;
+}
+
+/* the image a pc of the kernel or a driver is in, its base also in *base; nullptr outside any. */
+PVOID NTAPI RtlPcToFileHeader(PVOID pc, PVOID *base)
+{
+    PKLDR_DATA_TABLE_ENTRY m = MiLookupModule((ULONG64)pc);
+    *base = m ? m->DllBase : nullptr;
+    return *base;
+}
+
+void NTAPI RtlTimeToTimeFields(PLARGE_INTEGER time, PVOID out)
+{
+    PTIME_FIELDS fields = out;
+    LONGLONG t = time->QuadPart;
+    LONGLONG days = t / 864000000000ll, rest = t % 864000000000ll;
+    fields->Milliseconds = (SHORT)(rest / 10000 % 1000);
+    rest /= 10000000;
+    fields->Second = (SHORT)(rest % 60);
+    fields->Minute = (SHORT)(rest / 60 % 60);
+    fields->Hour = (SHORT)(rest / 3600);
+    /* 1601-01-01 was a monday. */
+    fields->Weekday = (SHORT)((days + 1) % 7);
+    LONGLONG year = 1601;
+    for (;;) {
+        BOOLEAN leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        LONGLONG length = leap ? 366 : 365;
+        if (days < length)
+            break;
+        days -= length;
+        year++;
+    }
+    static const UCHAR months[2][12] = {{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31},
+                                        {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}};
+    BOOLEAN leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    int month = 0;
+    while (days >= months[leap][month])
+        days -= months[leap][month++];
+    fields->Year = (SHORT)year;
+    fields->Month = (SHORT)(month + 1);
+    fields->Day = (SHORT)(days + 1);
+}
+
+void NTAPI KeQuerySystemTimePrecise(PLARGE_INTEGER time)
+{
+    KeQuerySystemTime(time);
+}
+
+BOOLEAN NTAPI KeAreAllApcsDisabled(void)
+{
+    return KiCurrentIrql() >= APC_LEVEL || KiCurrentThread()->SpecialApcDisable != 0;
+}
+
+#define ALL_PROCESSOR_GROUPS 0xFFFF
+
+ULONG NTAPI KeQueryActiveProcessorCountEx(USHORT group)
+{
+    return group == 0 || group == ALL_PROCESSOR_GROUPS ? KeNumberProcessors : 0;
+}
+
+ULONG NTAPI KeQueryActiveProcessorCount(PULONG64 affinity)
+{
+    if (affinity)
+        *affinity = KeNumberProcessors >= 64 ? ~0ull : (1ull << KeNumberProcessors) - 1;
+    return KeNumberProcessors;
+}
+
+ULONG NTAPI KeQueryMaximumProcessorCountEx(USHORT group)
+{
+    return KeQueryActiveProcessorCountEx(group);
+}
+
+ULONG NTAPI KeGetCurrentProcessorNumberEx(PPROCESSOR_NUMBER number)
+{
+    ULONG n = KeGetCurrentPrcb()->Number;
+    if (number) {
+        number->Group = 0;
+        number->Number = (UCHAR)n;
+        number->Reserved = 0;
+    }
+    return n;
+}
+
+typedef ULONG_PTR(NTAPI *PKIPI_BROADCAST_WORKER)(ULONG_PTR argument);
+
+/*
+ * KeIpiGenericCall: the routine on every processor at once at IPI_LEVEL, the answer the caller's own. as on windows
+ * the processors meet first: each target counts itself in and waits, the caller waits until all are in, lets them
+ * go and runs the routine itself, then waits until every target is done. drivers rely on that, a routine may hold
+ * the others while it looks at the machine.
+ *
+ * the caller holds the kernel lock, so the targets join without it: from the interrupt, or from a spin for the
+ * kernel or dispatcher lock with interrupts off, see KiGenericJoin. what the routine interrupted keeps its registers
+ * and extended state, saved in the processor's own area.
+ */
+#define IPI_LEVEL 14
+#define SYNCH_LEVEL 12
+
+#ifdef __x86_64__
+extern ULONG KiXsaveSize;
+#endif
+
+static struct {
+    PKIPI_BROADCAST_WORKER Worker;
+    ULONG_PTR Argument;
+    volatile LONG Arrived;
+    volatile LONG Running;
+} g_generic;
+
+/* interrupts off. */
+void KiJoinGenericCall(void)
+{
+    PKPCR pcr = KeGetPcr();
+    if (!__atomic_exchange_n(&pcr->GenericPending, 0, __ATOMIC_ACQ_REL))
+        return;
+    __atomic_sub_fetch(&g_generic.Arrived, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&g_generic.Arrived, __ATOMIC_ACQUIRE))
+        KiPause();
+    KIRQL old = pcr->Irql;
+    pcr->Irql = IPI_LEVEL;
+    g_generic.Worker(g_generic.Argument);
+    pcr->Irql = old;
+    __atomic_sub_fetch(&g_generic.Running, 1, __ATOMIC_RELEASE);
+}
+
+/* the area each processor keeps the extended state of what a generic call interrupts in, made once. */
+static BOOLEAN generic_areas(void)
+{
+    for (ULONG i = 0; i < KeNumberProcessors; i++) {
+        PKPCR pcr = CONTAINING_RECORD(KiProcessorBlock[i], KPCR, Prcb);
+        if (pcr->GenericXSave)
+            continue;
+        PUCHAR area = ExAllocatePool2(POOL_FLAG_NON_PAGED, KiXsaveSize + 64, KI_TAG('K', 'i', 'G', 'x'));
+        if (!area)
+            return FALSE;
+        pcr->GenericXSave = (PVOID)(((ULONG_PTR)area + 63) & ~(ULONG_PTR)63);
+    }
+    return TRUE;
+}
+
+ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER worker, ULONG_PTR argument)
+{
+    ULONG count = KeNumberProcessors;
+    if (count > 1 && !generic_areas())
+        count = 1;
+    KIRQL old = KiCurrentIrql();
+    if (old < SYNCH_LEVEL)
+        old = KfRaiseIrql(SYNCH_LEVEL);
+    PKPCR pcr = KeGetPcr();
+    g_generic.Worker = worker;
+    g_generic.Argument = argument;
+    __atomic_store_n(&g_generic.Running, (LONG)count - 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_generic.Arrived, (LONG)count, __ATOMIC_RELEASE);
+    ULONG64 targets = 0;
+    for (ULONG i = 0; i < count && i < 64; i++) {
+        if (i == pcr->Prcb.Number)
+            continue;
+        PKPCR target = CONTAINING_RECORD(KiProcessorBlock[i], KPCR, Prcb);
+        __atomic_store_n(&target->GenericPending, 1, __ATOMIC_RELEASE);
+        targets |= 1ull << i;
+    }
+    if (targets)
+        HalSendGenericIpi(targets);
+    while (__atomic_load_n(&g_generic.Arrived, __ATOMIC_ACQUIRE) != 1)
+        KiPause();
+    pcr->Irql = IPI_LEVEL;
+    __atomic_store_n(&g_generic.Arrived, 0, __ATOMIC_RELEASE);
+    ULONG_PTR answer = worker(argument);
+    pcr->Irql = SYNCH_LEVEL;
+    while (__atomic_load_n(&g_generic.Running, __ATOMIC_ACQUIRE))
+        KiPause();
+    if (old < SYNCH_LEVEL)
+        KeLowerIrql(old);
+    return answer;
+}
+
+typedef struct _GROUP_AFFINITY {
+    KAFFINITY Mask;
+    USHORT Group;
+    USHORT Reserved[3];
+} GROUP_AFFINITY, *PGROUP_AFFINITY;
+
+#define INVALID_PROCESSOR_INDEX 0xFFFFFFFF
+
+static KAFFINITY active_mask(void)
+{
+    return KeNumberProcessors >= 64 ? ~0ull : (1ull << KeNumberProcessors) - 1;
+}
+
+KAFFINITY NTAPI KeQueryActiveProcessors(void)
+{
+    return active_mask();
+}
+
+USHORT NTAPI KeGetCurrentNodeNumber(void)
+{
+    return 0;
+}
+
+USHORT NTAPI KeQueryHighestNodeNumber(void)
+{
+    return 0;
+}
+
+void NTAPI KeQueryNodeActiveAffinity(USHORT node, PGROUP_AFFINITY affinity, PUSHORT count)
+{
+    if (affinity) {
+        memset(affinity, 0, sizeof(*affinity));
+        affinity->Mask = node == 0 ? active_mask() : 0;
+    }
+    if (count)
+        *count = node == 0 ? (USHORT)KeNumberProcessors : 0;
+}
+
+NTSTATUS NTAPI KeGetProcessorNumberFromIndex(ULONG index, PPROCESSOR_NUMBER number)
+{
+    if (index >= KeNumberProcessors)
+        return STATUS_INVALID_PARAMETER;
+    number->Group = 0;
+    number->Number = (UCHAR)index;
+    number->Reserved = 0;
+    return STATUS_SUCCESS;
+}
+
+ULONG NTAPI KeGetProcessorIndexFromNumber(PPROCESSOR_NUMBER number)
+{
+    if (number->Group != 0 || number->Number >= KeNumberProcessors)
+        return INVALID_PROCESSOR_INDEX;
+    return number->Number;
+}
+
+/*
+ * system affinity: the current thread runs where the driver asks until it reverts to the affinity it had, which the
+ * Ex forms hand back so the calls nest. a previous answer of 0 means there was no system affinity to go back to.
+ */
+static KAFFINITY set_system_affinity(KAFFINITY mask)
+{
+    PKTHREAD thread = KiCurrentThread();
+    KAFFINITY previous = thread->SystemAffinityActive ? thread->Affinity : 0;
+    if (!thread->SystemAffinityActive) {
+        thread->UserAffinity = thread->Affinity;
+        thread->SystemAffinityActive = TRUE;
+    }
+    mask &= active_mask();
+    if (mask)
+        KiSetAffinityThread(thread, mask);
+    return previous;
+}
+
+static void revert_affinity(KAFFINITY previous)
+{
+    PKTHREAD thread = KiCurrentThread();
+    if (previous) {
+        set_system_affinity(previous);
+        return;
+    }
+    if (!thread->SystemAffinityActive)
+        return;
+    thread->SystemAffinityActive = FALSE;
+    KiSetAffinityThread(thread, thread->UserAffinity);
+}
+
+void NTAPI KeSetSystemAffinityThread(KAFFINITY affinity)
+{
+    set_system_affinity(affinity);
+}
+
+KAFFINITY NTAPI KeSetSystemAffinityThreadEx(KAFFINITY affinity)
+{
+    return set_system_affinity(affinity);
+}
+
+void NTAPI KeRevertToUserAffinityThread(void)
+{
+    revert_affinity(0);
+}
+
+void NTAPI KeRevertToUserAffinityThreadEx(KAFFINITY affinity)
+{
+    revert_affinity(affinity);
+}
+
+void NTAPI KeSetSystemGroupAffinityThread(PGROUP_AFFINITY affinity, PGROUP_AFFINITY previous)
+{
+    KAFFINITY old = set_system_affinity(affinity->Group == 0 ? affinity->Mask : 0);
+    if (previous) {
+        memset(previous, 0, sizeof(*previous));
+        previous->Mask = old;
+    }
+}
+
+void NTAPI KeRevertToUserGroupAffinityThread(PGROUP_AFFINITY previous)
+{
+    revert_affinity(previous->Group == 0 ? previous->Mask : 0);
+}
+
+KPRIORITY NTAPI KeQueryPriorityThread(PKTHREAD thread)
+{
+    return thread->Priority;
+}
+
+KPRIORITY NTAPI KeSetPriorityThread(PKTHREAD thread, KPRIORITY priority)
+{
+    KPRIORITY old = thread->Priority;
+    KiSetPriorityThread(thread, priority);
+    return old;
+}
+
+/* the increment over the process, as KeSetBasePriorityThread takes and answers it. */
+LONG NTAPI KeSetBasePriorityThread(PKTHREAD thread, LONG increment)
+{
+    LONG old = KiQueryBasePriorityThread(thread);
+    KiSetBasePriorityThread(thread, increment);
+    return old;
+}
+
+/* an absolute base priority, which ends a saturation; the old base comes back. */
+KPRIORITY NTAPI KeSetActualBasePriorityThread(PKTHREAD thread, KPRIORITY priority)
+{
+    KPRIORITY old = thread->BasePriority;
+    KiSetPriorityThread(thread, priority);
+    return old;
+}
+
+UCHAR NTAPI KeSetIdealProcessorThread(PKTHREAD thread, UCHAR processor)
+{
+    UCHAR old = (UCHAR)thread->IdealProcessor;
+    if (processor < KeNumberProcessors)
+        thread->IdealProcessor = processor;
+    return old;
+}
+
+/* the old affinity of a thread the mask is taken for, which must name a processor that is there. */
+KAFFINITY NTAPI KeSetAffinityThread(PKTHREAD thread, KAFFINITY affinity)
+{
+    KAFFINITY old = thread->Affinity;
+    if (affinity & active_mask())
+        KiSetAffinityThread(thread, affinity & active_mask());
+    return old;
+}
+
+ULONG NTAPI KeQueryMaximumProcessorCount(void)
+{
+    return KeNumberProcessors;
+}
+
+USHORT NTAPI KeQueryActiveGroupCount(void)
+{
+    return 1;
+}
+
+USHORT NTAPI KeQueryMaximumGroupCount(void)
+{
+    return 1;
+}
+
+KAFFINITY NTAPI KeQueryGroupAffinity(USHORT group)
+{
+    return group == 0 ? active_mask() : 0;
+}
+
+/*
+ * KeGenericCallDpc: the routine as a dpc of each processor. windows queues them all at once and the barrier holds
+ * them together; dpcs run under the kernel lock here and cannot run at once, so the thread goes to each processor in
+ * turn, and the barrier lets the last processor through as the one windows lets through.
+ */
+typedef struct GENERIC_CALL {
+    LONG Index;
+    LONG Count;
+    volatile LONG Pending;
+} GENERIC_CALL;
+
+void NTAPI KeGenericCallDpc(PKDEFERRED_ROUTINE routine, PVOID context)
+{
+    PKTHREAD thread = KiCurrentThread();
+    ULONG64 saved = thread->Affinity;
+    GENERIC_CALL call = {0, (LONG)KeNumberProcessors, (LONG)KeNumberProcessors};
+    for (ULONG i = 0; i < KeNumberProcessors && i < 64; i++) {
+        KiSetAffinityThread(thread, 1ull << i);
+        KDPC dpc;
+        KeInitializeDpc(&dpc, routine, context);
+        KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
+        call.Index = (LONG)i;
+        routine(&dpc, context, &call, &call);
+        KeLowerIrql(old);
+    }
+    KiSetAffinityThread(thread, saved);
+}
+
+LOGICAL NTAPI KeSignalCallDpcSynchronize(PVOID argument)
+{
+    GENERIC_CALL *call = argument;
+    return call->Index == call->Count - 1;
+}
+
+void NTAPI KeSignalCallDpcDone(PVOID argument)
+{
+    GENERIC_CALL *call = argument;
+    __atomic_sub_fetch(&call->Pending, 1, __ATOMIC_ACQ_REL);
+}
+
+/* the dpcs queued on every processor so far have run when this returns. */
+void NTAPI KeFlushQueuedDpcs(void)
+{
+    PKTHREAD thread = KiCurrentThread();
+    ULONG64 saved = thread->Affinity;
+    for (ULONG i = 0; i < KeNumberProcessors && i < 64; i++) {
+        if (!KiProcessorBlock[i]->DpcHead.Next)
+            continue;
+        KiSetAffinityThread(thread, 1ull << i);
+        KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
+        KeLowerIrql(old);
+    }
+    KiSetAffinityThread(thread, saved);
+}
+
+
+#define BUFFER_EMPTY 0
+#define BUFFER_INSERTED 1
+
+/*
+ * the callbacks a bug check calls to add to its dump. mime writes no dump, so they are kept for the driver to take
+ * back and never called.
+ */
+static KSPIN_LOCK g_reason_lock;
+static LIST_ENTRY g_reason_callbacks = {&g_reason_callbacks, &g_reason_callbacks};
+
+BOOLEAN NTAPI KeRegisterBugCheckReasonCallback(PKBUGCHECK_REASON_CALLBACK_RECORD record, PVOID routine,
+                                               KBUGCHECK_CALLBACK_REASON reason, PUCHAR component)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_reason_lock, &irql);
+    BOOLEAN added = record->State == BUFFER_EMPTY || record->State > BUFFER_INSERTED;
+    if (added) {
+        record->CallbackRoutine = routine;
+        record->Reason = reason;
+        record->Component = component;
+        record->Checksum = (ULONG_PTR)routine + (ULONG_PTR)reason + (ULONG_PTR)component;
+        record->State = BUFFER_INSERTED;
+        InsertTailList(&g_reason_callbacks, &record->Entry);
+    }
+    KeReleaseSpinLock(&g_reason_lock, irql);
+    return added;
+}
+
+BOOLEAN NTAPI KeDeregisterBugCheckReasonCallback(PKBUGCHECK_REASON_CALLBACK_RECORD record)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_reason_lock, &irql);
+    BOOLEAN removed = record->State == BUFFER_INSERTED;
+    if (removed) {
+        RemoveEntryList(&record->Entry);
+        record->State = BUFFER_EMPTY;
+    }
+    KeReleaseSpinLock(&g_reason_lock, irql);
+    return removed;
+}
+
+/*
+ * the routines an nmi runs, newest first. the machine never delivers one to the guest, so the list is kept and never
+ * walked, which is also why taking a routine off need not wait for the processors windows visits before it frees it.
+ */
+typedef struct _KNMI_HANDLER_CALLBACK {
+    struct _KNMI_HANDLER_CALLBACK *Next;
+    PVOID Callback;
+    PVOID Context;
+    PVOID Handle;
+} KNMI_HANDLER_CALLBACK;
+
+#define NMI_TAG KI_TAG('K', 'N', 'M', 'I')
+
+static KSPIN_LOCK g_nmi_lock;
+static KNMI_HANDLER_CALLBACK *g_nmi_callbacks;
+
+PVOID NTAPI KeRegisterNmiCallback(PVOID routine, PVOID context)
+{
+    KNMI_HANDLER_CALLBACK *c = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), NMI_TAG);
+    if (!c)
+        return nullptr;
+    c->Callback = routine;
+    c->Context = context;
+    c->Handle = c;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_nmi_lock, &irql);
+    c->Next = g_nmi_callbacks;
+    g_nmi_callbacks = c;
+    KeReleaseSpinLock(&g_nmi_lock, irql);
+    return c->Handle;
+}
+
+NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_nmi_lock, &irql);
+    KNMI_HANDLER_CALLBACK **at = &g_nmi_callbacks;
+    while (*at && (*at)->Handle != handle)
+        at = &(*at)->Next;
+    KNMI_HANDLER_CALLBACK *c = *at;
+    if (c)
+        *at = c->Next;
+    KeReleaseSpinLock(&g_nmi_lock, irql);
+    if (!c)
+        return STATUS_INVALID_HANDLE;
+    ExFreePoolWithTag(c, NMI_TAG);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * pages between two physical addresses for an mdl that maps none, as many as there are up to the size asked. the
+ * frames come from anywhere in ram, which a driver that asks for the whole range gets on windows too; a narrower
+ * range is answered only when the pages fall in it.
+ */
+PMDL NTAPI MmAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T bytes,
+                                   MEMORY_CACHING_TYPE cache, ULONG flags)
+{
+    (void)skip;
+    (void)cache;
+    (void)flags;
+    SIZE_T pages = BYTES_TO_PAGES(bytes);
+    if (!pages || pages > 0x100000)
+        return nullptr;
+    PMDL mdl = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MDL) + pages * sizeof(ULONG64), KI_TAG('M', 'm', 'P', 'm'));
+    if (!mdl)
+        return nullptr;
+    MmCreateMdl(mdl, nullptr, pages * PAGE_SIZE);
+    PULONG64 frames = (PULONG64)(mdl + 1);
+    SIZE_T got = 0;
+    while (got < pages) {
+        ULONG64 pa = MmAllocatePage();
+        if (!pa)
+            break;
+        if ((LONGLONG)pa < low.QuadPart || (LONGLONG)(pa + PAGE_SIZE - 1) > high.QuadPart) {
+            MmFreePage(pa);
+            break;
+        }
+        frames[got++] = pa >> PAGE_SHIFT;
+    }
+    if (!got) {
+        ExFreePool(mdl);
+        return nullptr;
+    }
+    mdl->ByteCount = (ULONG)(got * PAGE_SIZE);
+    mdl->MdlFlags |= MDL_PAGES_LOCKED;
+    return mdl;
+}
+
+PMDL NTAPI MmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T bytes)
+{
+    return MmAllocatePagesForMdlEx(low, high, skip, bytes, MmCached, 0);
+}
+
+/* the pages go back; the mdl stays for the driver to free. */
+void NTAPI MmFreePagesFromMdl(PMDL mdl)
+{
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
+        MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
+    PULONG64 frames = (PULONG64)(mdl + 1);
+    SIZE_T pages = BYTES_TO_PAGES(mdl->ByteCount);
+    for (SIZE_T i = 0; i < pages; i++)
+        MmFreePage(frames[i] << PAGE_SHIFT);
+    mdl->ByteCount = 0;
+    mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+}
+
+typedef void(NTAPI *PEXPAND_STACK_CALLOUT)(PVOID parameter);
+
+/* a kernel stack here grows on demand in a reserve past what windows expands one to, so the callout runs on it. */
+NTSTATUS NTAPI KeExpandKernelStackAndCalloutEx(PEXPAND_STACK_CALLOUT callout, PVOID parameter, SIZE_T size,
+                                               BOOLEAN wait, PVOID context)
+{
+    (void)size, (void)wait, (void)context;
+    callout(parameter);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI KeExpandKernelStackAndCallout(PEXPAND_STACK_CALLOUT callout, PVOID parameter, SIZE_T size)
+{
+    return KeExpandKernelStackAndCalloutEx(callout, parameter, size, TRUE, nullptr);
+}
+
+/* sessions are enabled for providers through NtTraceControl here, which the old kernel entry does not reach. */
+NTSTATUS NTAPI EtwEnableTrace(ULONG enable, ULONG flags, ULONG level, const GUID *guid, ULONG64 session,
+                              UCHAR property, PVOID a7, PVOID a8)
+{
+    (void)enable, (void)flags, (void)level, (void)guid, (void)session, (void)property, (void)a7, (void)a8;
+    return STATUS_NOT_SUPPORTED;
 }

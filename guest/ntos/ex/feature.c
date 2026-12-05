@@ -171,7 +171,7 @@ static BOOLEAN installs_features(PEPROCESS process)
 {
     if (!process->SessionId)
         return TRUE;
-    static const char *const installers[] = {"OptionalFeature", "dism.exe", "fondue.exe", "MicrosoftEdge"};
+    static const char *const installers[] = {"OptionalFeatur", "dism.exe", "fondue.exe", "MicrosoftEdge"};
     static const UCHAR whole[] = {1, 1, 1, 0};
     ObReferenceObject(process);
     BOOLEAN found = FALSE;

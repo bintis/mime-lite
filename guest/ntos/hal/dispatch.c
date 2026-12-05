@@ -1,0 +1,294 @@
+#include "../ntos.h"
+
+/*
+ * the dispatch tables ntoskrnl exports for its hal, as windows 26300 lays them out with the routines its image starts
+ * them with: the hal of a machine puts its own in some later, a hal mime does not have keeps these. drivers read the
+ * version and call through them.
+ */
+#define HAL_DISPATCH_VERSION 6
+#define HAL_PRIVATE_DISPATCH_VERSION 0x3D
+#define STATUS_INVALID_LEVEL ((NTSTATUS)0xC0000148L)
+
+typedef struct _HAL_DISPATCH {
+    ULONG Version;
+    PVOID Routines[22];
+} HAL_DISPATCH;
+MIME_STATIC_ASSERT(sizeof(HAL_DISPATCH) == 0xB8, "HAL_DISPATCH");
+
+typedef struct _HAL_PRIVATE_DISPATCH {
+    ULONG Version;
+    PVOID Routines[162];
+} HAL_PRIVATE_DISPATCH;
+MIME_STATIC_ASSERT(sizeof(HAL_PRIVATE_DISPATCH) == 0x518, "HAL_PRIVATE_DISPATCH");
+
+static ULONG_PTR NTAPI hal_zero(void)
+{
+    return 0;
+}
+
+static NTSTATUS NTAPI hal_not_supported(void)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS NTAPI hal_not_implemented(void)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+static NTSTATUS NTAPI hal_unsuccessful(void)
+{
+    return STATUS_UNSUCCESSFUL;
+}
+
+static NTSTATUS NTAPI hal_invalid_level(void)
+{
+    return STATUS_INVALID_LEVEL;
+}
+
+static void NTAPI hal_nothing(void)
+{
+}
+
+static BOOLEAN NTAPI hal_false(void)
+{
+    return FALSE;
+}
+
+static BOOLEAN NTAPI hal_true(void)
+{
+    return TRUE;
+}
+
+static LONG NTAPI hal_minus_one(void)
+{
+    return -1;
+}
+
+static void NTAPI hal_halt(void)
+{
+    for (;;)
+        KiPause();
+}
+
+static ULONG NTAPI hal_vector(ULONG vector)
+{
+    return vector;
+}
+
+static NTSTATUS NTAPI hal_replay_state(PVOID interrupt, PULONG64 state)
+{
+    (void)interrupt;
+    if (state)
+        *state = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS NTAPI hal_restart_entry(PULONG64 entry)
+{
+    *entry = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* no partition table: the drives are the host's directories. */
+static void NTAPI hal_examine_mbr(PDEVICE_OBJECT device, ULONG sector_size, ULONG type, PVOID *buffer)
+{
+    (void)device, (void)sector_size, (void)type;
+    *buffer = nullptr;
+}
+
+HAL_DISPATCH HalDispatchTable = {
+    HAL_DISPATCH_VERSION,
+    {
+        hal_invalid_level, /* HalQuerySystemInformation */
+        hal_invalid_level, /* HalSetSystemInformation */
+        hal_not_supported, /* HalQueryBusSlots */
+        nullptr, /* Spare1 */
+        hal_examine_mbr, /* HalExamineMBR */
+        hal_not_supported, /* HalIoReadPartitionTable */
+        hal_not_supported, /* HalIoSetPartitionInformation */
+        hal_not_supported, /* HalIoWritePartitionTable */
+        hal_zero, /* HalReferenceHandlerForBus */
+        hal_nothing, /* HalReferenceBusHandler */
+        hal_nothing, /* HalDereferenceBusHandler */
+        hal_not_supported, /* HalInitPnpDriver */
+        hal_not_supported, /* HalInitPowerManagement */
+        nullptr, /* HalGetDmaAdapter */
+        hal_zero, /* HalGetInterruptTranslator */
+        hal_not_supported, /* HalStartMirroring */
+        hal_not_supported, /* HalEndMirroring */
+        hal_not_supported, /* HalMirrorPhysicalMemory */
+        hal_nothing, /* HalEndOfBoot */
+        hal_not_supported, /* HalMirrorVerify */
+        nullptr, /* HalGetCachedAcpiTable */
+        nullptr, /* HalSetPciErrorHandlerCallback */
+    },
+};
+
+HAL_PRIVATE_DISPATCH HalPrivateDispatchTable = {
+    HAL_PRIVATE_DISPATCH_VERSION,
+    {
+        hal_zero, /* HalHandlerForBus */
+        hal_zero, /* HalHandlerForConfigSpace */
+        hal_nothing, /* HalLocateHiberRanges */
+        hal_not_supported, /* HalRegisterBusHandler */
+        nullptr, /* HalSetWakeEnable */
+        hal_not_supported, /* HalSetWakeAlarm */
+        hal_false, /* HalPciTranslateBusAddress */
+        hal_false, /* HalPciAssignSlotResources */
+        hal_halt, /* HalHaltSystem */
+        nullptr, /* HalFindBusAddressTranslation */
+        nullptr, /* HalResetDisplay */
+        hal_not_implemented, /* HalAllocateMapRegisters */
+        hal_not_implemented, /* KdSetupPciDeviceForDebugging */
+        hal_not_implemented, /* KdReleasePciDeviceForDebugging */
+        hal_zero, /* KdGetAcpiTablePhase0 */
+        hal_nothing, /* KdCheckPowerButton */
+        hal_vector, /* HalVectorToIDTEntry */
+        hal_zero, /* KdMapPhysicalMemory64 */
+        hal_nothing, /* KdUnmapVirtualAddress */
+        nullptr, /* KdGetPciDataByOffset */
+        nullptr, /* KdSetPciDataByOffset */
+        hal_zero, /* HalGetInterruptVectorOverride */
+        hal_not_supported, /* HalGetVectorInputOverride */
+        hal_not_implemented, /* HalLoadMicrocode */
+        hal_not_implemented, /* HalUnloadMicrocode */
+        hal_not_implemented, /* HalPostMicrocodeUpdate */
+        hal_not_supported, /* HalAllocateMessageTargetOverride */
+        hal_nothing, /* HalFreeMessageTargetOverride */
+        hal_not_supported, /* HalDpReplaceBegin */
+        hal_nothing, /* HalDpReplaceTarget */
+        hal_not_supported, /* HalDpReplaceControl */
+        hal_nothing, /* HalDpReplaceEnd */
+        hal_nothing, /* HalPrepareForBugcheck */
+        hal_false, /* HalQueryWakeTime */
+        hal_nothing, /* HalReportIdleStateUsage */
+        hal_nothing, /* HalTscSynchronization */
+        hal_not_supported, /* HalWheaInitProcessorGenericSection */
+        hal_nothing, /* HalStopLegacyUsbInterrupts */
+        hal_not_supported, /* HalReadWheaPhysicalMemory */
+        hal_not_supported, /* HalWriteWheaPhysicalMemory */
+        hal_not_supported, /* HalDpMaskLevelTriggeredInterrupts */
+        hal_not_supported, /* HalDpUnmaskLevelTriggeredInterrupts */
+        hal_replay_state, /* HalDpGetInterruptReplayState */
+        hal_not_supported, /* HalDpReplayInterrupts */
+        hal_true, /* HalQueryIoPortAccessSupported */
+        hal_not_implemented, /* KdSetupIntegratedDeviceForDebugging */
+        hal_not_implemented, /* KdReleaseIntegratedDeviceForDebugging */
+        nullptr, /* HalGetEnlightenmentInformation */
+        nullptr, /* HalAllocateEarlyPages */
+        nullptr, /* HalMapEarlyPages */
+        nullptr, /* Dummy1 */
+        nullptr, /* Dummy2 */
+        hal_nothing, /* HalNotifyProcessorFreeze */
+        hal_not_supported, /* HalPrepareProcessorForIdle */
+        hal_nothing, /* HalRegisterLogRoutine */
+        hal_nothing, /* HalResumeProcessorFromIdle */
+        nullptr, /* Dummy */
+        hal_vector, /* HalVectorToIDTEntryEx */
+        hal_not_supported, /* HalSecondaryInterruptQueryPrimaryInformation */
+        hal_not_supported, /* HalMaskInterrupt */
+        hal_not_supported, /* HalUnmaskInterrupt */
+        hal_false, /* HalIsInterruptTypeSecondary */
+        hal_not_supported, /* HalAllocateGsivForSecondaryInterrupt */
+        hal_zero, /* HalAddInterruptRemapping */
+        hal_nothing, /* HalRemoveInterruptRemapping */
+        hal_nothing, /* HalSaveAndDisableHvEnlightenment */
+        hal_nothing, /* HalRestoreHvEnlightenment */
+        hal_nothing, /* HalFlushIoBuffersExternalCache */
+        hal_nothing, /* HalFlushExternalCache */
+        hal_zero, /* HalPciEarlyRestore */
+        hal_not_supported, /* HalGetProcessorId */
+        hal_not_supported, /* HalAllocatePmcCounterSet */
+        hal_nothing, /* HalCollectPmcCounters */
+        hal_nothing, /* HalFreePmcCounterSet */
+        hal_not_supported, /* HalProcessorHalt */
+        hal_zero, /* HalTimerQueryCycleCounter */
+        nullptr, /* Dummy3 */
+        hal_nothing, /* HalPciMarkHiberPhase */
+        hal_restart_entry, /* HalQueryProcessorRestartEntryPoint */
+        hal_not_supported, /* HalRequestInterrupt */
+        hal_not_supported, /* HalEnumerateUnmaskedInterrupts */
+        hal_nothing, /* HalFlushAndInvalidatePageExternalCache */
+        hal_not_implemented, /* KdEnumerateDebuggingDevices */
+        hal_nothing, /* HalFlushIoRectangleExternalCache */
+        hal_nothing, /* HalPowerEarlyRestore */
+        hal_not_supported, /* HalQueryCapsuleCapabilities */
+        hal_not_supported, /* HalUpdateCapsule */
+        hal_true, /* HalPciMultiStageResumeCapable */
+        hal_nothing, /* HalDmaFreeCrashDumpRegisters */
+        hal_false, /* HalAcpiAoacCapable */
+        hal_not_supported, /* HalInterruptSetDestination */
+        hal_nothing, /* HalGetClockConfiguration */
+        hal_nothing, /* HalClockTimerActivate */
+        hal_nothing, /* HalClockTimerInitialize */
+        hal_nothing, /* HalClockTimerStop */
+        hal_not_supported, /* HalClockTimerArm */
+        hal_false, /* HalTimerOnlyClockInterruptPending */
+        hal_zero, /* HalAcpiGetMultiNode */
+        hal_zero, /* HalPowerSetRebootHandler */
+        hal_nothing, /* HalIommuRegisterDispatchTable */
+        hal_nothing, /* HalTimerWatchdogStart */
+        hal_nothing, /* HalTimerWatchdogResetCountdown */
+        hal_nothing, /* HalTimerWatchdogStop */
+        hal_false, /* HalTimerWatchdogGeneratedLastReset */
+        hal_not_implemented, /* HalTimerWatchdogTriggerSystemReset */
+        hal_not_supported, /* HalInterruptVectorDataToGsiv */
+        hal_not_supported, /* HalInterruptGetHighestPriorityInterrupt */
+        hal_not_supported, /* HalProcessorOn */
+        hal_not_supported, /* HalProcessorOff */
+        hal_not_supported, /* HalProcessorFreeze */
+        hal_not_supported, /* HalDmaLinkDeviceObjectByToken */
+        hal_not_supported, /* HalDmaCheckAdapterToken */
+        nullptr, /* Dummy4 */
+        hal_not_implemented, /* HalTimerConvertPerformanceCounterToAuxiliaryCounter */
+        hal_not_implemented, /* HalTimerConvertAuxiliaryCounterToPerformanceCounter */
+        hal_not_implemented, /* HalTimerQueryAuxiliaryCounterFrequency */
+        hal_not_supported, /* HalConnectThermalInterrupt */
+        hal_false, /* HalIsEFIRuntimeActive */
+        hal_minus_one, /* HalTimerQueryAndResetRtcErrors */
+        hal_nothing, /* HalAcpiLateRestore */
+        hal_unsuccessful, /* KdWatchdogDelayExpiration */
+        hal_not_supported, /* HalGetProcessorStats */
+        hal_zero, /* HalTimerWatchdogQueryDueTime */
+        hal_not_supported, /* HalConnectSyntheticInterrupt */
+        hal_nothing, /* HalPreprocessNmi */
+        hal_not_supported, /* HalEnumerateEnvironmentVariablesWithFilter */
+        hal_not_supported, /* HalCaptureLastBranchRecordStack */
+        hal_false, /* HalClearLastBranchRecordStack */
+        hal_not_supported, /* HalConfigureLastBranchRecord */
+        hal_false, /* HalGetLastBranchInformation */
+        hal_nothing, /* HalResumeLastBranchRecord */
+        hal_not_supported, /* HalStartLastBranchRecord */
+        hal_not_supported, /* HalStopLastBranchRecord */
+        hal_not_implemented, /* HalIommuBlockDevice */
+        hal_not_implemented, /* HalIommuUnblockDevice */
+        hal_not_implemented, /* HalGetIommuInterface */
+        hal_not_supported, /* HalRequestGenericErrorRecovery */
+        hal_not_supported, /* HalTimerQueryHostPerformanceCounter */
+        hal_not_supported, /* HalTopologyQueryProcessorRelationships */
+        nullptr, /* HalInitPlatformDebugTriggers */
+        nullptr, /* HalRunPlatformDebugTriggers */
+        hal_zero, /* HalTimerGetReferencePage */
+        nullptr, /* HalGetHiddenProcessorPowerInterface */
+        nullptr, /* HalGetHiddenProcessorPackageId */
+        nullptr, /* HalGetHiddenPackageProcessorCount */
+        nullptr, /* HalGetHiddenProcessorApicIdByIndex */
+        nullptr, /* HalRegisterHiddenProcessorIdleState */
+        nullptr, /* HalIommuReportIommuFault */
+        hal_false, /* HalIommuDmaRemappingCapable */
+        hal_not_supported, /* HalAllocatePmcCounterSetEx */
+        hal_not_supported, /* HalStartProfileInterruptEx */
+        hal_not_implemented, /* HalGetIommuInterfaceEx */
+        hal_nothing, /* HalNotifyIommuDomainPolicyChange */
+        hal_false, /* HalPciGetDeviceLocationFromPhysicalAddress */
+        hal_nothing, /* HalInvokeSmc */
+        hal_nothing, /* HalInvokeHvc */
+        hal_zero, /* HalGetSoftRebootDatabase */
+        hal_not_supported, /* HalRequestPmuAccess */
+        hal_not_supported, /* HalTopologyQueryProcessorCacheInformation */
+        hal_nothing, /* HalReleasePmuAccessRequest */
+        hal_minus_one, /* HalTimerQueryRtcErrors */
+        nullptr, /* HalExternalPciConfigSpaceAccess */
+    },
+};

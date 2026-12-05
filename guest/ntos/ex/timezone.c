@@ -305,3 +305,14 @@ NTSTATUS ExQueryTimeZoneInformation(BOOLEAN dynamic, PVOID info, ULONG length, P
         return STATUS_INFO_LENGTH_MISMATCH;
     return KiCopyToUser(info, &out, need);
 }
+
+/* the bias of the current period, as windows keeps ExpTimeZoneBias in step with the rules. */
+void NTAPI ExSystemTimeToLocalTime(PLARGE_INTEGER system, PLARGE_INTEGER local)
+{
+    local->QuadPart = system->QuadPart - (LONGLONG)__atomic_load_n(&g_bias_minutes, __ATOMIC_RELAXED) * 600000000ll;
+}
+
+void NTAPI ExLocalTimeToSystemTime(PLARGE_INTEGER local, PLARGE_INTEGER system)
+{
+    system->QuadPart = local->QuadPart + (LONGLONG)__atomic_load_n(&g_bias_minutes, __ATOMIC_RELAXED) * 600000000ll;
+}

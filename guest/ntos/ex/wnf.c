@@ -74,6 +74,28 @@ typedef struct WNF_PROCESS {
     ULONG Count;
 } WNF_PROCESS;
 
+/*
+ * a subscription of a driver, EX_WNF_SUBSCRIPTION to it. its callback runs in a work item, one subscription after the
+ * other, as ExpWnfDispatchKernelSubscription does, and holds a reference meanwhile.
+ */
+typedef NTSTATUS(NTAPI *PWNF_CALLBACK)(PVOID subscription, PCWNF_STATE_NAME state_name, ULONG events,
+                                       WNF_CHANGE_STAMP change_stamp, PWNF_TYPE_ID type_id, PVOID context);
+
+typedef struct WNF_KERNEL_SUBSCRIPTION {
+    LIST_ENTRY Link;
+    LIST_ENTRY PendingLink;
+    ULONG64 Name;
+    ULONG Mask;
+    ULONG Pending;
+    WNF_CHANGE_STAMP Told; /* the stamp of the data the callback was last given. */
+    BOOLEAN Queued;
+    BOOLEAN Deleted;
+    BOOLEAN Running;
+    LONG References;
+    PWNF_CALLBACK Callback;
+    PVOID Context;
+} WNF_KERNEL_SUBSCRIPTION;
+
 static WNF_ENTRY *g_entries;
 static WNF_PROCESS *g_processes;
 static ULONG g_entry_count;
@@ -248,9 +270,12 @@ static void queue_events(WNF_PROCESS *p, WNF_SUBSCRIPTION *s, ULONG events)
         KeSetEvent(p->Event, IO_NO_INCREMENT, FALSE);
 }
 
+static void notify_kernel(const WNF_ENTRY *e, ULONG64 key);
+
 /* the instance of a process scoped name is told to its process alone. */
 static void notify(const WNF_ENTRY *e, ULONG64 key)
 {
+    notify_kernel(e, key);
     for (WNF_PROCESS *p = g_processes; p; p = p->Next) {
         if (e->Scope == WnfDataScopeProcess && (ULONG64)(ULONG_PTR)p->Process != key)
             continue;
@@ -830,5 +855,189 @@ NTSTATUS NTAPI NtGetCompleteWnfStateSubscription(PWNF_STATE_NAME old_state_name,
     if (descriptor && status == STATUS_SUCCESS)
         status = publish(new_delivery_descriptor, descriptor, sizeof(*descriptor) + descriptor->StateDataSize);
     ExFreePool(descriptor);
+    return status;
+}
+
+/* ------------------------------------------------------------------ kernel subscriptions */
+
+typedef struct WNF_WORK_ITEM {
+    LIST_ENTRY List;
+    void(NTAPI *WorkerRoutine)(PVOID parameter);
+    PVOID Parameter;
+} WNF_WORK_ITEM;
+
+void NTAPI ExQueueWorkItem(WNF_WORK_ITEM *item, ULONG type);
+
+static LIST_ENTRY g_kernel_subscriptions = {&g_kernel_subscriptions, &g_kernel_subscriptions};
+static LIST_ENTRY g_kernel_pending = {&g_kernel_pending, &g_kernel_pending};
+static WNF_WORK_ITEM g_kernel_work;
+static BOOLEAN g_kernel_work_queued;
+
+/* the scope a driver's subscription sees: that of the system process for a process scoped name. */
+static ULONG64 kernel_scope_key(const WNF_ENTRY *e)
+{
+    return e->Scope == WnfDataScopeProcess ? (ULONG64)(ULONG_PTR)PsInitialSystemProcess->UniqueProcessId : 0;
+}
+
+static void release_kernel_subscription(WNF_KERNEL_SUBSCRIPTION *s)
+{
+    if (--s->References == 0)
+        ExFreePool(s);
+}
+
+static void NTAPI dispatch_kernel(PVOID parameter)
+{
+    KeEnterCriticalRegion();
+    lock();
+    while (!IsListEmpty(&g_kernel_pending)) {
+        WNF_KERNEL_SUBSCRIPTION *s = CONTAINING_RECORD(RemoveHeadList(&g_kernel_pending), WNF_KERNEL_SUBSCRIPTION,
+                                                       PendingLink);
+        s->Queued = FALSE;
+        ULONG events = s->Pending & s->Mask;
+        s->Pending = 0;
+        WNF_ENTRY *e = entry_of(s->Name, FALSE);
+        WNF_INSTANCE *instance = e ? instance_of(e, kernel_scope_key(e)) : nullptr;
+        WNF_CHANGE_STAMP stamp = 0;
+        WNF_TYPE_ID type = {};
+        /* the callback hears of data it has not been given yet, and only of that. */
+        if (events & WNF_EVENT_DATA) {
+            if (!instance || instance->Stamp <= s->Told)
+                events &= ~WNF_EVENT_DATA;
+            else
+                s->Told = stamp = instance->Stamp;
+        }
+        if (instance)
+            type = e->HasType ? e->TypeId : instance->TypeId;
+        if (!events || s->Deleted) {
+            release_kernel_subscription(s);
+            continue;
+        }
+        WNF_STATE_NAME name = {{(ULONG)s->Name, (ULONG)(s->Name >> 32)}};
+        s->Running = TRUE;
+        unlock();
+        s->Callback(s, &name, events, stamp, e ? &type : nullptr, s->Context);
+        lock();
+        s->Running = FALSE;
+        release_kernel_subscription(s);
+    }
+    g_kernel_work_queued = FALSE;
+    unlock();
+    KeLeaveCriticalRegion();
+}
+
+static void queue_kernel(WNF_KERNEL_SUBSCRIPTION *s, ULONG events)
+{
+    events &= s->Mask;
+    if (!events || s->Deleted)
+        return;
+    s->Pending |= events;
+    if (!s->Queued) {
+        s->Queued = TRUE;
+        s->References++;
+        InsertTailList(&g_kernel_pending, &s->PendingLink);
+    }
+    if (!g_kernel_work_queued) {
+        g_kernel_work_queued = TRUE;
+        g_kernel_work.WorkerRoutine = dispatch_kernel;
+        g_kernel_work.Parameter = nullptr;
+        ExQueueWorkItem(&g_kernel_work, 1);
+    }
+}
+
+static void notify_kernel(const WNF_ENTRY *e, ULONG64 key)
+{
+    if (e->Scope == WnfDataScopeProcess && key != kernel_scope_key(e))
+        return;
+    for (PLIST_ENTRY l = g_kernel_subscriptions.Flink; l != &g_kernel_subscriptions; l = l->Flink) {
+        WNF_KERNEL_SUBSCRIPTION *s = CONTAINING_RECORD(l, WNF_KERNEL_SUBSCRIPTION, Link);
+        if (s->Name == e->Name)
+            queue_kernel(s, WNF_EVENT_DATA);
+    }
+}
+
+/* ExpWnfSubscribeWnfStateChange for a driver: data with another stamp than the one it gives is told at once. */
+NTSTATUS NTAPI ExSubscribeWnfStateChange(PVOID *subscription, PCWNF_STATE_NAME state_name, ULONG event_mask,
+                                         WNF_CHANGE_STAMP change_stamp, PWNF_CALLBACK callback, PVOID context)
+{
+    if (!state_name)
+        return STATUS_INVALID_PARAMETER;
+    ULONG64 value = value_of(state_name);
+    if (!name_valid(value) || event_mask & ~WNF_EVENT_ALL)
+        return STATUS_INVALID_PARAMETER;
+    WNF_KERNEL_SUBSCRIPTION *s = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*s), KI_TAG('W', 'n', 'f', ' '));
+    if (!s)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    s->Name = value;
+    s->Mask = event_mask;
+    s->Callback = callback;
+    s->Context = context;
+    s->References = 1;
+    KeEnterCriticalRegion();
+    lock();
+    WNF_ENTRY *e = entry_of(value, TRUE);
+    if (!e) {
+        unlock();
+        KeLeaveCriticalRegion();
+        ExFreePool(s);
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    InsertTailList(&g_kernel_subscriptions, &s->Link);
+    *subscription = s;
+    WNF_INSTANCE *instance = instance_of(e, kernel_scope_key(e));
+    if (instance && instance->Stamp != change_stamp)
+        queue_kernel(s, WNF_EVENT_DATA);
+    else if (instance)
+        s->Told = instance->Stamp;
+    unlock();
+    KeLeaveCriticalRegion();
+    return STATUS_SUCCESS;
+}
+
+/* ExpWnfDeleteSubscription: a notification not yet told is dropped, one being told is waited for. */
+void NTAPI ExUnsubscribeWnfStateChange(PVOID subscription)
+{
+    WNF_KERNEL_SUBSCRIPTION *s = subscription;
+    KeEnterCriticalRegion();
+    lock();
+    RemoveEntryList(&s->Link);
+    s->Deleted = TRUE;
+    if (s->Queued) {
+        RemoveEntryList(&s->PendingLink);
+        s->Queued = FALSE;
+        s->References--;
+    }
+    while (s->Running) {
+        unlock();
+        LARGE_INTEGER interval = {.QuadPart = -10000};
+        KeDelayExecutionThread(KernelMode, FALSE, &interval);
+        lock();
+    }
+    release_kernel_subscription(s);
+    unlock();
+    KeLeaveCriticalRegion();
+}
+
+/* ExpWnfReadStateData: no data is stamp 0 and no bytes, too little room the size and STATUS_BUFFER_TOO_SMALL. */
+NTSTATUS NTAPI ExQueryWnfStateData(PVOID subscription, PWNF_CHANGE_STAMP change_stamp, PVOID buffer, PULONG size)
+{
+    WNF_KERNEL_SUBSCRIPTION *s = subscription;
+    NTSTATUS status = STATUS_SUCCESS;
+    KeEnterCriticalRegion();
+    lock();
+    WNF_ENTRY *e = entry_of(s->Name, FALSE);
+    if (!e) {
+        status = STATUS_OBJECT_NAME_NOT_FOUND;
+    } else {
+        WNF_INSTANCE *instance = instance_of(e, kernel_scope_key(e));
+        ULONG capacity = *size;
+        *change_stamp = instance ? instance->Stamp : 0;
+        *size = instance ? instance->Size : 0;
+        if (instance && instance->Size > capacity)
+            status = STATUS_BUFFER_TOO_SMALL;
+        else if (instance && instance->Size)
+            memmove(buffer, instance->Data, instance->Size);
+    }
+    unlock();
+    KeLeaveCriticalRegion();
     return status;
 }

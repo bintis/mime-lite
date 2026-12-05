@@ -71,17 +71,49 @@ static NTSTATUS request_action(PVOID input, ULONG input_length)
         ObDereferenceObject(r);
         return STATUS_NOT_SUPPORTED;
     }
+    status = PopChangePowerRequest(r, a.Kind, a.Set);
+    ObDereferenceObject(r);
+    return status;
+}
+
+/* a kind set once more, or cleared when it is not set, which is not supported. */
+NTSTATUS PopChangePowerRequest(PVOID request, ULONG kind, BOOLEAN set)
+{
+    POWER_REQUEST *r = request;
+    NTSTATUS status = STATUS_SUCCESS;
     KIRQL irql;
     KeAcquireSpinLock(&g_power_lock, &irql);
-    if (a.Set)
-        r->Counts[a.Kind]++;
-    else if (r->Counts[a.Kind])
-        r->Counts[a.Kind]--;
+    if (set && r->Counts[kind] == -1)
+        status = STATUS_INTEGER_OVERFLOW;
+    else if (set)
+        r->Counts[kind]++;
+    else if (r->Counts[kind])
+        r->Counts[kind]--;
     else
         status = STATUS_NOT_SUPPORTED;
     KeReleaseSpinLock(&g_power_lock, irql);
-    ObDereferenceObject(r);
     return status;
+}
+
+/* the PowerRequest of a driver, an object no handle names, the kinds of POWER_REQUEST_TYPE all clear. */
+NTSTATUS PopCreatePowerRequest(PVOID *request)
+{
+    PVOID object;
+    NTSTATUS status = ObCreateObject(g_power_request_type, nullptr, KernelMode, sizeof(POWER_REQUEST), &object);
+    if (!NT_SUCCESS(status))
+        return status;
+    memset(object, 0, sizeof(POWER_REQUEST));
+    *request = object;
+    return STATUS_SUCCESS;
+}
+
+/* what a closed request held goes with it. */
+void PopClosePowerRequest(PVOID request)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&g_power_lock, &irql);
+    memset(request, 0, sizeof(POWER_REQUEST));
+    KeReleaseSpinLock(&g_power_lock, irql);
 }
 
 /*

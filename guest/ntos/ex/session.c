@@ -303,6 +303,13 @@ static void load_boot_id(void)
     SharedUserData->BootId = id;
 }
 
+/* runs during phase 1 after the registry mounts and before boot drivers load, matching ExpInitSystemPhase0/1. */
+void ExInitializeBootSharedData(void)
+{
+    load_elevation_policy();
+    load_boot_id();
+}
+
 /* runs on the phase 1 system thread and never returns. */
 void MiSessionInitialize(void)
 {
@@ -320,8 +327,6 @@ void MiSessionInitialize(void)
     MimeCtrlHeader ready = {MIME_EVT_READY, sizeof(ready)};
     HalSharedPage->guest_ready = 1;
     send_message(&ready, sizeof(ready));
-    load_elevation_policy();
-    load_boot_id();
     /* the host gets its answer first; the services start alongside the first requests. */
     PsStartServiceController();
     ExStartupRunOnce();
