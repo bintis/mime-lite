@@ -603,6 +603,7 @@ static NTSTATUS new_body(CM_NODE *node, PVOID *out)
         body->RegistryView = 0;
         body->PhysicalView = FALSE;
         body->HandleTags = 0;
+        body->CallbackName = nullptr;
         *out = body;
     }
     return status;
@@ -701,6 +702,10 @@ static void key_close(PEPROCESS process, PVOID object, ULONG handle_count)
 static void key_delete_body(PVOID object)
 {
     CmpNotifyDelete(object);
+    CM_KEY_BODY *body = object;
+    if (body->CallbackName)
+        ExFreePool(body->CallbackName);
+    CmpDropObjectContexts(object);
 }
 
 NTSTATUS CmpReferenceKeyByName(POBJECT_ATTRIBUTES attributes, KPROCESSOR_MODE mode, ACCESS_MASK access,
@@ -1468,6 +1473,10 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
     NTSTATUS status = walk(CmpRoot, path, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node);
     if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
         return STATUS_SUCCESS;
+    /* Records under a volatile parent (for example an old user SID after machine.ini is recreated) cannot be replayed;
+     * skip them instead of discarding the entire journal. */
+    if (status == STATUS_CHILD_MUST_BE_VOLATILE)
+        return STATUS_SUCCESS;
     if (!NT_SUCCESS(status))
         return status;
     if (node->Flags & CM_NODE_VOLATILE)
@@ -1520,6 +1529,24 @@ NTSTATUS NTAPI NtDeleteKey(HANDLE key)
     status = delete_key(node);
     unlock_key(body);
     return status;
+}
+
+/*
+ * CmBootAcceptFirstTime: the service control manager accepts the boot once, CM_BOOT_FLAG_ACCEPTED and up, which
+ * tells the host the drivers of this boot are good. the registry was set up at boot, so the other flags of smss and
+ * setup are refused as on a second call.
+ */
+static LONG g_boot_accepted;
+
+NTSTATUS NTAPI NtInitializeRegistry(USHORT flag)
+{
+    if (flag < 2 || (KeGetPreviousMode() == UserMode && !SepSinglePrivilegeCheck(SE_TCB_PRIVILEGE, UserMode)))
+        return STATUS_ACCESS_DENIED;
+    if (__atomic_exchange_n(&g_boot_accepted, 1, __ATOMIC_ACQ_REL))
+        return STATUS_ACCESS_DENIED;
+    HalHypercall(MIME_HC_BOOT_STATUS, MIME_BOOT_ACCEPTED, 0, 0, 0, 0, 0, nullptr);
+    ExpCompleteLibraries();
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI NtFlushKey(HANDLE key)

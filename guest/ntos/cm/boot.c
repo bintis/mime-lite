@@ -263,6 +263,34 @@ static void hardware(void)
             set_dword(path, L"~MHz", KiProcessorMhz());
         KiSetProcessorRegistryValues(path, set);
     }
+    /* HARDWARE\RESOURCEMAP\System Resources\Physical Memory\.Translated: REG_RESOURCE_LIST of guest RAM. */
+    {
+        extern NTSTATUS NTAPI RtlCmEncodeMemIoResource(PCM_PARTIAL_RESOURCE_DESCRIPTOR descriptor, UCHAR type,
+                                                       ULONGLONG length, ULONGLONG start);
+        struct {
+            ULONG Count;
+            ULONG InterfaceType;
+            ULONG BusNumber;
+            USHORT Version;
+            USHORT Revision;
+            ULONG PartialCount;
+            CM_PARTIAL_RESOURCE_DESCRIPTOR Desc;
+        } __attribute__((packed)) list = {
+            .Count = 1,
+            .InterfaceType = 0, /* Internal */
+            .BusNumber = 0,
+            .Version = 1,
+            .Revision = 1,
+            .PartialCount = 1,
+        };
+        list.Desc.ShareDisposition = 1; /* CmResourceShareDeviceExclusive */
+        list.Desc.Flags = 0;            /* CM_RESOURCE_MEMORY_READ_WRITE */
+        if (NT_SUCCESS(RtlCmEncodeMemIoResource(&list.Desc, CmResourceTypeMemory, HalBootInfo->ram_size,
+                                                HalBootInfo->ram_base))) {
+            set(L"\\REGISTRY\\MACHINE\\HARDWARE\\RESOURCEMAP\\System Resources\\Physical Memory", L".Translated",
+                8 /* REG_RESOURCE_LIST */, &list, sizeof(list));
+        }
+    }
 }
 
 /* the smbios data, as the kernel fills the volatile hardware key from the firmware tables at boot. */

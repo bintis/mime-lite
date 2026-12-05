@@ -117,6 +117,7 @@ typedef struct CM_KEY_BODY {
     UCHAR RegistryView;
     BOOLEAN PhysicalView;
     USHORT HandleTags; /* the KEY_WOW64 bits the handle was opened with, as KeyHandleTagsInformation tells them. */
+    PUNICODE_STRING CallbackName; /* the name CmCallbackGetKeyObjectID handed out, freed with the body. */
 } CM_KEY_BODY;
 
 NTSTATUS CmpMapRegistryView(CM_KEY_BODY *root, ULONG view, PWCHAR path, ULONG *length, ULONG capacity,
@@ -184,5 +185,7 @@ void CmpSpecialize(void);
 
 /* unjournaled, so never saved. */
 void CmpImportHostRoots(void);
+
+void CmpDropObjectContexts(PVOID object);
 
 #endif
