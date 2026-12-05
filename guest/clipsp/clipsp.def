@@ -1,0 +1,5 @@
+LIBRARY clipsp.sys
+EXPORTS
+    ClipSpInitialize
+    DllInitialize PRIVATE
+    DllUnload PRIVATE

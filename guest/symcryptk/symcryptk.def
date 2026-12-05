@@ -1,0 +1,9 @@
+LIBRARY symcryptk.dll
+EXPORTS
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
+    SymCryptEntropyAccumulatorAccumulateSample
+    SymCryptEntropyAccumulatorGlobalInitFromRegistry
+    SymCryptEntropyAccumulatorInit0
+    SymCryptEntropyAccumulatorInit1
+    SymCryptModuleInit
