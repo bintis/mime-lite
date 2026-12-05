@@ -416,6 +416,31 @@ static ULONG tpm_execute(const BYTE *command, UINT32 size, TBS_WRITER *w)
     }
 }
 
+#define IOCTL_MIME_TPM_PRESENT 0x00222000u
+#define IOCTL_MIME_TPM_SUBMIT  0x00222004u
+
+static HANDLE host_tpm_handle(void)
+{
+    static LONG state = 0; /* 0 = untested, 1 = unavailable, 2 = open */
+    static HANDLE handle = INVALID_HANDLE_VALUE;
+    if (state == 0) {
+        HANDLE h = CreateFileW(L"\\\\.\\TPM", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+        DWORD present = 0, got = 0;
+        if (h != INVALID_HANDLE_VALUE &&
+            DeviceIoControl(h, IOCTL_MIME_TPM_PRESENT, nullptr, 0, &present, sizeof(present), &got, nullptr) &&
+            present) {
+            handle = h;
+            state = 2;
+        } else {
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+            state = 1;
+        }
+    }
+    return state == 2 ? handle : INVALID_HANDLE_VALUE;
+}
+
 /* only locality zero, and the buffers are checked before the context. */
 static TBS_RESULT submit(TBS_HCONTEXT context, TBS_COMMAND_LOCALITY locality, TBS_COMMAND_PRIORITY priority,
                          const BYTE *command, UINT32 size, PBYTE result, PUINT32 result_size)
@@ -430,6 +455,23 @@ static TBS_RESULT submit(TBS_HCONTEXT context, TBS_COMMAND_LOCALITY locality, TB
         return TBS_E_BAD_PARAMETER;
     if (!tbs_context_valid(context))
         return TBS_E_INVALID_CONTEXT;
+
+    HANDLE hw = host_tpm_handle();
+    if (hw != INVALID_HANDLE_VALUE && size <= 4096) {
+        DWORD out_cap = *result_size > 4096 ? 4096 : *result_size;
+        DWORD got = 0;
+        if (DeviceIoControl(hw, IOCTL_MIME_TPM_SUBMIT, (LPVOID)command, size, result, out_cap, &got, nullptr) &&
+            got >= 10) {
+            *result_size = got;
+            return TBS_SUCCESS;
+        }
+        DWORD err = GetLastError();
+        if (err == ERROR_INSUFFICIENT_BUFFER) {
+            *result_size = got ? got : 4096;
+            return TBS_E_INSUFFICIENT_BUFFER;
+        }
+        return (TBS_RESULT)0x80284006u; /* TBS_E_IOERROR */
+    }
 
     /* the header is answered in place: tag, the length of the whole answer, then the code. */
     TBS_WRITER w = {result + 10, *result_size - 10, 0, FALSE};

@@ -29,4 +29,8 @@ bool mime_instance_accept_launch(int *lock_fd);
 /* records the calling process and the machine socket in the lock file. */
 void mime_instance_publish(int lock_fd, const MimePaths *paths);
 
+/* passes an open host /dev/tpmrm0 descriptor across mime_instance_launch to the machine process. */
+void mime_instance_set_tpm_fd(int fd);
+int mime_instance_take_tpm_fd(void);
+
 #endif

@@ -16,6 +16,21 @@ extern char **environ;
 /* fds the machine process receives. */
 #define LAUNCH_CONTROL_FD 3
 #define LAUNCH_LOCK_FD 4
+#define LAUNCH_TPM_FD 5
+
+static int g_launch_tpm_fd = -1;
+
+void mime_instance_set_tpm_fd(int fd)
+{
+    g_launch_tpm_fd = fd;
+}
+
+int mime_instance_take_tpm_fd(void)
+{
+    int fd = g_launch_tpm_fd;
+    g_launch_tpm_fd = -1;
+    return fd;
+}
 
 static constexpr char g_launch_magic[8] = {'M', 'I', 'M', 'E', 'V', 'M', 'M', 1};
 
@@ -86,6 +101,7 @@ pid_t mime_instance_launch(const MimePaths *paths, int lock_fd)
     /* high numbered copies so the dup2 actions never map an fd onto itself. */
     int control = fcntl(pair[1], F_DUPFD_CLOEXEC, 16);
     int lock = fcntl(lock_fd, F_DUPFD_CLOEXEC, 16);
+    int tpm = g_launch_tpm_fd >= 0 ? fcntl(g_launch_tpm_fd, F_DUPFD_CLOEXEC, 16) : -1;
     close(pair[1]);
     fcntl(pair[0], F_SETFD, FD_CLOEXEC);
 
@@ -102,6 +118,10 @@ pid_t mime_instance_launch(const MimePaths *paths, int lock_fd)
     posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
     posix_spawn_file_actions_adddup2(&actions, control, LAUNCH_CONTROL_FD);
     posix_spawn_file_actions_adddup2(&actions, lock, LAUNCH_LOCK_FD);
+    if (tpm >= 0)
+        posix_spawn_file_actions_adddup2(&actions, tpm, LAUNCH_TPM_FD);
+    else
+        posix_spawn_file_actions_addclose(&actions, LAUNCH_TPM_FD);
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     short flags = POSIX_SPAWN_SETSID;
@@ -116,6 +136,8 @@ pid_t mime_instance_launch(const MimePaths *paths, int lock_fd)
     posix_spawnattr_destroy(&attr);
     close(control);
     close(lock);
+    if (tpm >= 0)
+        close(tpm);
     if (err != 0) {
         close(pair[0]);
         mime_error("cannot start the machine: %s", strerror(err));
@@ -173,6 +195,12 @@ bool mime_instance_accept_launch(int *lock_fd)
     if (flock(LAUNCH_LOCK_FD, LOCK_EX | LOCK_NB) != 0)
         return false;
     fcntl(LAUNCH_LOCK_FD, F_SETFD, FD_CLOEXEC);
+    if (fcntl(LAUNCH_TPM_FD, F_GETFD) >= 0) {
+        fcntl(LAUNCH_TPM_FD, F_SETFD, FD_CLOEXEC);
+        g_launch_tpm_fd = LAUNCH_TPM_FD;
+    } else {
+        g_launch_tpm_fd = -1;
+    }
     *lock_fd = LAUNCH_LOCK_FD;
     return true;
 }
