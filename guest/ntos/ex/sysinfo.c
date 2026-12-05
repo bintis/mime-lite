@@ -77,9 +77,14 @@ enum {
     TIMER_RESOLUTION_FINEST = 5000,
 };
 
+/* what drivers asked through ExSetTimerResolution: the finest of them while any holds a request, see below. */
+static ULONG g_kernel_resolution;
+static ULONG g_kernel_resolution_count;
+
 static ULONG current_resolution(void)
 {
-    ULONG best = KI_CLOCK_TICK_HNS;
+    ULONG best = g_kernel_resolution_count && g_kernel_resolution < KI_CLOCK_TICK_HNS ? g_kernel_resolution
+                                                                                      : KI_CLOCK_TICK_HNS;
     ULONG64 s = KiAcquireDispatcherLock();
     for (PLIST_ENTRY e = PsActiveProcessHead.Flink; e != &PsActiveProcessHead; e = e->Flink) {
         PEPROCESS p = CONTAINING_RECORD(e, EPROCESS, ActiveProcessLinks);
@@ -107,7 +112,7 @@ NTSTATUS NTAPI NtQueryTimerResolution(PULONG maximum, PULONG minimum, PULONG cur
  * the request of the calling process, and the resolution of the machine it makes. it needs only the dispatcher lock,
  * so a game that asks for it every frame does it without the kernel lock too, see KiFastSystemService.
  */
-NTSTATUS ExSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current)
+NTSTATUS ExpSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current)
 {
     PEPROCESS process = PsCurrentProcess();
     if (set) {
@@ -125,10 +130,44 @@ NTSTATUS ExSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current)
     return STATUS_SUCCESS;
 }
 
+/*
+ * the request of the kernel and its drivers, counted as windows counts them: the first request and any finer one set
+ * the kernel's resolution, the last release drops it. the answer is the resolution of the machine after the change, or
+ * the one before when nothing changed.
+ */
+ULONG NTAPI ExSetTimerResolution(ULONG desired, BOOLEAN set)
+{
+    ULONG before = current_resolution();
+    ULONG64 s = KiAcquireDispatcherLock();
+    BOOLEAN changed = FALSE;
+    if (set) {
+        if (desired < TIMER_RESOLUTION_FINEST)
+            desired = TIMER_RESOLUTION_FINEST;
+        if (desired > TIMER_RESOLUTION_COARSEST)
+            desired = TIMER_RESOLUTION_COARSEST;
+        if (++g_kernel_resolution_count == 1 || desired < g_kernel_resolution) {
+            g_kernel_resolution = desired;
+            changed = TRUE;
+        }
+    } else if (g_kernel_resolution_count && --g_kernel_resolution_count == 0) {
+        g_kernel_resolution = 0;
+        changed = TRUE;
+    }
+    KiReleaseDispatcherLock(s);
+    return changed ? current_resolution() : before;
+}
+
+void NTAPI ExQueryTimerResolution(PULONG maximum, PULONG minimum, PULONG current)
+{
+    *maximum = TIMER_RESOLUTION_COARSEST;
+    *minimum = TIMER_RESOLUTION_FINEST;
+    *current = current_resolution();
+}
+
 NTSTATUS NTAPI NtSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current)
 {
     ULONG cur;
-    NTSTATUS status = ExSetTimerResolution(desired, set, &cur);
+    NTSTATUS status = ExpSetTimerResolution(desired, set, &cur);
     return NT_SUCCESS(status) ? KiCopyToUser(current, &cur, sizeof(cur)) : status;
 }
 
@@ -804,10 +843,13 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
                 t->KernelTime.QuadPart = (LONGLONG)(thread->Tcb.KernelTime - thread->Tcb.KernelTime % KI_CLOCK_TICK_HNS);
                 t->UserTime.QuadPart = (LONGLONG)(thread->Tcb.UserTime - thread->Tcb.UserTime % KI_CLOCK_TICK_HNS);
                 if (extended) {
-                    /* stack base, stack limit and start address read zero; the teb is told, of any process. */
+                    /* with SeDebugPrivilege, windows 11 26300 fills StackBase, StackLimit, Win32StartAddress and TebBase. */
                     PVOID *more = (PVOID *)(t + 1);
-                    if (addresses)
-                        more[2] = thread->Win32StartAddress;
+                    if (addresses) {
+                        more[0] = thread->Tcb.StackBase;
+                        more[1] = thread->Tcb.StackLimit;
+                        more[2] = thread->Win32StartAddress ? thread->Win32StartAddress : thread->StartAddress;
+                    }
                     more[3] = thread->SystemThread ? nullptr : thread->Tcb.Teb;
                 }
                 at += thread_size;
@@ -975,9 +1017,8 @@ static NTSTATUS query_handles(BOOLEAN extended, PVOID info, ULONG length, PULONG
     ULONG64 lock = KiAcquireDispatcherLock();
     for (PLIST_ENTRY e = PsActiveProcessHead.Flink; e != &PsActiveProcessHead && n < SYSTEM_HANDLE_PROCESSES_MAX; e = e->Flink) {
         PEPROCESS p = CONTAINING_RECORD(e, EPROCESS, ActiveProcessLinks);
-        if (p->Exited)
+        if (p->Exited || !ObReferenceObjectSafe(p))
             continue;
-        ObReferenceObject(p);
         processes[n++] = p;
     }
     KiReleaseDispatcherLock(lock);
@@ -1671,7 +1712,7 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
     case 184: /* SystemPhysicalMemoryInformation: the total, and the lowest and highest addresses. */
         b.Quads[0] = (ULONG64)MmGetTotalPages() << PAGE_SHIFT;
         b.Quads[1] = PAGE_SIZE;
-        b.Quads[2] = ((ULONG64)highest_physical_page() + 1 << PAGE_SHIFT) - 1;
+        b.Quads[2] = (((ULONG64)highest_physical_page() + 1) << PAGE_SHIFT) - 1;
         size = 0x18;
         break;
     case 192: /* SystemFlushInformation: the three flush methods, and the cache line clflush works on. */
@@ -2560,6 +2601,32 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         }
         return KiCopyToUser((PUCHAR)info + 0x18, &boot.BootFlags, sizeof(boot.BootFlags));
     }
+    case 143: { /* SystemSecureBootPolicyInformation */
+        struct {
+            GUID PolicyPublisher;
+            ULONG PolicyVersion;
+            ULONG PolicyOptions;
+        } policy = {
+            .PolicyPublisher = {0x77fa9abd, 0x0359, 0x4d32, {0xbd, 0x60, 0x28, 0xf4, 0xe7, 0x8f, 0x78, 0x4b}},
+            .PolicyVersion = 1,
+            .PolicyOptions = 0,
+        };
+        return copy_info(info, &policy, sizeof(policy), length, returned);
+    }
+    case 171: { /* SystemSecureBootPolicyFullInformation */
+        struct {
+            GUID PolicyPublisher;
+            ULONG PolicyVersion;
+            ULONG PolicyOptions;
+            ULONG PolicySize;
+        } policy = {
+            .PolicyPublisher = {0x77fa9abd, 0x0359, 0x4d32, {0xbd, 0x60, 0x28, 0xf4, 0xe7, 0x8f, 0x78, 0x4b}},
+            .PolicyVersion = 1,
+            .PolicyOptions = 0,
+            .PolicySize = 0,
+        };
+        return copy_info(info, &policy, sizeof(policy), length, returned);
+    }
     case SystemSecureBootInformation: {
         /* SecureBootEnabled and SecureBootCapable. */
         UCHAR secure[2] = {1, 1};
@@ -2592,7 +2659,7 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
                 KiCopyToUser(returned, &need, sizeof(need));
             return STATUS_INFO_LENGTH_MISMATCH;
         }
-        ci[1] = 0x00000001; /* enabled, and for user mode code too, as windows 11 26100 answers. */
+        ci[1] = 0x00000005; /* CODEINTEGRITY_OPTION_ENABLED | CODEINTEGRITY_OPTION_UMCI_ENABLED, as windows 11 26300 answers. */
         return copy_info(info, ci, sizeof(ci), length, returned);
     }
     case 183: {
@@ -2968,6 +3035,7 @@ static NTSTATUS query_as_windows(ULONG klass, PVOID info, ULONG length, PULONG r
      * integrity information reads its length out of the buffer, which the ladder left clear, and so does it.
      */
     BOOLEAN known = klass != SystemFirmwareTableInformation && klass != 117 && klass != 103 &&
+                    klass != 143 && klass != 171 &&
                     PspClassAnswer(ExpSystemClassRuns, RTL_NUMBER_OF(ExpSystemClassRuns), klass, length, &reference);
     ULONG alignment = ExpSystemClassAlignment[klass];
     if (!alignment)
@@ -3302,6 +3370,16 @@ static ULONG hard_error(PEPROCESS process, NTSTATUS status, ULONG count, ULONG m
     return answer;
 }
 
+/* ExRaiseHardError of a kernel caller, from a system thread: one string, and the box is not waited for. */
+void ExpRaiseInformationalHardError(NTSTATUS status, PCUNICODE_STRING string)
+{
+    ULONG_PTR values[1] = {0};
+    UNICODE_STRING strings[1] = {};
+    if (string)
+        strings[0] = *string;
+    hard_error(PsInitialSystemProcess, status | HARDERROR_OVERRIDE_ERRORMODE, 1, 1, values, strings, OPTION_OK_NO_WAIT);
+}
+
 NTSTATUS NTAPI NtRaiseHardError(NTSTATUS status, ULONG count, ULONG string_mask, PULONG_PTR parameters, ULONG option,
                                 PULONG response)
 {
@@ -3367,6 +3445,7 @@ NTSTATUS NTAPI NtRaiseHardError(NTSTATUS status, ULONG count, ULONG string_mask,
 static const ULONG g_licence_product = 0x30; /* PRODUCT_PROFESSIONAL */
 static const ULONG g_licence_languages = 1000;
 static const ULONG g_licence_no_override = 0;
+static const ULONG g_licence_enabled = 1;
 static const WCHAR g_licence_empty[] = L"EMPTY";
 static const WCHAR g_licence_sku[] =
         L"en-US;en-AU;en-CA;en-GB;en-HK;en-IE;en-NZ;en-SG;ar-SA;pt-BR;zh-TW;zh-CN;zh-HK;zh-SG;cs-CZ;da-DK;"
@@ -3387,6 +3466,9 @@ static const struct {
     {L"Kernel-MUI-Language-Allowed", LICENCE_SZ, g_licence_empty, sizeof(g_licence_empty)},
     {L"Kernel-MUI-Language-Disallowed", LICENCE_SZ, g_licence_empty, sizeof(g_licence_empty)},
     {L"Kernel-MUI-Language-SKU", LICENCE_SZ, g_licence_sku, sizeof(g_licence_sku)},
+    {L"MSAudDecMFT-AACDecoderV3InSKU", LICENCE_DWORD, &g_licence_enabled, sizeof(g_licence_enabled)},
+    {L"MSAudDecMFT-AACDecoderV3AddInEnable", LICENCE_DWORD, &g_licence_enabled, sizeof(g_licence_enabled)},
+    {L"MSAudDecMFT-AACDecoderV3AddIn", LICENCE_DWORD, &g_licence_enabled, sizeof(g_licence_enabled)},
 };
 
 BOOLEAN ExQueryLicenseValue(PCUNICODE_STRING name, PULONG type, const void **data, PULONG size)

@@ -40,11 +40,22 @@ static void derive(PEPROCESS process)
 {
     const ULONG64 *w = process->MitigationFlags;
     ULONG *p = process->MitigationPolicy;
+    USHORT dc = process->ImageSection ? process->ImageSection->Image.DllCharacteristics : 0;
+    BOOLEAN x64 = process->Machine != IMAGE_FILE_MACHINE_I386;
     ULONG relocate = field(w, 0, 8), code = field(w, 0, 36);
-    p[MIME_POLICY_ASLR] = (field(w, 0, 16) == 1 ? MIME_ASLR_BOTTOM_UP : 0) |
-                          (relocate == 1 || relocate == 3 ? MIME_ASLR_FORCE_RELOCATE : 0) |
-                          (field(w, 0, 20) == 1 ? MIME_ASLR_HIGH_ENTROPY : 0) |
-                          (relocate == 3 ? MIME_ASLR_DISALLOW_STRIPPED : 0);
+    ULONG bottom_up = field(w, 0, 16), high_entropy = field(w, 0, 20);
+    p[MIME_POLICY_ASLR] =
+        (bottom_up == 1 || (bottom_up == 0 && x64 && (dc & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE))
+             ? MIME_ASLR_BOTTOM_UP
+             : 0) |
+        (relocate == 1 || relocate == 3 ? MIME_ASLR_FORCE_RELOCATE : 0) |
+        (high_entropy == 1 ||
+                 (high_entropy == 0 && x64 &&
+                  (dc & (IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA)) ==
+                      (IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA))
+             ? MIME_ASLR_HIGH_ENTROPY
+             : 0) |
+        (relocate == 3 ? MIME_ASLR_DISALLOW_STRIPPED : 0);
     p[MIME_POLICY_DYNAMIC_CODE] = (code == 1 || code == 3 ? MIME_DYNAMIC_CODE_PROHIBIT : 0) |
                                   (code == 3 ? MIME_DYNAMIC_CODE_THREAD_OPT_OUT : 0) |
                                   (field(w, 1, 20) == 1 ? MIME_DYNAMIC_CODE_REMOTE_DOWNGRADE : 0);
@@ -53,8 +64,9 @@ static void derive(PEPROCESS process)
     p[MIME_POLICY_SYSTEM_CALL_DISABLE] = field(w, 0, 28) == 1 ? MIME_SYSTEM_CALL_DISABLE_WIN32K : 0;
     p[MIME_POLICY_EXTENSION_POINT_DISABLE] = field(w, 0, 32) == 1 ? MIME_EXTENSION_POINT_DISABLE : 0;
     ULONG cfg = field(w, 0, 40);
-    p[MIME_POLICY_CONTROL_FLOW_GUARD] = (cfg == 1 || cfg == 3 ? MIME_CFG_ENABLE : 0) |
-                                        (field(w, 1, 8) == 1 ? MIME_CFG_STRICT : 0);
+    p[MIME_POLICY_CONTROL_FLOW_GUARD] =
+        (cfg == 1 || cfg == 3 || (cfg == 0 && (dc & IMAGE_DLLCHARACTERISTICS_GUARD_CF)) ? MIME_CFG_ENABLE : 0) |
+        (field(w, 1, 8) == 1 ? MIME_CFG_STRICT : 0);
     ULONG signature = field(w, 0, 44);
     p[MIME_POLICY_SIGNATURE] = signature == 1 || signature == 3 ? MIME_SIGNATURE_MICROSOFT_ONLY : 0;
     p[MIME_POLICY_FONT_DISABLE] = field(w, 0, 48) == 1 ? MIME_FONT_DISABLE_NONSYSTEM : 0;

@@ -465,9 +465,9 @@ static ULONG nv_used(const EFI_VAR *except)
     return used;
 }
 
-/* GetVariable, with the copy of the data to the caller's buffer as a fault that is reported apart. */
+/* GetVariable, with the copy of the data to a user buffer as a fault that is reported apart. */
 static EFI_STATUS efi_get_variable(PCWSTR name, const GUID *guid, PULONG attributes, PULONG64 size, PVOID data,
-                                   NTSTATUS *fault)
+                                   NTSTATUS *fault, BOOLEAN user_buffer)
 {
     EFI_VAR *var = variable_find(name, guid);
     if (!var)
@@ -476,9 +476,13 @@ static EFI_STATUS efi_get_variable(PCWSTR name, const GUID *guid, PULONG attribu
     if (*size >= var->DataSize) {
         if (!data)
             return EFI_INVALID_PARAMETER;
-        *fault = KiCopyToUser(data, var->Data, var->DataSize);
-        if (!NT_SUCCESS(*fault))
-            return EFI_DEVICE_ERROR;
+        if (user_buffer) {
+            *fault = KiCopyToUser(data, var->Data, var->DataSize);
+            if (!NT_SUCCESS(*fault))
+                return EFI_DEVICE_ERROR;
+        } else {
+            memcpy(data, var->Data, var->DataSize);
+        }
     } else {
         status = EFI_BUFFER_TOO_SMALL;
     }
@@ -576,11 +580,12 @@ static PCWSTR hal_name(PCWSTR name)
     return n > EFI_MAX_NAME_CHARS ? L"" : name;
 }
 
-static NTSTATUS HalGetEnvironmentVariableEx(PCWSTR name, const GUID *guid, PVOID data, PULONG size, PULONG attributes)
+static NTSTATUS HalGetEnvironmentVariableEx(PCWSTR name, const GUID *guid, PVOID data, PULONG size, PULONG attributes,
+                                            BOOLEAN user_buffer)
 {
     NTSTATUS fault = STATUS_SUCCESS;
     ULONG64 length = *size;
-    EFI_STATUS efi = efi_get_variable(hal_name(name), guid, attributes, &length, data, &fault);
+    EFI_STATUS efi = efi_get_variable(hal_name(name), guid, attributes, &length, data, &fault, user_buffer);
     *size = (ULONG)length;
     return NT_SUCCESS(fault) ? efi_to_status(efi) : fault;
 }
@@ -744,7 +749,7 @@ static NTSTATUS get_variable(PCWSTR name, const GUID *guid, PVOID buffer, PULONG
 {
     ULONG value = 0xDEADBEEF;
     lock_store();
-    NTSTATUS status = HalGetEnvironmentVariableEx(name, guid, buffer, size, &value);
+    NTSTATUS status = HalGetEnvironmentVariableEx(name, guid, buffer, size, &value, FALSE);
     unlock_store();
     if (attributes)
         *attributes = value;
@@ -895,7 +900,7 @@ NTSTATUS NTAPI NtQuerySystemEnvironmentValueEx(PUNICODE_STRING name, PGUID guid,
     ULONG value = 0;
     ULONG length = capacity;
     lock_store();
-    status = HalGetEnvironmentVariableEx(copy, &vendor, capacity ? buffer : nullptr, &length, &value);
+    status = HalGetEnvironmentVariableEx(copy, &vendor, capacity ? buffer : nullptr, &length, &value, TRUE);
     unlock_store();
     if (NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL)
         KiCopyToUser(size, &length, sizeof(length));

@@ -1,12 +1,16 @@
 /* executive: KUSER_SHARED_DATA, synchronization objects and waits. */
 #include "../ntos.h"
 
-POBJECT_TYPE ExEventType;
+KI_ALMOSTRO POBJECT_TYPE ExEventType;
 POBJECT_TYPE ExMutantType;
-POBJECT_TYPE ExSemaphoreType;
-POBJECT_TYPE ExTimerType;
+KI_ALMOSTRO POBJECT_TYPE ExSemaphoreType;
+KI_ALMOSTRO POBJECT_TYPE ExTimerType; /* windows exports it as ExTimerObjectType. */
 static POBJECT_TYPE g_timer2_type; /* IRTimer, the timers of NtCreateTimer2. */
+POBJECT_TYPE ExKeyedEventType;
 POBJECT_TYPE DbgkDebugObjectType;
+#define KEYEDEVENT_WAIT 0x0001
+#define KEYEDEVENT_WAKE 0x0002
+#define KEYEDEVENT_ALL_ACCESS 0x001F0003
 #define DEBUG_ALL_ACCESS 0x001F000F
 #define SEMAPHORE_QUERY_STATE 0x0001
 #define TIMER_MODIFY_STATE 0x0002
@@ -61,7 +65,7 @@ static void init_shared_data(void)
     k->SuiteMask = 0x110;            /* VER_SUITE_SINGLEUSERTS | VER_SUITE_TERMINAL */
     k->MitigationPolicies = 0x0A;    /* NXSupportPolicy and SEHValidationPolicy both opt in, as an x64 machine boots */
     k->ComPlusPackage = 0xFFFFFFFF;  /* unknown until SystemComPlusPackage is asked for */
-    k->SharedDataFlags = 0x100;      /* DbgMultiSessionSku, the licence of the client editions */
+    k->SharedDataFlags = 0x180;      /* DbgSecureBootEnabled | DbgMultiSessionSku */
     k->TestRetInstruction = 0xC3;
     k->TelemetryCoverageRound = 1;
     k->LangGenerationCount = 1;
@@ -150,6 +154,7 @@ void ExInitialize(void)
     ExpInitializeWnf();
     ExpInitializeFirmware();
     ExpInitializePower();
+    ExpInitializeCallbacks();
     KeInitializeEvent(&MimeInputReadyEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&MimeGpuEvent, NotificationEvent, FALSE);
     OBJECT_TYPE_INITIALIZER init = {};
@@ -172,6 +177,9 @@ void ExInitialize(void)
     g_timer2_type = ObCreateObjectType(L"IRTimer", &init);
     init.DeleteProcedure = nullptr;
     init.Waitable = FALSE;
+    init.ValidAccessMask = KEYEDEVENT_ALL_ACCESS;
+    ObSetGenericMapping(&init, 0x20001, 0x20002, 0x20000, 0xF0003);
+    ExKeyedEventType = ObCreateObjectType(L"KeyedEvent", &init);
     init.ValidAccessMask = DEBUG_ALL_ACCESS;
     ObSetGenericMapping(&init, 0x20001, 0x20002, 0x120000, DEBUG_ALL_ACCESS);
     init.CloseProcedure = DbgkCloseObject;
@@ -755,6 +763,127 @@ NTSTATUS NTAPI NtSignalAndWaitForSingleObject(HANDLE signal, HANDLE wait, BOOLEA
         KeReleaseMutant(object, 1, FALSE, TRUE);
     ObDereferenceObject(object);
     return NtWaitForSingleObject(wait, alertable, timeout);
+}
+
+/* ------------------------------------------------------------------ keyed events */
+
+typedef struct EX_KEYED_EVENT {
+    LIST_ENTRY Waiters;
+    LIST_ENTRY Wakers;
+} EX_KEYED_EVENT;
+
+typedef struct KEYED_EVENT_WAITER {
+    LIST_ENTRY Links;
+    PVOID Key;
+    KEVENT Event;
+    BOOLEAN Matched;
+} KEYED_EVENT_WAITER;
+
+static EX_KEYED_EVENT g_default_keyed_event;
+static BOOLEAN g_default_keyed_event_init;
+
+static EX_KEYED_EVENT *default_keyed_event(void)
+{
+    if (!g_default_keyed_event_init) {
+        InitializeListHead(&g_default_keyed_event.Waiters);
+        InitializeListHead(&g_default_keyed_event.Wakers);
+        g_default_keyed_event_init = TRUE;
+    }
+    return &g_default_keyed_event;
+}
+
+static void init_keyed_event(PVOID body, ULONG_PTR a, ULONG_PTR b)
+{
+    (void)a;
+    (void)b;
+    EX_KEYED_EVENT *ke = body;
+    InitializeListHead(&ke->Waiters);
+    InitializeListHead(&ke->Wakers);
+}
+
+NTSTATUS NTAPI NtCreateKeyedEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, ULONG flags)
+{
+    if (flags)
+        return STATUS_INVALID_PARAMETER_4;
+    return create_named(ExKeyedEventType, sizeof(EX_KEYED_EVENT), handle, access, attributes, nullptr, init_keyed_event,
+                        0, 0);
+}
+
+NTSTATUS NTAPI NtOpenKeyedEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    return open_named(ExKeyedEventType, handle, access, attributes);
+}
+
+static NTSTATUS keyed_event_op(HANDLE handle, PVOID key, BOOLEAN alertable, PLARGE_INTEGER timeout, BOOLEAN wait)
+{
+    if ((ULONG_PTR)key & 1)
+        return STATUS_INVALID_PARAMETER_1;
+    KPROCESSOR_MODE mode = KeGetPreviousMode();
+    LARGE_INTEGER t;
+    if (timeout) {
+        if (mode == UserMode) {
+            if (!NT_SUCCESS(KiCopyFromUser(&t, timeout, sizeof(t))))
+                return STATUS_ACCESS_VIOLATION;
+        } else {
+            t = *timeout;
+        }
+    }
+    EX_KEYED_EVENT *ke = nullptr;
+    if (!handle) {
+        ke = default_keyed_event();
+    } else {
+        ACCESS_MASK granted;
+        NTSTATUS st = ObReferenceHandle(handle, ExKeyedEventType, mode, (PVOID *)&ke, &granted);
+        if (!NT_SUCCESS(st))
+            return st;
+        ACCESS_MASK needed = wait ? KEYEDEVENT_WAIT : KEYEDEVENT_WAKE;
+        if (!ObHandleGrants(ke, granted, needed, mode)) {
+            ObDereferenceObject(ke);
+            return STATUS_ACCESS_DENIED;
+        }
+    }
+    PLIST_ENTRY opposite = wait ? &ke->Wakers : &ke->Waiters;
+    PLIST_ENTRY mine = wait ? &ke->Waiters : &ke->Wakers;
+    for (PLIST_ENTRY l = opposite->Flink; l != opposite; l = l->Flink) {
+        KEYED_EVENT_WAITER *other = CONTAINING_RECORD(l, KEYED_EVENT_WAITER, Links);
+        if (other->Key == key) {
+            RemoveEntryList(&other->Links);
+            other->Matched = TRUE;
+            KeSetEvent(&other->Event, 1, FALSE);
+            if (handle)
+                ObDereferenceObject(ke);
+            return STATUS_SUCCESS;
+        }
+    }
+    if (timeout && t.QuadPart == 0) {
+        if (handle)
+            ObDereferenceObject(ke);
+        return STATUS_TIMEOUT;
+    }
+    KEYED_EVENT_WAITER w;
+    w.Key = key;
+    w.Matched = FALSE;
+    KeInitializeEvent(&w.Event, SynchronizationEvent, FALSE);
+    InsertTailList(mine, &w.Links);
+    NTSTATUS st = KeWaitForSingleObject(&w.Event, Executive, mode, alertable, timeout ? &t : nullptr);
+    if (!w.Matched) {
+        RemoveEntryList(&w.Links);
+    } else {
+        st = STATUS_SUCCESS;
+    }
+    if (handle)
+        ObDereferenceObject(ke);
+    return st;
+}
+
+NTSTATUS NTAPI NtWaitForKeyedEvent(HANDLE handle, PVOID key, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    return keyed_event_op(handle, key, alertable, timeout, TRUE);
+}
+
+NTSTATUS NTAPI NtReleaseKeyedEvent(HANDLE handle, PVOID key, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    return keyed_event_op(handle, key, alertable, timeout, FALSE);
 }
 
 /* ------------------------------------------------------------------ debug objects */
