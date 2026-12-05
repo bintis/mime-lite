@@ -533,6 +533,7 @@ void KiInitializeTimers(void);
 void KiClockInterrupt(PKTRAP_FRAME frame);
 void KiCatchUpClockTick(void);
 ULONG64 KiQueryInterruptTime(void);
+ULONG64 KiQueryTickSystemTime(void);
 ULONG64 KiQpcFrequency(void);
 void KiProgramNextTimer(void);
 DECLSPEC_NORETURN void KiTerminateCurrentThread(NTSTATUS status);
@@ -562,6 +563,8 @@ void KiInitializeProcessorArch(void);
 void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame);
 void PspCheckForSuspendApc(PKTHREAD thread);
 NTSTATUS PspWaitForSuspension(PETHREAD thread);
+/* every thread of the process but the caller stopped before user mode, or let go again. */
+void PspFreezeOtherThreads(PEPROCESS process, BOOLEAN freeze);
 BOOLEAN KiInsertQueueApc(PKAPC apc, KPRIORITY increment);
 void KeInitializeApc(PKAPC apc, PKTHREAD thread, KAPC_ENVIRONMENT env, PKKERNEL_ROUTINE kernel_routine,
                      PKRUNDOWN_ROUTINE rundown, PKNORMAL_ROUTINE normal, KPROCESSOR_MODE mode, PVOID context);
@@ -615,6 +618,23 @@ void KiSetProcessorRegistryValues(PCWSTR key, KI_SET_REGISTRY_VALUE set); /* the
 UCHAR KiProcessorSmbiosType(void);
 PCSTR KiProcessorSmbiosManufacturer(void);
 ULONG64 KiProcessorSmbiosId(void);
+
+/* a cache of a core as the processor describes it. Type is a PROCESSOR_CACHE_TYPE, Shared a cache of the package. */
+typedef struct KI_CACHE {
+    UCHAR Level, Associativity;
+    USHORT LineSize;
+    ULONG Size;
+    ULONG Type;
+    BOOLEAN Shared;
+    UCHAR ShareBits; /* the low bits of the apic id that number the processors sharing it; 0 with Shared is everyone. */
+} KI_CACHE;
+ULONG KiQueryCaches(KI_CACHE *caches, ULONG room);
+BOOLEAN KiQueryProcessorControl(ULONG klass, ULONG out[8], PULONG size);
+ULONG KiProcessorSmtBits(void); /* the low bits of the apic id that number the threads of a core. */
+
+NTSTATUS ExQueryLogicalProcessors(PVOID info, ULONG length, PULONG returned);
+NTSTATUS ExQueryLogicalProcessorsEx(ULONG relationship, PVOID info, ULONG length, PULONG returned);
+NTSTATUS ExQueryCpuSets(PVOID info, ULONG length, PULONG returned);
 
 /* user memory access with recovery from faults. */
 #define KI_TRY_USER(buf) (KiCurrentThread()->FaultRecovery = &(buf), KiSetJump(&(buf)) == 0)
@@ -765,6 +785,7 @@ typedef struct _MI_IMAGE_INFO {
     ULONG64 StackReserve;
     ULONG64 StackCommit;
     BOOLEAN Relocatable;
+    BOOLEAN ContainsCode;
 } MI_IMAGE_INFO;
 
 
@@ -963,6 +984,7 @@ NTSTATUS MiAllocateNativeTeb(PEPROCESS process, PVOID *base, SIZE_T *size);
 NTSTATUS MiFreeVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type);
 NTSTATUS MiProtectVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG protect, PULONG old);
 NTSTATUS MiQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION info);
+NTSTATUS MiReadUserMemory(void *dest, const void *source, SIZE_T length);
 BOOLEAN MmAccessFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute, KPROCESSOR_MODE mode);
 NTSTATUS MiCreateImageSection(PFILE_OBJECT file, PSECTION *out);
 NTSTATUS MiCreateDataSection(PFILE_OBJECT file, ULONG64 size, ULONG protect, ULONG flags, PSECTION *out);
@@ -976,6 +998,7 @@ SIZE_T MiReleasePages(PMMADDRESS_SPACE as, ULONG_PTR start, ULONG_PTR end);
 void MiSwapVad(PMMADDRESS_SPACE as, PMMVAD old, PMMVAD fresh);
 NTSTATUS MiZeroBitsHighest(ULONG_PTR zero_bits, ULONG_PTR *highest);
 NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *info);
+ULONG MiImageRawSize(const IMAGE_NT_HEADERS64 *nt, const IMAGE_SECTION_HEADER *sec);
 BOOLEAN MiImageIsPortableIl(PSECTION s);
 /* the record of a loaded kernel image, in windows' layout, which drivers read through DriverSection. */
 typedef struct _KLDR_DATA_TABLE_ENTRY {
@@ -1325,6 +1348,7 @@ typedef struct _ETHREAD {
     NTSTATUS PendingException;  /* raised as the system call returns, for a failed strict handle check. */
     PVOID CreateEa;             /* the extended attributes of the file being created, a kernel copy. */
     ULONG CreateEaLength;
+    UCHAR IoCountKind; /* pending service byte-accounting kind, plus one. */
 } ETHREAD;
 
 #define MIME_IMAGE_NAME_CHARS 260
@@ -1351,6 +1375,7 @@ typedef struct _EPROCESS {
     LIST_ENTRY ActiveProcessLinks;
     LIST_ENTRY ThreadListHead;
     volatile LONG ThreadCount;
+    volatile LONG64 IoCounts[6]; /* read/write/other operations, followed by transferred bytes. */
     HANDLE_TABLE HandleTable;
     MMADDRESS_SPACE AddressSpace;
     /* the page ranges NtLockVirtualMemory locked, start and end pairs: MmLockedRanges of them. */
@@ -1389,8 +1414,15 @@ typedef struct _EPROCESS {
     BOOLEAN Foreground;
     BOOLEAN DisableBoost;
     ULONG DefaultHardErrorMode; /* SetErrorMode, with the bits a job forces. */
+    /* dbgk/debug.c: the debug object that debugs it, referenced, whether its children escape it, whether its creation
+     * was told. */
+    PVOID DebugPort;
+    BOOLEAN NoDebugInherit;     /* ProcessDebugFlags inverted: 0 inherits debuggers (default). */
+    BOOLEAN DebugCreateReported;
     ULONG64 CreateTime;
     ULONG64 ExitTime;
+    ULONG64 GoneKernelTime;
+    ULONG64 GoneUserTime;
     KEVENT ExitEvent;
     struct EJOB *Job; /* ps/job.c. */
     LIST_ENTRY JobLinks;
@@ -1675,11 +1707,20 @@ typedef struct IO_USER_REQUEST {
     ULONG Length;
     BOOLEAN Waiter;    /* a synchronous caller sleeps on Done and frees the request. */
     BOOLEAN Immediate; /* completed before its call returned. */
+    UCHAR CountKind;
     KEVENT Done;
     NTSTATUS Status;
     ULONG_PTR Information;
 } IO_USER_REQUEST;
 
+#define IO_COUNT_READ 0
+#define IO_COUNT_WRITE 1
+#define IO_COUNT_OTHER 2
+void IopCountOperation(ULONG kind, BOOLEAN bytes);
+void IopCountProcessOperation(PEPROCESS process, ULONG kind);
+void IopCountBytes(PEPROCESS process, UCHAR kind, NTSTATUS status, ULONG_PTR information);
+UCHAR IopTakeCountKind(void);
+void IopCountDone(void);
 IO_USER_REQUEST *IopNewUserRequest(PFILE_OBJECT file, HANDLE event, PVOID apc_routine, PVOID apc_context,
                                    PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, NTSTATUS *status);
 NTSTATUS IopCopyToRequester(IO_USER_REQUEST *r, PVOID dst, const void *src, SIZE_T length);
@@ -1829,6 +1870,7 @@ static inline PLARGE_INTEGER KiWaitDeadline(PLARGE_INTEGER timeout, PLARGE_INTEG
 /* ex/timezone.c: the clock offset follows the zone's daylight time rules. */
 void ExInitializeTimeZone(void);
 NTSTATUS ExQueryTimeZoneInformation(PVOID info, ULONG length, PULONG returned);
+NTSTATUS ExQueryDynamicTimeZoneInformation(PVOID info, ULONG length, PULONG returned);
 ULONG PsGetDeviceImagePath(PEPROCESS process, PWCHAR out, ULONG capacity);
 void MmGetSectionImageInformation(PSECTION s, SECTION_IMAGE_INFORMATION *image);
 /* the guard below a thread's committed stack, three pages as RtlCreateUserStack makes it. */
@@ -1840,6 +1882,20 @@ void CmRefreshTimeZoneRules(ULONG year);
 void ExInitialize(void);
 void ExpInitializeAtoms(void);
 void ExpInitializeWnf(void);
+/* dbgk/debug.c: user mode debugging. */
+extern POBJECT_TYPE DbgkDebugObjectType;
+extern const ULONG DbgkObjectSize;
+void DbgkInitialize(void);
+void DbgkInitializeObject(PVOID body, ULONG flags);
+void DbgkCloseObject(PEPROCESS owner, PVOID object, ULONG handle_count);
+void DbgkCreateThread(void);
+void DbgkExitThread(NTSTATUS status, BOOLEAN last);
+void DbgkMapViewOfSection(PVOID base);
+void DbgkUnMapViewOfSection(PVOID base);
+BOOLEAN DbgkForwardException(PEXCEPTION_RECORD record, BOOLEAN second_chance);
+NTSTATUS DbgkSetProcessDebugObject(PEPROCESS process, HANDLE handle, BOOLEAN no_inherit);
+void DbgkInheritDebugPort(PEPROCESS process, PEPROCESS parent);
+void DbgkProcessDelete(PEPROCESS process);
 /* ex/firmware.c: the variable store of the firmware, and the firmware type system information reports. */
 void ExpInitializeFirmware(void);
 extern ULONG ExpFirmwareType;

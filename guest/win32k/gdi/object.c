@@ -7,6 +7,8 @@
 #include "../win32k.h"
 
 #define GDI_MAX_HANDLES 16384
+/* the bit of a stock object in its handle, by which gdi32 records it in a metafile as a stock one. */
+#define GDI_HANDLE_STOCK 0x800000u
 
 typedef struct GDI_ENTRY {
     GDI_OBJECT *Object;
@@ -66,7 +68,7 @@ GDI_OBJECT *GdiLookup(HANDLE handle, UCHAR type)
     if (!g_table || !i || i >= GDI_MAX_HANDLES)
         return nullptr;
     GDI_OBJECT *o = g_table[i].Object;
-    if (!o || o->Handle != handle)
+    if (!o || (((ULONG_PTR)o->Handle & ~(ULONG_PTR)GDI_HANDLE_STOCK) != (v & ~(ULONG_PTR)GDI_HANDLE_STOCK)))
         return nullptr;
     if (type && o->Type != type)
         return nullptr;
@@ -109,10 +111,11 @@ void GdiDeleteObject(GDI_OBJECT *o)
 /* a window dc outlives its window when the program releases it late. */
 void GdiWindowDestroyed(struct WND *w)
 {
-    for (ULONG i = 1; g_table && i < GDI_MAX_HANDLES; i++) {
-        GDI_OBJECT *o = g_table[i].Object;
-        if (o && o->Type == GDI_TYPE_DC && ((DC *)o)->Window == w)
-            ((DC *)o)->Window = nullptr;
+    while (!IsListEmpty(&w->WindowDcs)) {
+        PLIST_ENTRY e = RemoveHeadList(&w->WindowDcs);
+        InitializeListHead(e);
+        DC *dc = CONTAINING_RECORD(e, DC, WindowDcLinks);
+        dc->Window = nullptr;
     }
 }
 
@@ -223,6 +226,7 @@ static void make_stock(int index, GDI_OBJECT *o)
     if (!o)
         return;
     o->Flags |= GDI_FLAG_STOCK;
+    o->Handle = (HANDLE)((ULONG_PTR)o->Handle | GDI_HANDLE_STOCK);
     g_making[index] = o;
 }
 
@@ -256,6 +260,13 @@ static void stock_fonts(UINT dpi)
     make_stock(DEFAULT_GUI_FONT, &new_font(&lf)->Header);
 }
 
+static SURFACE *g_stock_bitmap;
+
+SURFACE *GdiStockBitmap(void)
+{
+    return g_stock_bitmap;
+}
+
 void GdiInitializeStockObjects(void)
 {
     make_stock(WHITE_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
@@ -275,6 +286,12 @@ void GdiInitializeStockObjects(void)
         g_making = g_stock_96;
         stock_fonts(96);
         g_making = g_stock;
+    }
+    SURFACE *bitmap = SurfaceCreate(1, 1, 1, 0);
+    if (bitmap && GdiCreateHandle(&bitmap->Header, GDI_TYPE_BITMAP)) {
+        bitmap->Header.Flags |= GDI_FLAG_STOCK;
+        bitmap->Header.Handle = (HANDLE)((ULONG_PTR)bitmap->Header.Handle | GDI_HANDLE_STOCK);
+        g_stock_bitmap = bitmap;
     }
 }
 

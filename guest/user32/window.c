@@ -251,6 +251,8 @@ WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd, int index)
 
 WINUSERAPI DWORD WINAPI GetClassLongW(HWND hwnd, int index)
 {
+    if (index >= 0)
+        return (DWORD)NtUserCallHwndParam(hwnd, (ULONG_PTR)index, MIME_HWNDPARAM_GETCLASSDWORD);
     return (DWORD)GetClassLongPtrW(hwnd, index);
 }
 
@@ -261,7 +263,7 @@ WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrA(HWND hwnd, int index)
 
 WINUSERAPI DWORD WINAPI GetClassLongA(HWND hwnd, int index)
 {
-    return (DWORD)GetClassLongPtrA(hwnd, index);
+    return GetClassLongW(hwnd, index);
 }
 
 WINUSERAPI WORD WINAPI GetClassWord(HWND hwnd, int index)
@@ -372,117 +374,6 @@ WINUSERAPI BOOL WINAPI MoveWindow(HWND hwnd, int x, int y, int width, int height
 
 /* ------------------------------------------------------------------ deferred positions */
 
-/* collected, then applied in order by EndDeferWindowPos. */
-typedef struct DEFER_POS {
-    DWORD Magic;
-    UINT Count;
-    UINT Capacity;
-    WINDOWPOS *Items;
-} DEFER_POS;
-
-#define DEFER_MAGIC 0x50574444u /* DDWP */
-
-static DEFER_POS *defer_pos(HDWP dwp)
-{
-    DEFER_POS *d = (DEFER_POS *)dwp;
-    if (!d || d->Magic != DEFER_MAGIC) {
-        SetLastError(ERROR_INVALID_DWP_HANDLE);
-        return nullptr;
-    }
-    return d;
-}
-
-WINUSERAPI HDWP WINAPI BeginDeferWindowPos(int count)
-{
-    if (count < 0) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return nullptr;
-    }
-    DEFER_POS *d = UserAlloc(sizeof(*d));
-    if (!d)
-        return nullptr;
-    d->Magic = DEFER_MAGIC;
-    d->Capacity = count ? (UINT)count : 8;
-    d->Items = UserAlloc(d->Capacity * sizeof(WINDOWPOS));
-    if (!d->Items) {
-        UserFree(d);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return nullptr;
-    }
-    return (HDWP)d;
-}
-
-static void free_defer(DEFER_POS *d)
-{
-    d->Magic = 0;
-    UserFree(d->Items);
-    UserFree(d);
-}
-
-WINUSERAPI HDWP WINAPI DeferWindowPos(HDWP dwp, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags)
-{
-    DEFER_POS *d = defer_pos(dwp);
-    if (!d)
-        return nullptr;
-    if (!IsWindow(hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        free_defer(d);
-        return nullptr;
-    }
-    /* a second call for the same window updates the pending position. */
-    for (UINT i = 0; i < d->Count; i++) {
-        WINDOWPOS *p = &d->Items[i];
-        if (p->hwnd != hwnd)
-            continue;
-        if (!(flags & SWP_NOZORDER)) {
-            p->hwndInsertAfter = after;
-            p->flags &= ~SWP_NOZORDER;
-        }
-        if (!(flags & SWP_NOMOVE)) {
-            p->x = x;
-            p->y = y;
-            p->flags &= ~SWP_NOMOVE;
-        }
-        if (!(flags & SWP_NOSIZE)) {
-            p->cx = cx;
-            p->cy = cy;
-            p->flags &= ~SWP_NOSIZE;
-        }
-        p->flags = (p->flags & (SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE)) |
-                   (flags & ~(SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE));
-        return dwp;
-    }
-    if (d->Count == d->Capacity) {
-        WINDOWPOS *items = UserAlloc(d->Capacity * 2 * sizeof(WINDOWPOS));
-        if (!items) {
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            free_defer(d);
-            return nullptr;
-        }
-        memcpy(items, d->Items, d->Count * sizeof(WINDOWPOS));
-        UserFree(d->Items);
-        d->Items = items;
-        d->Capacity *= 2;
-    }
-    d->Items[d->Count++] = (WINDOWPOS){hwnd, after, x, y, cx, cy, flags};
-    return dwp;
-}
-
-WINUSERAPI BOOL WINAPI EndDeferWindowPos(HDWP dwp)
-{
-    DEFER_POS *d = defer_pos(dwp);
-    if (!d)
-        return FALSE;
-    BOOL ok = TRUE;
-    for (UINT i = 0; i < d->Count; i++) {
-        WINDOWPOS *p = &d->Items[i];
-        if (!SetWindowPos(p->hwnd, p->hwndInsertAfter, p->x, p->y, p->cx, p->cy, p->flags))
-            ok = FALSE;
-    }
-    free_defer(d);
-    return ok;
-}
-
 WINUSERAPI BOOL WINAPI BringWindowToTop(HWND hwnd)
 {
     return NtUserSetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
@@ -533,15 +424,14 @@ WINUSERAPI BOOL WINAPI OpenIcon(HWND hwnd)
     return TRUE;
 }
 
-/* nothing here generates shell hook messages, so the window never gets any. */
 WINUSERAPI BOOL WINAPI RegisterShellHookWindow(HWND hwnd)
 {
-    return IsWindow(hwnd);
+    return NtUserRegisterShellHookWindow(hwnd);
 }
 
 WINUSERAPI BOOL WINAPI DeregisterShellHookWindow(HWND hwnd)
 {
-    return IsWindow(hwnd);
+    return NtUserDeregisterShellHookWindow(hwnd);
 }
 
 /* the shell extracts icons from file resources; no file has any here. */
@@ -709,31 +599,10 @@ WINUSERAPI HWND WINAPI ChildWindowFromPointEx(HWND parent, POINT pt, UINT flags)
     return parent;
 }
 
-/* skips invisible and transparent children; group boxes only win when nothing else does. */
+/* One kernel hit test keeps regions, DPI and z order consistent for both ABIs. */
 WINUSERAPI HWND WINAPI RealChildWindowFromPoint(HWND parent, POINT pt)
 {
-    RECT client;
-    if (!GetClientRect(parent, &client) || !PtInRect(&client, pt))
-        return nullptr;
-    POINT screen = pt;
-    ClientToScreen(parent, &screen);
-    HWND group = nullptr;
-    for (HWND c = GetWindow(parent, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
-        RECT r;
-        LONG style = GetWindowLongW(c, GWL_STYLE);
-        if (!(style & WS_VISIBLE) || (GetWindowLongW(c, GWL_EXSTYLE) & WS_EX_TRANSPARENT))
-            continue;
-        if (!GetWindowRect(c, &r) || !PtInRect(&r, screen))
-            continue;
-        WCHAR cls[16];
-        if ((style & BS_TYPEMASK) == BS_GROUPBOX && GetClassNameW(c, cls, 16) && !lstrcmpiW(cls, L"Button")) {
-            if (!group)
-                group = c;
-            continue;
-        }
-        return c;
-    }
-    return group ? group : parent;
+    return NtUserRealChildWindowFromPoint(parent, pt);
 }
 
 /* ------------------------------------------------------------------ owned popups */
@@ -752,37 +621,10 @@ WINUSERAPI HWND WINAPI GetLastActivePopup(HWND hwnd)
     return hwnd;
 }
 
-typedef struct OWNED_POPUPS {
-    HWND Owner;
-    BOOL Show;
-} OWNED_POPUPS;
-
-static constexpr WCHAR g_hidden_popup[] = L"HiddenPopup";
-
-static BOOL CALLBACK show_owned_popup(HWND hwnd, LPARAM param)
-{
-    const OWNED_POPUPS *op = (const OWNED_POPUPS *)param;
-    if (GetWindow(hwnd, GW_OWNER) != op->Owner || !(GetWindowLongW(hwnd, GWL_STYLE) & WS_POPUP))
-        return TRUE;
-    if (!op->Show && IsWindowVisible(hwnd)) {
-        SetPropW(hwnd, g_hidden_popup, (HANDLE)1);
-        ShowWindow(hwnd, SW_HIDE);
-    } else if (op->Show && RemovePropW(hwnd, g_hidden_popup)) {
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    }
-    return TRUE;
-}
-
 /* shows again only the popups it hid. */
 WINUSERAPI BOOL WINAPI ShowOwnedPopups(HWND owner, BOOL show)
 {
-    if (!IsWindow(owner)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    OWNED_POPUPS op = {owner, show};
-    EnumWindows(show_owned_popup, (LPARAM)&op);
-    return TRUE;
+    return NtUserShowOwnedPopups(owner, show);
 }
 
 /* ------------------------------------------------------------------ window longs */

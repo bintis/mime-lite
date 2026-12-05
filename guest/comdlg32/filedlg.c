@@ -1,10 +1,16 @@
 /*
- * the file dialog window: folder tree on the left, the folder's files on the right, address and navigation
- * buttons above, file name, file type and buttons below.
+ * the file dialog window, after the one of Windows 10: a row with the arrows, the address bar and the search box, the
+ * bar of the commands, the folder tree on the left and the files of the folder on the right, then the band with the
+ * file name, the file type and the buttons.
  *
- * it is a user32 modal dialog whose controls are made in code, sized in dialog units and laid out again on resize.
+ * it is a user32 modal dialog whose controls are made in code and laid out again on resize, in pixels of 96 dpi scaled
+ * to the screen. the bars are windows of fdchrome.c.
  */
 #include "filedlg.h"
+#include "fdchrome.h"
+#include <mime/win32/uxtheme.h>
+#include <mime/win32/ole2.h>
+#include <mime/win32/shlobj.h>
 #include <mime/win32/commctrl.h>
 #include <mime/win32/shellapi.h>
 #include <mime/win32/commdlg.h>
@@ -22,12 +28,64 @@
 #define IDC_TYPELABEL 1009
 #define IDC_TYPE 1010
 #define IDC_READONLY 1011
+#define IDC_FORWARD 1012
+#define IDC_RECENT 1013
+#define IDC_SEARCH 1014
+#define IDC_ORGANIZE 1015
+#define IDC_VIEW 1016
+#define IDC_VIEWMENU 1017
+#define IDC_PREVIEWPANE 1018
+#define IDC_PREVIEW 1019
+#define IDC_HIDEFOLDERS 1020
 #define IDC_CUSTOM_BASE 2000
+#define CMD_HIDDEN_ITEMS 1200
 
 #define WM_FD_CLOSE (WM_APP + 0x40)
 #define WM_FD_NAVIGATE (WM_APP + 0x41)
 
 #define MAX_HISTORY 32
+#define TIMER_THUMBNAILS 1
+
+/* how the list shows the files. the icon views have the size of their pictures. */
+enum {
+    VIEW_EXTRA,
+    VIEW_LARGE,
+    VIEW_MEDIUM,
+    VIEW_SMALL,
+    VIEW_LIST,
+    VIEW_DETAILS,
+    VIEW_COUNT,
+};
+
+static const struct {
+    LPCWSTR Name;
+    UINT Mode;
+    int Size;
+} g_views[VIEW_COUNT] = {
+    {L"E&xtra large icons", LV_VIEW_ICON, 256}, {L"La&rge icons", LV_VIEW_ICON, 96}, {L"&Medium icons", LV_VIEW_ICON, 48},
+    {L"S&mall icons", LV_VIEW_SMALLICON, 0},    {L"&List", LV_VIEW_LIST, 0},         {L"&Details", LV_VIEW_DETAILS, 0},
+};
+
+/* what the menus of the dialog ask for. */
+enum {
+    CMD_CUT = 1,
+    CMD_COPY,
+    CMD_PASTE,
+    CMD_SELECT_ALL,
+    CMD_TREE_PANE,
+    CMD_PREVIEW_PANE,
+    CMD_DELETE,
+    CMD_RENAME,
+    CMD_PROPERTIES,
+    CMD_CLOSE,
+    CMD_OPEN,
+    CMD_REFRESH,
+    CMD_NEW_FOLDER,
+    CMD_ASCENDING,
+    CMD_DESCENDING,
+    CMD_VIEW = 100,
+    CMD_SORT = 200,
+};
 
 /* image list icons for the lists and the tree. */
 enum {
@@ -74,6 +132,7 @@ typedef struct _FD_CONTROL {
     int State;
     BOOL Checked;
     DWORD Selected;
+    BOOL HasSelection;
     BOOL Prominent;
     struct _FD_ITEM {
         struct _FD_ITEM *Next;
@@ -104,17 +163,39 @@ struct _FILEDLG {
     void *FilterContext;
     BOOL ReadOnlyShown, ReadOnlyChecked;
 
-    HWND Hwnd, Owner, Back, Up, NewFolder, Address, Tree, List, NameLabelWindow, NameEdit, TypeLabel, TypeCombo,
-        OkButton, CancelButton, ReadOnlyBox;
-    HIMAGELIST Images;
+    HWND Hwnd, Owner, Back, Forward, Recent, Up, NewFolder, Address, Search, Bar, Organize, ViewButton, ViewMenu,
+        PreviewButton, Tree, List, Preview, NameLabelWindow, NameCombo, NameEdit, TypeLabel, TypeCombo, OkButton,
+        CancelButton, ReadOnlyBox, HideFolders, Rename;
+    HIMAGELIST Images, LargeImages;
     /* shell icons seen so far: their index in the shell's list and the slot in Images each was added at. */
     int ShellKeys[96], ShellSlots[96], ShellCount;
-    HICON BackIcon, UpIcon, NewFolderIcon;
+    /* the large picture of a small one, by its slot, for the icon views. */
+    int LargeSize, LargeSlots[ICON_COUNT + 96];
     HFONT Font;
-    int UnitX, UnitY;
+    int UnitX, UnitY, Dpi;
+    /* the widths the panes were dragged to, the top of the band below the list, and the divider being dragged. */
+    int TreeWidth, PreviewWidth, BandTop, Dragging, FullHeight;
+    BOOL PreviewShown, TreeHidden, FoldersHidden, ComInitialized;
+    UINT View;
+    /* what was typed in the search box, the places of the address bar, and the name being edited in the list. */
+    WCHAR Find[MAX_PATH];
+    FDC_PLACE *Crumbs;
+    UINT CrumbCount;
+    WNDPROC RenameProc;
+    WCHAR Renaming[MAX_PATH], RenamingExtension[MAX_PATH];
+    /* whether the shell shows the names of an extension without it, asked once for each. */
+    struct {
+        WCHAR Extension[16];
+        BOOL Hidden;
+    } Shown[64];
+    UINT ShownCount;
+    UINT NextThumbnail;
+    BOOL ThumbnailTimer;
     BOOL Showing;
-    BOOL Closed;
-    HRESULT Result;
+    /* Close asked for an end with CloseResult, and Closed says the dialog ended for it. */
+    BOOL ClosePending, Closed;
+    HRESULT Result, CloseResult;
+    BOOL GroupOpen, HasProminent, HasOpenDrop;
     DWORD ThreadId;
 
     WCHAR Folder[MAX_PATH];
@@ -127,7 +208,7 @@ struct _FILEDLG {
     BOOL SortDescending;
     /* a typed wildcard replaces the file type's filter until the folder changes. */
     WCHAR Wildcard[MAX_PATH];
-    BOOL Syncing, SyncingName, Navigating;
+    BOOL Syncing, SyncingName, Navigating, Initializing;
     /* a folder name copied from the list is relative to that list's directory, not the next one. */
     BOOL FolderSelectionName;
     int Busy;
@@ -139,10 +220,16 @@ struct _FILEDLG {
     void (*ControlHandler)(FILEDLG *, void *, int, DWORD, DWORD, BOOL);
     void *ControlContext;
     int CustomHeight;
+    ULONG LayoutVersion;
 };
 
 /* the folder the last dialog ended in, for the next one that has no better idea. */
 static WCHAR g_last_folder[MAX_PATH];
+/* how the last dialog showed its files and laid out its panes, and the files the dialogs of this process ended with. */
+static UINT g_last_view = VIEW_DETAILS;
+static BOOL g_preview_shown;
+static WCHAR g_recent_names[8][MAX_PATH];
+static UINT g_recent_count;
 
 /* ------------------------------------------------------------------ strings */
 
@@ -259,11 +346,13 @@ void FdFree(FILEDLG *dialog)
     fd_free(dialog->Places);
     for (int i = 0; i < dialog->HistoryCount; i++)
         fd_free(dialog->History[i]);
+    fd_free(dialog->Crumbs);
     fd_free(dialog);
 }
 
 void FdSetEvents(FILEDLG *dialog, const FILEDLG_EVENTS *events, void *context)
 {
+    dialog->LayoutVersion++;
     if (events)
         dialog->Events = *events;
     else
@@ -273,6 +362,7 @@ void FdSetEvents(FILEDLG *dialog, const FILEDLG_EVENTS *events, void *context)
 
 HRESULT FdSetTitle(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     HRESULT hr = set_text(&dialog->Title, text);
     if (SUCCEEDED(hr) && dialog->Hwnd)
         SetWindowTextW(dialog->Hwnd, dialog->Title && dialog->Title[0] ? dialog->Title : (dialog->Save ? L"Save As" : L"Open"));
@@ -281,6 +371,7 @@ HRESULT FdSetTitle(FILEDLG *dialog, LPCWSTR text)
 
 HRESULT FdSetOkLabel(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     HRESULT hr = set_text(&dialog->OkLabel, text);
     if (SUCCEEDED(hr) && dialog->OkButton)
         SetWindowTextW(dialog->OkButton, dialog->OkLabel);
@@ -289,6 +380,7 @@ HRESULT FdSetOkLabel(FILEDLG *dialog, LPCWSTR text)
 
 HRESULT FdSetCancelLabel(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     HRESULT hr = set_text(&dialog->CancelLabel, text);
     if (SUCCEEDED(hr) && dialog->CancelButton)
         SetWindowTextW(dialog->CancelButton, dialog->CancelLabel);
@@ -297,6 +389,7 @@ HRESULT FdSetCancelLabel(FILEDLG *dialog, LPCWSTR text)
 
 HRESULT FdSetNameLabel(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     HRESULT hr = set_text(&dialog->NameLabel, text);
     if (SUCCEEDED(hr) && dialog->NameLabelWindow)
         SetWindowTextW(dialog->NameLabelWindow, dialog->NameLabel);
@@ -305,6 +398,7 @@ HRESULT FdSetNameLabel(FILEDLG *dialog, LPCWSTR text)
 
 HRESULT FdSetDefaultExtension(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     /* a leading dot is not part of it. */
     if (text && text[0] == L'.')
         text++;
@@ -313,6 +407,7 @@ HRESULT FdSetDefaultExtension(FILEDLG *dialog, LPCWSTR text)
 
 HRESULT FdSetTypes(FILEDLG *dialog, UINT count, const COMDLG_FILTERSPEC *types)
 {
+    dialog->LayoutVersion++;
     free_types(dialog);
     if (!count)
         return S_OK;
@@ -346,6 +441,7 @@ UINT FdTypeCount(const FILEDLG *dialog)
 
 void FdSetTypeIndex(FILEDLG *dialog, UINT index)
 {
+    dialog->LayoutVersion++;
     if (index > dialog->TypeCount)
         index = dialog->TypeCount;
     if (index < 1)
@@ -362,6 +458,7 @@ UINT FdTypeIndex(const FILEDLG *dialog)
 
 void FdSetOptions(FILEDLG *dialog, DWORD options)
 {
+    dialog->LayoutVersion++;
     dialog->Options = options;
 }
 
@@ -387,6 +484,7 @@ HWND FdWindow(const FILEDLG *dialog)
 
 HRESULT FdSetFileName(FILEDLG *dialog, LPCWSTR text)
 {
+    dialog->LayoutVersion++;
     HRESULT hr = set_text(&dialog->InitialName, text);
     if (SUCCEEDED(hr))
         dialog->FolderSelectionName = FALSE;
@@ -424,6 +522,7 @@ static void copy_path(WCHAR *to, LPCWSTR path)
 
 HRESULT FdSetFolder(FILEDLG *dialog, LPCWSTR path)
 {
+    dialog->LayoutVersion++;
     if (dialog->Hwnd && dialog->Showing) {
         if (!path)
             return E_INVALIDARG;
@@ -446,17 +545,20 @@ HRESULT FdSetFolder(FILEDLG *dialog, LPCWSTR path)
 
 HRESULT FdSetDefaultFolder(FILEDLG *dialog, LPCWSTR path)
 {
+    dialog->LayoutVersion++;
     copy_path(dialog->DefaultFolder, path);
     return S_OK;
 }
 
 HRESULT FdSetClientGuid(FILEDLG *dialog, const GUID *guid)
 {
+    dialog->LayoutVersion++;
     return S_OK;
 }
 
 HRESULT FdAddPlace(FILEDLG *dialog, LPCWSTR path, BOOL top)
 {
+    dialog->LayoutVersion++;
     LPWSTR copy;
     HRESULT hr = FdDuplicate(path, &copy);
     if (FAILED(hr))
@@ -479,12 +581,14 @@ HRESULT FdAddPlace(FILEDLG *dialog, LPCWSTR path, BOOL top)
 
 void FdSetCustomFilter(FILEDLG *dialog, BOOL (*filter)(void *context, LPCWSTR path, BOOL folder), void *context)
 {
+    dialog->LayoutVersion++;
     dialog->Filter = filter;
     dialog->FilterContext = context;
 }
 
 void FdSetReadOnlyBox(FILEDLG *dialog, BOOL shown, BOOL checked)
 {
+    dialog->LayoutVersion++;
     dialog->ReadOnlyShown = shown;
     dialog->ReadOnlyChecked = checked;
 }
@@ -496,6 +600,7 @@ BOOL FdReadOnlyChecked(const FILEDLG *dialog)
 
 void FdSetControlHandler(FILEDLG *dialog, void (*handler)(FILEDLG *, void *, int, DWORD, DWORD, BOOL), void *context)
 {
+    dialog->LayoutVersion++;
     dialog->ControlHandler = handler;
     dialog->ControlContext = context;
 }
@@ -519,12 +624,32 @@ void FdFreePaths(LPWSTR *paths, UINT count)
     fd_free(paths);
 }
 
+/*
+ * windows only notes the request and its result. the dialog looks at the note when it has laid itself out after a
+ * change it tells its listeners of: the first folder, a folder, a selection or a type. so a Close before Show or from a
+ * listener ends the dialog with the result, and one from another thread waits for the next such change; a dialog the
+ * user cancels first answers the cancel.
+ */
 void FdClose(FILEDLG *dialog, HRESULT result)
 {
-    dialog->Result = result;
-    dialog->Closed = TRUE;
+    dialog->CloseResult = result;
+    dialog->ClosePending = TRUE;
+}
+
+void FdEnd(FILEDLG *dialog, HRESULT result)
+{
+    dialog->CloseResult = result;
+    dialog->ClosePending = FALSE;
     if (dialog->Hwnd)
         PostMessageW(dialog->Hwnd, WM_FD_CLOSE, 0, 0);
+}
+
+static void look_for_close(FILEDLG *dialog)
+{
+    if (dialog->ClosePending && dialog->Hwnd) {
+        dialog->ClosePending = FALSE;
+        PostMessageW(dialog->Hwnd, WM_FD_CLOSE, 0, 0);
+    }
 }
 
 /* ------------------------------------------------------------------ file system helpers */
@@ -741,7 +866,38 @@ static UINT add_entry(FILEDLG *dialog, UINT *capacity, const FD_ENTRY *entry)
     return dialog->EntryCount++;
 }
 
+/* the shell names a file without the extension of a known type. it is asked once for each extension. */
+static BOOL extension_hidden(FILEDLG *dialog, LPCWSTR name)
+{
+    LPCWSTR extension = PathFindExtensionW(name);
+    if (!extension[0] || extension == name || wcslen(extension) >= 16)
+        return FALSE;
+    for (UINT i = 0; i < dialog->ShownCount; i++)
+        if (!_wcsicmp(dialog->Shown[i].Extension, extension))
+            return dialog->Shown[i].Hidden;
+    WCHAR sample[24] = L"x";
+    wcscat(sample, extension);
+    SHFILEINFOW info;
+    memset(&info, 0, sizeof(info));
+    BOOL hidden = SHGetFileInfoW(sample, FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
+                                 SHGFI_DISPLAYNAME | SHGFI_USEFILEATTRIBUTES) &&
+                  !wcscmp(info.szDisplayName, L"x");
+    if (dialog->ShownCount < RTL_NUMBER_OF(dialog->Shown)) {
+        wcscpy(dialog->Shown[dialog->ShownCount].Extension, extension);
+        dialog->Shown[dialog->ShownCount++].Hidden = hidden;
+    }
+    return hidden;
+}
+
 /* reads the folder, or the drives, into the entries. */
+/* Read explorer preferences once per enumeration, never for each hidden file. */
+static BOOL item_shown(FILEDLG *dialog, const SHELLSTATEW *state, DWORD attributes)
+{
+    if (!(attributes & FILE_ATTRIBUTE_HIDDEN) || (dialog->Options & FOS_FORCESHOWHIDDEN))
+        return TRUE;
+    return state->fShowAllObjects && (!(attributes & FILE_ATTRIBUTE_SYSTEM) || state->fShowSuperHidden);
+}
+
 static void read_entries(FILEDLG *dialog)
 {
     UINT capacity = 0;
@@ -783,12 +939,13 @@ static void read_entries(FILEDLG *dialog)
                                      FIND_FIRST_EX_LARGE_FETCH);
     if (handle == INVALID_HANDLE_VALUE)
         return;
-    BOOL hidden_too = (dialog->Options & FOS_FORCESHOWHIDDEN) != 0;
+    SHELLSTATEW visibility = {0};
+    SHGetSetSettings(&visibility, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
     BOOL folders_only = (dialog->Options & FOS_PICKFOLDERS) != 0;
     do {
         if (!wcscmp(find.cFileName, L".") || !wcscmp(find.cFileName, L".."))
             continue;
-        if (!hidden_too && (find.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        if (!item_shown(dialog, &visibility, find.dwFileAttributes))
             continue;
         BOOL folder = (find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (!folder && (folders_only || !name_wanted(dialog, find.cFileName)))
@@ -811,6 +968,10 @@ static void read_entries(FILEDLG *dialog)
         entry.Size = ((ULONGLONG)find.nFileSizeHigh << 32) | find.nFileSizeLow;
         entry.Time = find.ftLastWriteTime;
         entry.Icon = folder ? ICON_FOLDER : ICON_FILE;
+        if (!folder && extension_hidden(dialog, entry.Name)) {
+            wcscpy(entry.Label, entry.Name);
+            *PathFindExtensionW(entry.Label) = 0;
+        }
         WCHAR full[MAX_PATH];
         if (wcslen(dialog->Folder) + wcslen(find.cFileName) + 2 < MAX_PATH) {
             wcscpy(full, dialog->Folder);
@@ -848,10 +1009,223 @@ static void list_set_columns(FILEDLG *dialog)
     }
 }
 
+/* ------------------------------------------------------------------ the pictures of the icon views */
+
+/* a bitmap of the side asked for, with the picture in its middle, no larger than it is and scaled down to fit. */
+static HBITMAP fit_bitmap(HBITMAP picture, HICON icon, int side)
+{
+    BITMAPINFO info;
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = side;
+    info.bmiHeader.biHeight = -side;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP out = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC to = CreateCompatibleDC(screen);
+    ReleaseDC(nullptr, screen);
+    if (!out || !to) {
+        if (out)
+            DeleteObject(out);
+        if (to)
+            DeleteDC(to);
+        return nullptr;
+    }
+    memset(bits, 0, (SIZE_T)side * side * 4);
+    HGDIOBJ old = SelectObject(to, out);
+    BITMAP shape;
+    if (picture && GetObjectW(picture, sizeof(shape), &shape) && shape.bmWidth > 0 && shape.bmHeight > 0) {
+        int width = shape.bmWidth, height = shape.bmHeight;
+        if (width > side || height > side) {
+            if (width >= height) {
+                height = MulDiv(height, side, width);
+                width = side;
+            } else {
+                width = MulDiv(width, side, height);
+                height = side;
+            }
+        }
+        HDC from = CreateCompatibleDC(to);
+        HGDIOBJ kept = SelectObject(from, picture);
+        BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        int x = (side - width) / 2, y = (side - height) / 2;
+        SetStretchBltMode(to, HALFTONE);
+        if (shape.bmBitsPixel != 32 || width < 1 || height < 1 ||
+            !GdiAlphaBlend(to, x, y, width, height, from, 0, 0, shape.bmWidth, shape.bmHeight, blend)) {
+            StretchBlt(to, x, y, width, height, from, 0, 0, shape.bmWidth, shape.bmHeight, SRCCOPY);
+            /* a picture without transparency is opaque where it was drawn. */
+            for (int row = y; row < y + height; row++)
+                for (int column = x; column < x + width; column++)
+                    ((DWORD *)bits)[row * side + column] |= 0xFF000000;
+        }
+        SelectObject(from, kept);
+        DeleteDC(from);
+    } else if (icon) {
+        /* an icon is drawn at its own size, and at twice that where the square is that large. */
+        ICONINFO shape;
+        BITMAP color;
+        int size = 32;
+        if (GetIconInfo(icon, &shape)) {
+            if (shape.hbmColor && GetObjectW(shape.hbmColor, sizeof(color), &color) && color.bmWidth > 0)
+                size = color.bmWidth;
+            if (shape.hbmColor)
+                DeleteObject(shape.hbmColor);
+            if (shape.hbmMask)
+                DeleteObject(shape.hbmMask);
+        }
+        if (side >= size * 2)
+            size *= 2;
+        if (size > side)
+            size = side;
+        DrawIconEx(to, (side - size) / 2, (side - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+    }
+    SelectObject(to, old);
+    DeleteDC(to);
+    return out;
+}
+
+/* the icon the shell draws for a file at a size. */
+static HBITMAP shell_picture(LPCWSTR path, int side)
+{
+    HBITMAP bitmap = nullptr;
+    IShellItemImageFactory *factory = nullptr;
+    if (FAILED(SHCreateItemFromParsingName(path, nullptr, &IID_IShellItemImageFactory, (void **)&factory)) || !factory)
+        return nullptr;
+    SIZE size = {side, side};
+    if (FAILED(factory->lpVtbl->GetImage(factory, size, SIIGBF_ICONONLY, &bitmap)))
+        bitmap = nullptr;
+    factory->lpVtbl->Release(factory);
+    return bitmap;
+}
+
+/* the icon of a file from the list of 48 pixel icons of the shell, the largest every type has. */
+static HICON shell_icon_48(LPCWSTR path)
+{
+    SHFILEINFOW info;
+    HIMAGELIST list = nullptr;
+    memset(&info, 0, sizeof(info));
+    if (!SHGetFileInfoW(path, 0, &info, sizeof(info), SHGFI_SYSICONINDEX) ||
+        FAILED(SHGetImageList(SHIL_EXTRALARGE, &IID_IImageList, (void **)&list)) || !list)
+        return nullptr;
+    return ImageList_GetIcon(list, info.iIcon, ILD_TRANSPARENT);
+}
+
+static int add_large(FILEDLG *dialog, HBITMAP picture, HICON icon)
+{
+    HBITMAP fitted = fit_bitmap(picture, icon, dialog->LargeSize);
+    int slot = fitted ? ImageList_Add(dialog->LargeImages, fitted, nullptr) : -1;
+    if (fitted)
+        DeleteObject(fitted);
+    return slot;
+}
+
+/* the picture of an entry in the list of the large ones. entries that share a small picture share the large one. */
+static int large_icon(FILEDLG *dialog, const FD_ENTRY *entry)
+{
+    if (!dialog->LargeImages || entry->Icon < 0 || entry->Icon >= (int)RTL_NUMBER_OF(dialog->LargeSlots))
+        return 0;
+    if (dialog->LargeSlots[entry->Icon])
+        return dialog->LargeSlots[entry->Icon] - 1;
+    WCHAR path[MAX_PATH] = L"";
+    HBITMAP picture = entry_path(dialog, entry, path) ? shell_picture(path, dialog->LargeSize) : nullptr;
+    HICON icon = nullptr;
+    if (!picture && path[0])
+        icon = shell_icon_48(path);
+    if (!picture && !icon && path[0]) {
+        SHFILEINFOW info;
+        memset(&info, 0, sizeof(info));
+        if (SHGetFileInfoW(path, 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON))
+            icon = info.hIcon;
+    }
+    if (!picture && !icon)
+        icon = ImageList_GetIcon(dialog->Images, entry->Icon, ILD_TRANSPARENT);
+    int slot = add_large(dialog, picture, icon);
+    if (picture)
+        DeleteObject(picture);
+    if (icon)
+        DestroyIcon(icon);
+    if (slot < 0)
+        return 0;
+    dialog->LargeSlots[entry->Icon] = slot + 1;
+    return slot;
+}
+
+static BOOL holds_picture(const FD_ENTRY *entry)
+{
+    static const PCWSTR kinds[] = {L".png", L".jpg", L".jpeg", L".jpe", L".jfif", L".bmp", L".dib", L".gif", L".tif",
+                                   L".tiff", L".ico", L".webp"};
+    LPCWSTR extension = PathFindExtensionW(entry->Name);
+    for (SIZE_T i = 0; !entry->Folder && i < RTL_NUMBER_OF(kinds); i++)
+        if (!_wcsicmp(extension, kinds[i]))
+            return TRUE;
+    return FALSE;
+}
+
+/*
+ * in the icon views a picture file shows what it holds. the pictures are read one at a time between the messages of the
+ * dialog, so a folder of photographs opens at once and fills in.
+ */
+static void next_thumbnail(FILEDLG *dialog)
+{
+    int rows = (int)SendMessageW(dialog->List, LVM_GETITEMCOUNT, 0, 0);
+    while ((int)dialog->NextThumbnail < rows && g_views[dialog->View].Size) {
+        int row = (int)dialog->NextThumbnail++;
+        LVITEMW item;
+        memset(&item, 0, sizeof(item));
+        item.mask = LVIF_PARAM;
+        item.iItem = row;
+        if (!SendMessageW(dialog->List, LVM_GETITEMW, 0, (LPARAM)&item) || (UINT)item.lParam >= dialog->EntryCount)
+            continue;
+        const FD_ENTRY *entry = &dialog->Entries[item.lParam];
+        WCHAR path[MAX_PATH];
+        if (!holds_picture(entry) || !entry_path(dialog, entry, path))
+            continue;
+        HBITMAP picture = FdcReadPicture(path, dialog->LargeSize);
+        if (!picture)
+            continue;
+        int slot = add_large(dialog, picture, nullptr);
+        DeleteObject(picture);
+        if (slot >= 0) {
+            item.mask = LVIF_IMAGE;
+            item.iImage = slot;
+            SendMessageW(dialog->List, LVM_SETITEMW, 0, (LPARAM)&item);
+        }
+        return;
+    }
+    if (dialog->ThumbnailTimer) {
+        KillTimer(dialog->Hwnd, TIMER_THUMBNAILS);
+        dialog->ThumbnailTimer = FALSE;
+    }
+}
+
+/* the arrow of the column the list is sorted by. */
+static void mark_sort(FILEDLG *dialog)
+{
+    HWND header = (HWND)SendMessageW(dialog->List, LVM_GETHEADER, 0, 0);
+    for (int i = 0; header && i < 4; i++) {
+        HDITEMW item;
+        memset(&item, 0, sizeof(item));
+        item.mask = HDI_FORMAT;
+        if (!SendMessageW(header, HDM_GETITEMW, i, (LPARAM)&item))
+            continue;
+        item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+        if (i == dialog->SortColumn)
+            item.fmt |= dialog->SortDescending ? HDF_SORTDOWN : HDF_SORTUP;
+        SendMessageW(header, HDM_SETITEMW, i, (LPARAM)&item);
+    }
+}
+
 static void list_fill(FILEDLG *dialog)
 {
     UINT count = dialog->EntryCount;
     UINT *index = nullptr, *scratch = nullptr;
+    BOOL large = g_views[dialog->View].Size != 0;
+    if (dialog->ThumbnailTimer) {
+        KillTimer(dialog->Hwnd, TIMER_THUMBNAILS);
+        dialog->ThumbnailTimer = FALSE;
+    }
     SendMessageW(dialog->List, WM_SETREDRAW, FALSE, 0);
     SendMessageW(dialog->List, LVM_DELETEALLITEMS, 0, 0);
     if (count) {
@@ -864,19 +1238,28 @@ static void list_fill(FILEDLG *dialog)
         }
     }
     SendMessageW(dialog->List, LVM_SETITEMCOUNT, count, 0);
+    int row = 0;
     for (UINT i = 0; i < count && index; i++) {
         const FD_ENTRY *entry = &dialog->Entries[index[i]];
+        LPCWSTR shown = entry->Label[0] ? entry->Label : entry->Name;
+        /* the search box keeps the entries whose name holds what was typed. */
+        if (dialog->Find[0] && !StrStrIW(entry->Name, dialog->Find) && !StrStrIW(shown, dialog->Find))
+            continue;
         WCHAR text[80];
         LVITEMW item;
         memset(&item, 0, sizeof(item));
         item.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
-        item.iItem = (int)i;
-        item.pszText = (LPWSTR)(entry->Drive ? entry->Label : entry->Name);
-        item.iImage = entry->Icon;
+        item.iItem = row;
+        item.pszText = (LPWSTR)shown;
+        item.iImage = large ? large_icon(dialog, entry) : entry->Icon;
         item.lParam = (LPARAM)index[i];
+        if (entry->Attributes & FILE_ATTRIBUTE_HIDDEN) {
+            item.mask |= LVIF_STATE;
+            item.stateMask = item.state = LVIS_CUT;
+        }
         SendMessageW(dialog->List, LVM_INSERTITEMW, 0, (LPARAM)&item);
         item.mask = LVIF_TEXT;
-        item.iItem = (int)i;
+        item.iItem = row++;
         if (!entry->Drive) {
             format_date(&entry->Time, text, 80);
             item.iSubItem = 1;
@@ -899,8 +1282,14 @@ static void list_fill(FILEDLG *dialog)
         }
     }
     fd_free(index);
+    mark_sort(dialog);
     SendMessageW(dialog->List, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(dialog->List, nullptr, TRUE);
+    if (large) {
+        dialog->NextThumbnail = 0;
+        if (SetTimer(dialog->Hwnd, TIMER_THUMBNAILS, 15, nullptr))
+            dialog->ThumbnailTimer = TRUE;
+    }
 }
 
 static const FD_ENTRY *row_entry(FILEDLG *dialog, int row)
@@ -1294,21 +1683,47 @@ static int shell_icon(FILEDLG *dialog, LPCWSTR path, DWORD attributes, BOOL by_a
     return slot;
 }
 
+/* The immutable built-in artwork is shared, while each dialog gets its own
+ * image list for shell icons and thumbnails. Rebuild only when DPI changes. */
+static SRWLOCK g_images_lock = SRWLOCK_INIT;
+static HIMAGELIST g_base_images;
+static int g_base_image_size;
+
+void FdProcessFree(void)
+{
+    if (g_base_images)
+        ImageList_Destroy(g_base_images);
+    g_base_images = nullptr;
+}
+
 static void load_images(FILEDLG *dialog)
 {
     int size = GetSystemMetrics(SM_CXSMICON);
     if (size < 16)
         size = 16;
     size = size / 16 * 16;
-    dialog->Images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, ICON_COUNT, 4);
-    if (!dialog->Images)
-        return;
-    for (int i = 0; i < ICON_COUNT; i++) {
-        HICON icon = icon_from_art(g_art[i], size);
-        ImageList_ReplaceIcon(dialog->Images, -1, icon);
-        if (icon)
-            DestroyIcon(icon);
+    AcquireSRWLockExclusive(&g_images_lock);
+    if (!g_base_images || g_base_image_size != size) {
+        HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, ICON_COUNT, 4);
+        BOOL complete = images != nullptr;
+        for (int i = 0; complete && i < ICON_COUNT; i++) {
+            HICON icon = icon_from_art(g_art[i], size);
+            complete = icon && ImageList_ReplaceIcon(images, -1, icon) == i;
+            if (icon)
+                DestroyIcon(icon);
+        }
+        if (complete) {
+            if (g_base_images)
+                ImageList_Destroy(g_base_images);
+            g_base_images = images;
+            g_base_image_size = size;
+        } else if (images) {
+            ImageList_Destroy(images);
+        }
     }
+    if (g_base_images && g_base_image_size == size)
+        dialog->Images = ImageList_Duplicate(g_base_images);
+    ReleaseSRWLockExclusive(&g_images_lock);
 }
 
 /* ------------------------------------------------------------------ folder tree */
@@ -1401,12 +1816,13 @@ static BOOL names_subfolders(FILEDLG *dialog, LPCWSTR path, NAMES *names)
                                      FIND_FIRST_EX_LARGE_FETCH);
     if (handle == INVALID_HANDLE_VALUE)
         return FALSE;
-    BOOL hidden_too = (dialog->Options & FOS_FORCESHOWHIDDEN) != 0;
+    SHELLSTATEW visibility = {0};
+    SHGetSetSettings(&visibility, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
     do {
         if (!(find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wcscmp(find.cFileName, L".") ||
             !wcscmp(find.cFileName, L".."))
             continue;
-        if (!hidden_too && (find.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        if (!item_shown(dialog, &visibility, find.dwFileAttributes))
             continue;
         if (names->Count == names->Capacity) {
             UINT grown = names->Capacity ? names->Capacity * 2 : 32;
@@ -1612,7 +2028,78 @@ static void message_with_name(FILEDLG *dialog, LPCWSTR name, LPCWSTR text)
 static void update_buttons(FILEDLG *dialog)
 {
     EnableWindow(dialog->Back, dialog->HistoryPos > 0);
+    EnableWindow(dialog->Forward, dialog->HistoryPos + 1 < dialog->HistoryCount);
+    EnableWindow(dialog->Recent, dialog->HistoryCount > 1);
     EnableWindow(dialog->Up, !dialog->AtComputer);
+    EnableWindow(dialog->NewFolder, !dialog->AtComputer);
+}
+
+/* the name a drive has in the tree, the list and the address bar. */
+static void drive_text(WCHAR letter, LPWSTR text)
+{
+    WCHAR root[4] = {letter, L':', L'\\', 0}, label[40] = L"";
+    UINT type = GetDriveTypeW(root);
+    if (type != DRIVE_REMOVABLE && type != DRIVE_CDROM)
+        GetVolumeInformationW(root, label, 32, nullptr, nullptr, nullptr, nullptr, 0);
+    LPCWSTR kind = type == DRIVE_CDROM ? L"CD Drive" : type == DRIVE_REMOVABLE ? L"Removable Disk"
+                 : type == DRIVE_REMOTE ? L"Network Drive" : L"Local Disk";
+    wsprintfW(text, L"%s (%c:)", label[0] ? label : kind, letter);
+}
+
+/* the address bar shows the way to the folder: the computer, the drive or the share, then each folder. */
+static void update_address(FILEDLG *dialog)
+{
+    /* Allocate for this path's components, not the maximum possible 130.
+     * Most paths need only a handful of entries; each entry holds two MAX_PATH strings. */
+    UINT capacity = 3, count = 0;
+    for (LPCWSTR p = dialog->Folder; *p; p++)
+        if (*p == L'\\')
+            capacity++;
+    FDC_PLACE *places = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, capacity * sizeof(*places));
+    if (!places)
+        return;
+    int icon = ICON_COMPUTER;
+    wcscpy(places[count++].Label, L"This PC");
+    if (!dialog->AtComputer) {
+        WCHAR root[MAX_PATH], built[MAX_PATH];
+        wcscpy(root, dialog->Folder);
+        PathStripToRootW(root);
+        if (root[0] && root[1] == L':') {
+            drive_text(root[0], places[count].Label);
+        } else {
+            wcscpy(places[0].Label, L"Network");
+            wcscpy(places[count].Label, root);
+            PathRemoveBackslashW(places[count].Label);
+        }
+        wcscpy(places[count++].Path, root);
+        wcscpy(built, root);
+        LPCWSTR rest = dialog->Folder + wcslen(root);
+        while (*rest == L'\\')
+            rest++;
+        while (*rest && count < capacity) {
+            LPCWSTR end = wcschr(rest, L'\\');
+            SIZE_T length = end ? (SIZE_T)(end - rest) : wcslen(rest);
+            PathAddBackslashW(built);
+            if (wcslen(built) + length >= MAX_PATH)
+                break;
+            SIZE_T end_of_built = wcslen(built);
+            memcpy(built + end_of_built, rest, length * sizeof(WCHAR));
+            built[end_of_built + length] = 0;
+            lstrcpynW(places[count].Label, rest, (int)length + 1);
+            wcscpy(places[count++].Path, built);
+            rest += length;
+            while (*rest == L'\\')
+                rest++;
+        }
+        icon = shell_icon(dialog, dialog->Folder, FILE_ATTRIBUTE_DIRECTORY, !PathIsRootW(dialog->Folder), ICON_FOLDER);
+    }
+    fd_free(dialog->Crumbs);
+    dialog->Crumbs = places;
+    dialog->CrumbCount = count;
+    FdcAddressSet(dialog->Address, dialog->AtComputer ? L"This PC" : dialog->Folder, places, count, dialog->Images, icon);
+    WCHAR cue[MAX_PATH + 16];
+    wsprintfW(cue, L"Search %s", places[count - 1].Label);
+    FdcSearchCue(dialog->Search, cue);
 }
 
 static void history_push(FILEDLG *dialog, LPCWSTR where)
@@ -1670,9 +2157,16 @@ static BOOL navigate(FILEDLG *dialog, LPCWSTR where, BOOL record, BOOL sync_tree
     else
         wcscpy(dialog->Folder, full);
     dialog->Wildcard[0] = 0;
+    /* a search is of one folder. */
+    if (dialog->Find[0]) {
+        dialog->Find[0] = 0;
+        dialog->Busy++;
+        SetWindowTextW(dialog->Search, L"");
+        dialog->Busy--;
+    }
     read_entries(dialog);
     list_fill(dialog);
-    SetWindowTextW(dialog->Address, computer ? L"This PC" : dialog->Folder);
+    update_address(dialog);
     if (record)
         history_push(dialog, computer ? L"" : dialog->Folder);
     update_buttons(dialog);
@@ -1683,6 +2177,7 @@ static BOOL navigate(FILEDLG *dialog, LPCWSTR where, BOOL record, BOOL sync_tree
     dialog->Navigating = FALSE;
     if (dialog->Events.FolderChange)
         dialog->Events.FolderChange(dialog, dialog->Context);
+    look_for_close(dialog);
     return TRUE;
 }
 
@@ -2171,8 +2666,11 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         SendMessageW(control->Window, BM_SETCHECK, control->Checked ? BST_CHECKED : BST_UNCHECKED, 0);
         break;
     case FDC_BUTTON:
+    case FDC_MENU:
         control->Window = make_child(dialog, L"Button", control->Text ? control->Text : L"",
                                      BS_PUSHBUTTON | WS_TABSTOP, 0, id);
+        break;
+    case FDC_OPENDROP:
         break;
     case FDC_COMBO:
         control->Label = make_child(dialog, L"Static", control->Text ? control->Text : L"", SS_LEFT | SS_NOPREFIX, 0, -1);
@@ -2180,7 +2678,7 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next) {
             int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(item->Text ? item->Text : L""));
             SendMessageW(control->Window, CB_SETITEMDATA, at, item->Id);
-            if (item->Id == control->Selected)
+            if (control->HasSelection && item->Id == control->Selected)
                 SendMessageW(control->Window, CB_SETCURSEL, at, 0);
         }
         break;
@@ -2190,7 +2688,7 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next, n++) {
             item->Window = make_child(dialog, L"Button", item->Text ? item->Text : L"",
                                       BS_AUTORADIOBUTTON | WS_TABSTOP | (n ? 0 : WS_GROUP), 0, id + 1 + n);
-            if (item->Id == control->Selected)
+            if (control->HasSelection && item->Id == control->Selected)
                 SendMessageW(item->Window, BM_SETCHECK, BST_CHECKED, 0);
         }
         break;
@@ -2229,10 +2727,31 @@ static void apply_control_state(FD_CONTROL *control)
     }
 }
 
+/*
+ * what the customize calls answer, measured on windows 11: a control that is not there is E_INVALIDARG, as is an item
+ * that is not; an identifier or a single thing used twice is E_UNEXPECTED; items asked of a control that holds none are
+ * E_NOINTERFACE; the check and edit calls on another kind of control are E_NOTIMPL.
+ */
+static BOOL holds_items(const FD_CONTROL *control)
+{
+    return control->Kind == FDC_COMBO || control->Kind == FDC_RADIO || control->Kind == FDC_MENU ||
+           control->Kind == FDC_OPENDROP;
+}
+
+static HRESULT item_holder(FILEDLG *dialog, DWORD id, FD_CONTROL **control)
+{
+    *control = find_control(dialog, id);
+    if (!*control)
+        return E_INVALIDARG;
+    return holds_items(*control) ? S_OK : E_NOINTERFACE;
+}
+
 HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR text)
 {
-    if (find_control(dialog, id))
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    dialog->LayoutVersion++;
+    if (find_control(dialog, id) || (kind == FDC_GROUP && dialog->GroupOpen) ||
+        (kind == FDC_OPENDROP && dialog->HasOpenDrop))
+        return E_UNEXPECTED;
     FD_CONTROL *control = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*control));
     if (!control)
         return E_OUTOFMEMORY;
@@ -2243,8 +2762,10 @@ HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR te
         fd_free(control);
         return E_OUTOFMEMORY;
     }
-    if (kind == FDC_CHECK && text)
-        control->Checked = FALSE;
+    if (kind == FDC_GROUP)
+        dialog->GroupOpen = TRUE;
+    if (kind == FDC_OPENDROP)
+        dialog->HasOpenDrop = TRUE;
     FD_CONTROL **tail = &dialog->Controls;
     while (*tail)
         tail = &(*tail)->Next;
@@ -2257,13 +2778,37 @@ HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR te
     return S_OK;
 }
 
+HRESULT FdEndGroup(FILEDLG *dialog)
+{
+    dialog->LayoutVersion++;
+    if (!dialog->GroupOpen)
+        return E_UNEXPECTED;
+    dialog->GroupOpen = FALSE;
+    return S_OK;
+}
+
+/* one control may stand beside the buttons, which this dialog does not do: it stays in the column. */
+HRESULT FdMakeProminent(FILEDLG *dialog, DWORD id)
+{
+    dialog->LayoutVersion++;
+    FD_CONTROL *control = find_control(dialog, id);
+    if (!control)
+        return E_INVALIDARG;
+    if (dialog->HasProminent)
+        return E_UNEXPECTED;
+    dialog->HasProminent = control->Prominent = TRUE;
+    return S_OK;
+}
+
 HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO))
-        return E_FAIL;
+    dialog->LayoutVersion++;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
     if (find_item(control, item_id))
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        return E_INVALIDARG;
     struct _FD_ITEM *item = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*item));
     if (!item)
         return E_OUTOFMEMORY;
@@ -2277,13 +2822,9 @@ HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
     while (*tail)
         tail = &(*tail)->Next;
     *tail = item;
-    if (dialog->Hwnd && control->Window) {
-        if (control->Kind == FDC_COMBO) {
-            int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(text ? text : L""));
-            SendMessageW(control->Window, CB_SETITEMDATA, at, item_id);
-            if (SendMessageW(control->Window, CB_GETCURSEL, 0, 0) == CB_ERR)
-                SendMessageW(control->Window, CB_SETCURSEL, at, 0);
-        }
+    if (dialog->Hwnd && control->Window && control->Kind == FDC_COMBO) {
+        int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(text ? text : L""));
+        SendMessageW(control->Window, CB_SETITEMDATA, at, item_id);
     }
     if (dialog->Hwnd && control->Kind == FDC_RADIO) {
         int n = 0, id_base = control_command_id(dialog, control);
@@ -2296,88 +2837,133 @@ HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
     return S_OK;
 }
 
-HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, BOOL all)
+static int combo_row(FD_CONTROL *control, DWORD item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control)
-        return E_FAIL;
-    for (struct _FD_ITEM **p = &control->Items; *p;) {
-        struct _FD_ITEM *item = *p;
-        if (!all && item->Id != item_id) {
-            p = &item->Next;
-            continue;
-        }
-        *p = item->Next;
-        if (control->Kind == FDC_COMBO && control->Window) {
-            int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-            for (int i = 0; i < count; i++)
-                if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item->Id) {
-                    SendMessageW(control->Window, CB_DELETESTRING, i, 0);
-                    break;
-                }
-        }
-        if (item->Window)
-            DestroyWindow(item->Window);
-        fd_free(item->Text);
-        fd_free(item);
-        if (!all)
-            break;
-    }
+    int count = control->Window ? (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0) : 0;
+    for (int i = 0; i < count; i++)
+        if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id)
+            return i;
+    return -1;
+}
+
+HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item_id)
+{
+    dialog->LayoutVersion++;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM **p = &control->Items;
+    while (*p && (*p)->Id != item_id)
+        p = &(*p)->Next;
+    struct _FD_ITEM *item = *p;
+    if (!item)
+        return E_INVALIDARG;
+    *p = item->Next;
+    if (control->Kind == FDC_COMBO && combo_row(control, item_id) >= 0)
+        SendMessageW(control->Window, CB_DELETESTRING, combo_row(control, item_id), 0);
+    if (control->HasSelection && control->Selected == item_id)
+        control->HasSelection = FALSE;
+    if (item->Window)
+        DestroyWindow(item->Window);
+    fd_free(item->Text);
+    fd_free(item);
     if (dialog->Hwnd)
         SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
     return S_OK;
 }
 
-HRESULT FdSetControlText(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text, BOOL label)
+/* the items of a combo box keep the text they were added with, windows has no such call for them. */
+HRESULT FdSetControlItemText(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control)
-        return E_FAIL;
-    if (!label && control->Kind == FDC_EDIT) {
-        HRESULT hr = set_text(&control->Content, text);
-        if (control->Window)
-            SetWindowTextW(control->Window, text ? text : L"");
+    dialog->LayoutVersion++;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
         return hr;
-    }
-    if (!label) {
-        struct _FD_ITEM *item = find_item(control, item_id);
-        if (!item)
-            return E_FAIL;
-        set_text(&item->Text, text);
-        if (item->Window)
-            SetWindowTextW(item->Window, text ? text : L"");
-        if (control->Kind == FDC_COMBO && control->Window) {
-            int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-            for (int i = 0; i < count; i++)
-                if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id) {
-                    int selected = (int)SendMessageW(control->Window, CB_GETCURSEL, 0, 0);
-                    SendMessageW(control->Window, CB_DELETESTRING, i, 0);
-                    SendMessageW(control->Window, CB_INSERTSTRING, i, (LPARAM)(text ? text : L""));
-                    SendMessageW(control->Window, CB_SETITEMDATA, i, item_id);
-                    SendMessageW(control->Window, CB_SETCURSEL, selected, 0);
-                    break;
-                }
-        }
-        return S_OK;
-    }
+    if (control->Kind == FDC_COMBO)
+        return E_NOTIMPL;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item || !text)
+        return E_INVALIDARG;
+    hr = set_text(&item->Text, text);
+    if (item->Window)
+        SetWindowTextW(item->Window, text);
+    return hr;
+}
+
+HRESULT FdGetControlItemState(FILEDLG *dialog, DWORD id, DWORD item_id, int *state)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item)
+        return E_INVALIDARG;
+    *state = item->State;
+    return S_OK;
+}
+
+HRESULT FdSetControlItemState(FILEDLG *dialog, DWORD id, DWORD item_id, int state)
+{
+    dialog->LayoutVersion++;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item)
+        return E_INVALIDARG;
+    item->State = state;
+    apply_control_state(control);
+    if (dialog->Hwnd)
+        SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
+    return S_OK;
+}
+
+HRESULT FdSetControlLabel(FILEDLG *dialog, DWORD id, LPCWSTR text)
+{
+    dialog->LayoutVersion++;
+    FD_CONTROL *control = find_control(dialog, id);
+    if (!control || !text)
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     HRESULT hr = set_text(&control->Text, text);
     if (control->Kind == FDC_COMBO || control->Kind == FDC_RADIO || control->Kind == FDC_EDIT) {
         if (control->Label)
-            SetWindowTextW(control->Label, text ? text : L"");
+            SetWindowTextW(control->Label, text);
     } else if (control->Window && control->Kind != FDC_SEPARATOR) {
-        SetWindowTextW(control->Window, text ? text : L"");
+        SetWindowTextW(control->Window, text);
     }
     if (dialog->Hwnd)
         SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
     return hr;
 }
 
+HRESULT FdSetEditText(FILEDLG *dialog, DWORD id, LPCWSTR text)
+{
+    dialog->LayoutVersion++;
+    FD_CONTROL *control = find_control(dialog, id);
+    if (!control || !text)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_EDIT)
+        return E_NOTIMPL;
+    HRESULT hr = set_text(&control->Content, text);
+    if (control->Window)
+        SetWindowTextW(control->Window, text);
+    return hr;
+}
+
 HRESULT FdGetControlText(FILEDLG *dialog, DWORD id, LPWSTR *text)
 {
     FD_CONTROL *control = find_control(dialog, id);
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_EDIT)
+        return E_NOTIMPL;
     *text = nullptr;
-    if (!control || control->Kind != FDC_EDIT)
-        return E_FAIL;
     if (control->Window) {
         int length = GetWindowTextLengthW(control->Window);
         WCHAR *buffer = HeapAlloc(GetProcessHeap(), 0, ((SIZE_T)length + 1) * sizeof(WCHAR));
@@ -2392,9 +2978,12 @@ HRESULT FdGetControlText(FILEDLG *dialog, DWORD id, LPWSTR *text)
 
 HRESULT FdSetControlState(FILEDLG *dialog, DWORD id, int state)
 {
+    dialog->LayoutVersion++;
     FD_CONTROL *control = find_control(dialog, id);
     if (!control)
-        return E_FAIL;
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     control->State = state;
     apply_control_state(control);
     if (dialog->Hwnd)
@@ -2406,16 +2995,21 @@ HRESULT FdGetControlState(FILEDLG *dialog, DWORD id, int *state)
 {
     FD_CONTROL *control = find_control(dialog, id);
     if (!control)
-        return E_FAIL;
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     *state = control->State;
     return S_OK;
 }
 
 HRESULT FdSetControlChecked(FILEDLG *dialog, DWORD id, BOOL checked)
 {
+    dialog->LayoutVersion++;
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control || control->Kind != FDC_CHECK)
-        return E_FAIL;
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_CHECK)
+        return E_NOTIMPL;
     control->Checked = checked;
     if (control->Window)
         SendMessageW(control->Window, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -2425,26 +3019,32 @@ HRESULT FdSetControlChecked(FILEDLG *dialog, DWORD id, BOOL checked)
 HRESULT FdGetControlChecked(FILEDLG *dialog, DWORD id, BOOL *checked)
 {
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control || control->Kind != FDC_CHECK)
-        return E_FAIL;
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_CHECK)
+        return E_NOTIMPL;
     if (control->Window)
         control->Checked = SendMessageW(control->Window, BM_GETCHECK, 0, 0) == BST_CHECKED;
     *checked = control->Checked;
     return S_OK;
 }
 
+/* a menu and the drop down of the Open button have no selected item. */
 HRESULT FdSetControlSelection(FILEDLG *dialog, DWORD id, DWORD item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO) || !find_item(control, item_id))
-        return E_FAIL;
+    dialog->LayoutVersion++;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    if (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO)
+        return E_NOTIMPL;
+    if (!find_item(control, item_id))
+        return E_INVALIDARG;
     control->Selected = item_id;
-    if (control->Kind == FDC_COMBO && control->Window) {
-        int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-        for (int i = 0; i < count; i++)
-            if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id)
-                SendMessageW(control->Window, CB_SETCURSEL, i, 0);
-    }
+    control->HasSelection = TRUE;
+    if (control->Kind == FDC_COMBO && combo_row(control, item_id) >= 0)
+        SendMessageW(control->Window, CB_SETCURSEL, combo_row(control, item_id), 0);
     if (control->Kind == FDC_RADIO)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next)
             if (item->Window)
@@ -2452,51 +3052,76 @@ HRESULT FdSetControlSelection(FILEDLG *dialog, DWORD id, DWORD item_id)
     return S_OK;
 }
 
+/*
+ * nothing is selected until the program or the user selects, and then the call fails and leaves the answer alone. the
+ * drop down of the Open button answers its first item, the one the button does.
+ */
 HRESULT FdGetControlSelection(FILEDLG *dialog, DWORD id, DWORD *item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO))
-        return E_FAIL;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    if (control->Kind == FDC_OPENDROP && control->Items) {
+        *item_id = control->Items->Id;
+        return S_OK;
+    }
+    if (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO)
+        return control->Kind == FDC_OPENDROP ? E_FAIL : E_NOTIMPL;
     if (control->Kind == FDC_COMBO && control->Window) {
         int at = (int)SendMessageW(control->Window, CB_GETCURSEL, 0, 0);
-        if (at != CB_ERR)
+        if (at != CB_ERR) {
             control->Selected = (DWORD)SendMessageW(control->Window, CB_GETITEMDATA, at, 0);
+            control->HasSelection = TRUE;
+        }
     }
     if (control->Kind == FDC_RADIO)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next)
-            if (item->Window && SendMessageW(item->Window, BM_GETCHECK, 0, 0) == BST_CHECKED)
+            if (item->Window && SendMessageW(item->Window, BM_GETCHECK, 0, 0) == BST_CHECKED) {
                 control->Selected = item->Id;
+                control->HasSelection = TRUE;
+            }
+    if (!control->HasSelection)
+        return E_FAIL;
     *item_id = control->Selected;
     return S_OK;
 }
 
 /* owner controls in a column above the file name, as tall as they need. */
+static BOOL move_control(FILEDLG *dialog, HWND window, int x, int y, int width, int height, BOOL redraw)
+{
+    return MoveWindow(window, x, y, width, height, redraw && !dialog->Initializing);
+}
+
 static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
 {
     int row = MulDiv(14, dialog->UnitY, 8), gap = MulDiv(2, dialog->UnitY, 8);
     int start = y, label_width = MulDiv(54, dialog->UnitX, 4);
     for (FD_CONTROL *c = dialog->Controls; c; c = c->Next) {
-        if (!(c->State & CDCS_VISIBLE))
+        if (!(c->State & CDCS_VISIBLE) || c->Kind == FDC_OPENDROP)
             continue;
         int height = row;
         switch (c->Kind) {
+        case FDC_OPENDROP:
+            break;
         case FDC_TEXT:
         case FDC_CHECK:
         case FDC_GROUP:
             if (move && c->Window)
-                MoveWindow(c->Window, x, y, width, row, TRUE);
+                move_control(dialog, c->Window, x, y, width, row, TRUE);
             break;
         case FDC_BUTTON:
+        case FDC_MENU:
             if (move && c->Window)
-                MoveWindow(c->Window, x, y, MulDiv(70, dialog->UnitX, 4), row, TRUE);
+                move_control(dialog, c->Window, x, y, MulDiv(70, dialog->UnitX, 4), row, TRUE);
             break;
         case FDC_COMBO:
         case FDC_EDIT: {
             int lw = (c->Text && c->Text[0]) ? label_width : 0;
             if (move && c->Label)
-                MoveWindow(c->Label, x, y + MulDiv(2, dialog->UnitY, 8), lw, row, TRUE);
+                move_control(dialog, c->Label, x, y + MulDiv(2, dialog->UnitY, 8), lw, row, TRUE);
             if (move && c->Window)
-                MoveWindow(c->Window, x + lw, y, c->Kind == FDC_COMBO ? width - lw : width - lw, c->Kind == FDC_COMBO ? row * 8 : row, TRUE);
+                move_control(dialog, c->Window, x + lw, y, c->Kind == FDC_COMBO ? width - lw : width - lw, c->Kind == FDC_COMBO ? row * 8 : row, TRUE);
             break;
         }
         case FDC_RADIO: {
@@ -2505,7 +3130,7 @@ static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
                 if (!(item->State & CDCS_VISIBLE))
                     continue;
                 if (move && item->Window)
-                    MoveWindow(item->Window, x, y + n * row, width, row, TRUE);
+                    move_control(dialog, item->Window, x, y + n * row, width, row, TRUE);
                 n++;
             }
             height = n ? n * row : row;
@@ -2514,7 +3139,7 @@ static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
         case FDC_SEPARATOR:
             height = MulDiv(4, dialog->UnitY, 8);
             if (move && c->Window)
-                MoveWindow(c->Window, x, y, width, 2, TRUE);
+                move_control(dialog, c->Window, x, y, width, 2, TRUE);
             break;
         }
         y += height + gap;
@@ -2522,280 +3147,973 @@ static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
     return y - start;
 }
 
-/* ------------------------------------------------------------------ button glyphs */
-
-/* a 16 by 16 black picture drawn with '#', transparent elsewhere. */
-static HICON make_glyph(const char *const rows[16])
-{
-    WORD and_bits[16];
-    DWORD pixels[16 * 16];
-    for (int y = 0; y < 16; y++) {
-        WORD bits = 0;
-        for (int x = 0; x < 16; x++) {
-            BOOL set = rows[y][x] == '#';
-            pixels[y * 16 + x] = set ? 0xFF000000 : 0;
-            if (!set)
-                bits |= (WORD)(0x8000 >> x);
-        }
-        and_bits[y] = (WORD)((bits >> 8) | (bits << 8));
-    }
-    ICONINFO info;
-    memset(&info, 0, sizeof(info));
-    info.fIcon = TRUE;
-    info.hbmMask = CreateBitmap(16, 16, 1, 1, and_bits);
-    info.hbmColor = CreateBitmap(16, 16, 1, 32, pixels);
-    HICON icon = info.hbmMask && info.hbmColor ? CreateIconIndirect(&info) : nullptr;
-    if (info.hbmMask)
-        DeleteObject(info.hbmMask);
-    if (info.hbmColor)
-        DeleteObject(info.hbmColor);
-    return icon;
-}
-
-static void make_glyphs(FILEDLG *dialog)
-{
-    static const char *const back[16] = {
-        "................", "................", "................", ".....#..........",
-        "....##..........", "...###..........", "..#############.", ".###############",
-        "..#############.", "...###..........", "....##..........", ".....#..........",
-        "................", "................", "................", "................",
-    };
-    static const char *const up[16] = {
-        "................", ".......##.......", "......####......", ".....######.....",
-        "....########....", "...##########...", "......####......", "......####......",
-        "......####......", "......####......", "......####......", "......####......",
-        "................", "................", "................", "................",
-    };
-    static const char *const folder[16] = {
-        "................", "................", ".#####..........", "#.....#.........",
-        "#......########.", "#..............#", "#......##......#", "#......##......#",
-        "#...#######....#", "#...#######....#", "#......##......#", "#......##......#",
-        "#..............#", ".##############.", "................", "................",
-    };
-    dialog->BackIcon = make_glyph(back);
-    dialog->UpIcon = make_glyph(up);
-    dialog->NewFolderIcon = make_glyph(folder);
-}
-
 /* ------------------------------------------------------------------ layout */
 
 #define DX(n) MulDiv((n), dialog->UnitX, 4)
 #define DY(n) MulDiv((n), dialog->UnitY, 8)
+/* a length of the dialog of Windows 10 at 96 dpi, on this screen. */
+#define P(n) MulDiv((n), dialog->Dpi, 96)
 
 static int text_width(FILEDLG *dialog, LPCWSTR text)
 {
     HDC dc = GetDC(dialog->Hwnd);
     HGDIOBJ old = dialog->Font ? SelectObject(dc, dialog->Font) : nullptr;
-    SIZE size = {0, 0};
-    GetTextExtentPoint32W(dc, text, lstrlenW(text), &size);
+    RECT rect = {0, 0, 0, 0};
+    DrawTextW(dc, text, -1, &rect, DT_CALCRECT | DT_SINGLELINE);
     if (old)
         SelectObject(dc, old);
     ReleaseDC(dialog->Hwnd, dc);
-    return size.cx;
+    return rect.right;
+}
+
+static int window_height(HWND window)
+{
+    RECT rect;
+    GetWindowRect(window, &rect);
+    return rect.bottom - rect.top;
 }
 
 /* the name column takes what the others leave. */
 static void fit_columns(FILEDLG *dialog)
 {
     RECT rect;
+    if (dialog->View != VIEW_DETAILS)
+        return;
     GetClientRect(dialog->List, &rect);
     int others = 0;
     for (int i = 1; i < 4; i++)
         others += (int)SendMessageW(dialog->List, LVM_GETCOLUMNWIDTH, i, 0);
     int width = rect.right - others - GetSystemMetrics(SM_CXVSCROLL);
-    if (width < 120)
-        width = 120;
+    if (width < P(160))
+        width = P(160);
     SendMessageW(dialog->List, LVM_SETCOLUMNWIDTH, 0, width);
+}
+
+/* the height of the band under the list: the name, the type, the controls of the owner and the buttons. */
+static int band_height(FILEDLG *dialog)
+{
+    int combo = window_height(dialog->NameCombo), height = P(9) + combo;
+    int custom = place_controls(dialog, 0, 0, 0, FALSE);
+    if (dialog->ReadOnlyShown)
+        custom += DY(14) + DY(2);
+    if (dialog->Save && dialog->TypeCount)
+        height += P(5) + combo;
+    if (custom)
+        height += P(6) + custom;
+    return height + (dialog->Save ? P(14) : P(6)) + P(24) + P(13);
 }
 
 static void layout(FILEDLG *dialog)
 {
     RECT client;
-    if (!dialog->Hwnd || !dialog->UnitX)
+    if (!dialog->Hwnd || !dialog->Dpi)
         return;
     GetClientRect(dialog->Hwnd, &client);
     int w = client.right, h = client.bottom;
     if (w < 50 || h < 50)
         return;
-    int m = DX(7), gx = DX(4), gy = DY(4), row = DY(14), label_w = DX(54);
-    int button_w = DX(50);
-    WCHAR text[64];
-    GetWindowTextW(dialog->OkButton, text, 64);
-    if (text_width(dialog, text) + DX(12) > button_w)
-        button_w = text_width(dialog, text) + DX(12);
-    GetWindowTextW(dialog->CancelButton, text, 64);
-    if (text_width(dialog, text) + DX(12) > button_w)
-        button_w = text_width(dialog, text) + DX(12);
 
-    int y_type = h - m - row, y_name = y_type - gy - row;
-    int custom_h = place_controls(dialog, 0, 0, 0, FALSE);
-    if (dialog->ReadOnlyShown)
-        custom_h += row + DY(2);
-    int list_bottom = y_name - gy - (custom_h ? custom_h + gy : 0);
+    /* the arrows, the address and the search box. */
+    move_control(dialog, dialog->Back, P(7), P(5), P(25), P(26), TRUE);
+    move_control(dialog, dialog->Forward, P(33), P(5), P(25), P(26), TRUE);
+    move_control(dialog, dialog->Recent, P(61), P(5), P(21), P(26), TRUE);
+    move_control(dialog, dialog->Up, P(82), P(5), P(25), P(26), TRUE);
+    int search_w = P(202);
+    if (search_w > w / 3)
+        search_w = w / 3;
+    int search_x = w - P(13) - search_w;
+    move_control(dialog, dialog->Address, P(108), P(7), search_x - P(12) - P(108), P(22), TRUE);
+    move_control(dialog, dialog->Search, search_x, P(7), search_w, P(22), TRUE);
 
-    MoveWindow(dialog->Back, m, m, row, row, TRUE);
-    MoveWindow(dialog->Up, m + row + gx / 2, m, row, row, TRUE);
-    MoveWindow(dialog->NewFolder, w - m - row, m, row, row, TRUE);
-    int address_x = m + 2 * row + gx / 2 + gx;
-    MoveWindow(dialog->Address, address_x, m, w - m - row - gx - address_x, row, TRUE);
-
-    int mid_y = m + row + gy, mid_h = list_bottom - mid_y;
-    int tree_w = w * 3 / 10;
-    if (tree_w < DX(100))
-        tree_w = DX(100);
-    MoveWindow(dialog->Tree, m, mid_y, tree_w, mid_h, TRUE);
-    int list_x = m + tree_w + gx;
-    MoveWindow(dialog->List, list_x, mid_y, w - m - list_x, mid_h, TRUE);
-    fit_columns(dialog);
-
-    int custom_y = list_bottom + gy;
-    if (dialog->ReadOnlyShown) {
-        MoveWindow(dialog->ReadOnlyBox, m + label_w, custom_y, w - 2 * m - label_w, row, TRUE);
-        custom_y += row + DY(2);
+    /* the band at the bottom, which is all there is below the address while the folders are hidden. */
+    int nav_h = P(37), band_h = band_height(dialog);
+    int band_top = dialog->FoldersHidden ? nav_h : h - band_h;
+    if (band_top < nav_h)
+        band_top = nav_h;
+    if (band_top != dialog->BandTop) {
+        dialog->BandTop = band_top;
+        InvalidateRect(dialog->Hwnd, nullptr, TRUE);
     }
-    place_controls(dialog, m + label_w, custom_y, w - 2 * m - label_w, TRUE);
+    int combo = window_height(dialog->NameCombo), label_h = DY(8) + 2;
+    int right = w - P(17), y = band_top + P(9);
+    WCHAR text[128];
+    GetWindowTextW(dialog->NameLabelWindow, text, 128);
+    int label_w = text_width(dialog, text);
+    int name_x;
+    if (dialog->Save) {
+        GetWindowTextW(dialog->TypeLabel, text, 128);
+        if (dialog->TypeCount && text_width(dialog, text) > label_w)
+            label_w = text_width(dialog, text);
+        name_x = P(12) + label_w + P(6);
+    } else {
+        name_x = P(189);
+        if (name_x < P(8) + label_w + P(6))
+            name_x = P(8) + label_w + P(6);
+    }
+    if (name_x > w / 2)
+        name_x = w / 2;
+    int label_x = name_x - P(6) - label_w;
+    if (label_x < 0)
+        label_x = 0;
+    int type_w = P(188), type_x = right - type_w;
+    BOOL beside = !dialog->Save && dialog->TypeCount;
+    move_control(dialog, dialog->NameLabelWindow, label_x, y + (combo - label_h) / 2, name_x - P(6) - label_x, label_h, TRUE);
+    move_control(dialog, dialog->NameCombo, name_x, y, (beside ? type_x - P(12) : right) - name_x, combo * 12, TRUE);
+    if (beside) {
+        move_control(dialog, dialog->TypeCombo, type_x, y, type_w, combo * 12, TRUE);
+    } else if (dialog->TypeCount) {
+        y += combo + P(5);
+        move_control(dialog, dialog->TypeLabel, label_x, y + (combo - label_h) / 2, name_x - P(6) - label_x, label_h, TRUE);
+        move_control(dialog, dialog->TypeCombo, name_x, y, right - name_x, combo * 12, TRUE);
+    }
+    ShowWindow(dialog->TypeLabel, dialog->Save && dialog->TypeCount ? SW_SHOWNA : SW_HIDE);
+    y += combo + P(6);
+    if (dialog->ReadOnlyShown) {
+        move_control(dialog, dialog->ReadOnlyBox, name_x, y, right - name_x, DY(14), TRUE);
+        y += DY(14) + DY(2);
+    }
+    place_controls(dialog, name_x, y, right - name_x, TRUE);
 
-    int edit_w = w - m - button_w - gx - (m + label_w);
-    MoveWindow(dialog->NameLabelWindow, m, y_name + DY(2), label_w, row, TRUE);
-    MoveWindow(dialog->NameEdit, m + label_w, y_name, edit_w, row, TRUE);
-    MoveWindow(dialog->TypeLabel, m, y_type + DY(2), label_w, row, TRUE);
-    MoveWindow(dialog->TypeCombo, m + label_w, y_type, edit_w, row * 8, TRUE);
-    MoveWindow(dialog->OkButton, w - m - button_w, y_name, button_w, row, TRUE);
-    MoveWindow(dialog->CancelButton, w - m - button_w, y_type, button_w, row, TRUE);
+    int button_w = P(86), button_y = band_top + band_h - P(13) - P(24);
+    GetWindowTextW(dialog->OkButton, text, 128);
+    if (text_width(dialog, text) + P(24) > button_w)
+        button_w = text_width(dialog, text) + P(24);
+    GetWindowTextW(dialog->CancelButton, text, 128);
+    if (text_width(dialog, text) + P(24) > button_w)
+        button_w = text_width(dialog, text) + P(24);
+    int cancel_x = w - P(18) - button_w;
+    move_control(dialog, dialog->CancelButton, cancel_x, button_y, button_w, P(24), TRUE);
+    move_control(dialog, dialog->OkButton, cancel_x - P(14) - button_w, button_y, button_w, P(24), TRUE);
+    if (dialog->HideFolders)
+        move_control(dialog, dialog->HideFolders, P(8), button_y, FdcButtonWidth(dialog->HideFolders), P(24), TRUE);
+
+    /* the bar of the commands, the tree, the list and the preview. */
+    BOOL folders = !dialog->FoldersHidden;
+    ShowWindow(dialog->Bar, folders ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(dialog->Tree, folders && !dialog->TreeHidden ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(dialog->List, folders ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(dialog->Preview, folders && dialog->PreviewShown ? SW_SHOWNA : SW_HIDE);
+    if (!folders)
+        return;
+    int bar_h = P(31);
+    move_control(dialog, dialog->Bar, 0, nav_h, w, bar_h, TRUE);
+    int x = P(11);
+    move_control(dialog, dialog->Organize, x, P(4), FdcButtonWidth(dialog->Organize), P(22), TRUE);
+    x += FdcButtonWidth(dialog->Organize) + P(17);
+    move_control(dialog, dialog->NewFolder, x, P(4), FdcButtonWidth(dialog->NewFolder), P(22), TRUE);
+    x = w - P(12) - P(28);
+    move_control(dialog, dialog->PreviewButton, x, P(4), P(28), P(22), TRUE);
+    x -= P(10) + P(17);
+    move_control(dialog, dialog->ViewMenu, x, P(4), P(17), P(22), TRUE);
+    move_control(dialog, dialog->ViewButton, x - P(28), P(4), P(28), P(22), TRUE);
+
+    int top = nav_h + bar_h, height = band_top - top, gap = P(4);
+    int tree_w = dialog->TreeHidden ? 0 : dialog->TreeWidth;
+    if (tree_w > w - P(200))
+        tree_w = w - P(200);
+    if (!dialog->TreeHidden && tree_w < P(60))
+        tree_w = P(60);
+    int preview_w = dialog->PreviewShown ? dialog->PreviewWidth : 0;
+    if (preview_w > w - tree_w - P(160))
+        preview_w = w - tree_w - P(160);
+    if (dialog->PreviewShown && preview_w < P(60))
+        preview_w = P(60);
+    if (!dialog->TreeHidden)
+        move_control(dialog, dialog->Tree, 0, top, tree_w, height, TRUE);
+    int list_x = dialog->TreeHidden ? 0 : tree_w + gap;
+    int list_right = dialog->PreviewShown ? w - preview_w - gap : w;
+    move_control(dialog, dialog->List, list_x, top, list_right - list_x, height, TRUE);
+    if (dialog->PreviewShown)
+        move_control(dialog, dialog->Preview, w - preview_w, top, preview_w, height, TRUE);
+    fit_columns(dialog);
 }
 
-
-/* ------------------------------------------------------------------ new folder */
-
-typedef struct _PROMPT {
-    WCHAR Text[MAX_PATH];
-    HFONT Font;
-} PROMPT;
-
-/* a small dialog that asks for a name. */
-static INT_PTR CALLBACK prompt_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+/* which divider a point of the dialog is on: 1 the one after the tree, 2 the one before the preview. */
+static int divider_at(FILEDLG *dialog, POINT point)
 {
-    PROMPT *prompt = (PROMPT *)GetWindowLongPtrW(hwnd, DWLP_USER);
-    switch (message) {
-    case WM_INITDIALOG: {
-        prompt = (PROMPT *)lparam;
-        SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)prompt);
-        RECT unit = {0, 0, 4, 8};
-        MapDialogRect(hwnd, &unit);
-        int ux = unit.right ? unit.right : 6, uy = unit.bottom ? unit.bottom : 13;
-        HFONT font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
-        SetWindowTextW(hwnd, L"New folder");
-        HWND label = CreateWindowExW(0, L"Static", L"Folder &name:", WS_CHILD | WS_VISIBLE | SS_LEFT, MulDiv(7, ux, 4),
-                                     MulDiv(9, uy, 8), MulDiv(150, ux, 4), MulDiv(9, uy, 8), hwnd, (HMENU)-1, nullptr, nullptr);
-        HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"Edit", prompt->Text,
-                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, MulDiv(7, ux, 4), MulDiv(20, uy, 8),
-                                    MulDiv(176, ux, 4), MulDiv(14, uy, 8), hwnd, (HMENU)101, nullptr, nullptr);
-        HWND ok = CreateWindowExW(0, L"Button", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                                  MulDiv(75, ux, 4), MulDiv(42, uy, 8), MulDiv(50, ux, 4), MulDiv(14, uy, 8), hwnd,
-                                  (HMENU)IDOK, nullptr, nullptr);
-        HWND cancel = CreateWindowExW(0, L"Button", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                      MulDiv(133, ux, 4), MulDiv(42, uy, 8), MulDiv(50, ux, 4), MulDiv(14, uy, 8), hwnd,
-                                      (HMENU)IDCANCEL, nullptr, nullptr);
-        HWND all[4] = {label, edit, ok, cancel};
-        for (int i = 0; i < 4; i++)
-            SendMessageW(all[i], WM_SETFONT, (WPARAM)font, FALSE);
-        SendMessageW(edit, EM_SETSEL, 0, -1);
-        SetFocus(edit);
-        return FALSE;
+    RECT rect;
+    if (dialog->FoldersHidden || point.y < P(68) || point.y >= dialog->BandTop)
+        return 0;
+    if (!dialog->TreeHidden && dialog->Tree) {
+        GetWindowRect(dialog->Tree, &rect);
+        MapWindowPoints(nullptr, dialog->Hwnd, (POINT *)&rect, 2);
+        if (point.x >= rect.right && point.x < rect.right + P(4))
+            return 1;
     }
-    case WM_COMMAND:
-        if (LOWORD(wparam) == IDOK) {
-            GetWindowTextW(GetDlgItem(hwnd, 101), prompt->Text, MAX_PATH);
-            EndDialog(hwnd, IDOK);
-            return TRUE;
-        }
-        if (LOWORD(wparam) == IDCANCEL) {
-            EndDialog(hwnd, IDCANCEL);
-            return TRUE;
+    if (dialog->PreviewShown && dialog->Preview) {
+        GetWindowRect(dialog->Preview, &rect);
+        MapWindowPoints(nullptr, dialog->Hwnd, (POINT *)&rect, 2);
+        if (point.x >= rect.left - P(4) && point.x < rect.left)
+            return 2;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ names edited in the list */
+
+static int base_length(LPCWSTR name);
+static void remember_selection(FILEDLG *dialog, WCHAR names[][MAX_PATH], UINT *count, UINT max);
+static void restore_selection(FILEDLG *dialog, WCHAR names[][MAX_PATH], UINT count);
+
+static int row_named(FILEDLG *dialog, LPCWSTR name)
+{
+    int rows = (int)SendMessageW(dialog->List, LVM_GETITEMCOUNT, 0, 0);
+    for (int row = 0; row < rows; row++) {
+        const FD_ENTRY *entry = row_entry(dialog, row);
+        if (entry && !_wcsicmp(entry->Name, name))
+            return row;
+    }
+    return -1;
+}
+
+static int select_named(FILEDLG *dialog, LPCWSTR name)
+{
+    int row = row_named(dialog, name);
+    if (row < 0)
+        return row;
+    dialog->Busy++;
+    LVITEMW item;
+    memset(&item, 0, sizeof(item));
+    item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(dialog->List, LVM_SETITEMSTATE, (WPARAM)-1, (LPARAM)&item);
+    item.state = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(dialog->List, LVM_SETITEMSTATE, row, (LPARAM)&item);
+    SendMessageW(dialog->List, LVM_ENSUREVISIBLE, row, FALSE);
+    dialog->Busy--;
+    return row;
+}
+
+/* the node of the folder shown reads its folders again the next time it is opened. */
+static void forget_tree_children(FILEDLG *dialog)
+{
+    HTREEITEM selected = (HTREEITEM)SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
+    FD_NODE *node = selected ? tree_node(dialog, selected) : nullptr;
+    if (!node || !node->Filled || node->Kind != 2 || _wcsicmp(node->Path, dialog->Folder))
+        return;
+    node->Filled = FALSE;
+    while (SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)selected))
+        SendMessageW(dialog->Tree, TVM_DELETEITEM, 0, SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)selected));
+    TVITEMW tv;
+    memset(&tv, 0, sizeof(tv));
+    tv.mask = TVIF_CHILDREN;
+    tv.hItem = selected;
+    tv.cChildren = 1;
+    SendMessageW(dialog->Tree, TVM_SETITEMW, 0, (LPARAM)&tv);
+}
+
+static void end_rename(FILEDLG *dialog, BOOL keep)
+{
+    HWND edit = dialog->Rename;
+    if (!edit)
+        return;
+    WCHAR text[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
+    text[0] = 0;
+    GetWindowTextW(edit, text, MAX_PATH);
+    dialog->Rename = nullptr;
+    BOOL focused = GetFocus() == edit;
+    DestroyWindow(edit);
+    if (focused)
+        SetFocus(dialog->List);
+    StrTrimW(text, L" ");
+    if (!keep || !text[0] || wcslen(text) + wcslen(dialog->RenamingExtension) >= MAX_PATH)
+        return;
+    /* the part of the name the list hides stays as it was. */
+    wcscat(text, dialog->RenamingExtension);
+    if (!wcscmp(text, dialog->Renaming))
+        return;
+    if (!valid_name(text) || has_wildcard(text) || wcslen(dialog->Folder) + wcslen(text) + 2 >= MAX_PATH) {
+        message_with_name(dialog, text, L"The file name is not valid.");
+        return;
+    }
+    wcscpy(from, dialog->Folder);
+    PathAddBackslashW(from);
+    wcscpy(to, from);
+    wcscat(from, dialog->Renaming);
+    wcscat(to, text);
+    if (!MoveFileW(from, to)) {
+        message_with_name(dialog, text,
+                          GetLastError() == ERROR_ALREADY_EXISTS ? L"A file or folder with this name already exists."
+                                                                 : L"The item could not be renamed.");
+        return;
+    }
+    refresh(dialog);
+    select_named(dialog, text);
+    name_from_selection(dialog);
+    forget_tree_children(dialog);
+}
+
+static LRESULT CALLBACK rename_proc(HWND edit, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    FILEDLG *dialog = (FILEDLG *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!dialog)
+        return DefWindowProcW(edit, message, wparam, lparam);
+    switch (message) {
+    case WM_GETDLGCODE:
+        return CallWindowProcW(dialog->RenameProc, edit, message, wparam, lparam) | DLGC_WANTALLKEYS;
+    case WM_KEYDOWN:
+        if (wparam == VK_RETURN || wparam == VK_ESCAPE) {
+            end_rename(dialog, wparam == VK_RETURN);
+            return 0;
         }
         break;
+    case WM_CHAR:
+        if (wparam == L'\r' || wparam == 27)
+            return 0;
+        break;
+    case WM_KILLFOCUS: {
+        LRESULT result = CallWindowProcW(dialog->RenameProc, edit, message, wparam, lparam);
+        if (dialog->Rename == edit)
+            end_rename(dialog, TRUE);
+        return result;
     }
-    return FALSE;
+    }
+    return CallWindowProcW(dialog->RenameProc, edit, message, wparam, lparam);
 }
 
-/* asks for a name and creates the folder, which then becomes selected. */
+/* the name of a row becomes a box to type in, over its label, as in the list of Windows. */
+static void begin_rename(FILEDLG *dialog, int row)
+{
+    const FD_ENTRY *entry = row < 0 ? nullptr : row_entry(dialog, row);
+    if (!entry || entry->Drive || dialog->AtComputer || dialog->Rename)
+        return;
+    SendMessageW(dialog->List, LVM_ENSUREVISIBLE, row, FALSE);
+    RECT label;
+    label.left = LVIR_LABEL;
+    if (!SendMessageW(dialog->List, LVM_GETITEMRECT, row, (LPARAM)&label))
+        return;
+    RECT list;
+    GetClientRect(dialog->List, &list);
+    int width = label.right - label.left + P(24);
+    if (width < P(120))
+        width = P(120);
+    if (label.left + width > list.right)
+        width = list.right - label.left;
+    wcscpy(dialog->Renaming, entry->Name);
+    dialog->RenamingExtension[0] = 0;
+    if (entry->Label[0])
+        wcscpy(dialog->RenamingExtension, entry->Name + wcslen(entry->Label));
+    LPCWSTR shown = entry->Label[0] ? entry->Label : entry->Name;
+    int height = label.bottom - label.top < DY(8) + 6 ? DY(8) + 6 : label.bottom - label.top;
+    HWND edit = CreateWindowExW(0, L"Edit", shown, WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, label.left - 2,
+                                label.top + (label.bottom - label.top - height) / 2, width, height, dialog->List, nullptr,
+                                nullptr, nullptr);
+    if (!edit)
+        return;
+    set_font(dialog, edit);
+    SetWindowLongPtrW(edit, GWLP_USERDATA, (LONG_PTR)dialog);
+    dialog->RenameProc = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC, (LONG_PTR)rename_proc);
+    dialog->Rename = edit;
+    SendMessageW(edit, EM_SETSEL, 0, entry->Folder || entry->Label[0] ? -1 : base_length(entry->Name));
+    SetFocus(edit);
+}
+
+/* a folder with the first free name is made at once, and its name is ready to be typed over. */
 static void new_folder(FILEDLG *dialog)
 {
     if (dialog->AtComputer)
         return;
-    static const WORD tmpl[] = {0, 0, 0, 0, 0, 0, 0, 190, 62, 0, 0, 0, 9, 'S', 'e', 'g', 'o', 'e', ' ', 'U', 'I', 0};
-    WORD *copy = HeapAlloc(GetProcessHeap(), 0, sizeof(tmpl));
-    PROMPT prompt;
-    if (!copy)
-        return;
-    memcpy(copy, tmpl, sizeof(tmpl));
-    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT | DS_CENTER | WS_VISIBLE;
-    copy[0] = LOWORD(style);
-    copy[1] = HIWORD(style);
-    /* the first free name. */
-    WCHAR path[MAX_PATH];
-    for (int i = 1; i < 1000; i++) {
+    WCHAR name[64], path[MAX_PATH];
+    for (int i = 1;; i++) {
         if (i == 1)
-            wcscpy(prompt.Text, L"New folder");
+            wcscpy(name, L"New folder");
         else
-            wsprintfW(prompt.Text, L"New folder (%d)", i);
-        if (wcslen(dialog->Folder) + wcslen(prompt.Text) + 2 >= MAX_PATH)
-            break;
+            wsprintfW(name, L"New folder (%d)", i);
+        if (i == 1000 || wcslen(dialog->Folder) + wcslen(name) + 2 >= MAX_PATH)
+            return;
         wcscpy(path, dialog->Folder);
         PathAddBackslashW(path);
-        wcscat(path, prompt.Text);
+        wcscat(path, name);
         if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
             break;
     }
-    INT_PTR answer = DialogBoxIndirectParamW(g_comdlg32, (LPCDLGTEMPLATEW)copy, dialog->Hwnd, prompt_proc, (LPARAM)&prompt);
-    HeapFree(GetProcessHeap(), 0, copy);
-    if (answer != IDOK || !prompt.Text[0])
-        return;
-    if (!valid_name(prompt.Text) || has_wildcard(prompt.Text) || wcslen(dialog->Folder) + wcslen(prompt.Text) + 2 >= MAX_PATH) {
-        message_with_name(dialog, prompt.Text, L"The folder name is not valid.\nCheck the name and try again.");
-        return;
-    }
-    wcscpy(path, dialog->Folder);
-    PathAddBackslashW(path);
-    wcscat(path, prompt.Text);
     if (!CreateDirectoryW(path, nullptr)) {
-        DWORD error = GetLastError();
-        message_with_name(dialog, prompt.Text,
-                          error == ERROR_ALREADY_EXISTS ? L"A file or folder with this name already exists."
-                                                        : L"The folder could not be created.");
+        message_with_name(dialog, name, L"The folder could not be created.");
         return;
     }
+    if (dialog->Find[0])
+        SetWindowTextW(dialog->Search, L"");
     refresh(dialog);
-    dialog->Busy++;
-    int rows = (int)SendMessageW(dialog->List, LVM_GETITEMCOUNT, 0, 0);
-    for (int row = 0; row < rows; row++) {
-        const FD_ENTRY *entry = row_entry(dialog, row);
-        if (entry && !_wcsicmp(entry->Name, prompt.Text)) {
-            LVITEMW item;
-            memset(&item, 0, sizeof(item));
-            item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
-            item.state = LVIS_SELECTED | LVIS_FOCUSED;
-            SendMessageW(dialog->List, LVM_SETITEMSTATE, row, (LPARAM)&item);
-            SendMessageW(dialog->List, LVM_ENSUREVISIBLE, row, FALSE);
-            break;
+    forget_tree_children(dialog);
+    begin_rename(dialog, select_named(dialog, name));
+}
+
+/* ------------------------------------------------------------------ the commands of the menus */
+
+/* the selected paths as the list the shell's file operations take: each ends with a zero, and one more ends the list. */
+static LPWSTR selected_list(FILEDLG *dialog, SIZE_T *chars)
+{
+    LPWSTR *paths, list = nullptr;
+    UINT count = FdGetSelection(dialog, &paths);
+    SIZE_T total = 1;
+    for (UINT i = 0; i < count; i++)
+        total += wcslen(paths[i]) + 1;
+    if (count)
+        list = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total * sizeof(WCHAR));
+    LPWSTR at = list;
+    for (UINT i = 0; list && i < count; i++) {
+        wcscpy(at, paths[i]);
+        at += wcslen(at) + 1;
+    }
+    if (count)
+        FdFreePaths(paths, count);
+    if (chars)
+        *chars = total;
+    return list;
+}
+
+static void copy_selection(FILEDLG *dialog, BOOL cut)
+{
+    SIZE_T chars;
+    LPWSTR list = selected_list(dialog, &chars);
+    if (!list)
+        return;
+    HGLOBAL files = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + chars * sizeof(WCHAR));
+    HGLOBAL effect = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+    if (files && effect && OpenClipboard(dialog->Hwnd)) {
+        DROPFILES *drop = GlobalLock(files);
+        drop->pFiles = sizeof(DROPFILES);
+        drop->fWide = TRUE;
+        memcpy(drop + 1, list, chars * sizeof(WCHAR));
+        GlobalUnlock(files);
+        *(DWORD *)GlobalLock(effect) = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        GlobalUnlock(effect);
+        EmptyClipboard();
+        if (SetClipboardData(CF_HDROP, files))
+            files = nullptr;
+        if (SetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"), effect))
+            effect = nullptr;
+        CloseClipboard();
+    }
+    if (files)
+        GlobalFree(files);
+    if (effect)
+        GlobalFree(effect);
+    fd_free(list);
+}
+
+static BOOL can_paste(FILEDLG *dialog)
+{
+    return !dialog->AtComputer && IsClipboardFormatAvailable(CF_HDROP);
+}
+
+static void paste_files(FILEDLG *dialog)
+{
+    if (dialog->AtComputer || !OpenClipboard(dialog->Hwnd))
+        return;
+    LPWSTR list = nullptr;
+    BOOL move = FALSE;
+    HDROP drop = (HDROP)GetClipboardData(CF_HDROP);
+    UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
+    SIZE_T total = 1;
+    for (UINT i = 0; i < count; i++)
+        total += DragQueryFileW(drop, i, nullptr, 0) + 1;
+    if (count)
+        list = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total * sizeof(WCHAR));
+    LPWSTR at = list;
+    for (UINT i = 0; list && i < count; i++)
+        at += DragQueryFileW(drop, i, at, MAX_PATH) + 1;
+    HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
+    DWORD *wanted = effect ? GlobalLock(effect) : nullptr;
+    if (wanted) {
+        move = (*wanted & DROPEFFECT_MOVE) != 0;
+        GlobalUnlock(effect);
+    }
+    if (list && move)
+        EmptyClipboard();
+    CloseClipboard();
+    if (!list)
+        return;
+    WCHAR target[MAX_PATH + 1] = {};
+    wcscpy(target, dialog->Folder);
+    SHFILEOPSTRUCTW operation;
+    memset(&operation, 0, sizeof(operation));
+    operation.hwnd = dialog->Hwnd;
+    operation.wFunc = move ? FO_MOVE : FO_COPY;
+    operation.pFrom = list;
+    operation.pTo = target;
+    operation.fFlags = FOF_ALLOWUNDO | (move ? 0 : FOF_RENAMEONCOLLISION);
+    SHFileOperationW(&operation);
+    fd_free(list);
+    refresh(dialog);
+    forget_tree_children(dialog);
+}
+
+static void delete_selection(FILEDLG *dialog)
+{
+    LPWSTR list = selected_list(dialog, nullptr);
+    if (!list)
+        return;
+    SHFILEOPSTRUCTW operation;
+    memset(&operation, 0, sizeof(operation));
+    operation.hwnd = dialog->Hwnd;
+    operation.wFunc = FO_DELETE;
+    operation.pFrom = list;
+    operation.fFlags = FOF_ALLOWUNDO;
+    SHFileOperationW(&operation);
+    fd_free(list);
+    refresh(dialog);
+    forget_tree_children(dialog);
+}
+
+static void show_properties(FILEDLG *dialog)
+{
+    LPWSTR *paths;
+    UINT count = FdGetSelection(dialog, &paths);
+    WCHAR path[MAX_PATH] = L"";
+    if (count)
+        lstrcpynW(path, paths[0], MAX_PATH);
+    else if (!dialog->AtComputer)
+        wcscpy(path, dialog->Folder);
+    if (count)
+        FdFreePaths(paths, count);
+    if (!path[0])
+        return;
+    SHELLEXECUTEINFOW run;
+    memset(&run, 0, sizeof(run));
+    run.cbSize = sizeof(run);
+    run.fMask = SEE_MASK_INVOKEIDLIST;
+    run.hwnd = dialog->Hwnd;
+    run.lpVerb = L"properties";
+    run.lpFile = path;
+    run.nShow = SW_SHOW;
+    ShellExecuteExW(&run);
+}
+
+static void select_all(FILEDLG *dialog)
+{
+    if (!(dialog->Options & FOS_ALLOWMULTISELECT))
+        return;
+    LVITEMW item;
+    memset(&item, 0, sizeof(item));
+    item.stateMask = item.state = LVIS_SELECTED;
+    SendMessageW(dialog->List, LVM_SETITEMSTATE, (WPARAM)-1, (LPARAM)&item);
+    SetFocus(dialog->List);
+}
+
+/* ------------------------------------------------------------------ views and panes */
+
+static void set_view(FILEDLG *dialog, UINT view)
+{
+    if (view >= VIEW_COUNT)
+        return;
+    WCHAR names[16][MAX_PATH];
+    UINT count;
+    remember_selection(dialog, names, &count, 16);
+    dialog->View = g_last_view = view;
+    int size = g_views[view].Size ? P(g_views[view].Size) : 0;
+    if (size && size != dialog->LargeSize) {
+        HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32, 16, 16);
+        if (images) {
+            SendMessageW(dialog->List, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)images);
+            if (dialog->LargeImages)
+                ImageList_Destroy(dialog->LargeImages);
+            dialog->LargeImages = images;
+            dialog->LargeSize = size;
+            memset(dialog->LargeSlots, 0, sizeof(dialog->LargeSlots));
         }
     }
+    SendMessageW(dialog->List, LVM_SETVIEW, g_views[view].Mode, 0);
+    if (size)
+        SendMessageW(dialog->List, LVM_SETICONSPACING, 0, MAKELPARAM(size + P(28), size + P(46)));
+    dialog->Busy++;
+    list_fill(dialog);
+    restore_selection(dialog, names, count);
     dialog->Busy--;
-    /* a tree node for it, if its parent shows its folders. */
-    HTREEITEM selected = (HTREEITEM)SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
-    FD_NODE *node = selected ? tree_node(dialog, selected) : nullptr;
-    if (node && node->Filled && node->Kind == 2 && !_wcsicmp(node->Path, dialog->Folder)) {
-        node->Filled = FALSE;
-        while (SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)selected))
-            SendMessageW(dialog->Tree, TVM_DELETEITEM, 0,
-                         SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)selected));
-        TVITEMW tv;
-        memset(&tv, 0, sizeof(tv));
-        tv.mask = TVIF_CHILDREN;
-        tv.hItem = selected;
-        tv.cChildren = 1;
-        SendMessageW(dialog->Tree, TVM_SETITEMW, 0, (LPARAM)&tv);
+    fit_columns(dialog);
+}
+
+/* the pane shows the one file that is selected. */
+static void update_preview(FILEDLG *dialog)
+{
+    if (!dialog->PreviewShown || !dialog->Preview)
+        return;
+    const FD_ENTRY *entries[2];
+    WCHAR path[MAX_PATH];
+    UINT count = selected_entries(dialog, entries, 2);
+    BOOL one = count == 1 && !entries[0]->Drive && entry_path(dialog, entries[0], path);
+    FdcPreviewShow(dialog->Preview, one ? path : nullptr, one && holds_picture(entries[0]));
+}
+
+static void show_preview(FILEDLG *dialog, BOOL shown)
+{
+    if (shown && !dialog->Preview) {
+        dialog->Preview = FdcCreatePreview(dialog->Hwnd, IDC_PREVIEW);
+        set_font(dialog, dialog->Preview);
     }
+    dialog->PreviewShown = g_preview_shown = shown;
+    FdcButtonCheck(dialog->PreviewButton, shown);
+    layout(dialog);
+    update_preview(dialog);
+}
+
+/* the save dialog can fold down to the address, the name and the type. */
+static void hide_folders(FILEDLG *dialog, BOOL hidden)
+{
+    RECT window, client;
+    if (dialog->FoldersHidden == hidden || !dialog->HideFolders)
+        return;
+    GetWindowRect(dialog->Hwnd, &window);
+    GetClientRect(dialog->Hwnd, &client);
+    int frame = (window.bottom - window.top) - client.bottom, height;
+    if (hidden) {
+        dialog->FullHeight = window.bottom - window.top;
+        height = frame + P(37) + band_height(dialog);
+    } else {
+        height = dialog->FullHeight > frame + P(360) ? dialog->FullHeight : frame + P(520);
+    }
+    dialog->FoldersHidden = hidden;
+    SetWindowTextW(dialog->HideFolders, hidden ? L"Browse Folders" : L"Hide Folders");
+    FdcButtonCheck(dialog->HideFolders, hidden);
+    SetWindowPos(dialog->Hwnd, nullptr, 0, 0, window.right - window.left, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    layout(dialog);
+}
+
+/* ------------------------------------------------------------------ menus */
+
+static int popup(FILEDLG *dialog, HMENU menu, int x, int y)
+{
+    int picked = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON, x, y,
+                                     0, dialog->Hwnd, nullptr);
+    DestroyMenu(menu);
+    return picked;
+}
+
+static void under(HWND window, POINT *point)
+{
+    RECT rect;
+    GetWindowRect(window, &rect);
+    point->x = rect.left;
+    point->y = rect.bottom;
+}
+
+static void toggle_hidden(FILEDLG *dialog);
+
+static void run_command(FILEDLG *dialog, int command)
+{
+    if (command >= CMD_SORT && command < CMD_SORT + 4) {
+        dialog->SortColumn = command - CMD_SORT;
+        command = CMD_ASCENDING;
+    }
+    if (command >= CMD_VIEW && command < CMD_VIEW + VIEW_COUNT) {
+        set_view(dialog, (UINT)(command - CMD_VIEW));
+        return;
+    }
+    switch (command) {
+    case CMD_HIDDEN_ITEMS:
+        toggle_hidden(dialog);
+        break;
+    case CMD_CUT:
+    case CMD_COPY:
+        copy_selection(dialog, command == CMD_CUT);
+        break;
+    case CMD_PASTE:
+        paste_files(dialog);
+        break;
+    case CMD_SELECT_ALL:
+        select_all(dialog);
+        break;
+    case CMD_TREE_PANE:
+        dialog->TreeHidden = !dialog->TreeHidden;
+        layout(dialog);
+        break;
+    case CMD_PREVIEW_PANE:
+        show_preview(dialog, !dialog->PreviewShown);
+        break;
+    case CMD_DELETE:
+        delete_selection(dialog);
+        break;
+    case CMD_RENAME:
+        begin_rename(dialog, (int)SendMessageW(dialog->List, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED));
+        break;
+    case CMD_PROPERTIES:
+        show_properties(dialog);
+        break;
+    case CMD_CLOSE:
+        PostMessageW(dialog->Hwnd, WM_COMMAND, IDCANCEL, 0);
+        break;
+    case CMD_OPEN:
+        PostMessageW(dialog->Hwnd, WM_COMMAND, IDOK, 0);
+        break;
+    case CMD_REFRESH:
+        refresh(dialog);
+        break;
+    case CMD_NEW_FOLDER:
+        new_folder(dialog);
+        break;
+    case CMD_ASCENDING:
+    case CMD_DESCENDING: {
+        WCHAR names[16][MAX_PATH];
+        UINT count;
+        remember_selection(dialog, names, &count, 16);
+        dialog->SortDescending = command == CMD_DESCENDING;
+        dialog->Busy++;
+        list_fill(dialog);
+        restore_selection(dialog, names, count);
+        dialog->Busy--;
+        break;
+    }
+    }
+}
+
+static HMENU view_items(FILEDLG *dialog)
+{
+    HMENU menu = CreatePopupMenu();
+    for (UINT i = 0; menu && i < VIEW_COUNT; i++)
+        AppendMenuW(menu, MF_STRING, CMD_VIEW + i, g_views[i].Name);
+    if (menu)
+        CheckMenuRadioItem(menu, CMD_VIEW, CMD_VIEW + VIEW_COUNT - 1, CMD_VIEW + dialog->View, MF_BYCOMMAND);
+    return menu;
+}
+
+static void organize_menu(FILEDLG *dialog)
+{
+    HMENU menu = CreatePopupMenu(), panes = CreatePopupMenu();
+    if (!menu || !panes)
+        return;
+    UINT some = selected_count(dialog) && !dialog->AtComputer ? 0 : MF_GRAYED;
+    AppendMenuW(menu, MF_STRING | some, CMD_CUT, L"Cu&t");
+    AppendMenuW(menu, MF_STRING | some, CMD_COPY, L"&Copy");
+    AppendMenuW(menu, MF_STRING | (can_paste(dialog) ? 0 : MF_GRAYED), CMD_PASTE, L"&Paste");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | ((dialog->Options & FOS_ALLOWMULTISELECT) ? 0 : MF_GRAYED), CMD_SELECT_ALL, L"Select &all");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(panes, MF_STRING | (dialog->PreviewShown ? MF_CHECKED : 0), CMD_PREVIEW_PANE, L"&Preview pane");
+    AppendMenuW(panes, MF_STRING | (dialog->TreeHidden ? 0 : MF_CHECKED), CMD_TREE_PANE, L"&Navigation pane");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)panes, L"&Layout");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | some, CMD_DELETE, L"&Delete");
+    AppendMenuW(menu, MF_STRING | (selected_count(dialog) == 1 && !dialog->AtComputer ? 0 : MF_GRAYED), CMD_RENAME, L"Rena&me");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_PROPERTIES, L"P&roperties");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_CLOSE, L"&Close");
+    POINT at;
+    under(dialog->Organize, &at);
+    run_command(dialog, popup(dialog, menu, at.x, at.y));
+}
+
+static void view_menu(FILEDLG *dialog)
+{
+    HMENU menu = view_items(dialog);
+    POINT at;
+    under(dialog->ViewButton, &at);
+    if (menu)
+        run_command(dialog, popup(dialog, menu, at.x, at.y));
+}
+
+/* the menu of a click with the other button in the list: of the files picked, or of the folder. */
+static void list_menu(FILEDLG *dialog, int x, int y)
+{
+    static const PCWSTR columns[] = {L"Name", L"Date modified", L"Type", L"Size"};
+    if (x == -1 && y == -1) {
+        POINT at = {0, 0};
+        ClientToScreen(dialog->List, &at);
+        x = at.x + P(20);
+        y = at.y + P(40);
+    }
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    int count = selected_count(dialog);
+    if (count) {
+        AppendMenuW(menu, MF_STRING, CMD_OPEN,
+                    (dialog->Options & FOS_PICKFOLDERS) ? L"&Select" : dialog->Save ? L"&Save" : L"&Open");
+        SetMenuDefaultItem(menu, CMD_OPEN, FALSE);
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        UINT files = dialog->AtComputer ? MF_GRAYED : 0;
+        AppendMenuW(menu, MF_STRING | files, CMD_CUT, L"Cu&t");
+        AppendMenuW(menu, MF_STRING | files, CMD_COPY, L"&Copy");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | files, CMD_DELETE, L"&Delete");
+        AppendMenuW(menu, MF_STRING | (count == 1 ? files : MF_GRAYED), CMD_RENAME, L"Rena&me");
+    } else {
+        HMENU views = view_items(dialog), sort = CreatePopupMenu(), fresh = CreatePopupMenu();
+        for (UINT i = 0; sort && i < 4; i++)
+            AppendMenuW(sort, MF_STRING, CMD_SORT + i, columns[i]);
+        if (sort) {
+            CheckMenuRadioItem(sort, CMD_SORT, CMD_SORT + 3, CMD_SORT + (UINT)dialog->SortColumn, MF_BYCOMMAND);
+            AppendMenuW(sort, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(sort, MF_STRING, CMD_ASCENDING, L"&Ascending");
+            AppendMenuW(sort, MF_STRING, CMD_DESCENDING, L"&Descending");
+            CheckMenuRadioItem(sort, CMD_ASCENDING, CMD_DESCENDING, dialog->SortDescending ? CMD_DESCENDING : CMD_ASCENDING,
+                               MF_BYCOMMAND);
+        }
+        if (fresh)
+            AppendMenuW(fresh, MF_STRING, CMD_NEW_FOLDER, L"&Folder");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)views, L"&View");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)sort, L"S&ort by");
+        AppendMenuW(menu, MF_STRING, CMD_REFRESH, L"R&efresh");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (can_paste(dialog) ? 0 : MF_GRAYED), CMD_PASTE, L"&Paste");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_POPUP | (dialog->AtComputer ? MF_GRAYED : 0), (UINT_PTR)fresh, L"Ne&w");
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (!count && dialog->AtComputer ? MF_GRAYED : 0), CMD_PROPERTIES, L"P&roperties");
+    SHELLSTATEW hidden = {0};
+    SHGetSetSettings(&hidden, SSF_SHOWALLOBJECTS, FALSE);
+    AppendMenuW(menu, MF_STRING | (hidden.fShowAllObjects ? MF_CHECKED : 0), CMD_HIDDEN_ITEMS, L"&Hidden items");
+    run_command(dialog, popup(dialog, menu, x, y));
+}
+
+/* a menu of folders to go to. the paths are kept beside the menu, the first at command 1. "" is the computer. */
+typedef struct _PLACES_MENU {
+    HMENU Menu;
+    WCHAR (*Paths)[MAX_PATH];
+    UINT Count, Capacity;
+} PLACES_MENU;
+
+static void places_add(PLACES_MENU *places, LPCWSTR label, LPCWSTR path, BOOL checked)
+{
+    if (places->Count == places->Capacity) {
+        UINT grown = places->Capacity ? places->Capacity * 2 : 32;
+        void *memory = places->Paths ? HeapReAlloc(GetProcessHeap(), 0, places->Paths, grown * sizeof(*places->Paths))
+                                     : HeapAlloc(GetProcessHeap(), 0, grown * sizeof(*places->Paths));
+        if (!memory)
+            return;
+        places->Paths = memory;
+        places->Capacity = grown;
+    }
+    if (!places->Menu)
+        places->Menu = CreatePopupMenu();
+    if (!places->Menu || places->Count >= 400)
+        return;
+    lstrcpynW(places->Paths[places->Count++], path, MAX_PATH);
+    AppendMenuW(places->Menu, MF_STRING | (checked ? MF_CHECKED : 0), places->Count, label);
+}
+
+/* shows the menu and goes where it says. the index of the place picked, or -1. */
+static int places_go(FILEDLG *dialog, PLACES_MENU *places, int x, int y, BOOL record)
+{
+    int picked = places->Menu ? popup(dialog, places->Menu, x, y) : 0;
+    WCHAR path[MAX_PATH] = L"";
+    if (picked > 0 && (UINT)picked <= places->Count)
+        wcscpy(path, places->Paths[picked - 1]);
+    fd_free(places->Paths);
+    if (picked <= 0)
+        return -1;
+    return navigate(dialog, path, record, TRUE) ? picked - 1 : -1;
+}
+
+static void place_label(LPCWSTR path, LPWSTR label)
+{
+    if (!path[0])
+        wcscpy(label, L"This PC");
+    else if (PathIsRootW(path) && path[1] == L':')
+        drive_text(path[0], label);
+    else
+        lstrcpynW(label, PathIsRootW(path) ? path : PathFindFileNameW(path), MAX_PATH);
+}
+
+/* the folders of a place of the address bar, dropped under the arrow after it. */
+static void crumb_menu(FILEDLG *dialog, UINT place)
+{
+    static const GUID *const known[] = {&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Music,
+                                        &FOLDERID_Pictures, &FOLDERID_Videos};
+    PLACES_MENU places = {};
+    WCHAR path[MAX_PATH], label[MAX_PATH];
+    if (place == (UINT)-1) {
+        places_add(&places, L"This PC", L"", dialog->AtComputer);
+        for (SIZE_T i = 0; i < RTL_NUMBER_OF(known); i++)
+            if (known_path(known[i], path))
+                places_add(&places, PathFindFileNameW(path), path, FALSE);
+    } else if (place >= dialog->CrumbCount) {
+        return;
+    } else if (!dialog->Crumbs[place].Path[0]) {
+        DWORD drives = GetLogicalDrives();
+        for (int i = 0; i < 26; i++) {
+            if (!(drives & (1u << i)))
+                continue;
+            WCHAR root[4] = {(WCHAR)(L'A' + i), L':', L'\\', 0};
+            drive_text(root[0], label);
+            places_add(&places, label, root, FALSE);
+        }
+    } else {
+        NAMES names;
+        LPCWSTR next = place + 1 < dialog->CrumbCount ? dialog->Crumbs[place + 1].Label : L"";
+        if (!names_subfolders(dialog, dialog->Crumbs[place].Path, &names))
+            return;
+        for (UINT i = 0; i < names.Count; i++) {
+            wcscpy(path, dialog->Crumbs[place].Path);
+            PathAddBackslashW(path);
+            if (wcslen(path) + wcslen(names.Names[i]) >= MAX_PATH)
+                continue;
+            wcscat(path, names.Names[i]);
+            places_add(&places, names.Names[i], path, !_wcsicmp(names.Names[i], next));
+        }
+        fd_free(names.Names);
+    }
+    POINT at;
+    FdcAddressDrop(dialog->Address, &at);
+    places_go(dialog, &places, at.x, at.y, TRUE);
+}
+
+static void on_address(FILEDLG *dialog, int code)
+{
+    PLACES_MENU places = {};
+    WCHAR text[MAX_PATH], path[MAX_PATH];
+    POINT at;
+    FdcAddressDrop(dialog->Address, &at);
+    switch (code) {
+    case FDAN_PLACE: {
+        UINT place = FdcAddressPlace(dialog->Address);
+        if (place < dialog->CrumbCount) {
+            wcscpy(path, dialog->Crumbs[place].Path);
+            navigate(dialog, path, TRUE, TRUE);
+        }
+        break;
+    }
+    case FDAN_AFTER:
+        crumb_menu(dialog, FdcAddressPlace(dialog->Address));
+        break;
+    case FDAN_HIDDEN:
+        for (UINT i = FdcAddressHidden(dialog->Address); i-- > 0 && i < dialog->CrumbCount;)
+            places_add(&places, dialog->Crumbs[i].Label, dialog->Crumbs[i].Path, FALSE);
+        places_go(dialog, &places, at.x, at.y, TRUE);
+        break;
+    case FDAN_HISTORY:
+        for (int i = dialog->HistoryCount; i-- > 0;) {
+            BOOL seen = FALSE;
+            for (int j = dialog->HistoryCount - 1; j > i && !seen; j--)
+                seen = !_wcsicmp(dialog->History[i], dialog->History[j]);
+            if (!seen)
+                places_add(&places, dialog->History[i][0] ? dialog->History[i] : L"This PC", dialog->History[i], FALSE);
+        }
+        places_go(dialog, &places, at.x, at.y, TRUE);
+        break;
+    case FDAN_REFRESH:
+        refresh(dialog);
+        break;
+    case FDAN_TYPED:
+        FdcAddressTyped(dialog->Address, text, MAX_PATH);
+        StrTrimW(text, L" ");
+        if (!_wcsicmp(text, L"This PC")) {
+            navigate(dialog, L"", TRUE, TRUE);
+        } else if (text[0]) {
+            if (!ExpandEnvironmentStringsW(text, path, MAX_PATH))
+                lstrcpynW(path, text, MAX_PATH);
+            if (!navigate(dialog, path, TRUE, TRUE))
+                message_with_name(dialog, text, L"The folder does not exist.\nCheck the path and try again.");
+        }
+        break;
+    }
+}
+
+/* the places been to, newest first, with the one shown marked. going to one is going back or forward to it. */
+static void recent_menu(FILEDLG *dialog)
+{
+    PLACES_MENU places = {};
+    WCHAR label[MAX_PATH];
+    for (int i = dialog->HistoryCount; i-- > 0;) {
+        place_label(dialog->History[i], label);
+        places_add(&places, label, dialog->History[i], i == dialog->HistoryPos);
+    }
+    POINT at;
+    under(dialog->Back, &at);
+    int count = dialog->HistoryCount, picked = places_go(dialog, &places, at.x, at.y, FALSE);
+    if (picked >= 0 && picked < count)
+        dialog->HistoryPos = count - 1 - picked;
+    update_buttons(dialog);
 }
 
 /* ------------------------------------------------------------------ dialog procedure */
@@ -2814,36 +4132,68 @@ static void fill_types(FILEDLG *dialog)
         SendMessageW(dialog->TypeCombo, CB_SETCURSEL, dialog->TypeIndex - 1, 0);
     BOOL shown = dialog->TypeCount != 0;
     ShowWindow(dialog->TypeCombo, shown ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(dialog->TypeLabel, shown ? SW_SHOWNA : SW_HIDE);
+    if (!dialog->Initializing)
+        layout(dialog);
 }
 
 static void create_controls(FILEDLG *dialog)
 {
     HWND hwnd = dialog->Hwnd;
-    DWORD list_style = WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_AUTOARRANGE;
+    DWORD list_style = WS_TABSTOP | WS_CLIPCHILDREN | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_AUTOARRANGE;
     if (!(dialog->Options & FOS_ALLOWMULTISELECT))
         list_style |= LVS_SINGLESEL;
-    dialog->Back = make_child(dialog, L"Button", L"", BS_ICON | WS_TABSTOP, 0, IDC_BACK);
-    dialog->Up = make_child(dialog, L"Button", L"", BS_ICON | WS_TABSTOP, 0, IDC_UP);
-    dialog->NewFolder = make_child(dialog, L"Button", L"", BS_ICON | WS_TABSTOP, 0, IDC_NEWFOLDER);
-    SendMessageW(dialog->Back, BM_SETIMAGE, IMAGE_ICON, (LPARAM)dialog->BackIcon);
-    SendMessageW(dialog->Up, BM_SETIMAGE, IMAGE_ICON, (LPARAM)dialog->UpIcon);
-    SendMessageW(dialog->NewFolder, BM_SETIMAGE, IMAGE_ICON, (LPARAM)dialog->NewFolderIcon);
-    dialog->Address = make_child(dialog, L"Edit", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, IDC_ADDRESS);
+    dialog->Back = FdcCreateButton(hwnd, IDC_BACK, FDCP_BACK, L"", 0);
+    dialog->Forward = FdcCreateButton(hwnd, IDC_FORWARD, FDCP_FORWARD, L"", 0);
+    dialog->Recent = FdcCreateButton(hwnd, IDC_RECENT, FDCP_RECENT, L"", FDCB_DROP);
+    dialog->Up = FdcCreateButton(hwnd, IDC_UP, FDCP_UP, L"", 0);
+    dialog->Address = FdcCreateAddress(hwnd, IDC_ADDRESS);
+    dialog->Search = FdcCreateSearch(hwnd, IDC_SEARCH);
+    set_font(dialog, dialog->Address);
+    set_font(dialog, dialog->Search);
+    dialog->Bar = FdcCreateBar(hwnd);
+    dialog->Organize = FdcCreateButton(dialog->Bar, IDC_ORGANIZE, 0, L"Organize", FDCB_BAR | FDCB_DROP | FDCB_ARROW);
+    dialog->NewFolder = FdcCreateButton(dialog->Bar, IDC_NEWFOLDER, 0, L"New folder", FDCB_BAR);
+    dialog->ViewButton = FdcCreateButton(dialog->Bar, IDC_VIEW, FDCP_VIEWS, L"", FDCB_BAR);
+    dialog->ViewMenu = FdcCreateButton(dialog->Bar, IDC_VIEWMENU, 0, L"", FDCB_BAR | FDCB_DROP | FDCB_ARROW);
+    dialog->PreviewButton = FdcCreateButton(dialog->Bar, IDC_PREVIEWPANE, FDCP_PANE, L"", FDCB_BAR);
+    set_font(dialog, dialog->Organize);
+    set_font(dialog, dialog->NewFolder);
+    /* the tree and the list are drawn as explorer draws them: no lines, a row lit under the pointer, flat items. */
     dialog->Tree = make_child(dialog, L"SysTreeView32", L"",
-                              TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_TABSTOP,
-                              WS_EX_CLIENTEDGE, IDC_TREE);
-    dialog->List = make_child(dialog, L"SysListView32", L"", list_style, WS_EX_CLIENTEDGE, IDC_LIST);
+                              TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_TRACKSELECT | WS_TABSTOP, 0,
+                              IDC_TREE);
+    SetWindowTheme(dialog->Tree, L"Explorer", nullptr);
+    SendMessageW(dialog->Tree, TVM_SETITEMHEIGHT, P(24), 0);
+    dialog->List = make_child(dialog, L"SysListView32", L"", list_style, 0, IDC_LIST);
+    SetWindowTheme(dialog->List, L"Explorer", nullptr);
+    HWND header = (HWND)SendMessageW(dialog->List, LVM_GETHEADER, 0, 0);
+    if (header)
+        SetWindowTheme(header, L"ItemsView", nullptr);
     SendMessageW(dialog->List, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
                  LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
     SendMessageW(dialog->List, LVM_SETIMAGELIST, LVSIL_SMALL, (LPARAM)dialog->Images);
     list_set_columns(dialog);
-    dialog->NameLabelWindow = make_child(dialog, L"Static", dialog->NameLabel ? dialog->NameLabel : L"File &name:",
-                                         SS_LEFT, 0, IDC_NAMELABEL);
-    dialog->NameEdit = make_child(dialog, L"Edit", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, IDC_NAME);
-    dialog->TypeLabel = make_child(dialog, L"Static", dialog->Save ? L"Save as &type:" : L"Files of &type:", SS_LEFT, 0,
-                                   IDC_TYPELABEL);
-    dialog->TypeCombo = make_child(dialog, L"ComboBox", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, IDC_TYPE);
+    if (dialog->PreviewShown) {
+        dialog->Preview = FdcCreatePreview(hwnd, IDC_PREVIEW);
+        set_font(dialog, dialog->Preview);
+    }
+    LPCWSTR label = dialog->NameLabel ? dialog->NameLabel : (dialog->Options & FOS_PICKFOLDERS) ? L"Folder:" : L"File &name:";
+    dialog->NameLabelWindow = make_child(dialog, L"Static", label, SS_RIGHT, 0, IDC_NAMELABEL);
+    /* the name is typed in a box that drops the files the dialogs of this process ended with. */
+    dialog->NameCombo = make_child(dialog, L"ComboBox", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, 0,
+                                   IDC_NAME);
+    COMBOBOXINFO combo;
+    memset(&combo, 0, sizeof(combo));
+    combo.cbSize = sizeof(combo);
+    dialog->NameEdit = GetComboBoxInfo(dialog->NameCombo, &combo) && combo.hwndItem ? combo.hwndItem : dialog->NameCombo;
+    for (UINT i = 0; i < g_recent_count; i++)
+        SendMessageW(dialog->NameCombo, CB_ADDSTRING, 0, (LPARAM)g_recent_names[i]);
+    /* Types are fixed before Show. Avoid creating an unused combo and its
+     * popup list in callers that supplied no filters. */
+    if (dialog->TypeCount) {
+        dialog->TypeLabel = make_child(dialog, L"Static", L"Save as &type:", SS_RIGHT, 0, IDC_TYPELABEL);
+        dialog->TypeCombo = make_child(dialog, L"ComboBox", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, IDC_TYPE);
+    }
     dialog->ReadOnlyBox = make_child(dialog, L"Button", L"Open as &read-only", BS_AUTOCHECKBOX | WS_TABSTOP, 0,
                                      IDC_READONLY);
     ShowWindow(dialog->ReadOnlyBox, dialog->ReadOnlyShown ? SW_SHOWNA : SW_HIDE);
@@ -2854,11 +4204,14 @@ static void create_controls(FILEDLG *dialog)
     dialog->OkButton = make_child(dialog, L"Button", ok, BS_DEFPUSHBUTTON | WS_TABSTOP, 0, IDOK);
     dialog->CancelButton = make_child(dialog, L"Button", dialog->CancelLabel ? dialog->CancelLabel : L"Cancel",
                                       BS_PUSHBUTTON | WS_TABSTOP, 0, IDCANCEL);
+    if (dialog->Save && !(dialog->Options & FOS_PICKFOLDERS)) {
+        dialog->HideFolders = FdcCreateButton(hwnd, IDC_HIDEFOLDERS, FDCP_FOLD, L"Hide Folders", FDCB_BAR | FDCB_BAND);
+        set_font(dialog, dialog->HideFolders);
+    }
     for (FD_CONTROL *c = dialog->Controls; c; c = c->Next) {
         create_control_windows(dialog, c);
         apply_control_state(c);
     }
-    (void)hwnd;
 }
 
 /* the length of a name without its extension, to select that part in the box. */
@@ -2894,6 +4247,32 @@ static void on_type_changed(FILEDLG *dialog)
     refresh(dialog);
     if (dialog->Events.TypeChange)
         dialog->Events.TypeChange(dialog, dialog->Context);
+    look_for_close(dialog);
+}
+
+/* the items of a menu drop under its button, and the one picked is told as a selected item. */
+static void drop_menu(FILEDLG *dialog, FD_CONTROL *control)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    UINT n = 0;
+    for (struct _FD_ITEM *item = control->Items; item; item = item->Next) {
+        n++;
+        if (item->State & CDCS_VISIBLE)
+            AppendMenuW(menu, MF_STRING | (item->State & CDCS_ENABLED ? 0 : MF_GRAYED), n, item->Text ? item->Text : L"");
+    }
+    RECT at;
+    GetWindowRect(control->Window, &at);
+    UINT picked = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, at.left, at.bottom,
+                                       0, dialog->Hwnd, nullptr);
+    DestroyMenu(menu);
+    n = 0;
+    for (struct _FD_ITEM *item = control->Items; picked && item; item = item->Next)
+        if (++n == picked) {
+            dialog->ControlHandler(dialog, dialog->ControlContext, 2, control->Id, item->Id, FALSE);
+            break;
+        }
 }
 
 static void on_control_command(FILEDLG *dialog, int id, int code)
@@ -2908,6 +4287,10 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
     case FDC_BUTTON:
         if (code == BN_CLICKED)
             dialog->ControlHandler(dialog, dialog->ControlContext, 0, control->Id, 0, FALSE);
+        break;
+    case FDC_MENU:
+        if (code == BN_CLICKED)
+            drop_menu(dialog, control);
         break;
     case FDC_CHECK:
         if (code == BN_CLICKED) {
@@ -2928,6 +4311,7 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
             for (struct _FD_ITEM *item = control->Items; item; item = item->Next, index++)
                 if (index == sub) {
                     control->Selected = item->Id;
+                    control->HasSelection = TRUE;
                     dialog->ControlHandler(dialog, dialog->ControlContext, 2, control->Id, item->Id, FALSE);
                     break;
                 }
@@ -2941,7 +4325,7 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
 static void end_dialog(FILEDLG *dialog, HRESULT result, INT_PTR code)
 {
     if (dialog->Closed)
-        result = dialog->Result;
+        result = dialog->CloseResult;
     dialog->Result = result;
     EndDialog(dialog->Hwnd, code);
 }
@@ -2949,15 +4333,6 @@ static void end_dialog(FILEDLG *dialog, HRESULT result, INT_PTR code)
 static void on_ok(FILEDLG *dialog)
 {
     HWND focus = GetFocus();
-    if (focus == dialog->Address) {
-        WCHAR text[MAX_PATH];
-        GetWindowTextW(dialog->Address, text, MAX_PATH);
-        if (!_wcsicmp(text, L"This PC"))
-            navigate(dialog, L"", TRUE, TRUE);
-        else if (!navigate(dialog, text, TRUE, TRUE))
-            message_with_name(dialog, text, L"The folder does not exist.\nCheck the path and try again.");
-        return;
-    }
     if (focus == dialog->Tree) {
         HTREEITEM item = (HTREEITEM)SendMessageW(dialog->Tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
         if (item)
@@ -2967,6 +4342,19 @@ static void on_ok(FILEDLG *dialog)
     if (accept(dialog)) {
         if (!dialog->AtComputer && !(dialog->Options & FOS_NOCHANGEDIR) && 0)
             SetCurrentDirectoryW(dialog->Folder);
+        /* the names chosen are offered again by the name box, the newest first. */
+        for (UINT i = 0; i < dialog->ResultCount && i < RTL_NUMBER_OF(g_recent_names); i++) {
+            LPCWSTR name = PathFindFileNameW(dialog->Results[i]);
+            UINT at = 0;
+            while (at < g_recent_count && _wcsicmp(g_recent_names[at], name))
+                at++;
+            if (at == RTL_NUMBER_OF(g_recent_names))
+                at--;
+            else if (at == g_recent_count)
+                g_recent_count++;
+            memmove(g_recent_names + 1, g_recent_names, at * sizeof(g_recent_names[0]));
+            lstrcpynW(g_recent_names[0], name, MAX_PATH);
+        }
         end_dialog(dialog, S_OK, IDOK);
     }
 }
@@ -2998,6 +4386,35 @@ static void restore_selection(FILEDLG *dialog, WCHAR names[][MAX_PATH], UINT cou
     }
 }
 
+/* Rebuild the tree under Syncing so deleting its selection does not navigate. */
+static void toggle_hidden(FILEDLG *dialog)
+{
+    UINT capacity = (UINT)selected_count(dialog), count = 0;
+    WCHAR (*names)[MAX_PATH] = capacity ? HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*names)) : nullptr;
+    if (capacity && !names)
+        return;
+    int row = -1;
+    while (count < capacity && (row = (int)SendMessageW(dialog->List, LVM_GETNEXTITEM, row, LVNI_SELECTED)) >= 0) {
+        const FD_ENTRY *entry = row_entry(dialog, row);
+        if (entry)
+            wcscpy(names[count++], entry->Name);
+    }
+    SHELLSTATEW state = {0};
+    SHGetSetSettings(&state, SSF_SHOWALLOBJECTS, FALSE);
+    state.fShowAllObjects = !state.fShowAllObjects;
+    SHGetSetSettings(&state, SSF_SHOWALLOBJECTS, TRUE);
+    dialog->Busy++;
+    dialog->Syncing = TRUE;
+    SendMessageW(dialog->Tree, TVM_DELETEITEM, 0, (LPARAM)TVI_ROOT);
+    tree_build(dialog);
+    tree_select_path(dialog, dialog->Folder);
+    dialog->Syncing = FALSE;
+    refresh(dialog);
+    restore_selection(dialog, names, count);
+    dialog->Busy--;
+    fd_free(names);
+}
+
 static void on_list_notify(FILEDLG *dialog, NMHDR *header)
 {
     switch (header->code) {
@@ -3018,8 +4435,10 @@ static void on_list_notify(FILEDLG *dialog, NMHDR *header)
         if (dialog->Busy || !(change->uChanged & LVIF_STATE) || ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) == 0)
             break;
         name_from_selection(dialog);
+        update_preview(dialog);
         if (dialog->Events.SelectionChange && !dialog->Navigating)
             dialog->Events.SelectionChange(dialog, dialog->Context);
+        look_for_close(dialog);
         break;
     }
     case LVN_COLUMNCLICK: {
@@ -3041,11 +4460,21 @@ static void on_list_notify(FILEDLG *dialog, NMHDR *header)
     }
     case LVN_KEYDOWN: {
         NMLVKEYDOWN *key = (NMLVKEYDOWN *)header;
-        BOOL alt = GetKeyState(VK_MENU) < 0;
+        BOOL alt = GetKeyState(VK_MENU) < 0, control = GetKeyState(VK_CONTROL) < 0 && !alt;
         if (key->wVKey == VK_BACK || (alt && key->wVKey == VK_UP))
             go_up(dialog);
         else if (key->wVKey == VK_F5)
             refresh(dialog);
+        else if (key->wVKey == VK_F2)
+            run_command(dialog, CMD_RENAME);
+        else if (key->wVKey == VK_DELETE && selected_count(dialog) && !dialog->AtComputer)
+            run_command(dialog, CMD_DELETE);
+        else if (control && key->wVKey == 'A')
+            run_command(dialog, CMD_SELECT_ALL);
+        else if (control && (key->wVKey == 'C' || key->wVKey == 'X') && selected_count(dialog) && !dialog->AtComputer)
+            run_command(dialog, key->wVKey == 'C' ? CMD_COPY : CMD_CUT);
+        else if (control && key->wVKey == 'V' && can_paste(dialog))
+            run_command(dialog, CMD_PASTE);
         else if (alt && key->wVKey == VK_LEFT)
             go_back(dialog);
         else if (alt && key->wVKey == VK_RIGHT)
@@ -3081,6 +4510,26 @@ static void on_tree_notify(FILEDLG *dialog, NMHDR *header)
     }
 }
 
+static void hidden_items_menu(FILEDLG *dialog, HWND control, LPARAM lparam)
+{
+    SHELLSTATEW state = {0};
+    SHGetSetSettings(&state, SSF_SHOWALLOBJECTS, FALSE);
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING | (state.fShowAllObjects ? MF_CHECKED : 0), CMD_HIDDEN_ITEMS, L"&Hidden items");
+    POINT pt = {(SHORT)LOWORD(lparam), (SHORT)HIWORD(lparam)};
+    if (pt.x == -1 && pt.y == -1) {
+        pt = (POINT){0, 0};
+        ClientToScreen(control, &pt);
+    }
+    UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0,
+                                   dialog->Hwnd, nullptr);
+    DestroyMenu(menu);
+    if (command == CMD_HIDDEN_ITEMS)
+        toggle_hidden(dialog);
+}
+
 static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     FILEDLG *dialog = message == WM_INITDIALOG ? (FILEDLG *)lparam : dialog_of(hwnd);
@@ -3090,18 +4539,39 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_INITDIALOG: {
         SetWindowLongPtrW(hwnd, DWLP_USER, (LONG_PTR)dialog);
         dialog->Hwnd = hwnd;
+        dialog->Initializing = TRUE;
         RECT unit = {0, 0, 4, 8};
         MapDialogRect(hwnd, &unit);
         dialog->UnitX = unit.right ? unit.right : 6;
         dialog->UnitY = unit.bottom ? unit.bottom : 13;
         dialog->Font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
+        HDC screen = GetDC(hwnd);
+        dialog->Dpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
+        if (screen)
+            ReleaseDC(hwnd, screen);
+        if (!dialog->Dpi)
+            dialog->Dpi = 96;
+        /* the pictures and the pane of the shell are asked through its objects. */
+        dialog->ComInitialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        dialog->TreeWidth = P(222);
+        dialog->PreviewWidth = P(260);
+        dialog->PreviewShown = g_preview_shown;
+        dialog->View = VIEW_DETAILS;
+        dialog->TreeHidden = dialog->FoldersHidden = FALSE;
+        dialog->BandTop = dialog->Dragging = 0;
+        dialog->LargeSize = 0;
+        dialog->ShownCount = 0;
+        dialog->Find[0] = 0;
         /* an empty title, as Paint.NET sets it, leaves the default one. */
-        SetWindowTextW(hwnd, dialog->Title && dialog->Title[0] ? dialog->Title : (dialog->Save ? L"Save As" : L"Open"));
+        SetWindowTextW(hwnd, dialog->Title && dialog->Title[0] ? dialog->Title
+                             : (dialog->Options & FOS_PICKFOLDERS) ? L"Select Folder"
+                             : dialog->Save ? L"Save As" : L"Open");
         load_images(dialog);
-        make_glyphs(dialog);
         create_controls(dialog);
+        FdcButtonCheck(dialog->PreviewButton, dialog->PreviewShown);
         /* laid out before it has text, since a box that grows while holding text keeps it scrolled. */
         dialog->Showing = TRUE;
+        ULONG layout_version = dialog->LayoutVersion;
         layout(dialog);
         fill_types(dialog);
         tree_build(dialog);
@@ -3113,17 +4583,24 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         dialog->Showing = TRUE;
         if (!navigate(dialog, start, TRUE, TRUE))
             navigate(dialog, L"", TRUE, TRUE);
+        if (g_last_view != VIEW_DETAILS)
+            set_view(dialog, g_last_view);
         if (dialog->InitialName) {
             dialog->SyncingName = TRUE;
             SetWindowTextW(dialog->NameEdit, dialog->InitialName);
             dialog->SyncingName = FALSE;
-            if (dialog->Save)
-                SendMessageW(dialog->NameEdit, EM_SETSEL, 0, base_length(dialog->InitialName));
         }
-        layout(dialog);
+        if (layout_version != dialog->LayoutVersion)
+            layout(dialog);
+        dialog->Initializing = FALSE;
+        InvalidateRect(hwnd, nullptr, TRUE);
         if (dialog->Events.Initialized)
             dialog->Events.Initialized(dialog, dialog->Context);
+        look_for_close(dialog);
         SetFocus(dialog->NameEdit);
+        /* the box selects all of its text when it takes the focus. a name to save under has its extension left out. */
+        if (dialog->InitialName && dialog->Save && dialog->NameEdit)
+            SendMessageW(dialog->NameEdit, EM_SETSEL, 0, base_length(dialog->InitialName));
         return FALSE;
     }
     case WM_SIZE:
@@ -3131,14 +4608,81 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         return FALSE;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *info = (MINMAXINFO *)lparam;
-        RECT r = {0, 0, 250, 140};
-        MapDialogRect(hwnd, &r);
+        if (!dialog->Dpi || !dialog->NameCombo)
+            return FALSE;
         RECT frame = {0, 0, 0, 0};
         AdjustWindowRectEx(&frame, GetWindowLongW(hwnd, GWL_STYLE), FALSE, GetWindowLongW(hwnd, GWL_EXSTYLE));
-        info->ptMinTrackSize.x = r.right + (frame.right - frame.left);
-        info->ptMinTrackSize.y = r.bottom + (frame.bottom - frame.top);
+        int band = P(37) + band_height(dialog) + (frame.bottom - frame.top);
+        info->ptMinTrackSize.x = P(520) + (frame.right - frame.left);
+        info->ptMinTrackSize.y = band + (dialog->FoldersHidden ? 0 : P(31) + P(140));
+        /* folded down to its name, the dialog only grows sideways. */
+        if (dialog->FoldersHidden)
+            info->ptMaxTrackSize.y = band;
         return TRUE;
     }
+    case WM_ERASEBKGND: {
+        /* white behind the address and the panes, the face of a dialog behind the name and the buttons. */
+        RECT client, band;
+        GetClientRect(hwnd, &client);
+        band = client;
+        band.top = dialog->BandTop;
+        client.bottom = band.top;
+        FillRect((HDC)wparam, &client, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        FillRect((HDC)wparam, &band, GetSysColorBrush(COLOR_BTNFACE));
+        SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, 1);
+        return TRUE;
+    }
+    case WM_TIMER:
+        if (wparam == TIMER_THUMBNAILS)
+            next_thumbnail(dialog);
+        return TRUE;
+    case WM_CONTEXTMENU:
+        if ((HWND)wparam == dialog->List) {
+            list_menu(dialog, (short)LOWORD(lparam), (short)HIWORD(lparam));
+            return TRUE;
+        }
+        if ((HWND)wparam == dialog->Tree) {
+            hidden_items_menu(dialog, dialog->Tree, lparam);
+            return TRUE;
+        }
+        return FALSE;
+    case WM_SETCURSOR: {
+        POINT point;
+        GetCursorPos(&point);
+        ScreenToClient(hwnd, &point);
+        if ((HWND)wparam != hwnd || LOWORD(lparam) != HTCLIENT || !divider_at(dialog, point))
+            return FALSE;
+        SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_SIZEWE));
+        SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, TRUE);
+        return TRUE;
+    }
+    case WM_LBUTTONDOWN: {
+        POINT point = {(short)LOWORD(lparam), (short)HIWORD(lparam)};
+        dialog->Dragging = divider_at(dialog, point);
+        if (dialog->Dragging)
+            SetCapture(hwnd);
+        return TRUE;
+    }
+    case WM_MOUSEMOVE:
+        if (dialog->Dragging && GetCapture() == hwnd) {
+            RECT client;
+            GetClientRect(hwnd, &client);
+            int x = (short)LOWORD(lparam);
+            if (dialog->Dragging == 1)
+                dialog->TreeWidth = x < P(60) ? P(60) : x;
+            else
+                dialog->PreviewWidth = client.right - x < P(60) ? P(60) : client.right - x;
+            layout(dialog);
+        }
+        return TRUE;
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED:
+        if (dialog->Dragging) {
+            dialog->Dragging = 0;
+            if (message == WM_LBUTTONUP)
+                ReleaseCapture();
+        }
+        return TRUE;
     case WM_COMMAND: {
         int id = LOWORD(wparam), code = HIWORD(wparam);
         switch (id) {
@@ -3151,16 +4695,54 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         case IDC_BACK:
             go_back(dialog);
             return TRUE;
+        case IDC_FORWARD:
+            go_forward(dialog);
+            return TRUE;
+        case IDC_RECENT:
+            recent_menu(dialog);
+            return TRUE;
         case IDC_UP:
             go_up(dialog);
             return TRUE;
         case IDC_NEWFOLDER:
             new_folder(dialog);
             return TRUE;
+        case CMD_HIDDEN_ITEMS:
+            toggle_hidden(dialog);
+            return TRUE;
+        case IDC_ADDRESS:
+            on_address(dialog, code);
+            return TRUE;
+        case IDC_SEARCH:
+            if (code == EN_CHANGE && !dialog->Busy) {
+                GetWindowTextW(dialog->Search, dialog->Find, MAX_PATH);
+                StrTrimW(dialog->Find, L" ");
+                dialog->Busy++;
+                list_fill(dialog);
+                dialog->Busy--;
+            }
+            return TRUE;
+        case IDC_ORGANIZE:
+            organize_menu(dialog);
+            return TRUE;
+        case IDC_VIEW:
+            /* the button goes from the details to the large icons and back. */
+            set_view(dialog, dialog->View == VIEW_DETAILS ? VIEW_LARGE : VIEW_DETAILS);
+            return TRUE;
+        case IDC_VIEWMENU:
+            view_menu(dialog);
+            return TRUE;
+        case IDC_PREVIEWPANE:
+            show_preview(dialog, !dialog->PreviewShown);
+            return TRUE;
+        case IDC_HIDEFOLDERS:
+            hide_folders(dialog, !dialog->FoldersHidden);
+            return TRUE;
         case IDC_NAME:
-            if (code == EN_CHANGE && !dialog->SyncingName)
+            if ((code == CBN_EDITCHANGE || code == CBN_SELCHANGE) && !dialog->SyncingName)
                 dialog->FolderSelectionName = FALSE;
             return TRUE;
+
         case IDC_TYPE:
             if (code == CBN_SELCHANGE)
                 on_type_changed(dialog);
@@ -3225,6 +4807,7 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
             control = dialog->TypeCombo;
             break;
         case 0x480:
+        case 0x47c:
             control = dialog->NameEdit;
             break;
         case 0x410:
@@ -3235,7 +4818,8 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
             if (message == CDM_SETCONTROLTEXT)
                 SetWindowTextW(control, (LPCWSTR)lparam);
             else
-                ShowWindow(control, SW_HIDE);
+                ShowWindow(control == dialog->NameEdit ? dialog->NameCombo : control, SW_HIDE);
+            layout(dialog);
         }
         return TRUE;
     }
@@ -3243,7 +4827,8 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         FdSetDefaultExtension(dialog, (LPCWSTR)lparam);
         return TRUE;
     case WM_FD_CLOSE:
-        end_dialog(dialog, dialog->Result, IDABORT);
+        dialog->Closed = TRUE;
+        end_dialog(dialog, dialog->CloseResult, IDABORT);
         return TRUE;
     case WM_FD_NAVIGATE:
         if (lparam) {
@@ -3255,24 +4840,27 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
     case WM_DESTROY:
         if (dialog->Events.Closing)
             dialog->Events.Closing(dialog, dialog->Context);
-        if (dialog->Tree)
-            SendMessageW(dialog->Tree, TVM_DELETEITEM, 0, (LPARAM)TVI_ROOT);
+        if (dialog->ThumbnailTimer) {
+            KillTimer(hwnd, TIMER_THUMBNAILS);
+            dialog->ThumbnailTimer = FALSE;
+        }
+        dialog->Rename = nullptr;
         free_entries(dialog);
-        if (dialog->BackIcon)
-            DestroyIcon(dialog->BackIcon);
-        if (dialog->UpIcon)
-            DestroyIcon(dialog->UpIcon);
-        if (dialog->NewFolderIcon)
-            DestroyIcon(dialog->NewFolderIcon);
-        dialog->BackIcon = dialog->UpIcon = dialog->NewFolderIcon = nullptr;
         return FALSE;
     case WM_NCDESTROY:
         if (dialog->Images)
             ImageList_Destroy(dialog->Images);
-        dialog->Images = nullptr;
-        dialog->Hwnd = dialog->Back = dialog->Up = dialog->NewFolder = dialog->Address = dialog->Tree = dialog->List =
-            dialog->NameLabelWindow = dialog->NameEdit = dialog->TypeLabel = dialog->TypeCombo = dialog->OkButton =
-                dialog->CancelButton = dialog->ReadOnlyBox = nullptr;
+        if (dialog->LargeImages)
+            ImageList_Destroy(dialog->LargeImages);
+        dialog->Images = dialog->LargeImages = nullptr;
+        dialog->Hwnd = dialog->Back = dialog->Forward = dialog->Recent = dialog->Up = dialog->NewFolder = dialog->Address =
+            dialog->Search = dialog->Bar = dialog->Organize = dialog->ViewButton = dialog->ViewMenu = dialog->PreviewButton =
+                dialog->Tree = dialog->List = dialog->Preview = dialog->NameLabelWindow = dialog->NameCombo =
+                    dialog->NameEdit = dialog->TypeLabel = dialog->TypeCombo = dialog->OkButton = dialog->CancelButton =
+                        dialog->ReadOnlyBox = dialog->HideFolders = dialog->Rename = nullptr;
+        if (dialog->ComInitialized)
+            CoUninitialize();
+        dialog->ComInitialized = FALSE;
         for (FD_CONTROL *c = dialog->Controls; c; c = c->Next) {
             c->Window = c->Label = nullptr;
             for (struct _FD_ITEM *i = c->Items; i; i = i->Next)
@@ -3291,7 +4879,7 @@ HRESULT FdShow(FILEDLG *dialog, HWND owner)
                                                   ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES};
     /* a captioned frame sized in dialog units, in Segoe UI 9. */
     static const WORD tmpl[] = {
-        0, 0, 0, 0, 0, 0, 0, 440, 250, 0, 0, 0, 9, 'S', 'e', 'g', 'o', 'e', ' ', 'U', 'I', 0,
+        0, 0, 0, 0, 0, 0, 0, 480, 280, 0, 0, 0, 9, 'S', 'e', 'g', 'o', 'e', ' ', 'U', 'I', 0,
     };
     WORD *copy = HeapAlloc(GetProcessHeap(), 0, sizeof(tmpl));
     if (!copy)
@@ -3302,12 +4890,18 @@ HRESULT FdShow(FILEDLG *dialog, HWND owner)
     copy[0] = LOWORD(style);
     copy[1] = HIWORD(style);
     InitCommonControlsEx(&classes);
+    if (!FdcRegister()) {
+        HeapFree(GetProcessHeap(), 0, copy);
+        return E_OUTOFMEMORY;
+    }
     dialog->Owner = owner;
     dialog->ThreadId = GetCurrentThreadId();
     dialog->Closed = FALSE;
     dialog->Result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
     free_results(dialog);
+    ULONG_PTR controls = DlgActivateControls();
     INT_PTR answer = DialogBoxIndirectParamW(g_comdlg32, (LPCDLGTEMPLATEW)copy, owner, dialog_proc, (LPARAM)dialog);
+    DlgDeactivateControls(controls);
     HeapFree(GetProcessHeap(), 0, copy);
     dialog->Showing = FALSE;
     if (answer == -1)

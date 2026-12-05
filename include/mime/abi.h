@@ -638,7 +638,7 @@ enum {
     MIME_HC_NET_INTERFACES = 0x3F, /* (MimeNetInterface pa, max) -> count, one per address */
 
     /* audio output streams, see mime/audio.h. */
-    MIME_HC_AUDIO_OPEN = 0x40,  /* (pa, size) -> stream, plays the format of the header at pa */
+    MIME_HC_AUDIO_OPEN = 0x40,  /* (pa, size, process id, pa and chars of its image path) -> stream, plays the format of the header at pa as a stream of that program */
     MIME_HC_AUDIO_START = 0x41, /* (stream, running) */
     MIME_HC_AUDIO_CLOSE = 0x42, /* (stream) returns once the host no longer reads its memory */
     MIME_HC_AUDIO_DEVICES = 0x58, /* (pa, size, capture) fills a MimeAudioDeviceList at pa */
@@ -858,6 +858,20 @@ typedef struct MimeNetLink {
     uint8_t mac_length;
     uint8_t mac[8];
     uint8_t pad[7];
+    /* what the link received and sent since the host started it. packets count every kind, multicast included. */
+    uint64_t rx_bytes;
+    uint64_t rx_packets;
+    uint64_t rx_multicast;
+    uint64_t rx_errors;
+    uint64_t rx_dropped;
+    uint64_t tx_bytes;
+    uint64_t tx_packets;
+    uint64_t tx_errors;
+    uint64_t tx_dropped;
+    /* the DHCP lease of the link's IPv4 address, zeros when the host has none or does not tell. */
+    uint8_t dhcp_server[4];
+    uint32_t dhcp_lease;    /* seconds the lease lasts. */
+    uint64_t dhcp_obtained; /* seconds since 1970. */
 } MimeNetLink;
 
 enum {
@@ -1428,7 +1442,8 @@ enum {
     MIME_INPUT_WINDOW_SIZE = 28,
     /*
      * notification area event: pad is the guest icon id, flags the MIME_TRAY_EVENT_*, x and y the screen
-     * position, ch the menu index or wheel step.
+     * position in guest physical pixels. For pointer clicks ch is 1 when the position is known;
+     * for menu selections or wheel events it is the menu index or wheel step.
      */
     MIME_INPUT_TRAY = 29,
     /*

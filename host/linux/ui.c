@@ -70,6 +70,8 @@ typedef struct UiWindow {
     bool used;
     MimeWlWindow *window;
     uint64_t draw_key; /* what the frame on screen was laid out by, see draw. */
+    uint64_t opaque_key; /* what the opaque region of the surface was made of, 0 with none. */
+    bool clear_drawn; /* a pixel drawn since the last whole frame shows what is behind the window. */
     MimeWinConfig config;
     bool configured;
     bool shown;
@@ -129,6 +131,7 @@ static bool g_says_maximized; /* the compositor calls every window maximized, se
 typedef struct HostMonitor {
     uint32_t id;
     double scale;
+    MimeRect logical; /* global Wayland coordinates, before the guest layout is applied. */
     MimeMonitor info;
 } HostMonitor;
 
@@ -533,6 +536,7 @@ static void update_display(void)
         const Placed *m = &d[i];
         h->id = m->id;
         h->scale = m->scale;
+        h->logical = (MimeRect){m->bounds.x, m->bounds.y, m->bounds.x + m->bounds.w, m->bounds.y + m->bounds.h};
         MimeMonitor *o = &h->info;
         o->flags = i == 0 ? MIME_MONITOR_PRIMARY : 0;
         if (m->hdr)
@@ -563,6 +567,24 @@ static void update_display(void)
     g_display.dpi = p->dpi;
     g_display.refresh_hz = p->refresh_hz;
     g_display.flags = MIME_DISPLAY_STRETCH | (mime_wl_can_minimize() ? 0 : MIME_DISPLAY_NO_MINIMIZE);
+}
+
+bool mime_ui_desktop_point(int32_t x, int32_t y, int32_t *gx, int32_t *gy)
+{
+    bool found = false;
+    pthread_mutex_lock(&g_monitor_lock);
+    for (uint32_t i = 0; i < g_monitor_count; ++i) {
+        const HostMonitor *m = &g_monitors[i];
+        const MimeRect *r = &m->logical;
+        if (x >= r->left && x < r->right && y >= r->top && y < r->bottom) {
+            *gx = m->info.rect.left + (int32_t)lround((x - r->left) * m->scale);
+            *gy = m->info.rect.top + (int32_t)lround((y - r->top) * m->scale);
+            found = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_monitor_lock);
+    return found;
 }
 
 void mime_ui_get_display(MimeDisplayInfo *info)
@@ -1355,6 +1377,21 @@ static void fill(const MimeWlFrame *f, MimeRect r, MimeRect part, uint32_t color
 }
 
 /* draws the visible surface inside the host window, leaving the resize border clear. */
+/* whether every pixel of part inside r hides what is behind it. */
+static bool solid(const MimeWlFrame *f, MimeRect r, MimeRect part)
+{
+    r = rect_and(r, part);
+    for (int y = r.top; y < r.bottom; y++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(f->pixels + (size_t)y * f->stride);
+        uint32_t all = 0xFF000000;
+        for (int x = r.left; x < r.right; x++)
+            all &= row[x];
+        if (all != 0xFF000000)
+            return false;
+    }
+    return true;
+}
+
 static void draw(UiWindow *w)
 {
     if (!w->window || w->bogus_size)
@@ -1368,6 +1405,9 @@ static void draw(UiWindow *w)
         if (!mime_wl_window_attached(w->window)) {
             if (!mime_wl_window_commit_clear(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
                 memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
+                if (w->opaque_key)
+                    mime_wl_window_opaque(w->window, &frame, nullptr, nullptr, 0);
+                w->opaque_key = 0;
                 mime_wl_window_commit(w->window, &frame, nullptr);
             }
         } else {
@@ -1456,22 +1496,39 @@ static void draw(UiWindow *w)
     w->has_dirty = false;
     blit(&b, &frame, part);
     pthread_mutex_unlock(&w->lock);
+    /* the pixels of the guest may show what is behind them anywhere, a layered window's do. */
+    bool clear = !solid(&frame, b.dst, part);
+    w->clear_drawn = clear || (!all && w->clear_drawn);
     /* clear where a layer under the window shows. */
+    MimeRect cuts[MAX_HOLES];
+    int cut_count = 0;
     for (int i = 0; i < hole_count; i++) {
         MimeRect hole = {(int32_t)round(fit.x + (holes[i].left - host.left) * fit.scale),
                          (int32_t)round(fit.y + (holes[i].top - host.top) * fit.scale),
                          (int32_t)round(fit.x + (holes[i].right - host.left) * fit.scale),
                          (int32_t)round(fit.y + (holes[i].bottom - host.top) * fit.scale)};
         fill(&frame, hole, part, 0);
+        cuts[cut_count++] = hole;
     }
-    if (w->config.border_color) {
-        uint32_t c = w->config.border_color;
-        MimeRect r = b.dst;
-        fill(&frame, (MimeRect){r.left, r.top, r.right, r.top + 1}, part, c);
-        fill(&frame, (MimeRect){r.left, r.bottom - 1, r.right, r.bottom}, part, c);
-        fill(&frame, (MimeRect){r.left, r.top, r.left + 1, r.bottom}, part, c);
-        fill(&frame, (MimeRect){r.right - 1, r.top, r.right, r.bottom}, part, c);
+    uint32_t border = w->config.border_color;
+    MimeRect r = b.dst;
+    if (border) {
+        fill(&frame, (MimeRect){r.left, r.top, r.right, r.top + 1}, part, border);
+        fill(&frame, (MimeRect){r.left, r.bottom - 1, r.right, r.bottom}, part, border);
+        fill(&frame, (MimeRect){r.left, r.top, r.left + 1, r.bottom}, part, border);
+        fill(&frame, (MimeRect){r.right - 1, r.top, r.right, r.bottom}, part, border);
     }
+    /* a border that is not solid lets the edge show through. */
+    MimeRect inside = border && border >> 24 != 0xFF ? (MimeRect){r.left + 1, r.top + 1, r.right - 1, r.bottom - 1} : r;
+    uint64_t opaque_key = 0;
+    if (!w->clear_drawn) {
+        opaque_key = mix(1469598103934665603ull, &inside, sizeof(inside));
+        opaque_key = mix(opaque_key, cuts, (size_t)cut_count * sizeof(MimeRect));
+        opaque_key = mix(opaque_key, &whole, sizeof(whole)) | 1;
+    }
+    if (opaque_key != w->opaque_key)
+        mime_wl_window_opaque(w->window, &frame, opaque_key ? &inside : nullptr, cuts, cut_count);
+    w->opaque_key = opaque_key;
     mime_wl_window_commit(w->window, &frame, all ? nullptr : &damage);
     if (w->vk)
         layers_drawn(w);

@@ -123,4 +123,8 @@ HRESULT CbPackageManagerFactory(REFIID riid, void **factory);
 extern const WCHAR CbProtectionPolicyManagerClass[];
 HRESULT CbProtectionPolicyManagerFactory(REFIID riid, void **factory);
 
+extern const WCHAR CbBufferClass[];
+HRESULT CbBufferFactory(REFIID riid, void **factory);
+extern const WCHAR CbPropertySetClass[];
+HRESULT CbPropertySetFactory(REFIID riid, void **factory);
 #endif

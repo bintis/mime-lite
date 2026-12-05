@@ -142,6 +142,7 @@ void GdiDeleteObject(GDI_OBJECT *object);
 void GdiReleaseProcessObjects(HANDLE pid);
 GDI_OBJECT *GdiStockObject(int index);
 HANDLE GdiStockHandle(int index);
+struct SURFACE *GdiStockBitmap(void);
 void GdiInitializeStockObjects(void);
 
 /* surfaces back bitmaps, DIB sections and window contents. */
@@ -173,7 +174,8 @@ typedef struct SURFACE {
     HANDLE UserSection;
     DWORD UserSectionOffset;
     BITMAPINFOHEADER Info; /* as created, for GetObject. */
-    RECT Dirty;      /* device surfaces: area changed since the last present. */
+    const RECT Dirty; /* changed only through SurfaceSetDirty. */
+    LIST_ENTRY Waits;
     struct WND *Window;
 } SURFACE;
 
@@ -181,6 +183,7 @@ SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags);
 SURFACE *SurfaceWrap(LONG width, LONG height, UCHAR bpp, PVOID bits, LONG stride, const BITMAPINFO *info);
 BOOLEAN SurfaceEnsureBits(SURFACE *s);
 void SurfaceDestroy(SURFACE *s);
+void SurfaceSetDirty(SURFACE *s, const RECT *r);
 void SurfaceMarkDirty(SURFACE *s, const RECT *r);
 void SurfaceMarkDrawn(SURFACE *s, const RECT *r, const REGION *clip);
 SURFACE *SurfaceLookup(HBITMAP bitmap);
@@ -224,6 +227,8 @@ typedef struct GDI_REGION {
     GDI_OBJECT Header;
     REGION Region;
 } GDI_REGION;
+
+GDI_REGION *GdiCreateRegion(void);
 
 /* device contexts. */
 
@@ -286,6 +291,7 @@ typedef struct DC_SAVED {
 #define DC_WINDOW 0x02  /* obtained from a window. */
 #define DC_CACHE 0x04   /* returned to the cache by ReleaseDC. */
 #define DC_PAINT 0x08   /* BeginPaint dc. */
+#define DC_DREW 0x10    /* drawing touched this dc's surface since it was acquired/presented. */
 #define DC_INFO 0x10
 #define DC_METAFILE 0x20 /* the win32k half of an enhanced metafile DC, without a surface. */
 
@@ -295,6 +301,7 @@ typedef struct DC {
     SURFACE *Surface;
     SURFACE *DefaultBitmap; /* the 1x1 bitmap of memory dcs. */
     struct WND *Window;
+    LIST_ENTRY WindowDcLinks; /* linked into Window->WindowDcs while Window != NULL. */
     POINT Origin;  /* surface coordinates of device point 0,0. */
     REGION VisRgn; /* surface coordinates. */
     ULONG VisSerial;
@@ -315,16 +322,24 @@ typedef struct DC {
     ULONG Monitor;
     SIZE VirtualPixels; /* SetVirtualResolution, zero when unset. */
     SIZE VirtualMm;
+    LONG MirrorWidth; /* of the area of a window dc, which LAYOUT_RTL mirrors. */
+    LONG LayoutWidth; /* SetLayoutWidth: the width plus one that the dc is mirrored across, 0 for its own. */
 } DC;
 
 DC *DcLookup(HDC dc);
 DC *DcCreate(ULONG flags);
 void DcFree(DC *dc);
+void DcSetWindow(DC *dc, struct WND *w);
 void DcSetSurface(DC *dc, SURFACE *s);
 void DcResetState(DC *dc);
 void DcSelectDefaults(DC *dc);
 /* final clip in surface coordinates for drawing; returns FALSE when nothing is visible. */
 BOOLEAN DcGetClip(DC *dc, REGION *out);
+int DcSelectClip(DC *dc, const REGION *rgn, int mode);
+BOOLEAN DcHoldsStockBitmap(const DC *dc);
+LONG DcMirrorWidth(const DC *dc);
+RECT DcRectToSurface(DC *dc, LONG left, LONG top, LONG right, LONG bottom);
+void DcMirrorRegion(const DC *dc, REGION *r);
 void DcLogicalToDevice(DC *dc, LONG *x, LONG *y);
 void DcLogicalToSurface(DC *dc, LONG *x, LONG *y);
 LONG DcScaleToDevice(DC *dc, LONG v);
@@ -518,6 +533,7 @@ typedef struct W32PROCESS {
     BOOLEAN ClientValid;
     BOOLEAN Wow;        /* a 32-bit program, its structures are converted at its boundary. */
     UCHAR WheelRouting; /* NtUserSetProcessMousewheelRoutingMode: 0 for the system's, 1 the focus, 2 the pointer. */
+    DWORD Layout;       /* NtUserSetProcessDefaultLayout: LAYOUT_RTL and the low bits. */
     struct W32GPU *Gpu; /* gpu.c. */
     struct W32VK *Vk;   /* vulkan.c. */
     struct W32AUDIO *Audio; /* audio.c. */
@@ -586,6 +602,10 @@ typedef struct W32THREAD {
     LIST_ENTRY Posted;
     LIST_ENTRY Input;
     LIST_ENTRY Sent;        /* messages sent to this thread by others. */
+    LIST_ENTRY Presents;    /* dirty window surfaces awaiting presentation. */
+    struct WND *UpdatingTop; /* top-level window currently inside update_now(). */
+    LONG64 TimerDue;
+    BOOLEAN TimerDueValid;
     SENT_MESSAGE *Receiving; /* sent message being processed. */
     BOOLEAN Replied;         /* the message being processed was answered before its procedure returned. */
     ULONG ReceivingKind;     /* 1 for a sent message being processed, 2 when its sender does not wait, else 0. */
@@ -799,7 +819,10 @@ typedef struct WND {
     ULONG ExtraSize;
     PWSTR Text;
     ULONG TextLength;
+    PWSTR CreateName;      /* the name it was made with, its text once DefWindowProc handles WM_NCCREATE. */
+    ULONG CreateNameChars;
     REGION Update;    /* client relative update region, screen coordinates. */
+    REGION FrameUpdate; /* the part of the window its dirty frame is for, relative to it, empty for all of it. */
     HICON Icon;
     HICON IconSmall;
     UINT Dpi;
@@ -834,6 +857,7 @@ typedef struct WND {
     ULONG DisplayAffinity; /* WDA_*, how captures show the window. */
     int PixelFormat;
     DC *OwnDC; /* CS_OWNDC client DC, retained until the window is destroyed. */
+    LIST_ENTRY WindowDcs; /* live DCs whose Window points here. */
     WND_PROP *Props;
     ULONG PropCount;
     ULONG PropCapacity;
@@ -875,10 +899,21 @@ void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect);
 BOOL WndSetPlacement(WND *w, const WINDOWPLACEMENT *placement);
 void WndInvalidate(WND *w, const RECT *client_rect, BOOLEAN erase, BOOLEAN children);
 void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags);
+void WndOffsetChildren(WND *w, LONG dx, LONG dy, const RECT *screen_hit);
+void ShellWindowMade(WND *w);
+void ShellWindowShown(WND *w, BOOLEAN shown);
+void ShellWindowRenamed(WND *w);
+void ShellForeground(WND *w);
+void ShellRunPending(struct W32THREAD *t);
+void ShellForgetThread(struct W32THREAD *t);
+BOOLEAN ShellFlashTimer(struct W32THREAD *t, HWND hwnd, UINT_PTR id);
 void WndValidate(WND *w, const RECT *client_rect);
 void WndUpdateHostConfig(WND *w, BOOLEAN activate);
 void WndEnsureSurface(WND *w); /* top level windows: creates or resizes the surface and the host window. */
 BOOLEAN WndLayerRects(WND *w, const POINT *pos, const SIZE *size);
+extern BOOLEAN WndUpdateLockActive;
+void WndClipUpdateLocked(DC *dc, REGION *out);
+void WndUpdateLockThreadGone(W32THREAD *thread);
 void WndComputeVisRgn(WND *w, BOOLEAN client, ULONG dcx_flags, REGION *out);
 extern ULONG WndVisSerial;
 void WndBumpVisSerial(void);
@@ -946,9 +981,11 @@ typedef struct FRAME_METRICS {
 BOOLEAN FrameHasCaption(DWORD style, DWORD ex_style);
 void FrameGetMetrics(DWORD style, DWORD ex_style, UINT dpi, FRAME_METRICS *m);
 void FrameAdjustRect(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
+BOOLEAN FrameLeftScrollBar(DWORD ex_style);
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 LRESULT FrameHitTest(WND *w, POINT pt);
 void FramePaint(WND *w);
+void FramePrint(WND *w, DC *dc);
 BOOLEAN FrameIsDark(WND *w);
 BOOLEAN FrameThemed(void);
 /* high contrast is on: the system colors are the high contrast ones and the visual style is off. */
@@ -1135,6 +1172,7 @@ void PaintReleaseDC(DC *dc);
 void PaintRefreshDC(DC *dc);
 HDC PaintBegin(WND *w, PAINTSTRUCT *ps);
 void PaintEnd(WND *w, const PAINTSTRUCT *ps);
+void PaintSendNcPaint(WND *w);
 void PaintRetireSurface(SURFACE *s);
 void HostWindowCreate(WND *w);
 void HostWindowDestroy(WND *w);
@@ -1147,6 +1185,7 @@ BOOLEAN LayerHitTest(WND *w, POINT pt); /* FALSE when the window shape or a clea
 void MenuFreeProcess(W32PROCESS *p);
 void PropFreeWindow(WND *w);
 ATOM PropAtom(PCWSTR name); /* the atom of a property set by name from user mode, 0 when unused. */
+void PropSetRedraw(WND *w, BOOLEAN off);
 HANDLE PropGetData(WND *w, ATOM atom);
 void MenuWindowDestroyed(WND *w);
 BOOLEAN MenuCommandEnabled(WND *w, UINT command);
@@ -1166,6 +1205,7 @@ void MenuRefreshWindowState(WND *w);
 void ClipboardWindowDestroyed(WND *w);
 void ClipboardDisown(WND *w);
 void ClipboardThreadDestroyed(W32THREAD *t);
+void InputBlockThreadGone(W32THREAD *t);
 void ClipboardHostChanged(ULONG mask, ULONG generation); /* the MIME_CLIP_* kinds the host clipboard holds. */
 void ClipboardHostRequest(ULONG kind, ULONG id);
 UINT ClipboardFormatOfKind(ULONG kind);
@@ -1242,6 +1282,7 @@ ULONG MenuFlattenForHost(HMENU handle, MimeTrayItem *items, ULONG *ids, ULONG ma
 void WndCheckMonitorDpi(WND *w);
 UINT WndHostDpi(WND *w);
 int MetricsGet(int index, UINT dpi);
+LOGFONTW MetricsMenuFont(UINT dpi, ULONG *generation);
 int MetricsGetFor(int index, UINT dpi, ULONG awareness);
 BOOLEAN MetricsKeyboardCues(void);
 COLORREF MetricsSysColor(int index);

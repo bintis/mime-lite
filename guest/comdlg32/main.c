@@ -5,6 +5,37 @@
 #include <mime/win32/shobjidl.h>
 
 HINSTANCE g_comdlg32;
+int _fltused = 0x9875;
+void FdProcessFree(void);
+
+/*
+ * the dialogs are made of version 6 of the common controls whatever the program asked for itself: the manifest of this
+ * library, resource 123 as in the one of windows, names them, and its context is made active around each dialog.
+ */
+ULONG_PTR DlgActivateControls(void)
+{
+    static HANDLE context;
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    BOOL pending;
+    if (InitOnceBeginInitialize(&once, 0, &pending, nullptr) && pending) {
+        ACTCTXW source = {sizeof(source)};
+        source.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+        source.hModule = g_comdlg32;
+        source.lpResourceName = MAKEINTRESOURCEW(123);
+        context = CreateActCtxW(&source);
+        InitOnceComplete(&once, 0, nullptr);
+    }
+    ULONG_PTR cookie = 0;
+    if (!context || context == INVALID_HANDLE_VALUE || !ActivateActCtx(context, &cookie))
+        return 0;
+    return cookie;
+}
+
+void DlgDeactivateControls(ULONG_PTR cookie)
+{
+    if (cookie)
+        DeactivateActCtx(0, cookie);
+}
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
@@ -12,6 +43,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         g_comdlg32 = instance;
         DlgProcessAttach();
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        FdProcessFree();
         DlgProcessFree();
     }
     return TRUE;

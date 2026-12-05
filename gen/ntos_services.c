@@ -51,6 +51,9 @@ void NtLockVirtualMemory(void);
 void NtUnlockVirtualMemory(void);
 void NtSetInformationDebugObject(void);
 void NtWaitForDebugEvent(void);
+void NtDebugActiveProcess(void);
+void NtDebugContinue(void);
+void NtRemoveProcessDebug(void);
 void NtCreateSymbolicLinkObject(void);
 void NtCreateThreadEx(void);
 void NtCreateTimer(void);
@@ -144,6 +147,8 @@ void NtQuerySection(void);
 void NtQuerySecurityObject(void);
 void NtQuerySymbolicLinkObject(void);
 void NtQuerySystemInformation(void);
+void NtQuerySystemInformationEx(void);
+void NtPowerInformation(void);
 void NtQuerySystemEnvironmentValue(void);
 void NtQuerySystemEnvironmentValueEx(void);
 void NtSetSystemEnvironmentValue(void);
@@ -348,6 +353,15 @@ void KiInitializeSystemServices(void)
 #endif
 #ifdef MIME_SVC_NtWaitForDebugEvent
     KiRegisterService(MIME_SVC_NtWaitForDebugEvent, (void *)NtWaitForDebugEvent, STACK_ARGS(4));
+#endif
+#ifdef MIME_SVC_NtDebugActiveProcess
+    KiRegisterService(MIME_SVC_NtDebugActiveProcess, (void *)NtDebugActiveProcess, STACK_ARGS(2));
+#endif
+#ifdef MIME_SVC_NtDebugContinue
+    KiRegisterService(MIME_SVC_NtDebugContinue, (void *)NtDebugContinue, STACK_ARGS(3));
+#endif
+#ifdef MIME_SVC_NtRemoveProcessDebug
+    KiRegisterService(MIME_SVC_NtRemoveProcessDebug, (void *)NtRemoveProcessDebug, STACK_ARGS(2));
 #endif
 #ifdef MIME_SVC_NtCreateSymbolicLinkObject
     KiRegisterService(MIME_SVC_NtCreateSymbolicLinkObject, (void *)NtCreateSymbolicLinkObject, STACK_ARGS(4));
@@ -626,6 +640,8 @@ void KiInitializeSystemServices(void)
     KiRegisterService(MIME_SVC_NtQuerySymbolicLinkObject, (void *)NtQuerySymbolicLinkObject, STACK_ARGS(3));
 #endif
 #ifdef MIME_SVC_NtQuerySystemInformation
+    KiRegisterService(MIME_SVC_NtQuerySystemInformationEx, (void *)NtQuerySystemInformationEx, STACK_ARGS(6));
+    KiRegisterService(MIME_SVC_NtPowerInformation, (void *)NtPowerInformation, STACK_ARGS(5));
     KiRegisterService(MIME_SVC_NtQuerySystemInformation, (void *)NtQuerySystemInformation, STACK_ARGS(4));
 #endif
 #ifdef MIME_SVC_NtQuerySystemEnvironmentValue

@@ -1616,6 +1616,18 @@ int WSAAPI ioctlsocket(SOCKET s, long cmd, u_long *argp)
     return error ? fail(sock, error) : succeed(sock);
 }
 
+static int udp_reset_ioctl(WS_SOCKET *sock, DWORD code, const void *in, DWORD in_size)
+{
+    if (!in || !in_size)
+        return WSAEFAULT;
+    if (sock->type != SOCK_DGRAM)
+        return WSAEINVAL;
+    /* WSPIoctl consumes just the first byte, even for a BOOL-sized input. */
+    if (code == SIO_UDP_CONNRESET)
+        sock->connreset = *(const BYTE *)in != 0;
+    return 0;
+}
+
 int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size, LPDWORD returned,
                     LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine)
 {
@@ -1651,12 +1663,8 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
         size = sizeof(u_long);
         break;
     case SIO_UDP_CONNRESET:
-        if (!in || in_size < sizeof(BOOL))
-            error = WSAEFAULT;
-        else if (sock->type != SOCK_DGRAM)
-            error = WSAEINVAL;
-        else
-            sock->connreset = *(BOOL *)in != 0;
+    case SIO_UDP_NETRESET:
+        error = udp_reset_ioctl(sock, code, in, in_size);
         break;
     case SIO_KEEPALIVE_VALS: {
         if (!in || in_size < sizeof(struct tcp_keepalive)) {
@@ -1671,7 +1679,6 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
         }
         break;
     }
-    case SIO_UDP_NETRESET:
     case SIO_LOOPBACK_FAST_PATH:
         if (!in || in_size < sizeof(BOOL))
             error = WSAEFAULT;

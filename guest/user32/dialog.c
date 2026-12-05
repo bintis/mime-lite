@@ -904,6 +904,13 @@ static HWND create_dialog(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND owner, 
         return hwnd;
     if (init && focus)
         dialog_set_focus(hwnd, focus);
+    else if (!init) {
+        /* FALSE means the procedure assigned the focus itself. Remember that
+         * child before activation, or WM_ACTIVATE replaces it with the first tab stop. */
+        HWND assigned = GetFocus();
+        if (assigned && IsChild(hwnd, assigned))
+            d->FocusSave = assigned;
+    }
     if (t.Style & DS_SETFOREGROUND)
         SetForegroundWindow(hwnd);
     if (t.Style & WS_VISIBLE)

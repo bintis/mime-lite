@@ -205,14 +205,6 @@ typedef struct EVENT_DATA {
     ULONG Reserved;
 } EVENT_DATA;
 
-static ULONG payload_size(ULONG count, const EVENT_DATA *data)
-{
-    ULONG size = 0;
-    for (ULONG i = 0; data && i < count; i++)
-        size += data[i].Size;
-    return size;
-}
-
 static BYTE *build_record(const ETWS_RECORD *record, ULONG count, const EVENT_DATA *data, ULONG length)
 {
     BYTE *out = RtlAllocateHeap(NtCurrentPeb()->ProcessHeap, 0, length);
@@ -261,24 +253,31 @@ static void append_to_file(const ETWS_SESSION *session, const BYTE *bytes, ULONG
 }
 
 /* writes an event to each session that enables the provider and whose level and keywords it passes. */
-static void deliver(ULONGLONG handle, const void *descriptor, const GUID *activity, const GUID *related, ULONG count,
-                    const void *data)
+static ULONG deliver_provider(const GUID *guid, const void *descriptor, const GUID *activity, const GUID *related,
+                              ULONG count, const EVENT_DATA *data)
 {
     ETWS_TABLE *table = session_table();
     if (!table)
-        return;
-    GUID guid;
-    RtlAcquireSRWLockShared(&g_lock);
-    ETW_REGISTRATION *r = lookup(handle);
-    if (!r) {
-        RtlReleaseSRWLockShared(&g_lock);
-        return;
+        return ERROR_SUCCESS;
+    if (count > 128 || (count && !data))
+        return ERROR_INVALID_PARAMETER;
+    /* Keep descriptor lengths stable while allocating/copying; reject overflow
+     * before touching payload pointers. Disabled providers take no allocation. */
+    EVENT_DATA captured[128];
+    ULONG payload = 0;
+    for (ULONG i = 0; i < count; i++) {
+        captured[i] = data[i];
+        if (captured[i].Size > ETWS_RING / 2 - sizeof(ETWS_RECORD) - 7 - payload)
+            return 534; /* ERROR_ARITHMETIC_OVERFLOW */
+        if (captured[i].Size && !captured[i].Pointer)
+            return ERROR_INVALID_PARAMETER;
+        payload += captured[i].Size;
     }
-    guid = r->Provider;
-    RtlReleaseSRWLockShared(&g_lock);
+    data = captured;
     ETWS_RECORD record = {};
     record.Kind = 1;
-    record.Provider = guid;
+    record.Reserved = sizeof(PVOID) == 8 ? 0x40 : 0x20; /* producer EVENT_HEADER flags */
+    record.Provider = *guid;
     memcpy(&record.Id, descriptor, 16);
     record.ProcessId = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess;
     record.ThreadId = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread;
@@ -288,13 +287,11 @@ static void deliver(ULONGLONG handle, const void *descriptor, const GUID *activi
     record.Activity = activity ? *activity : NtCurrentTeb()->ActivityId;
     if (related)
         record.Related = *related;
-    record.PayloadSize = payload_size(count, data);
+    record.PayloadSize = payload;
     ULONG length = (sizeof(record) + record.PayloadSize + 7) & ~7u;
-    if (length > ETWS_RING / 2)
-        return;
     BYTE *copy = build_record(&record, count, data, length);
     if (!copy)
-        return;
+        return ERROR_NOT_ENOUGH_MEMORY;
     etws_lock(table);
     for (ULONG s = 0; s < ETWS_MAX_SESSIONS; s++) {
         ETWS_SESSION *session = &table->Sessions[s];
@@ -302,9 +299,10 @@ static void deliver(ULONGLONG handle, const void *descriptor, const GUID *activi
             continue;
         for (ULONG p = 0; p < ETWS_MAX_PROVIDERS; p++) {
             ETWS_PROVIDER *provider = &session->Providers[p];
-            if (!provider->Used || memcmp(&provider->Guid, &guid, sizeof(GUID)))
+            if (!provider->Used || memcmp(&provider->Guid, guid, sizeof(GUID)))
                 continue;
-            if (!etws_passes(record.Level, record.Keyword, provider->Level, provider->MatchAny, provider->MatchAll))
+            if (!etws_passes(record.Level, record.Keyword, provider->Level, provider->MatchAny, provider->MatchAll) ||
+                !etws_event_id_passes(&provider->EventIds, record.Id, record.Channel))
                 break;
             ULONG at = (ULONG)(session->Write % ETWS_RING);
             if (at + length > ETWS_RING) {
@@ -312,7 +310,7 @@ static void deliver(ULONGLONG handle, const void *descriptor, const GUID *activi
                 pad.Length = ETWS_RING - at;
                 pad.Kind = 2;
                 make_room(session, pad.Length);
-                memcpy(&session->Ring[at], &pad, sizeof(pad));
+                memcpy(&session->Ring[at], &pad, 2 * sizeof(ULONG));
                 session->Write += pad.Length;
                 at = 0;
             }
@@ -327,6 +325,19 @@ static void deliver(ULONGLONG handle, const void *descriptor, const GUID *activi
     }
     etws_unlock(table);
     RtlFreeHeap(NtCurrentPeb()->ProcessHeap, 0, copy);
+    return ERROR_SUCCESS;
+}
+
+static ULONG deliver(ULONGLONG handle, const void *descriptor, const GUID *activity, const GUID *related,
+                     ULONG count, const void *data)
+{
+    RtlAcquireSRWLockShared(&g_lock);
+    ETW_REGISTRATION *registration = lookup(handle);
+    GUID provider = registration ? registration->Provider : (GUID){0};
+    RtlReleaseSRWLockShared(&g_lock);
+    if (!registration)
+        return ERROR_INVALID_HANDLE;
+    return deliver_provider(&provider, descriptor, activity, related, count, data);
 }
 
 /* whether the provider of a registration is enabled for an event of the level and keyword. */
@@ -454,7 +465,7 @@ static ULONG write_event(ULONGLONG handle, const void *descriptor, const GUID *a
     if (error)
         return error;
     if (EtwEventEnabled(handle, descriptor))
-        deliver(handle, descriptor, activity, related, count, data);
+        return deliver(handle, descriptor, activity, related, count, data);
     return ERROR_SUCCESS;
 }
 
@@ -515,19 +526,25 @@ NTDLL_EXPORT ULONG NTAPI EtwEventWriteEndScenario(ULONGLONG handle, const void *
     return descriptor ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER;
 }
 
-/* a write to a logger by handle goes to the kernel, which finds no logger. */
-NTDLL_EXPORT ULONG NTAPI EtwEventWriteNoRegistration(ULONGLONG logger, const void *descriptor, ULONG count,
+/* This API takes a provider GUID address, not a registration handle. Route it
+ * through the native shared-session backend without manufacturing a provider. */
+NTDLL_EXPORT ULONG NTAPI EtwEventWriteNoRegistration(ULONGLONG provider_address, const void *descriptor, ULONG count,
                                                      const void *data)
 {
-    if (!descriptor || !logger)
+    if (!descriptor || !provider_address)
         return ERROR_INVALID_PARAMETER;
-    BYTE block[0x78] = {};
-    memcpy(block + 0x28, descriptor, 16);
-    *(ULONG *)(block + 0x54) = count;
-    *(const void **)(block + 0x58) = data;
-    memcpy(block + 0x30, &NtCurrentTeb()->ActivityId, sizeof(GUID));
-    NTSTATUS status = NtTraceEvent((HANDLE)logger, 0x700, sizeof(block), block);
-    return NT_SUCCESS(status) ? ERROR_SUCCESS : RtlNtStatusToDosError(status);
+    GUID provider;
+    memcpy(&provider, (const void *)(ULONG_PTR)provider_address, sizeof(provider));
+    ETWS_TABLE *table = session_table();
+    if (!table)
+        return ERROR_SUCCESS;
+    UCHAR level;
+    ULONGLONG any, all, keyword;
+    memcpy(&keyword, (const BYTE *)descriptor + 8, sizeof(keyword));
+    if (!etws_provider_state(table, &provider, &level, &any, &all) ||
+        !etws_passes(((const BYTE *)descriptor)[4], keyword, level, any, all))
+        return ERROR_SUCCESS;
+    return deliver_provider(&provider, descriptor, nullptr, nullptr, count, data);
 }
 
 /* ------------------------------------------------------------------ activity ids */

@@ -87,6 +87,7 @@ DC *DcCreate(ULONG flags)
     dc->Flags = flags;
     dc->Awareness = (UCHAR)DpiCurrentAwareness();
     dc->Dpi = DpiScaleOf(dc->Awareness);
+    InitializeListHead(&dc->WindowDcLinks);
     RgnInit(&dc->VisRgn);
     RgnInit(&dc->State.ClipRgn);
     RgnInit(&dc->State.MetaRgn);
@@ -98,6 +99,15 @@ DC *DcCreate(ULONG flags)
         return nullptr;
     }
     return dc;
+}
+
+/*
+ * a memory dc that holds the stock bitmap of one pixel. measured on windows 11: its clip box is that pixel, but
+ * nothing draws into it and nothing reads from it, the calls succeed all the same.
+ */
+BOOLEAN DcHoldsStockBitmap(const DC *dc)
+{
+    return (dc->Flags & DC_MEMORY) && dc->DefaultBitmap && dc->Surface == dc->DefaultBitmap;
 }
 
 void DcSetSurface(DC *dc, SURFACE *s)
@@ -129,10 +139,24 @@ static void free_saved(DC *dc)
     dc->SaveLevel = 0;
 }
 
+void DcSetWindow(DC *dc, WND *w)
+{
+    if (dc->Window == w)
+        return;
+    if (dc->Window) {
+        RemoveEntryList(&dc->WindowDcLinks);
+        InitializeListHead(&dc->WindowDcLinks);
+    }
+    dc->Window = w;
+    if (w)
+        InsertTailList(&w->WindowDcs, &dc->WindowDcLinks);
+}
+
 void DcFree(DC *dc)
 {
     if (dc->Window && dc->Window->OwnDC == dc)
         dc->Window->OwnDC = nullptr;
+    DcSetWindow(dc, nullptr);
     free_saved(dc);
     select_unref(&dc->State.Brush->Header);
     select_unref(&dc->State.Pen->Header);
@@ -155,6 +179,8 @@ BOOLEAN DcGetClip(DC *dc, REGION *out)
         return FALSE;
     if (!RgnCopy(out, &dc->VisRgn))
         return FALSE;
+    if (WndUpdateLockActive)
+        WndClipUpdateLocked(dc, out);
     if (!dc->State.HasClip && !dc->State.HasMeta &&
         out->Extents.left >= 0 && out->Extents.top >= 0 &&
         out->Extents.right <= dc->Surface->Width && out->Extents.bottom <= dc->Surface->Height)
@@ -269,11 +295,60 @@ void DcDeviceToLogical(DC *dc, LONG *x, LONG *y)
     *y = round_double(py);
 }
 
+/*
+ * LAYOUT_RTL, measured on windows 11: the dc is drawn mirrored. a point lands at the width less 1 less where it
+ * would have, and a rectangle covers the mirror image of its pixels. the width is that of the bitmap of a memory dc
+ * and of the area of a window dc. 0 when the dc is not mirrored.
+ */
+LONG DcMirrorWidth(const DC *dc)
+{
+    if (!(dc->State.Layout & LAYOUT_RTL))
+        return 0;
+    if (dc->LayoutWidth)
+        return dc->LayoutWidth;
+    if (dc->Window)
+        return dc->MirrorWidth;
+    return dc->Surface ? dc->Surface->Width : 0;
+}
+
 void DcLogicalToSurface(DC *dc, LONG *x, LONG *y)
 {
     DcLogicalToDevice(dc, x, y);
+    LONG mirror = DcMirrorWidth(dc);
+    if (mirror)
+        *x = mirror - 1 - *x;
     *x += dc->Origin.x;
     *y += dc->Origin.y;
+}
+
+RECT DcRectToSurface(DC *dc, LONG left, LONG top, LONG right, LONG bottom)
+{
+    DcLogicalToSurface(dc, &left, &top);
+    DcLogicalToSurface(dc, &right, &bottom);
+    RECT r = {W32Min(left, right), W32Min(top, bottom), W32Max(left, right), W32Max(top, bottom)};
+    if (DcMirrorWidth(dc)) {
+        r.left++;
+        r.right++;
+    }
+    return r;
+}
+
+/* a region of device pixels as the mirror shows them, in place. */
+void DcMirrorRegion(const DC *dc, REGION *r)
+{
+    LONG mirror = DcMirrorWidth(dc);
+    if (!mirror || RgnIsEmpty(r))
+        return;
+    REGION copy;
+    RgnInit(&copy);
+    RgnCopy(&copy, r);
+    RgnClear(r);
+    for (ULONG i = 0; i < copy.Count; i++) {
+        RECT q = copy.Rects[i];
+        RECT m = {mirror - q.right, q.top, mirror - q.left, q.bottom};
+        RgnCombineRect(r, r, &m, RGN_OR);
+    }
+    RgnFree(&copy);
 }
 
 /* a length through the transform, scaled by the square root of its determinant. */
@@ -326,6 +401,11 @@ HDC NTAPI NtGdiCreateCompatibleDC(HDC hdc)
         if (ref) {
             dc->Dpi = ref->Dpi;
             dc->Awareness = ref->Awareness;
+            /* measured on windows 11: a memory dc made for a mirrored one is mirrored too. */
+            if (ref->State.Layout & LAYOUT_RTL) {
+                dc->State.Layout = ref->State.Layout;
+                dc->State.TextAlign ^= TA_RIGHT;
+            }
         }
         /* memory dcs start with a 1x1 monochrome bitmap. */
         dc->DefaultBitmap = SurfaceCreate(1, 1, 1, 0);
@@ -687,10 +767,12 @@ BOOL NTAPI NtGdiGetAndSetDCDword(HDC hdc, UINT index, DWORD value, DWORD *result
             else
                 ok = FALSE, old = 0;
             break;
-        case MIME_DCDW_TEXTALIGN:
-            old = s->TextAlign;
-            s->TextAlign = value;
+        case MIME_DCDW_TEXTALIGN: {
+            BOOLEAN flip = (s->Layout & LAYOUT_RTL) != 0;
+            old = flip && (s->TextAlign & 6) != 6 ? s->TextAlign ^ TA_RIGHT : s->TextAlign;
+            s->TextAlign = flip && (value & 6) != 6 ? value ^ TA_RIGHT : value;
             break;
+        }
         case MIME_DCDW_ROP2:
             old = (DWORD)s->Rop2;
             if (value >= R2_BLACK && value <= R2_WHITE)
@@ -744,10 +826,15 @@ BOOL NTAPI NtGdiGetAndSetDCDword(HDC hdc, UINT index, DWORD value, DWORD *result
         case MIME_DCDW_LAYOUT:
             /* the orientation flags and LAYOUT_BITMAPORIENTATIONPRESERVED, nothing else. */
             old = s->Layout;
-            if (value & ~0xFu)
-                ok = FALSE, old = GDI_ERROR;
-            else
+            if (value & ~0xFu) {
+                ok = FALSE;
+                old = GDI_ERROR;
+            } else {
                 s->Layout = value;
+                dc->LayoutWidth = 0;
+                if (((old ^ value) & LAYOUT_RTL) && (s->TextAlign & 6) != 6)
+                    s->TextAlign ^= TA_RIGHT;
+            }
             break;
         default:
             ok = FALSE;
@@ -779,7 +866,7 @@ BOOL NTAPI NtGdiGetDCDword(HDC hdc, UINT index, DWORD *result)
             v = (DWORD)s->BkMode;
             break;
         case MIME_DCDW_TEXTALIGN:
-            v = s->TextAlign;
+            v = (s->Layout & LAYOUT_RTL) && (s->TextAlign & 6) != 6 ? s->TextAlign ^ TA_RIGHT : s->TextAlign;
             break;
         case MIME_DCDW_ROP2:
             v = (DWORD)s->Rop2;
@@ -872,6 +959,26 @@ BOOL NTAPI NtGdiGetDCPoint(HDC hdc, UINT index, POINT *point)
     return ok && NT_SUCCESS(MimeCopyToUser(point, &p, sizeof(p)));
 }
 
+DWORD NTAPI NtGdiSetLayout(HDC hdc, LONG width, DWORD layout)
+{
+    if (layout & ~0xFu)
+        return GDI_ERROR;
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    DWORD old = GDI_ERROR;
+    if (dc) {
+        old = dc->State.Layout;
+        dc->State.Layout = layout;
+        /* measured on windows 11: SetLayoutWidth mirrors a point x to the width less x. */
+        dc->LayoutWidth = width >= 0 ? width + 1 : 0;
+        /* DC::dwSetLayout: a change of direction reverses the alignment the kernel uses, unless it is TA_CENTER. */
+        if (((old ^ layout) & LAYOUT_RTL) && (dc->State.TextAlign & 6) != 6)
+            dc->State.TextAlign ^= TA_RIGHT;
+    }
+    UserLeave();
+    return old;
+}
+
 BOOL NTAPI NtGdiTransformPoints(HDC hdc, POINT *in, POINT *out, int count, int mode)
 {
     if (count < 0 || count > 65536)
@@ -887,11 +994,26 @@ BOOL NTAPI NtGdiTransformPoints(HDC hdc, POINT *in, POINT *out, int count, int m
     DC *dc = DcLookup(hdc);
     BOOL ok = dc != nullptr;
     if (dc) {
+        LONG ox = 0, oy = 0, mirror = DcMirrorWidth(dc);
+        DcLogicalToDevice(dc, &ox, &oy);
         for (int i = 0; i < count; i++) {
-            if (mode == 1) /* logical to device. */
+            if (mode == 1) { /* logical to device. */
                 DcLogicalToDevice(dc, &pts[i].x, &pts[i].y);
-            else
+                if (mirror)
+                    pts[i].x = mirror - 1 - pts[i].x;
+            } else if (mode == 2) {
+                pts[i].x *= 16;
+                pts[i].y *= 16;
+                DcLogicalToDevice(dc, &pts[i].x, &pts[i].y);
+                pts[i].x += 15 * ox;
+                pts[i].y += 15 * oy;
+                if (mirror)
+                    pts[i].x = 16 * (mirror - 1) - pts[i].x;
+            } else {
+                if (mirror)
+                    pts[i].x = mirror - 1 - pts[i].x;
                 DcDeviceToLogical(dc, &pts[i].x, &pts[i].y);
+            }
         }
     }
     UserLeave();
@@ -983,13 +1105,10 @@ HANDLE NTAPI NtGdiGetDCObject(HDC hdc, int type)
             h = dc->State.Font->Header.Handle;
             break;
         case OBJ_BITMAP:
-            if (dc->Surface && dc->Surface == dc->DefaultBitmap && (dc->Flags & DC_MEMORY)) {
-                /* a memory dc holds the stock bitmap until another is selected. */
-                if (!dc->DefaultBitmap->Header.Handle)
-                    GdiCreateHandle(&dc->DefaultBitmap->Header, GDI_TYPE_BITMAP);
-                dc->DefaultBitmap->Header.Flags |= GDI_FLAG_SYSTEM;
-            }
+            /* a memory dc holds the stock bitmap until another is selected, the same one in every dc. */
             h = dc->Surface && dc->Surface->Header.Handle ? dc->Surface->Header.Handle : nullptr;
+            if (DcHoldsStockBitmap(dc) && GdiStockBitmap())
+                h = GdiStockBitmap()->Header.Handle;
             break;
         }
     }
@@ -1003,6 +1122,11 @@ HBITMAP NTAPI NtGdiSelectBitmap(HDC hdc, HBITMAP bitmap)
     DC *dc = DcLookup(hdc);
     SURFACE *s = SurfaceLookup(bitmap);
     HBITMAP old = nullptr;
+    if (dc && s && s == GdiStockBitmap())
+        s = dc->DefaultBitmap;
+    /* measured on windows 11: a bitmap that is no section is monochrome or as deep as the display, or it stays out. */
+    if (s && !(s->Flags & SURF_USER_BITS) && s->Bpp != 1 && s->Bpp != 32)
+        s = nullptr;
     if (dc && s && (dc->Flags & DC_MEMORY)) {
         /* a bitmap can be selected into one dc at a time. */
         if (s->Header.SelectCount && dc->Surface != s) {
@@ -1010,13 +1134,8 @@ HBITMAP NTAPI NtGdiSelectBitmap(HDC hdc, HBITMAP bitmap)
             return nullptr;
         }
         old = dc->Surface && dc->Surface != dc->DefaultBitmap ? (HBITMAP)dc->Surface->Header.Handle : nullptr;
-        if (!old && dc->DefaultBitmap) {
-            /* windows hands back a stock 1x1 bitmap; the default one stands in for it. */
-            if (!dc->DefaultBitmap->Header.Handle)
-                GdiCreateHandle(&dc->DefaultBitmap->Header, GDI_TYPE_BITMAP);
-            dc->DefaultBitmap->Header.Flags |= GDI_FLAG_SYSTEM;
-            old = (HBITMAP)dc->DefaultBitmap->Header.Handle;
-        }
+        if (!old && dc->DefaultBitmap && GdiStockBitmap())
+            old = (HBITMAP)GdiStockBitmap()->Header.Handle;
         DcSetSurface(dc, s);
     }
     UserLeave();
@@ -1152,6 +1271,34 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
 /* ------------------------------------------------------------------ clipping */
 
 /* the application clip region is kept in device coordinates. */
+int DcSelectClip(DC *dc, const REGION *rgn, int mode)
+{
+    if (!rgn && mode == RGN_COPY) {
+        RgnClear(&dc->State.ClipRgn);
+        dc->State.HasClip = FALSE;
+        return SIMPLEREGION;
+    }
+    if (!rgn)
+        return ERROR;
+    if (!dc->State.HasClip || mode == RGN_COPY) {
+        if (mode == RGN_COPY || mode == RGN_AND || mode == RGN_OR) {
+            RgnCopy(&dc->State.ClipRgn, rgn);
+        } else {
+            /* combining with "no clip" means combining with the whole surface. */
+            RECT all = {-0x4000000, -0x4000000, 0x4000000, 0x4000000};
+            REGION full;
+            RgnInit(&full);
+            RgnSetRect(&full, &all);
+            RgnCombine(&dc->State.ClipRgn, &full, rgn, mode);
+            RgnFree(&full);
+        }
+    } else {
+        RgnCombine(&dc->State.ClipRgn, &dc->State.ClipRgn, rgn, mode);
+    }
+    dc->State.HasClip = TRUE;
+    return RgnComplexity(&dc->State.ClipRgn);
+}
+
 int NTAPI NtGdiExtSelectClipRgn(HDC hdc, HRGN region, int mode)
 {
     UserEnter();
@@ -1159,29 +1306,7 @@ int NTAPI NtGdiExtSelectClipRgn(HDC hdc, HRGN region, int mode)
     int result = ERROR;
     if (dc) {
         GDI_REGION *r = region ? (GDI_REGION *)GdiLookup(region, GDI_TYPE_REGION) : nullptr;
-        if (!r && mode == RGN_COPY) {
-            RgnClear(&dc->State.ClipRgn);
-            dc->State.HasClip = FALSE;
-            result = SIMPLEREGION;
-        } else if (r) {
-            if (!dc->State.HasClip || mode == RGN_COPY) {
-                if (mode == RGN_COPY || mode == RGN_AND || mode == RGN_OR) {
-                    RgnCopy(&dc->State.ClipRgn, &r->Region);
-                } else {
-                    /* combining with "no clip" means combining with the whole surface. */
-                    RECT all = {-0x4000000, -0x4000000, 0x4000000, 0x4000000};
-                    REGION full;
-                    RgnInit(&full);
-                    RgnSetRect(&full, &all);
-                    RgnCombine(&dc->State.ClipRgn, &full, &r->Region, mode);
-                    RgnFree(&full);
-                }
-            } else {
-                RgnCombine(&dc->State.ClipRgn, &dc->State.ClipRgn, &r->Region, mode);
-            }
-            dc->State.HasClip = TRUE;
-            result = RgnComplexity(&dc->State.ClipRgn);
-        }
+        result = DcSelectClip(dc, r ? &r->Region : nullptr, mode);
     }
     UserLeave();
     return result;
@@ -1215,7 +1340,17 @@ int NTAPI NtGdiGetAppClipBox(HDC hdc, LPRECT rect)
         RgnFree(&clip);
         /* surface to logical coordinates, the corners through the inverse transform. */
         RectOffset(&box, -dc->Origin.x, -dc->Origin.y);
-        if (result != NULLREGION) {
+        LONG mirror = DcMirrorWidth(dc);
+        if (mirror)
+            box = (RECT){mirror - box.right, box.top, mirror - box.left, box.bottom};
+        const XFORM *wx = &dc->State.World;
+        if (result == NULLREGION) {
+            box = (RECT){0, 0, 0, 0};
+        } else if (!dc->State.HasXform || (!wx->eM12 && !wx->eM21)) {
+            /* measured on windows 11: the corners map as they are, so a flipped mapping gives the box the other way. */
+            DcDeviceToLogical(dc, &box.left, &box.top);
+            DcDeviceToLogical(dc, &box.right, &box.bottom);
+        } else {
             LONG xs[4] = {box.left, box.right, box.left, box.right}, ys[4] = {box.top, box.top, box.bottom, box.bottom};
             for (int i = 0; i < 4; i++) {
                 DcDeviceToLogical(dc, &xs[i], &ys[i]);
@@ -1282,6 +1417,10 @@ static int clip_rect_op(HDC hdc, int left, int top, int right, int bottom, int m
         DcLogicalToDevice(dc, &x0, &y0);
         DcLogicalToDevice(dc, &x1, &y1);
         RECT r = {W32Min(x0, x1), W32Min(y0, y1), W32Max(x0, x1), W32Max(y0, y1)};
+        /* the clip of a mirrored dc is kept mirrored, as gdi32 gives a region to select. */
+        LONG mirror = DcMirrorWidth(dc);
+        if (mirror)
+            r = (RECT){mirror - r.right, r.top, mirror - r.left, r.bottom};
         if (!dc->State.HasClip) {
             RECT all = {-0x4000000, -0x4000000, 0x4000000, 0x4000000};
             RgnSetRect(&dc->State.ClipRgn, &all);
@@ -1330,6 +1469,19 @@ int NTAPI NtGdiSetMetaRgn(HDC hdc)
 BOOL NTAPI NtGdiFlush(void)
 {
     return TRUE;
+}
+
+/*
+ * NtGdiSetIcmMode: gdi32 keeps the mode of the dc and builds the color transforms itself with mscms. the kernel only
+ * has to agree for a dc it knows, it converts no colors on its own.
+ */
+BOOL NTAPI NtGdiSetIcmMode(HDC hdc, ULONG kind, ULONG mode)
+{
+    UserEnter();
+    BOOL ok = DcLookup(hdc) != nullptr;
+    UserLeave();
+    (void)kind, (void)mode;
+    return ok;
 }
 
 /* ------------------------------------------------------------------ world transform */

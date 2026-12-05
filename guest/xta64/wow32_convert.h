@@ -79,6 +79,7 @@ NTSTATUS Mx32FilterToken(const ULONG *a);
 NTSTATUS Mx32AdjustGroupsToken(const ULONG *a);
 NTSTATUS Mx32SetInformationThread(const ULONG *a);
 NTSTATUS Mx32QuerySystemInformation(const ULONG *a);
+NTSTATUS Mx32QuerySystemInformationEx(const ULONG *a);
 NTSTATUS Mx32QueryObject(const ULONG *a);
 NTSTATUS Mx32SetInformationObject(const ULONG *a);
 NTSTATUS Mx32QuerySection(const ULONG *a);

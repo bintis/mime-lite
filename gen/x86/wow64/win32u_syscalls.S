@@ -1274,6 +1274,27 @@ _NtUserCallHwndParam@12:
     calll *%edx
     retl $12
     .p2align 4, 0x90
+    .globl _NtUserLockWindowUpdate@4
+_NtUserLockWindowUpdate@4:
+    movl $0x10F2, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserValidateTimerCallback@4
+_NtUserValidateTimerCallback@4:
+    movl $0x1014, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserRealChildWindowFromPoint@12
+_NtUserRealChildWindowFromPoint@12:
+    movl $0x14F9, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
     .globl _NtGdiGetStockObject@4
 _NtGdiGetStockObject@4:
     movl $0x1706, %eax
@@ -2040,6 +2061,174 @@ _NtUserShowCursor@4:
     .globl _NtUserSetProcessMousewheelRoutingMode@4
 _NtUserSetProcessMousewheelRoutingMode@4:
     movl $0x1579, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtGdiPlgBlt@44
+_NtGdiPlgBlt@44:
+    movl $0x12fe, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $44
+    .p2align 4, 0x90
+    .globl _NtGdiGetKerningPairs@12
+_NtGdiGetKerningPairs@12:
+    movl $0x12cf, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtUserLogicalToPerMonitorDPIPhysicalPoint@8
+_NtUserLogicalToPerMonitorDPIPhysicalPoint@8:
+    movl $0x14d1, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserPerMonitorDPIPhysicalToLogicalPoint@8
+_NtUserPerMonitorDPIPhysicalToLogicalPoint@8:
+    movl $0x14e9, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserShowOwnedPopups@8
+_NtUserShowOwnedPopups@8:
+    movl $0x15a5, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserModifyWindowTouchCapability@12
+_NtUserModifyWindowTouchCapability@12:
+    movl $0x14e0, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtUserBlockInput@4
+_NtUserBlockInput@4:
+    movl $0x13b4, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserExcludeUpdateRgn@8
+_NtUserExcludeUpdateRgn@8:
+    movl $0x104b, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserRegisterShellHookWindow@4
+_NtUserRegisterShellHookWindow@4:
+    movl $0x1512, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserDeregisterShellHookWindow@4
+_NtUserDeregisterShellHookWindow@4:
+    movl $0x13e5, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserFlashWindowEx@4
+_NtUserFlashWindowEx@4:
+    movl $0x1423, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserScrollDC@28
+_NtUserScrollDC@28:
+    movl $0x1064, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $28
+    .p2align 4, 0x90
+    .globl _NtUserScrollWindowEx@32
+_NtUserScrollWindowEx@32:
+    movl $0x10b0, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $32
+    .p2align 4, 0x90
+    .globl _NtUserSetImeHotKey@20
+_NtUserSetImeHotKey@20:
+    movl $0x1560, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $20
+    .p2align 4, 0x90
+    .globl _NtUserGetImeHotKey@16
+_NtUserGetImeHotKey@16:
+    movl $0x144b, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $16
+    .p2align 4, 0x90
+    .globl _NtUserLogicalToPhysicalPoint@8
+_NtUserLogicalToPhysicalPoint@8:
+    movl $0x14d3, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserPhysicalToLogicalPoint@8
+_NtUserPhysicalToLogicalPoint@8:
+    movl $0x14eb, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+    .p2align 4, 0x90
+    .globl _NtUserSetGestureConfig@20
+_NtUserSetGestureConfig@20:
+    movl $0x155f, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $20
+    .p2align 4, 0x90
+    .globl _NtUserGetPointerDeviceRects@12
+_NtUserGetPointerDeviceRects@12:
+    movl $0x146a, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtGdiGetMonitorID@12
+_NtGdiGetMonitorID@12:
+    movl $0x12d2, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtGdiSetIcmMode@12
+_NtGdiSetIcmMode@12:
+    movl $0x131a, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtGdiSetLayout@12
+_NtGdiSetLayout@12:
+    movl $0x108e, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+    .p2align 4, 0x90
+    .globl _NtUserGetProcessDefaultLayout@4
+_NtUserGetProcessDefaultLayout@4:
+    movl $0x1473, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+    .p2align 4, 0x90
+    .globl _NtUserSetProcessDefaultLayout@4
+_NtUserSetProcessDefaultLayout@4:
+    movl $0x1575, %eax
     movl $_Wow64SystemServiceCall, %edx
     calll *%edx
     retl $4

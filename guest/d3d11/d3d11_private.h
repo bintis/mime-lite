@@ -351,8 +351,8 @@ struct D3dResource {
         UINT *sub_offset;
         UINT *sub_row_pitch;
         UINT *sub_slice_pitch;
-        /* a dynamic texture's mapped bytes still need copying to the image. */
-        BOOL dirty;
+        /* the levels of a dynamic texture that are mapped, whose bytes still need copying to the image. */
+        UINT dirty;
     } tex;
     union {
         D3D11_BUFFER_DESC buffer;
@@ -541,10 +541,18 @@ typedef struct D3dShader {
     UINT so_count;
     UINT so_strides[D3D11_SO_BUFFER_SLOT_COUNT];
     VkShaderEXT so_variants[8];
+    /*
+     * a pixel shader with a second output keeps its source: blending with that output takes it at location 0 and
+     * index 1 in vulkan, which is another shader, compiled on the first draw that blends so.
+     */
+    void *dual_source;
+    SIZE_T dual_source_length;
+    VkShaderEXT dual;
     D3d10Iface d3d10;
 } D3dShader;
 
 VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive);
+VkShaderEXT D3dShaderDual(D3dShader *shader);
 
 /* per stage table of the heap indices the shader reads, laid out as dxbc.h says. */
 typedef struct D3dBindingTable {
@@ -894,7 +902,7 @@ struct D3dContext {
     BOOL heap_bound[2];
     BOOL compute_bound;
     /* the bound geometry shader, maybe a stream output variant made from a vertex shader. */
-    VkShaderEXT bound_gs;
+    VkShaderEXT bound_gs, bound_ps;
     BOOL xfb_active;
     UINT render_samples;
     UINT render_color_count;

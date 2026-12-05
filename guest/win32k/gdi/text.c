@@ -211,6 +211,7 @@ static void TextDrawTransformed(DC *dc, FONT_INSTANCE *fi, const REGION *clip, L
     dirty.top -= 2;
     dirty.right += 2;
     dirty.bottom += 2;
+    dc->Flags |= DC_DREW;
     SurfaceMarkDrawn(dc->Surface, &dirty, clip);
 }
 
@@ -229,10 +230,7 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
         options &= ~(UINT)(ETO_OPAQUE | ETO_CLIPPED);
     RECT opaque = {0, 0, 0, 0};
     if (rect) {
-        LONG l = rect->left, t = rect->top, r = rect->right, b = rect->bottom;
-        DcLogicalToSurface(dc, &l, &t);
-        DcLogicalToSurface(dc, &r, &b);
-        opaque = (RECT){W32Min(l, r), W32Min(t, b), W32Max(l, r), W32Max(t, b)};
+        opaque = DcRectToSurface(dc, rect->left, rect->top, rect->right, rect->bottom);
         if (options & ETO_OPAQUE)
             DrawFillRect(dc->Surface, &clip, &opaque, ColorToPixel(st->BkColor));
         if (options & ETO_CLIPPED)
@@ -316,6 +314,7 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
     dirty.right += slack;
     dirty.top -= 2;
     dirty.bottom += 2;
+    dc->Flags |= DC_DREW;
     SurfaceMarkDrawn(dc->Surface, &dirty, &clip);
     RgnFree(&clip);
 }

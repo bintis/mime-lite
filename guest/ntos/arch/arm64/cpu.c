@@ -182,3 +182,27 @@ void KiIdentifyToHypervisor(void)
     ULONG64 input = MIME_HV_CALL_SET_VP_REGISTERS | MIME_HV_REP_VALUE(1, 0);
     HalHyperVCall(input, HalPhysicalOf(request), 0);
 }
+
+ULONG KiProcessorSmtBits(void)
+{
+    return 0;
+}
+
+/* two l1 caches for each core and an l2 for the package. */
+ULONG KiQueryCaches(KI_CACHE *caches, ULONG room)
+{
+    static const KI_CACHE fixed[] = {
+        {1, 8, 64, 64 * 1024, 2, FALSE},
+        {1, 8, 64, 64 * 1024, 1, FALSE},
+        {2, 16, 128, 4 * 1024 * 1024, 0, TRUE},
+    };
+    ULONG n = RTL_NUMBER_OF(fixed) < room ? RTL_NUMBER_OF(fixed) : room;
+    memcpy(caches, fixed, n * sizeof(fixed[0]));
+    return n;
+}
+
+/* No measured native ARM contract for these x86 control reports yet. */
+BOOLEAN KiQueryProcessorControl(ULONG klass, ULONG out[8], PULONG size)
+{
+    return FALSE;
+}

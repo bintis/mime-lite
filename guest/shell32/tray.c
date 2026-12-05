@@ -200,10 +200,19 @@ SHSTDAPI HRESULT WINAPI Shell_NotifyIconGetRect(const NOTIFYICONIDENTIFIER *iden
     memset(rect, 0, sizeof(*rect));
     AcquireSRWLockExclusive(&g_icon_lock);
     TRAY_ICON *icon = find_icon(identifier->hWnd, identifier->uID, IsEqualGUID(&identifier->guidItem, &GUID_NULL) ? nullptr : &identifier->guidItem);
-    BOOL hidden = icon && (icon->State & NIS_HIDDEN);
+    BOOL visible = icon && !(icon->State & NIS_HIDDEN);
+    BOOL anchored = FALSE;
+    if (visible) {
+        MIME_TRAY_REQUEST r = {.Key = (ULONG)(icon - g_icons) + 1};
+        anchored = NtUserMimeTray(MIME_TRAYOP_GET_RECT, (PUCHAR)&r, sizeof(r)) != 0;
+        if (anchored)
+            memcpy(rect, &r, sizeof(*rect));
+    }
     ReleaseSRWLockExclusive(&g_icon_lock);
-    if (!icon || hidden)
+    if (!visible)
         return E_FAIL;
+    if (anchored)
+        return S_OK;
     return tray_corner(rect) ? S_OK : E_FAIL;
 }
 

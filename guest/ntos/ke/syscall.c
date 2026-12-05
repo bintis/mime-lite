@@ -881,12 +881,13 @@ void KiSystemService(PKTRAP_FRAME frame)
         }
         result = table == 1 ? 0 : (ULONG64)(LONG64)STATUS_NOT_IMPLEMENTED;
     } else {
-        ULONG64 args[16];
+        /* NtUserCreateWindowEx takes 17 arguments, the most of any service. */
+        ULONG64 args[20];
         for (int i = 0; i < KI_SERVICE_REGISTER_ARGS; i++)
             args[i] = KI_SERVICE_REGISTER_ARG(frame, i);
         ULONG stack = t->Table[index].StackArgs;
-        if (stack > 16 - KI_SERVICE_REGISTER_ARGS)
-            stack = 16 - KI_SERVICE_REGISTER_ARGS;
+        if (stack > RTL_NUMBER_OF(args) - KI_SERVICE_REGISTER_ARGS)
+            stack = RTL_NUMBER_OF(args) - KI_SERVICE_REGISTER_ARGS;
         BOOLEAN trace = KiTraceSyscallImage[0] &&
                         (KiTraceSyscallImage[0] == '*' || !strcmp(PsCurrentProcess()->ImageFileName, KiTraceSyscallImage)) &&
                         trace_filtered(service_name(table, index)) &&

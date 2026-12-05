@@ -29,8 +29,27 @@
 ; keys that programs open and that are empty on a new profile.
 [HKCU\Control Panel\Accessibility]
 [HKCU\Software\Microsoft\Accessibility]
-[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections]
 [HKCU\Software\Microsoft\Windows\DWM]
+
+; Default profile data is replayed under the user's saved values. The WinHTTP
+; settings writer owns MigrateProxy after a connection is configured.
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings]
+"CertificateRevocation"=dword:00000001
+"DisableCachingOfSSLPages"=dword:00000000
+"EnableNegotiate"=dword:00000001
+"IE5_UA_Backup_Flag"="5.0"
+"PrivacyAdvanced"=dword:00000001
+"ProxyEnable"=dword:00000000
+"SecureProtocols"=dword:00002800
+"User Agent"="Mozilla/4.0 (compatible; MSIE 8.0; Win32)"
+"WarnonZoneCrossing"=dword:00000000
+
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Connections,Http Filters\RPA,P3P\History,Passport}]
+
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Cache]
+"Persistent"=dword:00000001
+
+[HKCU\Software\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Cache}]
 
 ; chrome and the shell read whether windows are translucent.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize]
@@ -55,3 +74,54 @@
 
 [HKCU\Software\Microsoft\Windows NT\CurrentVersion\PrinterPorts]
 "Microsoft Print to PDF"="winspool,PORTPROMPT:,15,45"
+
+; the hot keys of input methods a new user of windows 11 has, which user32 gives the window manager.
+[HKCU\Control Panel\Input Method\Hot Keys\00000010]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000011]
+"Key Modifiers"=hex:04,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000012]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:be,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000070]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000071]
+"Key Modifiers"=hex:04,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000072]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:bc,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000104]
+"Key Modifiers"=hex:06,c0,00,00
+"Target IME"=hex:11,04,01,e0
+"Virtual Key"=hex:30,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000200]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:47,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000201]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:4b,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000202]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:4c,00,00,00

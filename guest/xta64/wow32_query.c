@@ -554,23 +554,46 @@ static NTSTATUS query_processes32(ULONG out, ULONG length, ULONG returned)
                     PROCESS_INFORMATION32 *q = pointer32(out + used);
                     memset(q, 0, record);
                     q->NumberOfThreads = p->NumberOfThreads;
+                    q->WorkingSetPrivateSize = p->WorkingSetPrivateSize;
+                    q->HardFaultCount = p->HardFaultCount;
                     q->NumberOfThreadsHighWatermark = p->NumberOfThreadsHighWatermark;
+                    q->CycleTime = p->CycleTime;
                     q->CreateTime = p->CreateTime;
+                    q->UserTime = p->UserTime;
+                    q->KernelTime = p->KernelTime;
                     q->BasePriority = p->BasePriority;
                     q->UniqueProcessId = (ULONG)(ULONG_PTR)p->UniqueProcessId;
                     q->InheritedFromUniqueProcessId = (ULONG)(ULONG_PTR)p->InheritedFromUniqueProcessId;
                     q->HandleCount = p->HandleCount;
                     q->SessionId = p->SessionId;
                     q->UniqueProcessKey = (ULONG)p->UniqueProcessKey;
+                    q->PeakVirtualSize = (ULONG)p->PeakVirtualSize;
+                    q->VirtualSize = (ULONG)p->VirtualSize;
+                    q->PageFaultCount = p->PageFaultCount;
+                    q->PeakWorkingSetSize = (ULONG)p->PeakWorkingSetSize;
+                    q->WorkingSetSize = (ULONG)p->WorkingSetSize;
+                    q->QuotaPeakPagedPoolUsage = (ULONG)p->QuotaPeakPagedPoolUsage;
+                    q->QuotaPagedPoolUsage = (ULONG)p->QuotaPagedPoolUsage;
+                    q->QuotaPeakNonPagedPoolUsage = (ULONG)p->QuotaPeakNonPagedPoolUsage;
+                    q->QuotaNonPagedPoolUsage = (ULONG)p->QuotaNonPagedPoolUsage;
+                    q->PagefileUsage = (ULONG)p->PagefileUsage;
+                    q->PeakPagefileUsage = (ULONG)p->PeakPagefileUsage;
+                    q->PrivatePageCount = (ULONG)p->PrivatePageCount;
+                    for (int k = 0; k < 6; k++)
+                        q->IoCounters[k] = (&p->ReadOperationCount)[k];
                     SYSTEM_THREAD_INFORMATION *t = (SYSTEM_THREAD_INFORMATION *)(p + 1);
                     THREAD_INFORMATION32 *u = (THREAD_INFORMATION32 *)(q + 1);
                     for (ULONG i = 0; i < p->NumberOfThreads; i++, t++, u++) {
+                        u->KernelTime = t->KernelTime;
+                        u->UserTime = t->UserTime;
                         u->CreateTime = t->CreateTime;
+                        u->WaitTime = t->WaitTime;
                         u->StartAddress = (ULONG)(ULONG_PTR)t->StartAddress;
                         u->UniqueProcess = (ULONG)(ULONG_PTR)t->ClientId.UniqueProcess;
                         u->UniqueThread = (ULONG)(ULONG_PTR)t->ClientId.UniqueThread;
                         u->Priority = t->Priority;
                         u->BasePriority = t->BasePriority;
+                        u->ContextSwitches = t->ContextSwitches;
                         u->ThreadState = t->ThreadState;
                         u->WaitReason = t->WaitReason;
                     }
@@ -638,12 +661,93 @@ static NTSTATUS query_modules32(ULONG address, ULONG length, ULONG returned_addr
     return room < count ? STATUS_INFO_LENGTH_MISMATCH : STATUS_SUCCESS;
 }
 
+/* Translate topology records without ever exposing native pointer-sized masks
+ * in a PE32 caller's buffer. All scratch allocations are released on errors. */
+static ULONG narrow_topology_record(const UCHAR *in, PUCHAR out, ULONG available)
+{
+    if (available < 8) return 0;
+    ULONG rel = *(const ULONG *)in, size = *(const ULONG *)(in + 4);
+    ULONG start, stride, count;
+    if (size > available || size < 8) return 0;
+    if (rel == 4) { start = 32; stride = 48; count = size >= 12 ? *(const USHORT *)(in + 10) : 0; }
+    else if (rel == 2) { start = 40; stride = 16; count = size >= 40 ? *(const USHORT *)(in + 38) : 0; }
+    else if (rel <= 7) { start = 32; stride = 16; count = size >= 32 ? *(const USHORT *)(in + 30) : 0; }
+    else return 0;
+    if (!count || size < start || count > (size - start) / stride) return 0;
+    ULONG result = start + count * (stride - 4);
+    if (!out) return result;
+    memcpy(out, in, start); *(PULONG)(out + 4) = result;
+    for (ULONG i = 0; i < count; i++) {
+        const UCHAR *from = in + start + i * stride;
+        PUCHAR to = out + start + i * (stride - 4);
+        if (stride == 48) memcpy(to, from, 44);
+        else { memcpy(to, from, 4); memcpy(to + 4, from + 8, 8); }
+    }
+    return result;
+}
+
+static NTSTATUS query_topology32(ULONG relationship, ULONG address, ULONG length, ULONG returned, BOOLEAN old)
+{
+    ULONG needed = 0;
+    NTSTATUS status = old ? NtQuerySystemInformation(73, nullptr, 0, &needed) :
+        NtQuerySystemInformationEx(107, &relationship, sizeof(relationship), nullptr, 0, &needed);
+    if (status != STATUS_INFO_LENGTH_MISMATCH) return status;
+    if (!needed || needed > 65536) return STATUS_INVALID_PARAMETER;
+    PUCHAR wide = Mx32Scratch(needed);
+    if (!wide) return STATUS_NO_MEMORY;
+    status = old ? NtQuerySystemInformation(73, wide, needed, &needed) :
+        NtQuerySystemInformationEx(107, &relationship, sizeof(relationship), wide, needed, &needed);
+    if (!NT_SUCCESS(status)) { Mx32FreeScratch(wide); return status; }
+    ULONG total = 0;
+    if (old) total = needed / 32 * 24;
+    else for (ULONG at = 0; at < needed;) {
+        ULONG narrow = narrow_topology_record(wide + at, nullptr, needed - at);
+        if (!narrow) { Mx32FreeScratch(wide); return STATUS_INVALID_PARAMETER; }
+        total += narrow; at += *(PULONG)(wide + at + 4);
+    }
+    store32(returned, total);
+    if (!old && length < total) { Mx32FreeScratch(wide); return STATUS_INFO_LENGTH_MISMATCH; }
+    PUCHAR out = pointer32(address);
+    if (old) {
+        ULONG fit = length / 24 < needed / 32 ? length / 24 : needed / 32;
+        for (ULONG i = 0; i < fit; i++) {
+            memcpy(out + i * 24, wide + i * 32, 4);
+            memcpy(out + i * 24 + 4, wide + i * 32 + 8, 4);
+            memcpy(out + i * 24 + 8, wide + i * 32 + 16, 16);
+        }
+    } else for (ULONG at = 0; at < needed;) {
+        out += narrow_topology_record(wide + at, out, needed - at);
+        at += *(PULONG)(wide + at + 4);
+    }
+    Mx32FreeScratch(wide);
+    return length < total ? STATUS_INFO_LENGTH_MISMATCH : STATUS_SUCCESS;
+}
+
+NTSTATUS Mx32QuerySystemInformationEx(const ULONG *a)
+{
+    if (a[0] == 107) {
+        if (!a[1] || a[2] != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+        return query_topology32(*(PULONG)pointer32(a[1]), a[3], a[4], a[5], FALSE);
+    }
+    if (a[0] == 73) {
+        if (!a[1] || a[2] != sizeof(USHORT) || *(USHORT *)pointer32(a[1])) return STATUS_INVALID_PARAMETER;
+        return query_topology32(0, a[3], a[4], a[5], TRUE);
+    }
+    if (a[0] == 175) {
+        if (!a[1] || a[2] != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+        HANDLE process = handle32(*(PULONG)pointer32(a[1]));
+        return NtQuerySystemInformationEx(175, &process, sizeof(process), pointer32(a[3]), a[4], pointer32(a[5]));
+    }
+    return STATUS_INVALID_INFO_CLASS;
+}
+
 NTSTATUS Mx32QuerySystemInformation(const ULONG *a)
 {
     ULONG klass = a[0], length = a[2];
     PVOID out = pointer32(a[1]);
     NTSTATUS status;
     switch (klass) {
+    case 73: return query_topology32(0, a[1], length, a[3], TRUE);
     case SystemBasicInformation:
     case SystemEmulationBasicInformation: {
         /* a 32-bit program's address space ends below 2 GiB. */
@@ -698,11 +802,17 @@ NTSTATUS Mx32QuerySystemInformation(const ULONG *a)
     case SystemKernelDebuggerInformation:
     case SystemNumaHighestNodeInformation:
     case SystemEmulationProcessorInformation:
+    /* Time zone records contain fixed-width data and inline strings, no pointers. */
+    case 44:  /* SystemCurrentTimeZoneInformation */
+    case 102: /* SystemDynamicTimeZoneInformation */
     case SystemFirmwareTableInformation:
     case SystemBootEnvironmentInformation:
     case SystemHypervisorInformation:
     case SystemHypervisorDetailInformation:
     case 164:
+    case 192:
+    case 196:
+    case 201:
         return NtQuerySystemInformation(klass, out, length, pointer32(a[3]));
     default:
         return STATUS_INVALID_INFO_CLASS;

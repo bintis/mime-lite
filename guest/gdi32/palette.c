@@ -239,8 +239,6 @@ WINGDIAPI UINT WINAPI SetPaletteEntries(HPALETTE palette, UINT start, UINT count
         memcpy(p->Entries + start, entries, n * sizeof(PALETTEENTRY));
     }
     RtlReleaseSRWLockExclusive(&g_lock);
-    if (!p)
-        SetLastError(ERROR_INVALID_HANDLE);
     return n;
 }
 
@@ -309,19 +307,20 @@ WINGDIAPI BOOL WINAPI AnimatePalette(HPALETTE palette, UINT start, UINT count, c
     count &= 0xFFFF;
     if (palette == PalDefault() || !entries)
         return FALSE;
-    BOOL found = FALSE;
+    UINT changed = 0;
     RtlAcquireSRWLockExclusive(&g_lock);
     PALETTE *p = lookup(palette);
     if (p) {
-        found = TRUE;
-        for (UINT i = 0; i < count && start + i < p->Count; i++)
-            if (p->Entries[start + i].peFlags & PC_RESERVED)
+        for (UINT i = 0; i < count && start + i < p->Count; i++) {
+            if (p->Entries[start + i].peFlags & PC_RESERVED) {
                 p->Entries[start + i] = entries[i];
+                changed++;
+            }
+        }
     }
     RtlReleaseSRWLockExclusive(&g_lock);
-    if (!found)
-        SetLastError(ERROR_INVALID_HANDLE);
-    return found;
+    /* measured on windows 11: animating is TRUE when an entry took a color. */
+    return changed != 0;
 }
 
 /* 1 to 65535 entries, new ones are black with no flags. */

@@ -20,22 +20,20 @@
 
 #define INET_TLS_RAW 65536
 
+/* SCH_CREDENTIALS: schannel gives tls 1.3 to this form only. */
 typedef struct {
     DWORD dwVersion;
+    DWORD dwCredFormat;
     DWORD cCreds;
     void *paCred;
     void *hRootStore;
     DWORD cMappers;
     void *aphMappers;
-    DWORD cSupportedAlgs;
-    void *palgSupportedAlgs;
-    DWORD grbitEnabledProtocols;
-    DWORD dwMinimumCipherStrength;
-    DWORD dwMaximumCipherStrength;
     DWORD dwSessionLifespan;
     DWORD dwFlags;
-    DWORD dwCredFormat;
-} INET_SCHANNEL_CRED;
+    DWORD cTlsParameters;
+    void *pTlsParameters;
+} INET_SCH_CREDENTIALS;
 
 typedef struct {
     ULONG cbHeader;
@@ -268,9 +266,8 @@ DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, DWOR
         return ERROR_NOT_ENOUGH_MEMORY;
     conn->RawSize = INET_TLS_RAW;
     conn->RawUsed = 0;
-    INET_SCHANNEL_CRED credentials = {0};
-    credentials.dwVersion = SCHANNEL_CRED_VERSION;
-    credentials.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_3_CLIENT;
+    INET_SCH_CREDENTIALS credentials = {0};
+    credentials.dwVersion = 5;
     credentials.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION;
     SECURITY_STATUS status = Table->AcquireCredentialsHandleW(nullptr, (SEC_WCHAR *)UNISP_NAME_W, SECPKG_CRED_OUTBOUND,
                                                               nullptr, &credentials, nullptr, nullptr,
@@ -434,6 +431,24 @@ PCCERT_CONTEXT InetCertificateDuplicate(PCCERT_CONTEXT certificate)
 {
     LoadLibraries();
     return certificate && Crypt32.DuplicateCertificate ? Crypt32.DuplicateCertificate(certificate) : nullptr;
+}
+
+/* the chain of the server, built as the handshake validated it, for INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT. */
+PCCERT_CHAIN_CONTEXT InetCertificateChain(PCCERT_CONTEXT certificate)
+{
+    LoadLibraries();
+    if (!certificate || !Crypt32.GetChain)
+        return nullptr;
+    static char server_auth[] = szOID_PKIX_KP_SERVER_AUTH;
+    LPSTR usages[] = {server_auth};
+    CERT_CHAIN_PARA para = {sizeof(para)};
+    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
+    para.RequestedUsage.Usage.cUsageIdentifier = 1;
+    para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
+    PCCERT_CHAIN_CONTEXT chain = nullptr;
+    if (!Crypt32.GetChain(nullptr, certificate, nullptr, certificate->hCertStore, &para, 0, nullptr, &chain))
+        return nullptr;
+    return chain;
 }
 
 void InetCertificateFree(PCCERT_CONTEXT certificate)

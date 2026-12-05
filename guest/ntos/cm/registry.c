@@ -5,6 +5,7 @@
  * followed while parsing a path.
  */
 #include "cm.h"
+#include "../se/se.h"
 #include <mime/ntrtlsec.h>
 
 #define MAX_REPARSE 16
@@ -39,6 +40,8 @@ typedef struct CM_PARSE_CONTEXT {
 #define KEY_WOW64_64KEY_ 0x0100
 #define KEY_WOW64_32KEY_ 0x0200
 #define REG_OPTION_BACKUP_RESTORE_ 0x00000004
+#define KEY_BACKUP_RIGHTS 0x00020019
+#define KEY_RESTORE_RIGHTS 0x000F0006
 
 static inline WCHAR upcase(WCHAR c)
 {
@@ -954,7 +957,9 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ULONG view = root->RegistryView;
     BOOLEAN physical = root->PhysicalView;
     NTSTATUS status = STATUS_SUCCESS;
-    if (ctx && ctx->SelectView) {
+    /* An empty relative name reopens the root key itself. Keep its physical
+     * location and view even when the access mask names the opposite view. */
+    if (ctx && ctx->SelectView && len) {
         if (ctx->RegistryView)
             view = ctx->RegistryView;
         if (!view)
@@ -976,8 +981,20 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             trace_registry('O', 'm', start, requested, len, nullptr, 0);
         ExFreePool(requested);
     }
-    /* an existing key is checked against its descriptor; a key the program just made is its own. */
-    if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY) {
+    /* Backup/restore opens of an existing key receive only the rights granted
+     * by the enabled privileges, regardless of the requested access mask. */
+    if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY &&
+        (ctx->Options & REG_OPTION_BACKUP_RESTORE_)) {
+        ctx->Granted = 0;
+        if (SepSinglePrivilegeCheck(SE_BACKUP_PRIVILEGE, ctx->Mode))
+            ctx->Granted |= KEY_BACKUP_RIGHTS | ACCESS_SYSTEM_SECURITY;
+        if (SepSinglePrivilegeCheck(SE_RESTORE_PRIVILEGE, ctx->Mode))
+            ctx->Granted |= KEY_RESTORE_RIGHTS | ACCESS_SYSTEM_SECURITY;
+        if (ctx->Granted)
+            ctx->Checked = TRUE;
+        else
+            status = STATUS_ACCESS_DENIED;
+    } else if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY) {
         SD_BLOB *sd;
         status = effective_sd(node, &sd);
         if (NT_SUCCESS(status)) {
@@ -985,6 +1002,9 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             status = SeCheckAccess(sd, key_mapping(), ctx->Access & ~(ACCESS_MASK)(KEY_WOW64_64KEY_ | KEY_WOW64_32KEY_), 0,
                                    (ctx->Options & REG_OPTION_BACKUP_RESTORE_) ? SE_ACCESS_BACKUP_INTENT : 0, &ctx->Granted);
             SeSdDereference(sd);
+            /* a key asked for its system list without the security privilege is denied, not refused the privilege. */
+            if (status == STATUS_PRIVILEGE_NOT_HELD)
+                status = STATUS_ACCESS_DENIED;
         }
         if (NT_SUCCESS(status))
             ctx->Checked = TRUE;
@@ -1326,6 +1346,14 @@ static NTSTATUS open_key(POBJECT_ATTRIBUTES oa, ACCESS_MASK access, CM_PARSE_CON
     ULONG attrs = oa->Attributes;
     if (mode == UserMode)
         attrs &= ~OBJ_KERNEL_HANDLE;
+    /* A checked backup/restore grant includes the system ACL without requiring
+     * SeSecurityPrivilege a second time at generic handle insertion. */
+    if (ctx->Checked && (ctx->Options & REG_OPTION_BACKUP_RESTORE_)) {
+        status = ObCreateHandle(PsCurrentProcess(), object, ctx->Granted, attrs, handle);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(object);
+        return status;
+    }
     return ObInsertObject(object, ctx->Checked ? ctx->Granted : access, attrs, handle);
 }
 

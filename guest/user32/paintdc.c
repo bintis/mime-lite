@@ -18,73 +18,13 @@
 WINUSERAPI BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN update,
                                 LPRECT update_rect)
 {
-    if (!dc)
-        return FALSE;
-    RECT area, target;
-    if (scroll)
-        area = *scroll;
-    else if (GetClipBox(dc, &area) == ERROR)
-        return FALSE;
-    SetRectEmpty(&target);
-    if (!dx && !dy) {
-        if (update)
-            SetRectRgn(update, 0, 0, 0, 0);
-        if (update_rect)
-            SetRectEmpty(update_rect);
-        return TRUE;
-    }
-    RECT limit = area;
-    if (clip && !IntersectRect(&limit, &area, clip))
-        SetRectEmpty(&limit);
-    RECT moved = area;
-    OffsetRect(&moved, dx, dy);
-    if (IntersectRect(&target, &moved, &limit) && !IsRectEmpty(&target))
-        BitBlt(dc, target.left, target.top, target.right - target.left, target.bottom - target.top, dc,
-               target.left - dx, target.top - dy, SRCCOPY);
-    else
-        SetRectEmpty(&target);
-    HRGN all = CreateRectRgnIndirect(&limit);
-    HRGN done = CreateRectRgnIndirect(&target);
-    HRGN rest = update ? update : CreateRectRgn(0, 0, 0, 0);
-    if (!all || !done || !rest) {
-        DeleteObject(all);
-        DeleteObject(done);
-        if (!update)
-            DeleteObject(rest);
-        return FALSE;
-    }
-    CombineRgn(rest, all, done, RGN_DIFF);
-    if (update_rect && GetRgnBox(rest, update_rect) == ERROR)
-        SetRectEmpty(update_rect);
-    DeleteObject(all);
-    DeleteObject(done);
-    if (!update)
-        DeleteObject(rest);
-    return TRUE;
+    return NtUserScrollDC(dc, dx, dy, scroll, clip, update, update_rect);
 }
 
 /* the update region of the window, in the coordinates of the device context, comes out of its clipping region. */
 WINUSERAPI int WINAPI ExcludeUpdateRgn(HDC dc, HWND hwnd)
 {
-    if (!dc || !IsWindow(hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return ERROR;
-    }
-    HRGN invalid = CreateRectRgn(0, 0, 0, 0);
-    if (!invalid)
-        return ERROR;
-    int result = GetUpdateRgn(hwnd, invalid, FALSE);
-    if (result == ERROR) {
-        DeleteObject(invalid);
-        return ERROR;
-    }
-    POINT client = {0, 0}, origin = {0, 0};
-    ClientToScreen(hwnd, &client);
-    GetDCOrgEx(dc, &origin);
-    OffsetRgn(invalid, client.x - origin.x, client.y - origin.y);
-    result = ExtSelectClipRgn(dc, invalid, RGN_DIFF);
-    DeleteObject(invalid);
-    return result;
+    return NtUserExcludeUpdateRgn(dc, hwnd);
 }
 
 /* the classic caption: a bar in the caption colors with the small icon, the title and the system buttons. */

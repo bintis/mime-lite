@@ -166,6 +166,7 @@ static void process_delete(PVOID object)
 {
     PEPROCESS process = object;
     MimeSessionUserProgramGone(process);
+    DbgkProcessDelete(process);
     MmFreeAddressSpaceRoot(&process->AddressSpace);
     if (process->MmLockedRanges)
         ExFreePool(process->MmLockedRanges);
@@ -226,7 +227,7 @@ NTSTATUS PspCreateProcessObject(PEPROCESS parent, PEPROCESS *out)
     process->InheritedFromUniqueProcessId = parent ? parent->UniqueProcessId : 0;
     static volatile LONG64 made;
     process->SequenceNumber = (ULONG64)__atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
-    KeQuerySystemTime((PLARGE_INTEGER)&process->CreateTime);
+    process->CreateTime = KiQueryTickSystemTime();
     ULONG64 s = KiAcquireDispatcherLock();
     InsertTailList(&PsActiveProcessHead, &process->ActiveProcessLinks);
     KiReleaseDispatcherLock(s);
@@ -254,7 +255,7 @@ void PspProcessExit(PEPROCESS process)
     if (image)
         ObDereferenceObject(image);
     process->Exited = TRUE;
-    KeQuerySystemTime((PLARGE_INTEGER)&process->ExitTime);
+    process->ExitTime = KiQueryTickSystemTime();
     ConsoleProcessExit(process);
     MimeSessionProcessExited(process);
     ULONG64 s = KiAcquireDispatcherLock();
@@ -714,6 +715,10 @@ NTSTATUS NTAPI NtQueryInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, 
         break;
     }
     case ProcessIoCounters:
+        for (int i = 0; i < 6; i++) {
+            ULONG64 v = (ULONG64)__atomic_load_n(&process->IoCounts[i], __ATOMIC_RELAXED);
+            memcpy(out.bytes + i * sizeof(v), &v, sizeof(v));
+        }
         size = 48;
         break;
     case ProcessDeviceMap: {
@@ -767,6 +772,8 @@ NTSTATUS NTAPI NtQueryInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, 
         size = MmQueryVmCounters(process, out.bytes, length);
         break;
     case ProcessDebugPort:
+        /* windows tells only whether there is one. */
+        out.ptr = process->DebugPort ? ~(ULONG_PTR)0 : 0;
         size = sizeof(ULONG_PTR);
         break;
     case ProcessHandleCount:
@@ -780,11 +787,15 @@ NTSTATUS NTAPI NtQueryInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, 
         size = sizeof(ULONG_PTR);
         break;
     case ProcessDebugObjectHandle: {
-        /* mime has no debug objects, so no process has a debugger: a null handle and no port, as windows answers. */
+        /* a handle of the debug object, or a null handle and no port, as windows answers without a debugger. */
         HANDLE none = nullptr;
         size = sizeof(HANDLE);
         status = length != size ? STATUS_INFO_LENGTH_MISMATCH : STATUS_PORT_NOT_SET;
-        if (status == STATUS_PORT_NOT_SET) {
+        PVOID port = status == STATUS_PORT_NOT_SET ? process->DebugPort : nullptr;
+        if (port && NT_SUCCESS(ObOpenObjectByPointer(port, 0, nullptr, 0x1F000F, DbgkDebugObjectType,
+                                                     KeGetPreviousMode(), &none)))
+            status = STATUS_SUCCESS;
+        if (status == STATUS_PORT_NOT_SET || status == STATUS_SUCCESS) {
             if (KeGetPreviousMode() != UserMode)
                 *(PHANDLE)info = none;
             else if (!NT_SUCCESS(KiCopyToUser(info, &none, size)))
@@ -800,7 +811,7 @@ NTSTATUS NTAPI NtQueryInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, 
         return status;
     }
     case ProcessDebugFlags:
-        out.u32[0] = 1;
+        out.u32[0] = process->NoDebugInherit ? 0 : 1;
         size = sizeof(ULONG);
         break;
     case ProcessDefaultHardErrorMode:
@@ -935,6 +946,7 @@ NTSTATUS NTAPI NtSetInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, PV
     case ProcessBasePriority:
     case ProcessPriorityBoost:
     case ProcessDefaultHardErrorMode:
+    case ProcessDebugFlags:
     case MX_PROCESS_PRIORITY_CLASS_EX:
         expected = sizeof(ULONG);
         break;
@@ -996,6 +1008,13 @@ NTSTATUS NTAPI NtSetInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, PV
     }
     case ProcessPriorityBoost:
         process->DisableBoost = (ULONG)value != 0;
+        break;
+    case ProcessDebugFlags:
+        /* PROCESS_DEBUG_INHERIT is the one flag, measured on windows 11 26300. */
+        if ((ULONG)value & ~1u)
+            status = STATUS_INVALID_PARAMETER;
+        else
+            process->NoDebugInherit = !((ULONG)value & 1);
         break;
     case ProcessDefaultHardErrorMode:
         /* the bits a job forces on its processes cannot be cleared. */
@@ -1183,6 +1202,8 @@ void PsInitialize(void)
     system->Pcb.BasePriority = 8;
     system->PriorityClass = PROCESS_PRIORITY_CLASS_NORMAL;
     system->UniqueProcessId = (HANDLE)4;
+    /* the system process is as old as the boot. */
+    system->CreateTime = HalBootInfo->boot_filetime;
     g_cid_table[1] = system;
     memcpy(system->ImageFileName, "System", 7);
     g_system_root = MiCreateSystemRoot();

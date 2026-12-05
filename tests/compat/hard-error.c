@@ -14,10 +14,26 @@ void mainCRTStartup(void) {
  check(f(0,0,0,0,9,&r)==(NTSTATUS)0xc00000f2,"option bound");
  check(f(0,1,0,(void*)1,1,&r)==(NTSTATUS)0xc0000005,"invalid parameter array");
  check(f(0,0,0,0,1,(void*)1)==(NTSTATUS)0xc0000005,"invalid output");
- void *page=VirtualAlloc(0,4096,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE); DWORD old;
- VirtualProtect(page,4096,PAGE_READONLY,&old); check(f(0,0,0,0,1,page)==(NTSTATUS)0xc0000005,"read-only output");
- VirtualProtect(page,4096,PAGE_NOACCESS,&old); check(f(0,1,0,page,1,&r)==(NTSTATUS)0xc0000005,"inaccessible array");
- VirtualFree(page,0,MEM_RELEASE);
+ ULONG_PTR *page = VirtualAlloc(0, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+ DWORD old;
+ check(page != 0, "allocate hard-error parameter pages");
+ if (page) {
+  ULONG_PTR *end = (ULONG_PTR *)((BYTE *)page + 4096) - 1;
+  *page = 0x13579;
+  *end = 0x2468a;
+  end[1] = 0xabc;
+  check(VirtualProtect(page, 4096, PAGE_READONLY, &old), "resident page becomes read-only");
+  check(f(0,0,0,0,1,(ULONG *)page)==(NTSTATUS)0xc0000005,"read-only output");
+  r = 91;
+  check(f(0,1,0,page,1,&r)==0 && r==0,"read-only parameter array is accepted");
+  check(VirtualProtect(page, 8192, PAGE_NOACCESS, &old), "resident pages become inaccessible");
+  r = 91;
+  check(f(0,1,0,page,1,&r)==(NTSTATUS)0xc0000005 && r==91,"inaccessible array");
+  check(VirtualProtect(page, 4096, PAGE_READWRITE, &old), "restore first page");
+  check(f(0,2,0,end,1,&r)==(NTSTATUS)0xc0000005 && r==91,"array crossing into inaccessible page");
+  check(*page == 0x13579 && *end == 0x2468a, "restoring protection retains data");
+  VirtualFree(page,0,MEM_RELEASE);
+ }
  check(f(0,0,0,0,6,&r)==(NTSTATUS)0xc0000061,"unprivileged shutdown rejected");
  check(!failures,"REGRESSION PASS"); ExitProcess(failures?1:0);
 }

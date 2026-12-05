@@ -1607,6 +1607,10 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
                                        pointer32(a[5]));
 
     /* the system. */
+    case MIME_SVC_NtPowerInformation:
+        return NtPowerInformation(a[0], pointer32(a[1]), a[2], pointer32(a[3]), a[4]);
+    case MIME_SVC_NtQuerySystemInformationEx:
+        return Mx32QuerySystemInformationEx(a);
     case MIME_SVC_NtQuerySystemInformation:
         return Mx32QuerySystemInformation(a);
     case MIME_SVC_NtSetSystemInformation:

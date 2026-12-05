@@ -12,7 +12,7 @@ int _fltused = 0x9875;
 
 static UCHAR handle_type(HGDIOBJ h)
 {
-    return (UCHAR)(((ULONG_PTR)h >> 16) & 0xFF);
+    return (UCHAR)(((ULONG_PTR)h >> 16) & 0x7F);
 }
 
 /* ------------------------------------------------------------------ objects */
@@ -354,7 +354,7 @@ WINGDIAPI int WINAPI GetMapMode(HDC dc)
 WINGDIAPI DWORD WINAPI SetLayout(HDC dc, DWORD layout)
 {
     MF_RECORD(dc, MfSetValue(dc, EMR_SETLAYOUT, META_SETLAYOUT, layout), GDI_ERROR, TRUE);
-    return set_dword(dc, MIME_DCDW_LAYOUT, layout, GDI_ERROR);
+    return NtGdiSetLayout(dc, -1, layout);
 }
 
 WINGDIAPI DWORD WINAPI GetLayout(HDC dc)

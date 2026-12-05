@@ -169,13 +169,94 @@ LRESULT CcNotifyMouse(CC_NOTIFY *n, UINT code, DWORD_PTR item, DWORD_PTR data, P
     return CcNotify(n, code, &nm.hdr);
 }
 
+typedef struct CC_BUFFER_CACHE {
+    HDC Dc;
+    HBITMAP Bitmap;
+    HGDIOBJ OldBitmap;
+    int Width;
+    int Height;
+} CC_BUFFER_CACHE;
+
+static PVOID volatile g_idle_buffer;
+
+static void free_buffer_cache(CC_BUFFER_CACHE *cache)
+{
+    if (!cache)
+        return;
+    if (cache->Dc) {
+        if (cache->OldBitmap)
+            SelectObject(cache->Dc, cache->OldBitmap);
+        DeleteDC(cache->Dc);
+    }
+    if (cache->Bitmap)
+        DeleteObject(cache->Bitmap);
+    CcFree(cache);
+}
+
+void CcFreeBufferCache(void)
+{
+    free_buffer_cache(InterlockedExchangePointer(&g_idle_buffer, nullptr));
+}
+
 HDC CcBeginBuffer(CC_DRAW_BUFFER *b, HDC target, const RECT *rect)
 {
     b->Target = target;
+    b->Dc = nullptr;
+    b->Bitmap = nullptr;
+    b->Old = nullptr;
+    b->Cached = nullptr;
     b->Rect = *rect;
     int w = rect->right - rect->left, h = rect->bottom - rect->top;
+    if (w <= 0 || h <= 0)
+        return target;
+    if (w <= 2048 && h <= 2048 && GetDeviceCaps(target, BITSPIXEL) == 32) {
+        CC_BUFFER_CACHE *cache = InterlockedExchangePointer(&g_idle_buffer, nullptr);
+        if (cache && (cache->Width < w || cache->Height < h)) {
+            int nw = cache->Width > w ? cache->Width : w;
+            int nh = cache->Height > h ? cache->Height : h;
+            HBITMAP nb = CreateCompatibleBitmap(target, nw, nh);
+            if (nb && SelectObject(cache->Dc, nb)) {
+                DeleteObject(cache->Bitmap);
+                cache->Bitmap = nb;
+                cache->Width = nw;
+                cache->Height = nh;
+            } else {
+                if (nb)
+                    DeleteObject(nb);
+                free_buffer_cache(cache);
+                cache = nullptr;
+            }
+        }
+        if (!cache) {
+            cache = CcAlloc(sizeof(*cache));
+            if (cache) {
+                cache->Dc = CreateCompatibleDC(target);
+                cache->Bitmap = cache->Dc ? CreateCompatibleBitmap(target, w, h) : nullptr;
+                cache->OldBitmap = cache->Bitmap ? SelectObject(cache->Dc, cache->Bitmap) : nullptr;
+                if (!cache->OldBitmap) {
+                    free_buffer_cache(cache);
+                    cache = nullptr;
+                } else {
+                    cache->Width = w;
+                    cache->Height = h;
+                }
+            }
+        }
+        if (cache) {
+            if (SaveDC(cache->Dc)) {
+                SetWindowOrgEx(cache->Dc, rect->left, rect->top, nullptr);
+                SelectObject(cache->Dc, GetCurrentObject(target, OBJ_FONT));
+                SetTextColor(cache->Dc, GetTextColor(target));
+                SetBkColor(cache->Dc, GetBkColor(target));
+                b->Dc = cache->Dc;
+                b->Cached = cache;
+                return b->Dc;
+            }
+            free_buffer_cache(cache);
+        }
+    }
     b->Dc = CreateCompatibleDC(target);
-    b->Bitmap = w > 0 && h > 0 ? CreateCompatibleBitmap(target, w, h) : nullptr;
+    b->Bitmap = CreateCompatibleBitmap(target, w, h);
     if (!b->Dc || !b->Bitmap) {
         if (b->Dc)
             DeleteDC(b->Dc);
@@ -200,6 +281,14 @@ void CcEndBuffer(CC_DRAW_BUFFER *b)
     SetWindowOrgEx(b->Dc, 0, 0, nullptr);
     BitBlt(b->Target, b->Rect.left, b->Rect.top, b->Rect.right - b->Rect.left, b->Rect.bottom - b->Rect.top, b->Dc, 0,
            0, SRCCOPY);
+    if (b->Cached) {
+        CC_BUFFER_CACHE *cache = b->Cached;
+        b->Cached = nullptr;
+        b->Dc = nullptr;
+        if (!RestoreDC(cache->Dc, -1) || InterlockedCompareExchangePointer(&g_idle_buffer, cache, nullptr))
+            free_buffer_cache(cache);
+        return;
+    }
     SelectObject(b->Dc, b->Old);
     DeleteObject(b->Bitmap);
     DeleteDC(b->Dc);

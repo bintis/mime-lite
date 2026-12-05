@@ -64,7 +64,7 @@ static const struct {
     {L"ShowInfoTip", F_SHOWINFOTIP, 0, 0},    {L"ShowStatusBar", G_SHOWSTATUSBAR, 1, 0},
     {L"ShowTypeOverlay", G_SHOWTYPEOVERLAY, 1, 0}, {L"AutoCheckSelect", G_AUTOCHECKSELECT, 1, 0},
     {L"IconsOnly", G_ICONSONLY, 1, 0},        {L"NoNetCrawling", F_NONETCRAWLING, 0, 0},
-    {L"ShowCompColor", F_SHOWCOMPCOLOR, 0, 0}, {L"ShowSuperHidden", F_SHOWSUPERHIDDEN, 0, 0},
+    {L"ShowCompColor", F_SHOWCOMPCOLOR, 0, 0},
 };
 
 static DWORD *flags_of(BOOL second)
@@ -75,13 +75,13 @@ static DWORD *flags_of(BOOL second)
 /* what a fresh account has: hidden files and the extensions of known files are not shown. */
 static void load_locked(void)
 {
-    if (g_loaded)
-        return;
-    g_loaded = TRUE;
-    memset(&g_state, 0, sizeof(g_state));
-    g_state.Flags = F_SHOWCOMPCOLOR | F_DOUBLECLICKINWEBVIEW | F_SHOWINFOTIP | F_WEBVIEW;
-    g_state.Flags2 = G_STARTPANELON | G_SHOWSTARTPAGE | G_SHOWTYPEOVERLAY | G_SHOWSTATUSBAR;
-    g_state.Version = 10;
+    if (!g_loaded) {
+        g_loaded = TRUE;
+        memset(&g_state, 0, sizeof(g_state));
+        g_state.Flags = F_SHOWCOMPCOLOR | F_DOUBLECLICKINWEBVIEW | F_SHOWINFOTIP | F_WEBVIEW;
+        g_state.Flags2 = G_STARTPANELON | G_SHOWSTARTPAGE | G_SHOWTYPEOVERLAY | G_SHOWSTATUSBAR;
+        g_state.Version = 10;
+    }
     HKEY key;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, g_advanced, 0, KEY_QUERY_VALUE, &key))
         return;
@@ -155,6 +155,15 @@ SHSTDAPI void WINAPI SHGetSetSettings(LPSHELLSTATEW state_out, DWORD mask, BOOL 
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+BOOL ShShowExtensions(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    load_locked();
+    BOOL show = (g_state.Flags & F_SHOWEXTENSIONS) != 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    return show;
+}
+
 /* the older form: the flags in a word, with the check boxes of the folder options at the top of it. */
 SHSTDAPI void WINAPI SHGetSettings(LPSHELLFLAGSTATE flags_out, DWORD mask)
 {
@@ -185,14 +194,15 @@ typedef struct SH_DESCRIPTION_ID {
 #define SHDID_ROOT_REGITEM 1
 
 /* of an item of a file system folder: its find data, or the kind of the item. */
-SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+static HRESULT item_data(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size, BOOL wide)
 {
-    if (!data || !folder || !pidl)
+    if (!data || !folder || !pidl || size < 0)
         return E_INVALIDARG;
     memset(data, 0, (SIZE_T)size);
     if (format < SHGDFIL_FINDDATA || format > SHGDFIL_DESCRIPTIONID)
         return E_INVALIDARG;
-    if ((format == SHGDFIL_FINDDATA && size < (int)sizeof(WIN32_FIND_DATAW)) ||
+    int find_size = wide ? (int)sizeof(WIN32_FIND_DATAW) : (int)sizeof(WIN32_FIND_DATAA);
+    if ((format == SHGDFIL_FINDDATA && size < find_size) ||
         (format == SHGDFIL_DESCRIPTIONID && size < (int)sizeof(SH_DESCRIPTION_ID)))
         return E_INVALIDARG;
     if (format == SHGDFIL_NETRESOURCE)
@@ -216,12 +226,32 @@ SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHI
     } else {
         FindClose(find);
     }
-    if (format == SHGDFIL_FINDDATA) {
+    if (format == SHGDFIL_DESCRIPTIONID) {
+        ((SH_DESCRIPTION_ID *)data)->Id = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? SHDID_FS_DIRECTORY : SHDID_FS_FILE;
+    } else if (wide) {
         memcpy(data, &found, sizeof(found));
-        return S_OK;
+    } else {
+        /* A failing conversion may write a partial string. Publish only a complete record. */
+        WIN32_FIND_DATAA narrow = {};
+        static_assert(offsetof(WIN32_FIND_DATAA, cFileName) == offsetof(WIN32_FIND_DATAW, cFileName));
+        memcpy(&narrow, &found, offsetof(WIN32_FIND_DATAA, cFileName));
+        if (!WideCharToMultiByte(CP_ACP, 0, found.cFileName, -1, narrow.cFileName, sizeof(narrow.cFileName), nullptr, nullptr) ||
+            !WideCharToMultiByte(CP_ACP, 0, found.cAlternateFileName, -1, narrow.cAlternateFileName,
+                                 sizeof(narrow.cAlternateFileName), nullptr, nullptr))
+            return HRESULT_FROM_WIN32(GetLastError());
+        memcpy(data, &narrow, sizeof(narrow));
     }
-    ((SH_DESCRIPTION_ID *)data)->Id = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? SHDID_FS_DIRECTORY : SHDID_FS_FILE;
     return S_OK;
+}
+
+SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+{
+    return item_data(folder, pidl, format, data, size, TRUE);
+}
+
+SHSTDAPI HRESULT WINAPI SHGetDataFromIDListA(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+{
+    return item_data(folder, pidl, format, data, size, FALSE);
 }
 
 /* ------------------------------------------------------------------ unique names */

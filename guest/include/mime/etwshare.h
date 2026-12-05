@@ -15,6 +15,7 @@
 
 #define ETWS_MAX_SESSIONS 64
 #define ETWS_MAX_PROVIDERS 32
+#define ETWS_MAX_EVENT_IDS 64
 #define ETWS_RING 0x10000
 #define ETWS_MAGIC 0x53575445
 #define ETWS_FILE_HEADER 512
@@ -22,6 +23,13 @@
 
 #define ETWS_MODE_REAL_TIME 0x100
 #define ETWS_MODE_FILE_MASK 0x0000000F
+
+typedef struct ETWS_EVENT_ID_FILTER {
+    BOOLEAN In;
+    UCHAR Reserved;
+    USHORT Count;
+    USHORT Ids[ETWS_MAX_EVENT_IDS];
+} ETWS_EVENT_ID_FILTER;
 
 typedef struct ETWS_PROVIDER {
     GUID Guid;
@@ -31,6 +39,7 @@ typedef struct ETWS_PROVIDER {
     UCHAR Level;
     UCHAR Used;
     UCHAR Reserved[2];
+    ETWS_EVENT_ID_FILTER EventIds;
 } ETWS_PROVIDER;
 
 typedef struct ETWS_SESSION {
@@ -102,7 +111,7 @@ static inline ETWS_TABLE *etws_table(BOOLEAN create)
         return g_etws_table;
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES attributes;
-    RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\EtwSessions");
+    RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\EtwSessionsV2");
     InitializeObjectAttributes(&attributes, &name, OBJ_OPENIF, nullptr, nullptr);
     LARGE_INTEGER size;
     size.QuadPart = sizeof(ETWS_TABLE);
@@ -117,7 +126,15 @@ static inline ETWS_TABLE *etws_table(BOOLEAN create)
     if (!NT_SUCCESS(status))
         return nullptr;
     ETWS_TABLE *table = base;
-    __sync_val_compare_and_swap((volatile LONG *)&table->Magic, 0, ETWS_MAGIC);
+    if (view < sizeof(*table)) {
+        NtUnmapViewOfSection(NtCurrentProcess(), base);
+        return nullptr;
+    }
+    LONG magic = __sync_val_compare_and_swap((volatile LONG *)&table->Magic, 0, ETWS_MAGIC);
+    if (magic && magic != ETWS_MAGIC) {
+        NtUnmapViewOfSection(NtCurrentProcess(), base);
+        return nullptr;
+    }
     PVOID previous = __sync_val_compare_and_swap((PVOID volatile *)&g_etws_table, (PVOID)nullptr, (PVOID)table);
     if (previous) {
         NtUnmapViewOfSection(NtCurrentProcess(), base);
@@ -177,6 +194,20 @@ static inline BOOLEAN etws_passes(UCHAR level, ULONGLONG keyword, UCHAR enabled_
     if (keyword && ((any && !(keyword & any)) || (keyword & all) != all))
         return FALSE;
     return TRUE;
+}
+
+/* The reserved TraceLogging channel has no manifest-assigned event IDs. */
+static inline BOOLEAN etws_event_id_passes(const ETWS_EVENT_ID_FILTER *filter, USHORT id, UCHAR channel)
+{
+    if (!filter->Count || channel == 11)
+        return TRUE;
+    ULONG count = filter->Count;
+    if (count > ETWS_MAX_EVENT_IDS)
+        return FALSE;
+    for (ULONG i = 0; i < count; i++)
+        if (filter->Ids[i] == id)
+            return filter->In != FALSE;
+    return !filter->In;
 }
 
 #endif

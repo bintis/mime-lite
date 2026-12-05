@@ -621,6 +621,7 @@ UINT_PTR TimerSet(W32THREAD *t, HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC p
     tm->Proc = proc;
     tm->System = system;
     tm->Due = now_ms() + elapse;
+    t->TimerDueValid = FALSE;
     QueueWake(t, 0);
     return hwnd ? (id ? id : 1) : id;
 }
@@ -629,6 +630,7 @@ BOOLEAN TimerKill(W32THREAD *t, HWND hwnd, UINT_PTR id, BOOLEAN system)
 {
     TIMER *tm = find_timer(t, hwnd, id, system);
     if (tm) {
+        tm->Thread->TimerDueValid = FALSE;
         RemoveEntryList(&tm->Links);
         W32Free(tm);
     }
@@ -642,6 +644,20 @@ UINT_PTR NTAPI NtUserSetTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC pro
     UserLeave();
     (void)tolerance;
     return result;
+}
+
+/* user32 runs the procedure of a WM_TIMER only when a timer of the process was set with it, as ValidateTimerCallback. */
+BOOL NTAPI NtUserValidateTimerCallback(LPARAM proc)
+{
+    UserEnter();
+    W32THREAD *self = W32GetThread();
+    BOOL valid = FALSE;
+    for (PLIST_ENTRY e = g_timers.Flink; self && e != &g_timers && !valid; e = e->Flink) {
+        TIMER *tm = CONTAINING_RECORD(e, TIMER, Links);
+        valid = !tm->System && tm->Thread && tm->Thread->Process == self->Process && (LPARAM)tm->Proc == proc;
+    }
+    UserLeave();
+    return valid;
 }
 
 BOOL NTAPI NtUserKillTimer(HWND hwnd, UINT_PTR id)
@@ -659,6 +675,7 @@ void TimerRemoveWindow(WND *w)
         TIMER *tm = CONTAINING_RECORD(e, TIMER, Links);
         e = e->Flink;
         if (tm->Hwnd == h) {
+            tm->Thread->TimerDueValid = FALSE;
             RemoveEntryList(&tm->Links);
             W32Free(tm);
         }
@@ -671,6 +688,7 @@ void TimerRemoveThread(W32THREAD *t)
         TIMER *tm = CONTAINING_RECORD(e, TIMER, Links);
         e = e->Flink;
         if (tm->Thread == t) {
+            tm->Thread->TimerDueValid = FALSE;
             RemoveEntryList(&tm->Links);
             W32Free(tm);
         }
@@ -679,12 +697,16 @@ void TimerRemoveThread(W32THREAD *t)
 
 LONG64 TimerNextDue(W32THREAD *t)
 {
+    if (t->TimerDueValid)
+        return t->TimerDue;
     LONG64 best = -1;
     for (PLIST_ENTRY e = g_timers.Flink; e != &g_timers; e = e->Flink) {
         TIMER *tm = CONTAINING_RECORD(e, TIMER, Links);
         if (tm->Thread == t && (best < 0 || (LONG64)tm->Due < best))
             best = (LONG64)tm->Due;
     }
+    t->TimerDue = best;
+    t->TimerDueValid = TRUE;
     return best;
 }
 
@@ -720,9 +742,19 @@ BOOLEAN TimerGetMessage(W32THREAD *t, HWND hwnd, UINT min, UINT max, BOOLEAN rem
     if (!user && !system)
         return FALSE;
     ULONG64 now = now_ms();
+    LONG64 due = TimerNextDue(t);
+    if (due < 0 || (ULONG64)due > now)
+        return FALSE;
     for (PLIST_ENTRY e = g_timers.Flink; e != &g_timers; e = e->Flink) {
         TIMER *tm = CONTAINING_RECORD(e, TIMER, Links);
-        if (tm->Thread != t || tm->Due > now || !hwnd_matches(tm->Hwnd, hwnd) || !(tm->System ? system : user))
+        if (tm->Thread != t || tm->Due > now)
+            continue;
+        if (tm->System && ShellFlashTimer(t, tm->Hwnd, tm->Id)) {
+            tm->Due = now + tm->Elapse;
+            t->TimerDueValid = FALSE;
+            continue;
+        }
+        if (!hwnd_matches(tm->Hwnd, hwnd) || !(tm->System ? system : user))
             continue;
         out->hwnd = tm->Hwnd;
         out->message = tm->System ? WM_SYSTIMER : WM_TIMER;
@@ -732,6 +764,7 @@ BOOLEAN TimerGetMessage(W32THREAD *t, HWND hwnd, UINT min, UINT max, BOOLEAN rem
         out->pt = InputCursorPos;
         if (remove) {
             tm->Due = now + tm->Elapse;
+            t->TimerDueValid = FALSE;
             /* rotate so timers with equal periods take turns. */
             RemoveEntryList(&tm->Links);
             InsertTailList(&g_timers, &tm->Links);
@@ -836,6 +869,7 @@ BOOLEAN MsgPeek(W32THREAD *t, MSG *out, HWND hwnd, UINT min, UINT max, UINT flag
     for (;;) {
         t->LastRead = W32TickCount();
         MsgProcessSent(t);
+        ShellRunPending(t);
         t->WakeBits = 0;
 
 scan_posted:
@@ -1896,28 +1930,113 @@ static void fill_client(WND *w, HDC hdc, HBRUSH hbrush)
         DcLogicalToSurface(dc, &rr, &b);
         RECT sr = {l, t, rr, b};
         DrawBrushRect(dc, &clip, &sr, brush, PATCOPY);
+        dc->Flags |= DC_DREW;
     }
     RgnFree(&clip);
 }
 
-static ULONG system_cursor_for_hit(LONG hit)
+/* the cursor of the system for a place of the frame, which DefWindowProc sets as any program sets a cursor. */
+static HCURSOR system_cursor_for_hit(LONG hit)
 {
     switch (hit) {
     case HTLEFT:
     case HTRIGHT:
-        return MIME_CURSOR_SIZE_WE;
+        return CursorSystem(32644 /* IDC_SIZEWE */);
     case HTTOP:
     case HTBOTTOM:
-        return MIME_CURSOR_SIZE_NS;
+        return CursorSystem(32645 /* IDC_SIZENS */);
     case HTTOPLEFT:
     case HTBOTTOMRIGHT:
-        return MIME_CURSOR_SIZE_NWSE;
+        return CursorSystem(32642 /* IDC_SIZENWSE */);
     case HTTOPRIGHT:
     case HTBOTTOMLEFT:
-        return MIME_CURSOR_SIZE_NESW;
+        return CursorSystem(32643 /* IDC_SIZENESW */);
     default:
-        return MIME_CURSOR_ARROW;
+        return CursorSystem(32512 /* IDC_ARROW */);
     }
+}
+
+/* the windows a WM_PRINT goes on to: the children of w, or the top level windows it owns. */
+static ULONG print_targets(WND *w, BOOLEAN owned, HWND **out)
+{
+    ULONG count = 0;
+    WND *first = owned ? WndDesktop()->FirstChild : w->FirstChild;
+    for (WND *c = first; c; c = c->Next)
+        count++;
+    *out = count ? W32Alloc(count * sizeof(HWND)) : nullptr;
+    if (!*out)
+        return 0;
+    ULONG n = 0;
+    for (WND *c = first; c && n < count; c = c->Next)
+        if ((c->Style & WS_VISIBLE) && !(c->Flags & WNDF_DESTROYING) && (!owned || c->Owner == w))
+            (*out)[n++] = WndHandle(c);
+    return n;
+}
+
+/* each child or owned window prints at its place in w's window, the children in the order of the list. */
+static void print_others(WND *w, HDC hdc, POINT base, ULONG flags, BOOLEAN owned)
+{
+    HWND *list;
+    ULONG n = print_targets(w, owned, &list);
+    for (ULONG i = 0; i < n; i++) {
+        WND *c = WndLookup(list[i]);
+        if (!c)
+            continue;
+        int saved = NtGdiSaveDC(hdc);
+        if (!saved)
+            break;
+        NtGdiSetWindowOrgEx(hdc, base.x - c->WindowRect.left, base.y - c->WindowRect.top, nullptr);
+        if (!owned && !(c->Class && (c->Class->Style & CS_PARENTDC)))
+            NtGdiIntersectClipRect(hdc, 0, 0, c->WindowRect.right - c->WindowRect.left,
+                                   c->WindowRect.bottom - c->WindowRect.top);
+        UserReference(&c->Header);
+        MsgSend(c, WM_PRINT, (WPARAM)hdc, flags);
+        UserDereference(&c->Header);
+        NtGdiRestoreDC(hdc, saved);
+    }
+    W32Free(list);
+}
+
+/*
+ * as win32kfull's xxxDWPPrint: the frame, then the client area at its place in the window through WM_ERASEBKGND and
+ * WM_PRINTCLIENT, then the children with their frames and backgrounds, then the owned windows. the origin of the
+ * context is the window's top left corner.
+ */
+static LRESULT print_window(WND *w, HDC hdc, ULONG flags)
+{
+    if ((flags & PRF_CHECKVISIBLE) && !WndIsVisible(w))
+        return 0;
+    if (flags & PRF_NONCLIENT) {
+        DC *dc = DcLookup(hdc);
+        if (dc)
+            FramePrint(w, dc);
+    }
+    if (!(flags & PRF_CLIENT))
+        return 1;
+    int saved = NtGdiSaveDC(hdc);
+    if (!saved)
+        return 0;
+    DC *dc = DcLookup(hdc);
+    POINT org = dc ? dc->State.WindowOrg : (POINT){0, 0};
+    if (flags & PRF_NONCLIENT)
+        NtGdiSetWindowOrgEx(hdc, org.x + w->WindowRect.left - w->ClientRect.left,
+                            org.y + w->WindowRect.top - w->ClientRect.top, nullptr);
+    NtGdiIntersectClipRect(hdc, 0, 0, w->ClientRect.right - w->ClientRect.left,
+                           w->ClientRect.bottom - w->ClientRect.top);
+    UserReference(&w->Header);
+    if (flags & PRF_ERASEBKGND)
+        MsgSend(w, WM_ERASEBKGND, (WPARAM)hdc, 0);
+    if (!w->Header.Destroyed)
+        MsgSend(w, WM_PRINTCLIENT, (WPARAM)hdc, flags);
+    NtGdiRestoreDC(hdc, saved);
+    POINT base = {org.x + w->WindowRect.left, org.y + w->WindowRect.top};
+    if ((flags & PRF_CHILDREN) && !w->Header.Destroyed)
+        print_others(w, hdc, base, (flags & ~(PRF_CHECKVISIBLE | PRF_NONCLIENT | PRF_ERASEBKGND)) | PRF_NONCLIENT |
+                     PRF_ERASEBKGND, FALSE);
+    if ((flags & PRF_OWNED) && !w->Header.Destroyed)
+        print_others(w, hdc, base, flags, TRUE);
+    UserDereference(&w->Header);
+    return 1;
 }
 
 static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN user)
@@ -1925,6 +2044,15 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     UINT dpi = WndFrameDpi(w);
     switch (msg) {
     case WM_NCCREATE:
+        if (w->CreateName) {
+            W32Free(w->Text);
+            w->Text = w->CreateName;
+            w->TextLength = w->CreateNameChars;
+            w->CreateName = nullptr;
+            w->CreateNameChars = 0;
+            if (WndIsTopLevel(w))
+                WndUpdateHostConfig(w, FALSE);
+        }
         return TRUE;
 
     case WM_NCCALCSIZE: {
@@ -1937,7 +2065,11 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         LONG bar = 0;
         if (!(w->Style & WS_CHILD) && !(w->Style & WS_MINIMIZE))
             bar = MenuBarCompute(w, inner.left - r.left, inner.top - r.top, inner.right - inner.left);
-        FrameClientFromWindow(&r, w->Style, w->ExStyle, dpi);
+        /* the rectangle is in the coordinates of the parent, the other way round when the parent is mirrored. */
+        DWORD ex_style = w->ExStyle;
+        if (w->Parent && w->Parent != WndDesktop() && (w->Parent->ExStyle & WS_EX_LAYOUTRTL))
+            ex_style ^= WS_EX_LEFTSCROLLBAR;
+        FrameClientFromWindow(&r, w->Style, ex_style, dpi);
         if (bar) {
             r.top += bar;
             if (r.bottom < r.top)
@@ -1982,6 +2114,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_NCPAINT:
         FramePaint(w);
         return 0;
+
+    case WM_PRINT:
+        return print_window(w, (HDC)wparam, (ULONG)lparam);
 
     case WM_GETTITLEBARINFOEX: {
         TITLEBARINFOEX info;
@@ -2040,7 +2175,7 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         LONG hit = (SHORT)LOWORD(lparam);
         if (HIWORD(lparam) && hit >= HTLEFT && hit <= HTBOTTOMRIGHT) {
             /* whatever the frame is: a program that answers the hit test of a border itself gets the cursor too. */
-            HostSetCursor(w->Style & WS_MAXIMIZE ? MIME_CURSOR_ARROW : system_cursor_for_hit(hit));
+            CursorSet(system_cursor_for_hit(w->Style & WS_MAXIMIZE ? HTNOWHERE : hit));
             return TRUE;
         }
         if ((w->Style & WS_CHILD) && w->Parent && WndIsChildOf(w, WndDesktop()) && w->Parent->Thread == w->Thread) {
@@ -2048,7 +2183,7 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
                 return TRUE;
         }
         if (!HIWORD(lparam)) {
-            HostSetCursor(MIME_CURSOR_ARROW);
+            CursorSet(system_cursor_for_hit(HTNOWHERE));
             return FALSE;
         }
         if (hit == HTCLIENT) {
@@ -2063,7 +2198,7 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
                 HostBeep(MB_OK);
             return TRUE;
         }
-        HostSetCursor(system_cursor_for_hit(hit));
+        CursorSet(system_cursor_for_hit(hit));
         return TRUE;
     }
 

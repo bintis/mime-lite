@@ -432,6 +432,8 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, P
     PKTHREAD thread = KiCurrentThread();
     if (interval && interval->QuadPart == 0) {
         /* a zero delay yields to threads of equal priority, or delivers pending user apcs when alertable. */
+        if (!alertable && !__atomic_load_n(&KiReadySummary, __ATOMIC_RELAXED))
+            return STATUS_NO_YIELD_PERFORMED;
         ULONG64 s = KiAcquireDispatcherLock();
         if (mode == UserMode && alertable && (!IsListEmpty(&thread->ApcListHead[UserMode]) || thread->Alerted[UserMode])) {
             BOOLEAN apc = !IsListEmpty(&thread->ApcListHead[UserMode]);

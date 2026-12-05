@@ -3069,19 +3069,21 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         return complete(irp, STATUS_SUCCESS, need);
     }
     case IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: {
-        /* numberOfDiskExtents, then the extents: disk number, offset, length. */
-        ULONG need = sizeof(ULONG) + 3 * sizeof(LONGLONG);
-        if (length < need)
-            return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        ULONG *count = (ULONG *)irp->UserBuffer;
-        LONGLONG *extent = (LONGLONG *)(count + 1);
-        *count = 1;
-        extent[0] = (LONGLONG)vol->HostVolume;
-        extent[1] = 0;
-        NTSTATUS status = volume_bytes(vol, (ULONGLONG *)&extent[2]);
+        /* VOLUME_DISK_EXTENTS with one DISK_EXTENT at byte 8 (also for WoW64). */
+        struct {
+            ULONG Count, Pad1, DiskNumber, Pad2;
+            LONGLONG StartingOffset;
+            ULONGLONG ExtentLength;
+        } *out = irp->UserBuffer;
+        if (length < sizeof(*out))
+            return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(*out));
+        ULONGLONG bytes;
+        NTSTATUS status = volume_bytes(vol, &bytes);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
-        return complete(irp, STATUS_SUCCESS, need);
+        ULONG disk = vol->HostVolume >= MIME_FS_VOLUME_DRIVE ? vol->HostVolume - MIME_FS_VOLUME_DRIVE : vol->HostVolume;
+        *out = (typeof(*out)){.Count = 1, .DiskNumber = disk, .ExtentLength = bytes};
+        return complete(irp, STATUS_SUCCESS, sizeof(*out));
     }
     default:
         return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);

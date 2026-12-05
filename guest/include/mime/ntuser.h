@@ -288,6 +288,7 @@ enum {
     MIME_HWNDPARAM_PRESENTLAYER,        /* MIME_PRESENT_LAYER pointer: where the image the window presents lies in its top level window. */
     MIME_HWNDPARAM_GETTITLEBARINFO,     /* TITLEBARINFO or TITLEBARINFOEX pointer, told apart by cbSize. */
     MIME_HWNDPARAM_DIRECTPROC,          /* MIME_DIRECT_PROC pointer: whether user32 calls the procedure itself. */
+    MIME_HWNDPARAM_GETCLASSDWORD,       /* byte offset into the class extra bytes -> a DWORD. */
 };
 
 /* what MIME_HWNDPARAM_DPICONVERT converts a point between. */
@@ -802,6 +803,7 @@ enum {
     MIME_TRAYOP_DELETE,
     MIME_TRAYOP_MENU,
     MIME_TRAYOP_MENU_RESULT,
+    MIME_TRAYOP_GET_RECT, /* reads Key from request, writes the known icon anchor as a RECT at its start. */
 };
 
 typedef struct MIME_TRAY_REQUEST {
@@ -949,6 +951,25 @@ W32KAPI UINT NTAPI NtUserGetRawInputDeviceList(PRAWINPUTDEVICELIST list, PUINT c
 W32KAPI UINT NTAPI NtUserGetRawInputDeviceInfo(HANDLE device, UINT command, PVOID data, PUINT size);
 W32KAPI BOOL NTAPI NtUserAttachThreadInput(DWORD attach, DWORD to, BOOL do_attach);
 W32KAPI BOOL NTAPI NtUserIsTouchWindow(HWND hwnd, PULONG flags);
+W32KAPI BOOL NTAPI NtUserModifyWindowTouchCapability(HWND hwnd, ULONG flags, BOOL enable);
+W32KAPI BOOL NTAPI NtUserShowOwnedPopups(HWND hwnd, BOOL show);
+W32KAPI BOOL NTAPI NtUserLogicalToPerMonitorDPIPhysicalPoint(HWND hwnd, POINT *point);
+W32KAPI BOOL NTAPI NtUserPerMonitorDPIPhysicalToLogicalPoint(HWND hwnd, POINT *point);
+W32KAPI BOOL NTAPI NtUserBlockInput(BOOL block);
+W32KAPI int NTAPI NtUserExcludeUpdateRgn(HDC dc, HWND hwnd);
+W32KAPI BOOL NTAPI NtUserRegisterShellHookWindow(HWND hwnd);
+W32KAPI BOOL NTAPI NtUserDeregisterShellHookWindow(HWND hwnd);
+W32KAPI BOOL NTAPI NtUserFlashWindowEx(const FLASHWINFO *info);
+W32KAPI BOOL NTAPI NtUserScrollDC(HDC dc, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN update,
+                                  RECT *update_rect);
+W32KAPI int NTAPI NtUserScrollWindowEx(HWND hwnd, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN update,
+                                       RECT *update_rect, UINT flags);
+W32KAPI BOOL NTAPI NtUserSetImeHotKey(ULONG id, UINT modifiers, UINT vk, HKL layout, ULONG action);
+W32KAPI BOOL NTAPI NtUserGetImeHotKey(ULONG id, UINT *modifiers, UINT *vk, HKL *layout);
+W32KAPI BOOL NTAPI NtUserLogicalToPhysicalPoint(HWND hwnd, POINT *point);
+W32KAPI BOOL NTAPI NtUserPhysicalToLogicalPoint(HWND hwnd, POINT *point);
+W32KAPI BOOL NTAPI NtUserSetGestureConfig(HWND hwnd, DWORD reserved, UINT count, const DWORD *configs, UINT size);
+W32KAPI BOOL NTAPI NtUserGetPointerDeviceRects(HANDLE device, RECT *device_rect, RECT *display_rect);
 W32KAPI BOOL NTAPI NtUserSetProp(HWND hwnd, ATOM atom, HANDLE data);
 W32KAPI HANDLE NTAPI NtUserGetProp(HWND hwnd, ATOM atom);
 W32KAPI HANDLE NTAPI NtUserRemoveProp(HWND hwnd, ATOM atom);
@@ -958,6 +979,9 @@ W32KAPI ULONG_PTR NTAPI NtUserCallNoParam(ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallOneParam(ULONG_PTR param, ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallTwoParam(ULONG_PTR param1, ULONG_PTR param2, ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallHwnd(HWND hwnd, ULONG routine);
+W32KAPI BOOL NTAPI NtUserLockWindowUpdate(HWND hwnd);
+W32KAPI BOOL NTAPI NtUserValidateTimerCallback(LPARAM proc);
+W32KAPI HWND NTAPI NtUserRealChildWindowFromPoint(HWND hwnd, POINT pt);
 W32KAPI ULONG_PTR NTAPI NtUserCallHwndParam(HWND hwnd, ULONG_PTR param, ULONG routine);
 
 /* ------------------------------------------------------------------ gdi services */
@@ -1094,5 +1118,13 @@ W32KAPI BOOL NTAPI NtGdiGetMiterLimit(HDC dc, DWORD *limit);
 W32KAPI BOOL NTAPI NtGdiWidenPath(HDC dc);
 W32KAPI HPEN NTAPI NtGdiExtCreatePen(ULONG style, ULONG width, ULONG brush_style, ULONG color, ULONG_PTR hatch,
                                      ULONG count, const DWORD *styles);
+W32KAPI BOOL NTAPI NtGdiPlgBlt(HDC dst, const POINT *points, HDC src, int src_x, int src_y, int width, int height,
+                               HBITMAP mask, int mask_x, int mask_y, DWORD bk_color);
+W32KAPI ULONG NTAPI NtGdiGetKerningPairs(HDC dc, ULONG count, PVOID pairs);
+W32KAPI BOOL NTAPI NtGdiGetMonitorID(HDC dc, DWORD bytes, PWSTR id);
+W32KAPI BOOL NTAPI NtGdiSetIcmMode(HDC dc, ULONG kind, ULONG mode);
+W32KAPI DWORD NTAPI NtGdiSetLayout(HDC dc, LONG width, DWORD layout);
+W32KAPI BOOL NTAPI NtUserGetProcessDefaultLayout(DWORD *layout);
+W32KAPI BOOL NTAPI NtUserSetProcessDefaultLayout(DWORD layout);
 
 #endif

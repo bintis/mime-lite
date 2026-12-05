@@ -22,6 +22,8 @@ uint32_t mime_ui_modifiers(void);
  * belongs to a visible window.
  */
 bool mime_ui_surface_point(void *wl_surface, double x, double y, uint32_t *window, int32_t *gx, int32_t *gy);
+/* Maps an SNI host's logical desktop point to the corresponding guest display's physical pixels. */
+bool mime_ui_desktop_point(int32_t x, int32_t y, int32_t *gx, int32_t *gy);
 /* the host surface of a guest window, null when it has none. */
 void *mime_ui_window_surface(uint32_t window);
 

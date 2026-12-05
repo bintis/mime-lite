@@ -40,6 +40,15 @@ static void if_row(const IPH_ADAPTER *a, MIB_IFROW *row)
     for (; a->description[i] && i + 1 < MAXLEN_IFDESCR; i++)
         row->bDescr[i] = a->description[i] < 0x80 ? (UCHAR)a->description[i] : '?';
     row->dwDescrLen = (DWORD)i + 1;
+    row->dwInOctets = (DWORD)a->rx_bytes;
+    row->dwInUcastPkts = (DWORD)(a->rx_packets >= a->rx_multicast ? a->rx_packets - a->rx_multicast : 0);
+    row->dwInNUcastPkts = (DWORD)a->rx_multicast;
+    row->dwInDiscards = (DWORD)a->rx_dropped;
+    row->dwInErrors = (DWORD)a->rx_errors;
+    row->dwOutOctets = (DWORD)a->tx_bytes;
+    row->dwOutUcastPkts = (DWORD)a->tx_packets;
+    row->dwOutDiscards = (DWORD)a->tx_dropped;
+    row->dwOutErrors = (DWORD)a->tx_errors;
 }
 
 DWORD WINAPI GetIfTable(PMIB_IFTABLE table, PULONG size, BOOL order)
@@ -129,6 +138,15 @@ static void if_row2(const IPH_ADAPTER *a, MIB_IF_ROW2 *row)
     row->ConnectionType = NET_IF_CONNECTION_DEDICATED;
     row->TransmitLinkSpeed = a->speed;
     row->ReceiveLinkSpeed = a->speed;
+    row->InOctets = a->rx_bytes;
+    row->InUcastPkts = a->rx_packets >= a->rx_multicast ? a->rx_packets - a->rx_multicast : 0;
+    row->InNUcastPkts = a->rx_multicast;
+    row->InDiscards = a->rx_dropped;
+    row->InErrors = a->rx_errors;
+    row->OutOctets = a->tx_bytes;
+    row->OutUcastPkts = a->tx_packets;
+    row->OutDiscards = a->tx_dropped;
+    row->OutErrors = a->tx_errors;
 }
 
 DWORD NETIOAPI_API_ GetIfTable2Ex(MIB_IF_TABLE_LEVEL level, PMIB_IF_TABLE2 *table)

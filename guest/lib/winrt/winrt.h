@@ -111,18 +111,58 @@ typedef enum WRT_RESULT_KIND {
     WRT_RESULT_NONE,
     WRT_RESULT_BOOL,
     WRT_RESULT_UINT32,
+    WRT_RESULT_UINT64,
     WRT_RESULT_OBJECT,
+    WRT_RESULT_STRING,
 } WRT_RESULT_KIND;
 
+/*
+ * with the iids of its completed and progress handlers, an operation keeps its handlers as agile references, as
+ * Windows::Internal::AsyncBaseFTM does: each is given once, and one that cannot be referenced so is refused.
+ */
 typedef struct WRT_ASYNC_TYPE {
     LPCWSTR Name;
     const IID *Iid;
     WRT_RESULT_KIND Result;
     BOOL Progress;
+    const IID *CompletedIid, *ProgressIid;
 } WRT_ASYNC_TYPE;
 
-/* the object, when there is one, is taken over even on failure. */
+/* the object or the string, when there is one, is taken over even on failure. */
 HRESULT WrtAsyncCompleted(const WRT_ASYNC_TYPE *type, HRESULT error, UINT32 value, IUnknown *object,
                           void **operation);
+HRESULT WrtAsyncCompleted64(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, void **operation);
+HRESULT WrtAsyncCompletedString(const WRT_ASYNC_TYPE *type, HRESULT error, HSTRING string, void **operation);
+
+/*
+ * an operation that runs: the work is called on the thread pool with the operation and the context, and ends it with
+ * WrtAsyncFinish, whose object or string is taken over. cancel, when given, is called once when a Cancel comes while
+ * the operation runs; the work still finishes it, and it ends as canceled. the context is freed with the operation.
+ */
+typedef struct WRT_ASYNC WRT_ASYNC;
+typedef void (*WRT_ASYNC_WORK)(WRT_ASYNC *operation, void *context);
+/* calls the progress handler of an operation with what it reports, the handler and sender referenced. */
+typedef void (*WRT_ASYNC_REPORT)(IUnknown *handler, IInspectable *sender, const void *progress);
+HRESULT WrtAsyncRun(const WRT_ASYNC_TYPE *type, WRT_ASYNC_WORK work, void *context, void (*free_context)(void *),
+                    void (*cancel)(void *), void **operation);
+void WrtAsyncFinish(WRT_ASYNC *operation, HRESULT error, UINT64 value, IUnknown *object, HSTRING string);
+BOOL WrtAsyncCanceled(WRT_ASYNC *operation);
+void WrtAsyncReport(WRT_ASYNC *operation, WRT_ASYNC_REPORT report, const void *progress);
+
+/*
+ * vtables written as arrays: the entries of IInspectable for an object built on WRT_AGILE, and the answer of a
+ * method that is not served. a caller cleans the stack on x64, so one function stands for any signature.
+ */
+HRESULT STDMETHODCALLTYPE WrtSlotQuery(void *This, REFIID riid, void **object);
+ULONG STDMETHODCALLTYPE WrtSlotAddRef(void *This);
+ULONG STDMETHODCALLTYPE WrtSlotRelease(void *This);
+HRESULT STDMETHODCALLTYPE WrtSlotGetIids(void *This, ULONG *count, IID **iids);
+HRESULT STDMETHODCALLTYPE WrtSlotGetRuntimeClassName(void *This, HSTRING *name);
+HRESULT STDMETHODCALLTYPE WrtSlotGetTrustLevel(void *This, TrustLevel *level);
+HRESULT STDMETHODCALLTYPE WrtSlotNotImplemented(void);
+#define WRT_SLOTS_INSPECTABLE                                                                                          \
+    (const void *)WrtSlotQuery, (const void *)WrtSlotAddRef, (const void *)WrtSlotRelease,                             \
+        (const void *)WrtSlotGetIids, (const void *)WrtSlotGetRuntimeClassName, (const void *)WrtSlotGetTrustLevel
+#define WRT_SLOT_NONE ((const void *)WrtSlotNotImplemented)
 
 #endif

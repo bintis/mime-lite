@@ -683,22 +683,24 @@ static BOOLEAN begin_draw(HDC hdc, DRAW_CONTEXT *ctx)
     RgnInit(&ctx->Clip);
     if (!ctx->Dc || !ctx->Dc->Surface)
         return FALSE;
+    if (DcHoldsStockBitmap(ctx->Dc))
+        return TRUE;
     return DcGetClip(ctx->Dc, &ctx->Clip);
 }
 
 static void end_draw(DRAW_CONTEXT *ctx, const RECT *touched)
 {
-    if (ctx->Dc && ctx->Dc->Surface && touched)
+    if (ctx->Dc && ctx->Dc->Surface && touched) {
+        if (!RectEmpty(touched))
+            ctx->Dc->Flags |= DC_DREW;
         SurfaceMarkDrawn(ctx->Dc->Surface, touched, &ctx->Clip);
+    }
     RgnFree(&ctx->Clip);
 }
 
 static RECT logical_rect_to_surface(DC *dc, LONG left, LONG top, LONG right, LONG bottom)
 {
-    DcLogicalToSurface(dc, &left, &top);
-    DcLogicalToSurface(dc, &right, &bottom);
-    RECT r = {W32Min(left, right), W32Min(top, bottom), W32Max(left, right), W32Max(top, bottom)};
-    return r;
+    return DcRectToSurface(dc, left, top, right, bottom);
 }
 
 /* rectangles, ellipses and round rectangles include their right and bottom edges in the advanced mode. */
@@ -748,7 +750,7 @@ static BOOLEAN blt_scales(HDC hdst, HDC hsrc)
 {
     UserEnter();
     DC *d = DcLookup(hdst), *s = hsrc ? DcLookup(hsrc) : nullptr;
-    BOOLEAN scaled = (d && DcIsScaled(d)) || (s && DcIsScaled(s));
+    BOOLEAN scaled = (d && (DcIsScaled(d) || DcMirrorWidth(d))) || (s && DcIsScaled(s));
     UserLeave();
     return scaled;
 }
@@ -769,6 +771,8 @@ BOOL NTAPI NtGdiBitBlt(HDC hdst, int x, int y, int width, int height, HDC hsrc, 
         if (!uses_src) {
             r = logical_rect_to_surface(ctx.Dc, x, y, x + width, y + height);
             DrawBrushRect(ctx.Dc, &ctx.Clip, &r, ctx.Dc->State.Brush, rop);
+            ok = TRUE;
+        } else if (src && DcHoldsStockBitmap(src)) {
             ok = TRUE;
         } else if (src && src->Surface) {
             LONG dx = x, dy = y, sx = src_x, sy = src_y;
@@ -814,6 +818,24 @@ static BOOL stretch_blt(HDC hdst, int x, int y, int width, int height, HDC hsrc,
         LONG x0 = x, y0 = y, x1 = x + width, y1 = y + height;
         DcLogicalToSurface(ctx.Dc, &x0, &y0);
         DcLogicalToSurface(ctx.Dc, &x1, &y1);
+        /*
+         * measured on windows 11: a mirrored dc shows the bits mirrored over the mirror of the rectangle, and with
+         * LAYOUT_BITMAPORIENTATIONPRESERVED or NOMIRRORBITMAP as they are, one pixel to the left of it.
+         */
+        if (DcMirrorWidth(ctx.Dc) && ((ctx.Dc->State.Layout & LAYOUT_BITMAPORIENTATIONPRESERVED) || (rop & NOMIRRORBITMAP))) {
+            LONG t = x0;
+            x0 = x1;
+            x1 = t;
+        }
+        /* measured on windows 11: a destination the other way round covers its start and not its end. */
+        if (x0 > x1) {
+            x0++;
+            x1++;
+        }
+        if (y0 > y1) {
+            y0++;
+            y1++;
+        }
         LONG sx0 = src_x, sy0 = src_y, sx1 = src_x + src_width, sy1 = src_y + src_height;
         DcLogicalToSurface(src, &sx0, &sy0);
         DcLogicalToSurface(src, &sx1, &sy1);
@@ -853,6 +875,82 @@ BOOL NTAPI NtGdiAlphaBlend(HDC hdst, int x, int y, int width, int height, HDC hs
     }
     end_draw(&ctx, &dirty);
     UserLeave();
+    return ok;
+}
+
+/*
+ * PlgBlt: the source rectangle lands on the parallelogram of three corners, upper left, upper right and lower left.
+ * each pixel of it takes the source pixel its centre falls in, and a monochrome mask keeps only the pixels it has a 1
+ * for.
+ */
+BOOL NTAPI NtGdiPlgBlt(HDC hdst, const POINT *user_points, HDC hsrc, int src_x, int src_y, int width, int height,
+                       HBITMAP mask, int mask_x, int mask_y, DWORD bk_color)
+{
+    POINT pt[3];
+    if (!user_points || !NT_SUCCESS(MimeCopyFromUser(pt, (PVOID)user_points, sizeof(pt))))
+        return FALSE;
+    UserEnter();
+    DRAW_CONTEXT ctx;
+    BOOL ok = FALSE;
+    RECT dirty = {0, 0, 0, 0};
+    DC *src = hsrc ? DcLookup(hsrc) : nullptr;
+    SURFACE *m = mask ? SurfaceLookup(mask) : nullptr;
+    BOOLEAN usable = src && src->Surface && width && height && (!mask || (m && m->Bpp == 1));
+    if (usable && begin_draw(hdst, &ctx)) {
+        DC *dc = ctx.Dc;
+        SURFACE *ds = dc->Surface, *ss = src->Surface;
+        if ((!ds->Bits && !SurfaceEnsureBits(ds)) || (!ss->Bits && !SurfaceEnsureBits(ss)) ||
+            (m && !m->Bits && !SurfaceEnsureBits(m))) {
+            end_draw(&ctx, &dirty);
+            UserLeave();
+            return FALSE;
+        }
+        LONG sx = src_x, sy = src_y;
+        DcLogicalToSurface(src, &sx, &sy);
+        if (ScreenIsSurface(ss))
+            ScreenComposeFor(ss, &(RECT){sx, sy, sx + width, sy + height});
+        for (int i = 0; i < 3; i++)
+            DcLogicalToSurface(dc, &pt[i].x, &pt[i].y);
+        double ax = pt[0].x, ay = pt[0].y, ux = pt[1].x - ax, uy = pt[1].y - ay, vx = pt[2].x - ax, vy = pt[2].y - ay;
+        double det = ux * vy - uy * vx;
+        POINT far = {pt[1].x + pt[2].x - pt[0].x, pt[1].y + pt[2].y - pt[0].y};
+        RECT box = {W32Min(W32Min(pt[0].x, pt[1].x), W32Min(pt[2].x, far.x)), W32Min(W32Min(pt[0].y, pt[1].y), W32Min(pt[2].y, far.y)),
+                    W32Max(W32Max(pt[0].x, pt[1].x), W32Max(pt[2].x, far.x)), W32Max(W32Max(pt[0].y, pt[1].y), W32Max(pt[2].y, far.y))};
+        for (ULONG i = 0; det != 0 && i < ctx.Clip.Count; i++) {
+            RECT r;
+            if (!RectIntersect(&r, &ctx.Clip.Rects[i], &box))
+                continue;
+            for (LONG py = r.top; py < r.bottom; py++) {
+                for (LONG px = r.left; px < r.right; px++) {
+                    double dx = px + 0.5 - ax, dy = py + 0.5 - ay;
+                    double u = (dx * vy - dy * vx) / det, v = (ux * dy - uy * dx) / det;
+                    if (u < 0 || u >= 1 || v < 0 || v >= 1)
+                        continue;
+                    LONG ox = (LONG)(u * width), oy = (LONG)(v * height);
+                    if (m) {
+                        LONG mx = mask_x + ox, my = mask_y + oy;
+                        if (mx < 0 || my < 0 || mx >= m->Width || my >= m->Height || !(SurfaceGetPixel(m, mx, my) & 0xFFFFFF))
+                            continue;
+                    }
+                    LONG qx = sx + ox, qy = sy + oy;
+                    if (qx < 0 || qy < 0 || qx >= ss->Width || qy >= ss->Height)
+                        continue;
+                    ULONG px_val = SurfaceGetPixel(ss, qx, qy);
+                    if (ss->Bpp == 1 && ds->Bpp != 1)
+                        px_val = ColorToPixel((px_val & 0xFFFFFF) ? dc->State.BkColor : dc->State.TextColor);
+                    SurfacePutPixel(ds, px, py, px_val & 0xFFFFFF);
+                }
+            }
+        }
+        dirty = box;
+        ok = det != 0;
+    } else if (usable && ctx.Dc) {
+        ok = TRUE;
+    }
+    if (usable)
+        end_draw(&ctx, &dirty);
+    UserLeave();
+    (void)bk_color;
     return ok;
 }
 
@@ -1283,7 +1381,7 @@ COLORREF NTAPI NtGdiGetPixel(HDC hdc, int x, int y)
     UserEnter();
     DC *dc = DcLookup(hdc);
     COLORREF result = CLR_INVALID;
-    if (dc && dc->Surface) {
+    if (dc && dc->Surface && !DcHoldsStockBitmap(dc)) {
         LONG sx = x, sy = y;
         DcLogicalToSurface(dc, &sx, &sy);
         if (RgnPtIn(&dc->VisRgn, sx, sy) && sx < dc->Surface->Width && sy < dc->Surface->Height) {
@@ -1337,8 +1435,14 @@ static BOOL fill_region(HDC hdc, HRGN region, HBRUSH hbrush, int frame_w, int fr
             RgnFree(&copy);
         } else {
             LONG ox = 0, oy = 0;
-            DcLogicalToSurface(ctx.Dc, &ox, &oy);
+            DcLogicalToDevice(ctx.Dc, &ox, &oy);
             RgnOffset(&area, ox, oy);
+            /* measured on windows 11: a mirrored dc fills a region one pixel left of its mirror image. */
+            if (DcMirrorWidth(ctx.Dc)) {
+                DcMirrorRegion(ctx.Dc, &area);
+                RgnOffset(&area, -1, 0);
+            }
+            RgnOffset(&area, ctx.Dc->Origin.x, ctx.Dc->Origin.y);
         }
         RgnCombine(&ctx.Clip, &ctx.Clip, &area, RGN_AND);
         if (invert)

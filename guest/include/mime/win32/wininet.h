@@ -754,4 +754,6 @@ INTERNETAPI_(HINTERNET) GopherOpenFileW(HINTERNET connect, LPCWSTR locator, LPCW
 BOOLAPI GopherGetAttributeW(HINTERNET connect, LPCWSTR locator, LPCWSTR name, LPBYTE buffer, DWORD length,
                             LPDWORD returned, GOPHER_ATTRIBUTE_ENUMERATOR enumerator, DWORD_PTR context);
 
+#define INTERNET_OPTION_ENABLE_HTTP_PROTOCOL 148
+#define HTTP_PROTOCOL_FLAG_HTTP2 0x2
 #endif

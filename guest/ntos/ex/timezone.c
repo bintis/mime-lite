@@ -253,38 +253,66 @@ void ExInitializeTimeZone(void)
         KiLogPrintf("time zone: no thread to follow daylight time");
 }
 
-/*
- * SystemCurrentTimeZoneInformation: windows' RTL_TIME_ZONE_INFORMATION, the bias, the two names and the two rules of
- * TimeZoneInformation as the kernel loaded them.
- */
-NTSTATUS ExQueryTimeZoneInformation(PVOID info, ULONG length, PULONG returned)
+/* Registry rules are SYSTEMTIME; NT returns TIME_FIELDS with the weekday last. */
+typedef struct TZ_FIELDS {
+    SHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday;
+} TZ_FIELDS;
+
+static TZ_FIELDS rule_fields(const TZ_DATE *d)
+{
+    return (TZ_FIELDS){(SHORT)d->Year, (SHORT)d->Month, (SHORT)d->Day, (SHORT)d->Hour, (SHORT)d->Minute,
+                       (SHORT)d->Second, (SHORT)d->Milliseconds, (SHORT)d->DayOfWeek};
+}
+
+/* The dynamic block appends the registry key name and daylight-disabled flag to the current zone. */
+static NTSTATUS query_time_zone(BOOLEAN dynamic, PVOID info, ULONG length, PULONG returned)
 {
     struct {
         LONG Bias;
         WCHAR StandardName[32];
-        TZ_DATE StandardStart;
+        TZ_FIELDS StandardStart;
         LONG StandardBias;
         WCHAR DaylightName[32];
-        TZ_DATE DaylightStart;
+        TZ_FIELDS DaylightStart;
         LONG DaylightBias;
+        WCHAR TimeZoneKeyName[128];
+        BOOLEAN DynamicDaylightTimeDisabled;
     } out;
+    static_assert(offsetof(typeof(out), TimeZoneKeyName) == 172 && sizeof(out) == 432);
     memset(&out, 0, sizeof(out));
     TZ_RULES rules;
     if (load_rules(&rules)) {
         out.Bias = rules.Bias;
-        out.StandardStart = rules.StandardDate;
+        out.StandardStart = rule_fields(&rules.StandardDate);
         out.StandardBias = rules.StandardBias;
-        out.DaylightStart = rules.DaylightDate;
+        out.DaylightStart = rule_fields(&rules.DaylightDate);
         out.DaylightBias = rules.DaylightBias;
     }
     ULONG type = 0, size = sizeof(out.StandardName) - sizeof(WCHAR);
     CmQueryValue(KEY_TIME_ZONE, L"StandardName", &type, out.StandardName, &size);
     size = sizeof(out.DaylightName) - sizeof(WCHAR);
     CmQueryValue(KEY_TIME_ZONE, L"DaylightName", &type, out.DaylightName, &size);
-    ULONG need = sizeof(out);
+    ULONG need = offsetof(typeof(out), TimeZoneKeyName);
+    if (dynamic) {
+        size = sizeof(out.TimeZoneKeyName) - sizeof(WCHAR);
+        CmQueryValue(KEY_TIME_ZONE, L"TimeZoneKeyName", &type, out.TimeZoneKeyName, &size);
+        LONG disabled;
+        out.DynamicDaylightTimeDisabled = read_dword(L"DynamicDaylightTimeDisabled", &disabled) && disabled != 0;
+        need = sizeof(out);
+    }
     if (returned)
         KiCopyToUser(returned, &need, sizeof(need));
-    if (length != need)
+    if (dynamic ? length < need : length != need)
         return STATUS_INFO_LENGTH_MISMATCH;
     return KiCopyToUser(info, &out, need);
+}
+
+NTSTATUS ExQueryTimeZoneInformation(PVOID info, ULONG length, PULONG returned)
+{
+    return query_time_zone(FALSE, info, length, returned);
+}
+
+NTSTATUS ExQueryDynamicTimeZoneInformation(PVOID info, ULONG length, PULONG returned)
+{
+    return query_time_zone(TRUE, info, length, returned);
 }

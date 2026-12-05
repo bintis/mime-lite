@@ -123,6 +123,8 @@ NTSYSCALLAPI NTSTATUS NTAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLAS
 NTSYSCALLAPI NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER counter, PLARGE_INTEGER frequency);
 NTSYSCALLAPI NTSTATUS NTAPI NtQuerySection(HANDLE handle, ULONG klass, PVOID info, SIZE_T length, PSIZE_T returned);
 NTSYSCALLAPI NTSTATUS NTAPI NtQuerySymbolicLinkObject(HANDLE handle, PUNICODE_STRING target, PULONG returned);
+NTSYSCALLAPI NTSTATUS NTAPI NtPowerInformation(ULONG level, PVOID input, ULONG input_length, PVOID output, ULONG output_length);
+NTSYSCALLAPI NTSTATUS NTAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS klass, PVOID input, ULONG input_length, PVOID info, ULONG length, PULONG returned);
 NTSYSCALLAPI NTSTATUS NTAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS klass, PVOID info, ULONG length, PULONG returned);
 NTSYSCALLAPI NTSTATUS NTAPI NtQuerySystemEnvironmentValueEx(PUNICODE_STRING name, PGUID guid, PVOID buffer, PULONG size,
                                                             PULONG attributes);

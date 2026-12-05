@@ -255,6 +255,27 @@ ULONG64 ese_next_stamp(INSTANCE *inst)
 
 JET_ERR ese_commit(SESSION *sess, JET_GRBIT grbit)
 {
+    /* This engine persists snapshots synchronously: flush pending lazy commits before reporting completion. */
+    if (!sess->level && (grbit & (JET_bitWaitLastLevel0Commit | JET_bitWaitAllLevel0Commit))) {
+        for (DB *db = sess->inst->dbs; db; db = db->next) {
+            if (db->dirty) {
+                JET_ERR err = ese_save_db(db, FALSE);
+                if (err < JET_errSuccess)
+                    return err;
+            }
+            if (!db->readonly && db->path[0]) {
+                HANDLE file = CreateFileW(db->path, GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (file == INVALID_HANDLE_VALUE)
+                    return JET_errFileAccessDenied;
+                BOOL flushed = FlushFileBuffers(file);
+                CloseHandle(file);
+                if (!flushed)
+                    return JET_errDiskIO;
+            }
+        }
+        return JET_errSuccess;
+    }
     if (!sess->level)
         return JET_errNotInTransaction;
     if (sess->level > 1) {

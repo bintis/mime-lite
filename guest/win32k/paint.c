@@ -482,7 +482,7 @@ void PaintPresent(WND *top)
     if (!(top->Flags & WNDF_PRESENTED) && (top->Flags & WNDF_FRAME_DIRTY) && !(top->LayerFlags & MIME_LAYER_UPDATE))
         return;
     RECT dirty = s->Dirty;
-    s->Dirty = (RECT){0, 0, 0, 0};
+    SurfaceSetDirty(s, &(RECT){0, 0, 0, 0});
     /* the border only changes when the program painted against the client edge. */
     RECT client = top->ClientRect;
     RectOffset(&client, -top->WindowRect.left, -top->WindowRect.top);
@@ -498,14 +498,34 @@ void PaintPresent(WND *top)
     }
 }
 
+/* UserEnter serializes this queue with drawing, resize, and thread/window teardown. */
+void SurfaceSetDirty(SURFACE *s, const RECT *dirty)
+{
+    *(RECT *)&s->Dirty = *dirty;
+    WND *w = s->Window;
+    BOOLEAN waits = w && w->Thread && !RectEmpty(dirty);
+    if (waits && !s->Waits.Flink) {
+        InsertTailList(&w->Thread->Presents, &s->Waits);
+    } else if (!waits && s->Waits.Flink) {
+        RemoveEntryList(&s->Waits);
+        s->Waits.Flink = s->Waits.Blink = nullptr;
+    }
+}
+
 void PaintFlushThread(W32THREAD *t)
 {
-    WND *desktop = WndDesktop();
-    if (!desktop)
+    if (IsListEmpty(&t->Presents))
         return;
-    for (WND *c = desktop->FirstChild; c; c = c->Next)
-        if (c->Thread == t && c->Surface)
-            PaintPresent(c);
+    /* Try each initial surface once, retaining hidden/deferred surfaces for a later flush. */
+    LIST_ENTRY now = t->Presents;
+    now.Flink->Blink = &now;
+    now.Blink->Flink = &now;
+    InitializeListHead(&t->Presents);
+    while (!IsListEmpty(&now)) {
+        SURFACE *s = CONTAINING_RECORD(RemoveHeadList(&now), SURFACE, Waits);
+        InsertTailList(&t->Presents, &s->Waits);
+        PaintPresent(s->Window);
+    }
 }
 
 /* a surface may still be selected by window DCs when its window is resized or destroyed. */
@@ -513,6 +533,7 @@ void PaintRetireSurface(SURFACE *s)
 {
     if (!s)
         return;
+    SurfaceSetDirty(s, &(RECT){0, 0, 0, 0});
     s->Window = nullptr;
     if (s->Header.SelectCount)
         s->Flags |= SURF_RETIRED;
@@ -542,7 +563,7 @@ static void window_dc_surface(DC *dc, SURFACE *surface)
 
 static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
 {
-    dc->Window = w;
+    DcSetWindow(dc, w);
     if (w && w != WndDesktop()) {
         dc->Dpi = WndGetDpi(w);
         dc->Awareness = w->Awareness;
@@ -551,6 +572,7 @@ static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
     SURFACE *s = top && top != WndDesktop() ? top->Surface : nullptr;
     dc->VisSerial = 0;
     dc->VisSurface = nullptr;
+    dc->VisFlags = flags;
     if (!top || top == WndDesktop()) {
         /* screen and desktop DCs use virtual screen coordinates and are composed on read. */
         BOOLEAN virtual_screen = DpiVirtual(dc->Awareness);
@@ -584,6 +606,7 @@ static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
     BOOLEAN client = !(flags & DCX_WINDOW);
     const RECT *origin = client ? &w->ClientRect : &w->WindowRect;
     dc->Origin = (POINT){origin->left - top->WindowRect.left, origin->top - top->WindowRect.top};
+    dc->MirrorWidth = origin->right - origin->left;
     WndComputeVisRgn(w, client, flags, &dc->VisRgn);
     if (clip && (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN))) {
         GDI_REGION *r = (GDI_REGION *)GdiLookup(clip, GDI_TYPE_REGION);
@@ -669,7 +692,7 @@ HDC PaintGetMonitorDC(ULONG index)
             screen = virtual_screen;
         }
     }
-    dc->Window = WndDesktop();
+    DcSetWindow(dc, WndDesktop());
     dc->Dpi = dc->Awareness == DPI_AWARE_UNAWARE ? 96 : m.Dpi ? m.Dpi : 96;
     dc->OfMonitor = TRUE;
     dc->Monitor = index;
@@ -695,11 +718,25 @@ void PaintReleaseDC(DC *dc)
     (void)top;
 }
 
+/*
+ * measured on windows 11: the dcs a program gets for a window laid out from the right are mirrored, with the
+ * alignment of their text reversed as DC::dwSetLayout does. win32k draws the frame itself and keeps its own dcs plain.
+ */
+static HDC app_dc(WND *w, HDC hdc)
+{
+    DC *dc = hdc && (w->ExStyle & WS_EX_LAYOUTRTL) ? DcLookup(hdc) : nullptr;
+    if (dc && !(dc->State.Layout & LAYOUT_RTL)) {
+        dc->State.Layout |= LAYOUT_RTL;
+        dc->State.TextAlign ^= TA_RIGHT;
+    }
+    return hdc;
+}
+
 HDC NTAPI NtUserGetDCEx(HWND hwnd, HRGN clip, ULONG flags)
 {
     UserEnter();
     WND *w = hwnd ? WndLookup(hwnd) : WndDesktop();
-    HDC dc = w ? PaintGetDC(w, clip, flags) : nullptr;
+    HDC dc = w ? app_dc(w, PaintGetDC(w, clip, flags)) : nullptr;
     UserLeave();
     return dc;
 }
@@ -714,29 +751,65 @@ HDC NTAPI NtUserGetWindowDC(HWND hwnd)
     return NtUserGetDCEx(hwnd, nullptr, DCX_WINDOW | DCX_USESTYLE);
 }
 
+/*
+ * xxxSendNCPaint: WM_NCPAINT is given 1 when all of the window is to be drawn, otherwise a region of the screen, its
+ * update region with the part of the frame, which is deleted after. measured on windows 11.
+ */
+void PaintSendNcPaint(WND *w)
+{
+    HRGN rgn = (HRGN)1;
+    if (!RgnIsEmpty(&w->FrameUpdate)) {
+        REGION part, left;
+        RgnInit(&part);
+        RgnInit(&left);
+        RgnCopy(&part, &w->FrameUpdate);
+        RgnOffset(&part, w->WindowRect.left, w->WindowRect.top);
+        RgnCombine(&part, &part, &w->Update, RGN_OR);
+        RgnCombineRect(&part, &part, &w->WindowRect, RGN_AND);
+        RgnSetRect(&left, &w->WindowRect);
+        RgnCombine(&left, &left, &part, RGN_DIFF);
+        GDI_REGION *r = !RgnIsEmpty(&left) ? GdiCreateRegion() : nullptr;
+        if (r) {
+            RgnCopy(&r->Region, &part);
+            rgn = (HRGN)r->Header.Handle;
+        }
+        RgnFree(&left);
+        RgnFree(&part);
+        RgnClear(&w->FrameUpdate);
+    }
+    MsgSend(w, WM_NCPAINT, (WPARAM)rgn, 0);
+    GDI_OBJECT *o = rgn != (HRGN)1 ? GdiLookup(rgn, GDI_TYPE_REGION) : nullptr;
+    if (o)
+        GdiDeleteObject(o);
+}
+
 int NTAPI NtUserReleaseDC(HWND hwnd, HDC hdc)
 {
     UserEnter();
     DC *dc = DcLookup(hdc);
     int ok = 0;
     if (dc && (dc->Flags & DC_WINDOW) && !(dc->Flags & DC_PAINT)) {
+        BOOLEAN drew = (dc->Flags & DC_DREW) != 0;
+        dc->Flags &= ~DC_DREW;
         WND *top = dc->Window ? WndTopLevel(dc->Window) : nullptr;
         PaintReleaseDC(dc);
-        /*
-         * present drawing outside the paint cycle from any thread. draw a pending frame even if the thread never
-         * pumps messages.
-         */
-        if (top && !(top->Flags & WNDF_PRESENTED) && (top->Flags & WNDF_FRAME_DIRTY) && top->Thread == W32GetThread()) {
-            UserReference(&top->Header);
-            top->Flags &= ~WNDF_FRAME_DIRTY;
-            MsgSend(top, WM_NCPAINT, 1, 0);
-            BOOLEAN gone = top->Header.Destroyed;
-            UserDereference(&top->Header);
-            if (gone)
-                top = nullptr;
+        if (drew && top) {
+            /*
+             * present drawing outside the paint cycle from any thread. draw a pending frame even if the thread never
+             * pumps messages.
+             */
+            if (!(top->Flags & WNDF_PRESENTED) && (top->Flags & WNDF_FRAME_DIRTY) && top->Thread == W32GetThread()) {
+                UserReference(&top->Header);
+                top->Flags &= ~WNDF_FRAME_DIRTY;
+                PaintSendNcPaint(top);
+                BOOLEAN gone = top->Header.Destroyed;
+                UserDereference(&top->Header);
+                if (gone)
+                    top = nullptr;
+            }
+            if (top && !(top->Thread == W32GetThread() && top->Thread->UpdatingTop == top))
+                PaintPresent(top);
         }
-        if (top)
-            PaintPresent(top);
         ok = 1;
     }
     UserLeave();
@@ -752,7 +825,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
     UserReference(&w->Header);
     if (w->Flags & WNDF_FRAME_DIRTY) {
         w->Flags &= ~WNDF_FRAME_DIRTY;
-        MsgSend(w, WM_NCPAINT, 1, 0);
+        PaintSendNcPaint(w);
     }
     if (w->Header.Destroyed) {
         UserDereference(&w->Header);
@@ -763,7 +836,13 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
         box = w->Update.Extents;
         RectOffset(&box, -w->ClientRect.left, -w->ClientRect.top);
     }
-    HDC hdc = PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE);
+    if (w->ExStyle & WS_EX_LAYOUTRTL) {
+        LONG width = w->ClientRect.right - w->ClientRect.left;
+        box = (RECT){width - box.right, box.top, width - box.left, box.bottom};
+        if (box.left >= box.right)
+            box = (RECT){0, 0, 0, 0};
+    }
+    HDC hdc = app_dc(w, PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE));
     BOOLEAN erase = (w->Flags & WNDF_ERASE_PENDING) != 0;
     WndValidate(w, nullptr);
     DC *dc = (DC *)GdiLookup(hdc, GDI_TYPE_DC);
@@ -789,7 +868,8 @@ void PaintEnd(WND *w, const PAINTSTRUCT *ps)
     if (dc && (dc->Flags & DC_PAINT) && dc->Window == w)
         PaintReleaseDC(dc);
     /* children still waiting for paint will complete the picture before the next present. */
-    if (top && top->Thread == W32GetThread() && !WndFindNeedsPaint(top->Thread, WndHandle(top)))
+    if (top && top->Thread == W32GetThread() && top->Thread->UpdatingTop != top &&
+        !WndFindNeedsPaint(top->Thread, WndHandle(top)))
         PaintPresent(top);
 }
 
@@ -835,6 +915,10 @@ static void client_rect_to_screen(WND *w, RECT *r)
 static void update_now(WND *w, BOOLEAN children)
 {
     W32THREAD *t = W32GetThread();
+    WND *top = WndTopLevel(w);
+    WND *prev_updating = t->UpdatingTop;
+    if (top && top->Thread == t)
+        t->UpdatingTop = top;
     for (int guard = 0; guard < 256; guard++) {
         WND *p = WndFindNeedsPaint(t, WndHandle(w));
         if (!p || (!children && p != w))
@@ -843,7 +927,7 @@ static void update_now(WND *w, BOOLEAN children)
         if (RgnIsEmpty(&p->Update) && !(p->Flags & WNDF_INTERNAL_PAINT)) {
             /* only the frame is dirty. */
             p->Flags &= ~WNDF_FRAME_DIRTY;
-            MsgSend(p, WM_NCPAINT, 1, 0);
+            PaintSendNcPaint(p);
         } else {
             p->Flags &= ~WNDF_INTERNAL_PAINT;
             MsgSend(p, WM_PAINT, 0, 0);
@@ -853,8 +937,9 @@ static void update_now(WND *w, BOOLEAN children)
         }
         UserDereference(&p->Header);
     }
-    WND *top = WndTopLevel(w);
-    if (top && top->Thread == t)
+    t->UpdatingTop = prev_updating;
+    top = WndTopLevel(w);
+    if (top && top->Thread == t && t->UpdatingTop != top)
         PaintPresent(top);
 }
 
@@ -925,7 +1010,7 @@ static void erase_update(WND *w)
 {
     if (!(w->Flags & WNDF_ERASE_PENDING) || w->Thread != W32GetThread())
         return;
-    HDC hdc = PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE);
+    HDC hdc = app_dc(w, PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE));
     w->Flags &= ~WNDF_ERASE_PENDING;
     if (hdc) {
         MsgSend(w, WM_ERASEBKGND, (WPARAM)hdc, 0);
@@ -967,6 +1052,37 @@ int NTAPI NtUserGetUpdateRgn(HWND hwnd, HRGN region, BOOL erase)
         kind = RgnComplexity(&r->Region);
         if (erase && kind != NULLREGION)
             erase_update(w);
+    }
+    UserLeave();
+    return kind;
+}
+
+/*
+ * _ExcludeUpdateRgn: what the window waits to paint leaves the clip of the dc, and the kind of what is left to draw in
+ * comes back.
+ */
+int NTAPI NtUserExcludeUpdateRgn(HDC hdc, HWND hwnd)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    DC *dc = DcLookup(hdc);
+    int kind = ERROR;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (dc) {
+        if (!RgnIsEmpty(&w->Update)) {
+            const WND *of = dc->Window ? dc->Window : w;
+            REGION waits;
+            RgnInit(&waits);
+            RgnCopy(&waits, &w->Update);
+            RgnOffset(&waits, -of->ClientRect.left, -of->ClientRect.top);
+            DcSelectClip(dc, &waits, RGN_DIFF);
+            RgnFree(&waits);
+        }
+        REGION clip;
+        RgnInit(&clip);
+        kind = DcGetClip(dc, &clip) ? RgnComplexity(&clip) : NULLREGION;
+        RgnFree(&clip);
     }
     UserLeave();
     return kind;

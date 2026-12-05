@@ -135,31 +135,21 @@ WINUSERAPI LPARAM WINAPI SetMessageExtraInfo(LPARAM value)
 }
 
 /* layout for new windows: LAYOUT_RTL makes top level windows right to left. */
-static volatile LONG g_default_layout;
-
 WINUSERAPI BOOL WINAPI GetProcessDefaultLayout(DWORD *layout)
 {
-    if (!layout) {
-        SetLastError(ERROR_NOACCESS);
-        return FALSE;
-    }
-    *layout = (DWORD)g_default_layout;
-    return TRUE;
+    return NtUserGetProcessDefaultLayout(layout);
 }
 
 WINUSERAPI BOOL WINAPI SetProcessDefaultLayout(DWORD layout)
 {
-    if (layout & ~1u) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    InterlockedExchange(&g_default_layout, (LONG)layout);
-    return TRUE;
+    return NtUserSetProcessDefaultLayout(layout);
 }
 
 DWORD UserDefaultLayout(void)
 {
-    return (DWORD)g_default_layout;
+    DWORD layout = 0;
+    NtUserGetProcessDefaultLayout(&layout);
+    return layout;
 }
 
 /* there are no store apps here, so no process is immersive. */

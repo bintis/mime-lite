@@ -399,3 +399,87 @@ UINT DpiWindowDpi(WND *w)
         return DpiScaleOf(w->Awareness);
     return DpiChildMessageEnabled(w) ? WndGetDpi(w) : W32SystemDpi();
 }
+
+/*
+ * LogicalToPhysicalPointForPerMonitorDPI and the other way: a point between the coordinates of a window and the
+ * pixels of the screen, and of the calling thread with no window. a point outside the window is left as it is.
+ */
+static BOOL monitor_point(HWND hwnd, POINT *user_point, BOOLEAN to_physical)
+{
+    POINT p;
+    UserEnter();
+    WND *w = hwnd ? WndLookup(hwnd) : nullptr;
+    ULONG thread = DpiCurrentAwareness();
+    ULONG awareness = w ? w->Awareness : thread;
+    RECT rect = w ? w->WindowRect : (RECT){};
+    UserLeave();
+    if (hwnd && !w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (!NT_SUCCESS(MimeCopyFromUser(&p, user_point, sizeof(p)))) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    POINT in = p;
+    UserEnter();
+    if (to_physical) {
+        DpiPointConvert(&in, thread, awareness);
+        DpiPointConvert(&p, awareness, DPI_PHYSICAL);
+    } else {
+        DpiPointConvert(&p, DPI_PHYSICAL, awareness);
+        in = p;
+    }
+    UserLeave();
+    /* DCEPtInRect: the right and bottom edges count as inside. */
+    if (w && (in.x < rect.left || in.x > rect.right || in.y < rect.top || in.y > rect.bottom))
+        return FALSE;
+    return NT_SUCCESS(MimeCopyToUser(user_point, &p, sizeof(p)));
+}
+
+BOOL NTAPI NtUserLogicalToPerMonitorDPIPhysicalPoint(HWND hwnd, POINT *user_point)
+{
+    return monitor_point(hwnd, user_point, TRUE);
+}
+
+BOOL NTAPI NtUserPerMonitorDPIPhysicalToLogicalPoint(HWND hwnd, POINT *user_point)
+{
+    return monitor_point(hwnd, user_point, FALSE);
+}
+
+/*
+ * NtUserPhysicalToLogicalPoint and NtUserLogicalToPhysicalPoint of win32kfull: a point of the screen in the pixels of
+ * the monitors becomes one in the pixels the window works in, or back, and only a point on the window is converted.
+ */
+static BOOL window_point(HWND hwnd, POINT *user_point, BOOLEAN to_logical)
+{
+    POINT p;
+    if (!user_point || !NT_SUCCESS(MimeCopyFromUser(&p, user_point, sizeof(p))))
+        return FALSE;
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    BOOL ok = FALSE;
+    if (w) {
+        POINT logical = p;
+        if (to_logical)
+            DpiPointConvert(&logical, DPI_AWARE_PER_MONITOR, w->Awareness);
+        ok = logical.x >= w->WindowRect.left && logical.x < w->WindowRect.right && logical.y >= w->WindowRect.top &&
+             logical.y < w->WindowRect.bottom;
+        if (ok && !to_logical)
+            DpiPointConvert(&p, w->Awareness, DPI_AWARE_PER_MONITOR);
+        else if (ok)
+            p = logical;
+    }
+    UserLeave();
+    return ok && NT_SUCCESS(MimeCopyToUser(user_point, &p, sizeof(p)));
+}
+
+BOOL NTAPI NtUserPhysicalToLogicalPoint(HWND hwnd, POINT *point)
+{
+    return window_point(hwnd, point, TRUE);
+}
+
+BOOL NTAPI NtUserLogicalToPhysicalPoint(HWND hwnd, POINT *point)
+{
+    return window_point(hwnd, point, FALSE);
+}

@@ -1,0 +1,12 @@
+#define mainCRTStartup batch8d_full_main
+#include "batch8d-lazy-blend.c"
+#undef mainCRTStartup
+void mainCRTStartup(void){
+ setup();phase="in-flight exhausted constant ring";enum{count=390,rounds=1024};ID3D11Buffer *bufs[count];D3D11_BUFFER_DESC desc={.ByteWidth=65536,.Usage=D3D11_USAGE_DYNAMIC,.BindFlags=D3D11_BIND_CONSTANT_BUFFER,.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE};
+ for(UINT i=0;i<count;i++){CREATE(dev->lpVtbl->CreateBuffer(dev,&desc,0,&bufs[i]),bufs[i]);D3D11_MAPPED_SUBRESOURCE m;HRESULT hr=ctx->lpVtbl->Map(ctx,(ID3D11Resource*)bufs[i],0,D3D11_MAP_WRITE_DISCARD,0,&m);require(SUCCEEDED(hr),"pin all ring chunks",hr);ctx->lpVtbl->Unmap(ctx,(ID3D11Resource*)bufs[i],0);}
+ const char *source="cbuffer C:register(b0){float4 color;};float4 main():SV_Target{return color;}";ID3DBlob *blob=compile(source,"ps_5_0");ID3D11PixelShader *ps=0;CREATE(dev->lpVtbl->CreatePixelShader(dev,blob->lpVtbl->GetBufferPointer(blob),blob->lpVtbl->GetBufferSize(blob),0,&ps),ps);blob->lpVtbl->Release(blob);ctx->lpVtbl->PSSetShader(ctx,ps,0,0);ps->lpVtbl->Release(ps);
+ ctx->lpVtbl->OMSetRenderTargets(ctx,1,&rtv,0);ID3D11Buffer *buf=bufs[383];LARGE_INTEGER hz,a,b;QueryPerformanceFrequency(&hz);QueryPerformanceCounter(&a);
+ for(UINT i=0;i<rounds;i++){D3D11_MAPPED_SUBRESOURCE m;HRESULT hr=ctx->lpVtbl->Map(ctx,(ID3D11Resource*)buf,0,D3D11_MAP_WRITE_DISCARD,0,&m);require(SUCCEEDED(hr),"discard in-flight buffer",hr);((float*)m.pData)[0]=i&1?0:1;((float*)m.pData)[1]=i&1?1:0;((float*)m.pData)[2]=0;((float*)m.pData)[3]=1;ctx->lpVtbl->Unmap(ctx,(ID3D11Resource*)buf,0);ctx->lpVtbl->PSSetConstantBuffers(ctx,0,1,&buf);ctx->lpVtbl->Draw(ctx,3,0);}
+ ctx->lpVtbl->OMSetRenderTargets(ctx,0,0,0);ctx->lpVtbl->CopyResource(ctx,(ID3D11Resource*)staging,(ID3D11Resource*)target);D3D11_MAPPED_SUBRESOURCE m;HRESULT hr=ctx->lpVtbl->Map(ctx,(ID3D11Resource*)staging,0,D3D11_MAP_READ,0,&m);require(SUCCEEDED(hr)&&m.pData,"read final pixel",hr);require(*(UINT*)m.pData==0xff00ff00,"last in-flight color preserved",E_FAIL);ctx->lpVtbl->Unmap(ctx,(ID3D11Resource*)staging,0);QueryPerformanceCounter(&b);char line[160];_snprintf(line,sizeof(line),"METRIC in-flight-cb %llu us / %u draws\r\n",(unsigned long long)((b.QuadPart-a.QuadPart)*1000000/hz.QuadPart),rounds);out(line);
+ ctx->lpVtbl->ClearState(ctx);for(UINT i=0;i<count;i++)bufs[i]->lpVtbl->Release(bufs[i]);rtv->lpVtbl->Release(rtv);staging->lpVtbl->Release(staging);target->lpVtbl->Release(target);ctx->lpVtbl->Release(ctx);dev->lpVtbl->Release(dev);out("REGRESSION PASS batch8d-cb-pressure\r\n");ExitProcess(0);
+}

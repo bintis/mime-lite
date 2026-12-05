@@ -192,7 +192,7 @@
 ; TF_CategoryMgr
 [HKCR\CLSID\{A4B544A1-438D-4B41-9325-869523E2D6C7}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\msctf.dll"
-"ThreadingModel"="Both"
+"ThreadingModel"="Apartment"
 
 ; TF_DisplayAttributeMgr
 [HKCR\CLSID\{3CE74DE4-53D3-4D74-8B83-431B3828BA53}\InprocServer32]
@@ -850,7 +850,7 @@
 @="Connection"
 [HKCR\CLSID\{00000514-0000-0010-8000-00AA006D2EA4}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\msado15.dll"
-"ThreadingModel"="Both"
+"ThreadingModel"="Apartment"
 ; ADODB.Recordset
 [HKCR\CLSID\{00000535-0000-0010-8000-00AA006D2EA4}]
 @="Recordset"
@@ -979,18 +979,19 @@
 [HKCR\CLSID\{B54F3743-5B07-11cf-A4B0-00AA004A55E8}\OLEScript]
 [HKCR\CLSID\{B54F3743-5B07-11cf-A4B0-00AA004A55E8}\Implemented Categories\{F0B7A1A1-9847-11CF-8F20-00805F2CD064}]
 [HKCR\CLSID\{B54F3743-5B07-11cf-A4B0-00AA004A55E8}\Implemented Categories\{F0B7A1A2-9847-11CF-8F20-00805F2CD064}]
-; the RegExp object
+; the RegExp object, as windows 11 registers it.
 [HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}]
-@="Regular Expression Object"
+@="VBScript Regular Expression"
 [HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\vbscript.dll"
-"ThreadingModel"="Both"
+"ThreadingModel"="Apartment"
+[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\OLEScript]
 [HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\ProgID]
-@="VBScript.RegExp.1"
-[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\VersionIndependentProgID]
 @="VBScript.RegExp"
-[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\Implemented Categories\{7DD95801-9882-11CF-9FA9-00AA006C42C4}]
-[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\Implemented Categories\{7DD95802-9882-11CF-9FA9-00AA006C42C4}]
+[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\TypeLib]
+@="{3F4DACA7-160D-11D2-A8E9-00104B365C9F}"
+[HKCR\CLSID\{3F4DACA4-160D-11D2-A8E9-00104B365C9F}\Version]
+@="5.5"
 
 ; jscript.dll
 ; the JScript engine, which scripts can ask for by the program id JScript

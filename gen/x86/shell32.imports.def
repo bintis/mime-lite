@@ -66,6 +66,7 @@ EXPORTS
     SHDoDragDrop@20 @88
     SHFileOperationA@4
     SHFileOperationW@4
+    SHGetDataFromIDListA@20 @491
     SHGetDataFromIDListW@20 @492
     SHGetDesktopFolder@4
     SHGetFileInfoA@20

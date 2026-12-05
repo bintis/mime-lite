@@ -232,11 +232,9 @@ WINUSERAPI BOOL WINAPI AnimateWindow(HWND hwnd, DWORD time, DWORD flags)
     return TRUE;
 }
 
-/* no program may block the user's input. */
 WINUSERAPI BOOL WINAPI BlockInput(BOOL block)
 {
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
+    return NtUserBlockInput(block);
 }
 
 /* ------------------------------------------------------------------ clipboard formats */

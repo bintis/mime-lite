@@ -48,6 +48,8 @@ static const struct {
     LPCWSTR Name;
     HRESULT (*Factory)(REFIID riid, void **factory);
 } g_classes[] = {
+    {CbBufferClass, CbBufferFactory},
+    {CbPropertySetClass, CbPropertySetFactory},
     {CbUISettingsClass, CbUISettingsFactory},
     {CbApiInformationClass, CbApiInformationFactory},
     {CbDesignModeClass, CbDesignModeFactory},

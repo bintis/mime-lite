@@ -208,6 +208,7 @@ EXPORTS
     NtRaiseException@12
     NtLockFile@40
     NtUnlockFile@20
+    NtRaiseHardError@24
     NtReadFile@36
     NtReadFileScatter@36
     NtWriteFileGather@36
@@ -719,3 +720,5 @@ EXPORTS
     atoi
     atol
     WinSqmSetDWORD@12
+    NtQuerySystemInformationEx@24
+    NtPowerInformation@20

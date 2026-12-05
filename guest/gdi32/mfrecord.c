@@ -48,7 +48,7 @@ static double pen_half(EMF_DC *emf, const XFORM *m)
 {
     HGDIOBJ pen = NtGdiGetDCObject(emf->Dc, OBJ_PEN);
     DWORD style = PS_SOLID, width = 1;
-    if ((((ULONG_PTR)pen >> 16) & 0xFF) == 0x50) {
+    if ((((ULONG_PTR)pen >> 16) & 0x7F) == 0x50) {
         EXTLOGPEN elp;
         if (GetObjectW(pen, sizeof(elp), &elp)) {
             style = elp.elpPenStyle;
@@ -298,7 +298,7 @@ BOOL MfSelectObject(HDC dc, HGDIOBJ object, HGDIOBJ *previous)
     EMF_DC *emf = EmfDc(dc);
     if (!emf)
         return FALSE;
-    switch (((ULONG_PTR)object >> 16) & 0xFF) {
+    switch (((ULONG_PTR)object >> 16) & 0x7F) {
     case 0x04:
         return MfSelectClipRgn(dc, object, RGN_COPY);
     case 0x10:

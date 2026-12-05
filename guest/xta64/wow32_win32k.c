@@ -789,8 +789,14 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
         v[0] = a[0];
         v[1] = a[1];
         return (ULONG)MxCallService(number, v);
+    case MIME_SVC_NtUserRealChildWindowFromPoint:
+        v[0] = a[0];
+        v[1] = (ULONG64)a[1] | ((ULONG64)a[2] << 32);
+        return (ULONG)MxCallService(number, v);
     case MIME_SVC_NtUserCallHwndParam: {
         v[0] = a[0]; v[1] = a[1]; v[2] = a[2];
+        if (a[2] == MIME_HWNDPARAM_GETCLASSLONG && (LONG)a[1] >= 0)
+            v[2] = MIME_HWNDPARAM_GETCLASSDWORD;
         if (a[2] == MIME_HWNDPARAM_MAPPOINTS) {
             const ULONG *p = ptr32(a[1]);
             MIME_MAP_POINTS points = {ptr32(p[0]), p[1], ptr32(p[2])};

@@ -88,18 +88,22 @@ static void redraw_bar(HWND hwnd, int bar)
         RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
 }
 
-/* clamps the page and position, returns the position. */
+/* The private SBM_SETSCROLLINFO flag asks for the position before the change. */
+#define SIF_PREVIOUSPOS 0x1000
+
+/* Clamps the page and position and returns the requested position. */
 static int set_info(HWND hwnd, int bar, const SCROLLINFO *info, BOOL redraw)
 {
     SCROLL_DATA *d = create_data(hwnd, bar);
     if (!d)
         return 0;
+    int old = d->Pos;
     UINT mask = info->fMask;
     if (mask & SIF_PAGE)
         d->Page = info->nPage;
     if (mask & SIF_RANGE) {
         /* an invalid range becomes 0 to 0. */
-        if (info->nMin > info->nMax || (UINT)(info->nMax - info->nMin) >= 0x80000000u) {
+        if (info->nMin > info->nMax || (ULONG64)((LONG64)info->nMax - info->nMin) >= 0x80000000u) {
             d->Min = d->Max = 0;
         } else {
             d->Min = info->nMin;
@@ -134,7 +138,7 @@ static int set_info(HWND hwnd, int bar, const SCROLLINFO *info, BOOL redraw)
                 show_bars(hwnd, bar, TRUE);
         }
     }
-    int pos = d->Pos;
+    int pos = mask & SIF_PREVIOUSPOS ? old : d->Pos;
     if (redraw)
         redraw_bar(hwnd, bar);
     return pos;
@@ -367,40 +371,7 @@ WINUSERAPI BOOL WINAPI EnableScrollBar(HWND hwnd, UINT bar, UINT arrows)
 WINUSERAPI int WINAPI ScrollWindowEx(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip, HRGN update,
                                      LPRECT update_rect, UINT flags)
 {
-    RECT area;
-    if (!GetClientRect(hwnd, &area)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return ERROR;
-    }
-    if (rect)
-        area = *rect;
-    RECT dirty = area;
-    if (clip && !IntersectRect(&dirty, &area, clip))
-        SetRectEmpty(&dirty);
-    if (!dx && !dy)
-        SetRectEmpty(&dirty);
-
-    if ((flags & SW_SCROLLCHILDREN) && (dx || dy)) {
-        for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
-            RECT r, overlap;
-            GetWindowRect(c, &r);
-            MapWindowPoints(nullptr, hwnd, (POINT *)&r, 2);
-            if (rect && !IntersectRect(&overlap, &r, rect))
-                continue;
-            SetWindowPos(c, nullptr, r.left + dx, r.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
-
-    if (update_rect)
-        *update_rect = dirty;
-    if (update)
-        SetRectRgn(update, dirty.left, dirty.top, dirty.right, dirty.bottom);
-    if ((flags & SW_INVALIDATE) && !IsRectEmpty(&dirty)) {
-        UINT rdw = RDW_INVALIDATE | ((flags & SW_ERASE) ? RDW_ERASE : 0) |
-                   ((flags & SW_SCROLLCHILDREN) ? RDW_ALLCHILDREN : 0);
-        RedrawWindow(hwnd, &dirty, nullptr, rdw);
-    }
-    return IsRectEmpty(&dirty) ? NULLREGION : SIMPLEREGION;
+    return NtUserScrollWindowEx(hwnd, dx, dy, rect, clip, update, update_rect, flags);
 }
 
 WINUSERAPI BOOL WINAPI ScrollWindow(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip)
@@ -564,7 +535,11 @@ static BOOL standard_rect(HWND hwnd, int bar, RECT *r)
     GetClientRect(hwnd, &c);
     MapWindowPoints(hwnd, nullptr, (POINT *)&c, 2);
     UINT dpi = GetDpiForWindow(hwnd);
-    if (bar == SB_VERT)
+    DWORD ex = (DWORD)GetWindowLongW(hwnd, GWL_EXSTYLE);
+    BOOL left_v = ((ex & WS_EX_LEFTSCROLLBAR) != 0) != ((ex & WS_EX_LAYOUTRTL) != 0);
+    if (bar == SB_VERT && left_v)
+        *r = (RECT){c.left - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi), c.top, c.left, c.bottom};
+    else if (bar == SB_VERT)
         *r = (RECT){c.right, c.top, c.right + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi), c.bottom};
     else
         *r = (RECT){c.left, c.bottom, c.right, c.bottom + GetSystemMetricsForDpi(SM_CYHSCROLL, dpi)};

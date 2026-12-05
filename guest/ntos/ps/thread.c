@@ -142,7 +142,7 @@ NTSTATUS PspCreateThread(PEPROCESS process, BOOLEAN system, PKSTART_ROUTINE rout
     }
     thread->SystemThread = system;
     thread->StartAddress = (PVOID)routine;
-    KeQuerySystemTime((PLARGE_INTEGER)&thread->CreateTime);
+    thread->CreateTime = KiQueryTickSystemTime();
     KiInitializeThread(&thread->Tcb, &process->Pcb, top, limit, routine, context);
 
     ULONG64 s = KiAcquireDispatcherLock();
@@ -196,6 +196,7 @@ static void user_thread_startup(PVOID context)
                               ethread->FirstEntryContext, (ULONG64)process->NtdllBase, (ULONG64)thread->Teb);
         ethread->FirstEntryContext = 0;
     }
+    DbgkCreateThread();
     KiExitToUserMode(frame);
     KiEnterUserMode(frame);
 }
@@ -548,11 +549,16 @@ void PspExitThread(NTSTATUS status)
     }
     KiReleaseDispatcherLock(s);
 
+    /* the debugger hears of the end of a thread, or of the process from its last thread, as DbgkExitThread does. */
+    if (!process->SystemProcess && process->DebugPort)
+        DbgkExitThread(status, last);
     if (last && !process->SystemProcess)
         PspProcessExit(process);
 
-    KeQuerySystemTime((PLARGE_INTEGER)&thread->ExitTime);
+    thread->ExitTime = KiQueryTickSystemTime();
     s = KiAcquireDispatcherLock();
+    process->GoneKernelTime += thread->Tcb.KernelTime;
+    process->GoneUserTime += thread->Tcb.UserTime;
     RemoveEntryList(&thread->Tcb.ThreadListEntry);
     thread->Tcb.Process->ActiveThreads--;
     thread->HasTerminated = TRUE;
@@ -771,6 +777,34 @@ NTSTATUS NTAPI NtSuspendThread(HANDLE handle, PULONG previous)
     return status;
 }
 
+void PspFreezeOtherThreads(PEPROCESS process, BOOLEAN freeze)
+{
+    PETHREAD self = PsCurrentThread();
+    ULONG64 state = KiAcquireDispatcherLock();
+    for (PLIST_ENTRY e = process->ThreadListHead.Flink; e != &process->ThreadListHead; e = e->Flink) {
+        PETHREAD thread = CONTAINING_RECORD(e, ETHREAD, ThreadListEntry);
+        if (thread == self || thread->SystemThread)
+            continue;
+        ULONG old = thread->Tcb.SuspendCount;
+        if (freeze) {
+            if (old >= 127)
+                continue;
+            thread->Tcb.SuspendCount++;
+            if (!old)
+                KeClearEvent(&thread->Tcb.SuspendEvent);
+            PspCheckForSuspendApc(&thread->Tcb);
+        } else if (old) {
+            thread->Tcb.SuspendCount--;
+            if (old == 1) {
+                KeSetEvent(&thread->Tcb.SuspendEvent, 0, FALSE);
+                if (thread->Tcb.Suspended)
+                    KeReleaseSemaphore(&thread->Tcb.SuspendSemaphore, 0, 1, FALSE);
+            }
+        }
+    }
+    KiReleaseDispatcherLock(state);
+}
+
 /* suspends or resumes every thread of a process once more, as debuggers do. */
 /* every thread of the process, the caller holding a reference to it. */
 NTSTATUS PspSuspendResumeProcess(PEPROCESS process, BOOLEAN suspend)
@@ -893,7 +927,7 @@ NTSTATUS NTAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS klass, PV
         break;
     }
     /* windows asks no range of this buffer up front. */
-    ULONG alignment = (ULONG)klass == 38 ? 8 : (ULONG)klass == 49 || length >= 4 ? 4 : 1;
+    ULONG alignment = (ULONG)klass == 38 ? 8 : klass == ThreadHideFromDebugger ? 1 : (ULONG)klass == 49 || length >= 4 ? 4 : 1;
     NTSTATUS status = KiProbeQueryBuffer(info, length, alignment, FALSE);
     if (NT_SUCCESS(status))
         status = KiProbeReturnLength(returned);
@@ -901,8 +935,10 @@ NTSTATUS NTAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS klass, PV
         return status;
     if ((ULONG)klass == 21) /* ThreadLastSystemCall */
         return query_last_call(handle, info, length, returned);
-    /* ThreadSuspendCount: like windows, an exact length is checked before the handle. */
+    /* ThreadSuspendCount / ThreadHideFromDebugger: like windows, exact length is checked before the handle. */
     if ((ULONG)klass == 35 && length != sizeof(ULONG))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    if (klass == ThreadHideFromDebugger && length != sizeof(BOOLEAN))
         return STATUS_INFO_LENGTH_MISMATCH;
     PETHREAD thread;
     status = PsReferenceThreadHandle(handle, rights, &thread);
@@ -975,7 +1011,7 @@ NTSTATUS NTAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS klass, PV
         break;
     }
     if (NT_SUCCESS(status)) {
-        if (length < size)
+        if (length != size)
             status = STATUS_INFO_LENGTH_MISMATCH;
         else
             status = KiCopyToUser(info, &out, size);

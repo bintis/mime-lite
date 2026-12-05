@@ -116,6 +116,8 @@ void SurfaceDestroy(SURFACE *s)
 {
     if (!s)
         return;
+    if (s->Waits.Flink)
+        RemoveEntryList(&s->Waits);
     if (s->Header.Handle)
         GdiFreeHandle(&s->Header);
     if ((s->Flags & SURF_OWNS_BITS) && s->Bits) {
@@ -149,7 +151,9 @@ void SurfaceMarkDrawn(SURFACE *s, const RECT *r, const REGION *clip)
     RECT clipped, bounds = {0, 0, s->Width, s->Height};
     if (!RectIntersect(&clipped, r, &bounds))
         return;
-    RectUnion(&s->Dirty, &s->Dirty, &clipped);
+    RECT dirty;
+    RectUnion(&dirty, &s->Dirty, &clipped);
+    SurfaceSetDirty(s, &dirty);
     if (ScreenHeldCount && s->Window) {
         RECT part;
         if (!clip)
@@ -394,8 +398,14 @@ static SURFACE *wrap_dib_bits(const DIB_DESC *d, const BITMAPINFO *info, PVOID b
 
 HBITMAP NTAPI NtGdiCreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits)
 {
-    if (width <= 0 || height <= 0 || planes != 1)
+    if (width <= 0 || height <= 0)
         return nullptr;
+    /* measured on windows 11: the planes times the bits is the depth, 0 is 1, and more than 32 is refused. */
+    bpp = planes > 32 || bpp > 32 ? 33 : planes * bpp;
+    if (bpp > 32) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
     UCHAR depth = bpp <= 1 ? 1 : bpp <= 4 ? 4 : bpp <= 8 ? 8 : bpp <= 16 ? 16 : bpp <= 24 ? 24 : 32;
     UserEnter();
     SURFACE *s = SurfaceCreate(width, height, depth, 0);
@@ -418,8 +428,9 @@ HBITMAP NTAPI NtGdiCreateCompatibleBitmap(HDC hdc, int width, int height)
 {
     if (width < 0 || height < 0)
         return nullptr;
+    /* measured on windows 11: a size of 0 is the stock bitmap. */
     if (!width || !height)
-        return NtGdiCreateBitmap(1, 1, 1, 1, nullptr);
+        return GdiStockBitmap() ? (HBITMAP)GdiStockBitmap()->Header.Handle : nullptr;
     UserEnter();
     DC *dc = DcLookup(hdc);
     UCHAR bpp = 32;
@@ -499,10 +510,17 @@ HBITMAP NTAPI NtGdiCreateDIBSection(HDC hdc, HANDLE section, DWORD offset, const
         s->Info = info->bmiHeader;
         s->Info.biSizeImage = (DWORD)size;
         if (d.Bpp <= 8) {
+            /* measured on windows 11: the table is whole whatever biClrUsed says, black past the colors given. */
+            memset(s->Colors, 0, sizeof(s->Colors));
             memcpy(s->Colors, info->bmiColors, d.Colors * sizeof(RGBQUAD));
-            s->ColorCount = (USHORT)d.Colors;
-        } else if (d.Compression == BI_BITFIELDS) {
-            memcpy(s->Masks, info->bmiColors, sizeof(s->Masks));
+            for (ULONG i = 0; i < d.Colors; i++)
+                s->Colors[i].rgbReserved = 0;
+            s->ColorCount = (USHORT)(1u << d.Bpp);
+            s->Info.biClrUsed = 1u << d.Bpp;
+        } else {
+            s->Info.biClrUsed = 0;
+            if (d.Compression == BI_BITFIELDS)
+                memcpy(s->Masks, info->bmiColors, sizeof(s->Masks));
         }
         if (GdiCreateHandle(&s->Header, GDI_TYPE_BITMAP)) {
             h = (HBITMAP)s->Header.Handle;
@@ -532,23 +550,36 @@ HBITMAP NTAPI NtGdiCreateDIBSection(HDC hdc, HANDLE section, DWORD offset, const
 }
 
 /*
- * for GetDIBColorTable and SetDIBColorTable. only a dib section of 8 bits a pixel or fewer has a color table.
- * returns the number of entries read or written, 0 for anything else or for entries past the table.
+ * the color table of the bitmap a dc holds, NtGdiDoPalette 4 and 5. measured on windows 11: a dib section of 8 bits
+ * a pixel or fewer has one, and a monochrome bitmap reads as black and white and takes no change. anything else is
+ * an invalid handle. the reserved byte is not kept.
  */
 ULONG NTAPI NtGdiDoPalette(HGDIOBJ object, WORD start, WORD count, PVOID user_entries, DWORD function, BOOL inbound)
 {
     if ((function != MIME_PAL_GETDIBCOLORTABLE && function != MIME_PAL_SETDIBCOLORTABLE) || !user_entries || !count)
         return 0;
+    BOOLEAN set = function == MIME_PAL_SETDIBCOLORTABLE;
     RGBQUAD entries[256];
     ULONG n = 0;
+    BOOLEAN table = FALSE;
     UserEnter();
     DC *dc = DcLookup((HDC)object);
     SURFACE *s = dc ? dc->Surface : nullptr;
-    if (s && (s->Flags & SURF_USER_BITS) && s->Bpp <= 8 && start < s->ColorCount) {
-        n = s->ColorCount - start < count ? s->ColorCount - start : count;
-        if (function == MIME_PAL_GETDIBCOLORTABLE) {
+    BOOLEAN section = s && (s->Flags & SURF_USER_BITS) && s->Bpp <= 8;
+    if (section || (s && s->Bpp == 1 && !set)) {
+        table = TRUE;
+        ULONG have = section ? s->ColorCount : 2;
+        if (start < have)
+            n = have - start < count ? have - start : count;
+        if (!n) {
+        } else if (!section) {
+            static const RGBQUAD mono[2] = {{0, 0, 0, 0}, {0xFF, 0xFF, 0xFF, 0}};
+            memcpy(entries, mono + start, n * sizeof(RGBQUAD));
+        } else if (!set) {
             memcpy(entries, s->Colors + start, n * sizeof(RGBQUAD));
         } else if (NT_SUCCESS(MimeCopyFromUser(entries, user_entries, n * sizeof(RGBQUAD)))) {
+            for (ULONG i = 0; i < n; i++)
+                entries[i].rgbReserved = 0;
             memcpy(s->Colors + start, entries, n * sizeof(RGBQUAD));
             RECT all = {0, 0, s->Width, s->Height};
             SurfaceMarkDirty(s, &all);
@@ -556,8 +587,10 @@ ULONG NTAPI NtGdiDoPalette(HGDIOBJ object, WORD start, WORD count, PVOID user_en
             n = 0;
         }
     }
+    if (!table)
+        W32SetLastError(ERROR_INVALID_HANDLE);
     UserLeave();
-    if (n && function == MIME_PAL_GETDIBCOLORTABLE && !NT_SUCCESS(MimeCopyToUser(user_entries, entries, n * sizeof(RGBQUAD))))
+    if (n && !set && !NT_SUCCESS(MimeCopyToUser(user_entries, entries, n * sizeof(RGBQUAD))))
         n = 0;
     return n;
 }
@@ -900,6 +933,7 @@ int NTAPI NtGdiSetDIBitsToDeviceInternal(HDC hdc, int x, int y, DWORD width, DWO
                 BltSurface(dc->Surface, &clip, dx, dy, (LONG)width, (LONG)height, src, src_x, band_top, SRCCOPY, dc);
             }
             RECT r = {dx, dy, dx + (LONG)width, dy + (LONG)height};
+            dc->Flags |= DC_DREW;
             SurfaceMarkDrawn(dc->Surface, &r, &clip);
         }
         RgnFree(&clip);
@@ -945,6 +979,7 @@ int NTAPI NtGdiStretchDIBitsInternal(HDC hdc, int x, int y, int width, int heigh
                 StretchSurface(dc->Surface, &clip, &dst_rect, src, &src_rect, rop, dc->State.StretchMode);
             }
             RECT dirty = {W32Min(x0, x1), W32Min(y0, y1), W32Max(x0, x1), W32Max(y0, y1)};
+            dc->Flags |= DC_DREW;
             SurfaceMarkDrawn(dc->Surface, &dirty, &clip);
         }
         RgnFree(&clip);

@@ -9,6 +9,7 @@
 #define CONSOLE_DETACHED ((HANDLE)(LONG_PTR)-1)  /* DETACHED_PROCESS, as kernelbase marks it. */
 #define CONSOLE_NEW ((HANDLE)(LONG_PTR)-2)       /* CREATE_NEW_CONSOLE. */
 #define CONSOLE_NO_WINDOW ((HANDLE)(LONG_PTR)-3) /* CREATE_NO_WINDOW. */
+#define PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT 0x00000002
 #define PROCESS_CREATE_FLAGS_INHERIT_HANDLES 0x00000004
 #define MAX_ENVIRONMENT (32u << 20)
 
@@ -630,6 +631,7 @@ static NTSTATUS capture_params(PRTL_USER_PROCESS_PARAMETERS user, PSP_PARAMS *p)
 
 typedef struct PSP_ATTRIBUTES {
     HANDLE Token;
+    HANDLE DebugObject;
     HANDLE Parent;
     PHANDLE HandleList; /* kernel copies, sorted. */
     ULONG HandleCount;
@@ -709,7 +711,10 @@ static NTSTATUS capture_one(const PS_ATTRIBUTE *attribute, PSP_ATTRIBUTES *a)
         a->Parent = attribute->ValuePtr;
         return STATUS_SUCCESS;
     case PS_ATTRIBUTE_DEBUG_PORT:
-        return STATUS_NOT_SUPPORTED;
+        if (size != sizeof(HANDLE))
+            return STATUS_INVALID_PARAMETER;
+        a->DebugObject = attribute->ValuePtr;
+        return STATUS_SUCCESS;
     case PS_ATTRIBUTE_TOKEN:
         if (size != sizeof(HANDLE))
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -881,7 +886,8 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
 {
     if (!process_handle || !thread_handle || !parameters)
         return STATUS_INVALID_PARAMETER;
-    if ((process_flags & ~(PROCESS_CREATE_FLAGS_BREAKAWAY | PROCESS_CREATE_FLAGS_INHERIT_HANDLES)) ||
+    if ((process_flags & ~(PROCESS_CREATE_FLAGS_BREAKAWAY | PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT |
+                           PROCESS_CREATE_FLAGS_INHERIT_HANDLES)) ||
         (thread_flags & ~1u))
         return STATUS_NOT_SUPPORTED;
     if (create_info) {
@@ -968,6 +974,12 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
             status = PspInheritJob(process, parent, process_flags);
         if (NT_SUCCESS(status) && job)
             status = PspAssignNewProcessToJob(job, process);
+        /* the debugger kernelbase connected for DEBUG_PROCESS, or the one of a parent debugged with it. */
+        if (NT_SUCCESS(status) && attrs.DebugObject)
+            status = DbgkSetProcessDebugObject(process, attrs.DebugObject,
+                                               (process_flags & PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT) != 0);
+        else if (NT_SUCCESS(status))
+            DbgkInheritDebugPort(process, parent);
         if (!NT_SUCCESS(status)) {
             PspTerminateProcess(process, status);
             ObDereferenceObject(thread);

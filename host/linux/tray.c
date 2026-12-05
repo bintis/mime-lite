@@ -175,7 +175,9 @@ static int item_property(sd_bus *bus, const char *path, const char *interface, c
     if (!strcmp(property, "ItemIsMenu"))
         return sd_bus_message_append(reply, "b", 0);
     if (!strcmp(property, "Menu"))
-        return sd_bus_message_append(reply, "o", MENU_PATH);
+        /* AboutToShow has no pointer position. Until a Win32 HMENU has actually been seen,
+         * request ContextMenu(x,y): the program may instead open its own window (e.g. Qt). */
+        return sd_bus_message_append(reply, "o", item->menu_count ? MENU_PATH : "/NO_DBUSMENU");
     return -ENOENT;
 }
 
@@ -183,8 +185,12 @@ static int item_click(sd_bus_message *m, void *userdata, sd_bus_error *error, ui
 {
     Item *item = userdata;
     int32_t x = 0, y = 0;
-    sd_bus_message_read(m, "ii", &x, &y);
-    emit_event(item, kind, x, y, 0);
+    int r = sd_bus_message_read(m, "ii", &x, &y);
+    if (r < 0)
+        return r;
+    int32_t gx = 0, gy = 0;
+    bool positioned = mime_ui_desktop_point(x, y, &gx, &gy);
+    emit_event(item, kind, gx, gy, positioned);
     return sd_bus_reply_method_return(m, nullptr);
 }
 
@@ -245,7 +251,7 @@ static const sd_bus_vtable item_vtable[] = {
     SD_BUS_PROPERTY("AttentionMovieName", "s", item_property, 0, 0),
     SD_BUS_PROPERTY("ToolTip", "(sa(iiay)ss)", item_property, 0, 0),
     SD_BUS_PROPERTY("ItemIsMenu", "b", item_property, 0, 0),
-    SD_BUS_PROPERTY("Menu", "o", item_property, 0, 0),
+    SD_BUS_PROPERTY("Menu", "o", item_property, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
     SD_BUS_SIGNAL("NewTitle", "", 0),
     SD_BUS_SIGNAL("NewIcon", "", 0),
     SD_BUS_SIGNAL("NewAttentionIcon", "", 0),
@@ -721,6 +727,7 @@ static void show_balloon(Item *item, const MimeTrayCommand *c)
 static void set_menu(Item *item, const MimeTrayCommand *c)
 {
     uint32_t count = c->menu_count < MIME_TRAY_MENU_MAX ? c->menu_count : MIME_TRAY_MENU_MAX;
+    bool availability_changed = (count != 0) != (item->menu_count != 0);
     free(item->menu);
     item->menu = count ? mime_xcalloc(count, sizeof(MenuItem)) : nullptr;
     item->menu_count = count;
@@ -731,6 +738,8 @@ static void set_menu(Item *item, const MimeTrayCommand *c)
     }
     item->menu_revision++;
     if (item->bus) {
+        if (availability_changed)
+            sd_bus_emit_properties_changed(item->bus, ITEM_PATH, "org.kde.StatusNotifierItem", "Menu", nullptr);
         sd_bus_emit_signal(item->bus, MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated", "ui", item->menu_revision, 0);
     }
     if (item->asking) {

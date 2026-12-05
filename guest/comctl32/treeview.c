@@ -205,12 +205,15 @@ typedef struct ROW_RECTS {
     RECT Row, Button, State, Image, Label;
 } ROW_RECTS;
 
-static BOOL row_rects(TREEVIEW *tv, NODE *n, ROW_RECTS *r)
+static BOOL row_rects_dc(TREEVIEW *tv, NODE *n, ROW_RECTS *r, HDC paint_dc, const RECT *known_client)
 {
     if (n->Row < 0)
         return FALSE;
     RECT client;
-    GetClientRect(tv->Hwnd, &client);
+    if (known_client)
+        client = *known_client;
+    else
+        GetClientRect(tv->Hwnd, &client);
     int y = (n->Row - tv->Top) * tv->ItemHeight;
     SetRect(&r->Row, 0, y, client.right, y + tv->ItemHeight);
     int level = depth(n) + ((tv->Style & TVS_LINESATROOT) ? 1 : 0);
@@ -227,15 +230,25 @@ static BOOL row_rects(TREEVIEW *tv, NODE *n, ROW_RECTS *r)
     x += image_cx + (image_cx ? 3 : 0);
     WCHAR text[260];
     item_text(tv, n, text, 260);
-    HDC dc = GetDC(tv->Hwnd);
-    HGDIOBJ old = SelectObject(dc, tree_font(tv));
     SIZE size = {};
-    if (text[0])
-        GetTextExtentPoint32W(dc, text, (int)wcslen(text), &size);
-    SelectObject(dc, old);
-    ReleaseDC(tv->Hwnd, dc);
+    if (text[0]) {
+        if (paint_dc) {
+            GetTextExtentPoint32W(paint_dc, text, (int)wcslen(text), &size);
+        } else {
+            HDC dc = GetDC(tv->Hwnd);
+            HGDIOBJ old = SelectObject(dc, tree_font(tv));
+            GetTextExtentPoint32W(dc, text, (int)wcslen(text), &size);
+            SelectObject(dc, old);
+            ReleaseDC(tv->Hwnd, dc);
+        }
+    }
     SetRect(&r->Label, x, y, x + size.cx + 4, y + tv->ItemHeight);
     return TRUE;
+}
+
+static BOOL row_rects(TREEVIEW *tv, NODE *n, ROW_RECTS *r)
+{
+    return row_rects_dc(tv, n, r, nullptr, nullptr);
 }
 
 /* ------------------------------------------------------------------ notifications */
@@ -460,14 +473,25 @@ static void delete_subtree(TREEVIEW *tv, NODE *n)
     tv->Count--;
 }
 
+static void clear_items(TREEVIEW *tv, BOOL destroying)
+{
+    if (tv->Caret) {
+        if (destroying) {
+            tv->Caret->State &= ~TVIS_SELECTED;
+            tv->Caret = nullptr;
+        } else {
+            select_item(tv, nullptr, TVC_UNKNOWN);
+        }
+    }
+    while (tv->Root.Child)
+        delete_subtree(tv, tv->Root.Child);
+    tv->Top = 0;
+}
+
 static BOOL delete_item(TREEVIEW *tv, HTREEITEM h)
 {
     if (!h || h == TVI_ROOT) {
-        if (tv->Caret)
-            select_item(tv, nullptr, TVC_UNKNOWN);
-        while (tv->Root.Child)
-            delete_subtree(tv, tv->Root.Child);
-        tv->Top = 0;
+        clear_items(tv, FALSE);
         relayout(tv);
         return TRUE;
     }
@@ -629,7 +653,7 @@ static void paint(TREEVIEW *tv, HDC dc, const RECT *update)
     BOOL themed_items = tv->Theme && IsThemePartDefined(tv->Theme, CC_TVP_TREEITEM, 0);
     for (NODE *n = tv->Root.Child; n; n = next_visible(n)) {
         ROW_RECTS r;
-        if (n->Row < tv->Top || !row_rects(tv, n, &r))
+        if (n->Row < tv->Top || !row_rects_dc(tv, n, &r, dc, &client))
             continue;
         if (r.Row.top >= client.bottom)
             break;
@@ -1040,7 +1064,7 @@ LRESULT CALLBACK TreeViewProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         if (tv->Edit)
             end_edit(tv, TRUE);
         KillTimer(hwnd, EDIT_TIMER);
-        delete_item(tv, TVI_ROOT);
+        clear_items(tv, TRUE);
         if (tv->Theme)
             CloseThemeData(tv->Theme);
         tv->Theme = nullptr;
@@ -1068,10 +1092,7 @@ LRESULT CALLBACK TreeViewProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 GetClientRect(hwnd, &r);
             else
                 r = ps.rcPaint;
-            CC_DRAW_BUFFER b;
-            paint(tv, wparam ? dc : CcBeginBuffer(&b, dc, &r), &r);
-            if (!wparam)
-                CcEndBuffer(&b);
+            paint(tv, dc, &r);
         }
         if (!wparam)
             EndPaint(hwnd, &ps);

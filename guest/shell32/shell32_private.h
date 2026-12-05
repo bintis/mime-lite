@@ -45,6 +45,8 @@ extern HINSTANCE g_shell32;
 /* pidl.c */
 BOOL ShPathFromIdList(PCUIDLIST_ABSOLUTE pidl, LPWSTR path, DWORD chars);
 PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path);
+PIDLIST_ABSOLUTE ShIdListFromPathAs(LPCWSTR path, const DWORD *missing);
+BOOL ShIdListLastFile(PCIDLIST_ABSOLUTE pidl, BOOL *folder, DWORD *attributes);
 PIDLIST_ABSOLUTE ShComputerList(void);
 PIDLIST_ABSOLUTE ShClassList(BYTE sort, const GUID *clsid);
 BOOL ShIsComputerItem(const BYTE *item);
@@ -80,6 +82,12 @@ HRESULT ShCopyPath(LPCWSTR path, LPCWSTR directory, DWORD flags, BOOL move);
 /* namespace.c */
 HRESULT ShBindAbsolute(PCIDLIST_ABSOLUTE pidl, REFIID riid, void **object);
 BOOL ShListDisplayName(PCIDLIST_ABSOLUTE pidl, LPWSTR name);
+
+/* fileclass.c */
+void ShDisplayFileName(LPWSTR name);
+
+/* settings.c */
+BOOL ShShowExtensions(void);
 
 /* defview.c */
 HRESULT ShCreateView(IShellFolder *folder, REFIID riid, void **object);

@@ -2,12 +2,37 @@
 
 static PDEVICE_OBJECT g_devices[26];
 static BOOLEAN g_linked[26];
+static BOOLEAN g_other_linked[26][2];
 static KEVENT g_wake;
 
 static void link_name(ULONG letter, PWCHAR out)
 {
     wcscpy(out, L"\\GLOBAL??\\X:");
     out[10] = (WCHAR)('A' + letter);
+}
+
+/* the other names of the volume, as the fixed ones have them: its number and the guid made from its letter. */
+static void other_links(ULONG letter, PCWSTR target)
+{
+    WCHAR name[80];
+    for (ULONG i = 0; i < 2; i++) {
+        if (i == 0)
+            _snwprintf(name, RTL_NUMBER_OF(name), L"\\GLOBAL??\\HarddiskVolume%u", letter);
+        else
+            _snwprintf(name, RTL_NUMBER_OF(name), L"\\GLOBAL??\\Volume{4d696d65-0000-00%02x-0000-0000000000%02x}",
+                       'A' + letter, 'A' + letter);
+        UNICODE_STRING n;
+        RtlInitUnicodeString(&n, name);
+        if (target) {
+            UNICODE_STRING t;
+            RtlInitUnicodeString(&t, target);
+            /* Never remove an alias owned by someone else if its creation collided. */
+            g_other_linked[letter][i] = NT_SUCCESS(IoCreateSymbolicLink(&n, &t));
+        } else if (g_other_linked[letter][i]) {
+            IoDeleteSymbolicLink(&n);
+            g_other_linked[letter][i] = FALSE;
+        }
+    }
 }
 
 static void sync(void)
@@ -42,6 +67,8 @@ static void sync(void)
             RtlInitUnicodeString(&t, target);
             NTSTATUS status = IoCreateSymbolicLink(&l, &t);
             g_linked[letter] = NT_SUCCESS(status);
+            if (g_linked[letter])
+                other_links(letter, target);
             KiLogPrintf(g_linked[letter] ? "io: host drive %c:" : "io: host drive %c: has a letter in use, %08x",
                         'A' + letter, status);
         } else if (g_devices[letter]) {
@@ -49,6 +76,7 @@ static void sync(void)
             MimeFsDriveVolume(&gone, TRUE, &g_devices[letter]);
             if (g_linked[letter]) {
                 IoDeleteSymbolicLink(&l);
+                other_links(letter, nullptr);
                 g_linked[letter] = FALSE;
                 KiLogPrintf("io: host drive %c: is gone", 'A' + letter);
             }

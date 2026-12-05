@@ -632,18 +632,70 @@ ADVAPI ULONG WINAPI QueryAllTracesA(EVENT_TRACE_PROPERTIES_ **properties, ULONG 
 #define CONTROL_ENABLE 1
 #define CONTROL_CAPTURE 2
 
+#define ETWS_FILTER_TYPE_EVENT_ID 0x80000200u
+#define ETWS_FILTER_DESC_LIMIT 64
+
+typedef struct ETWS_FILTER_DESC {
+    ULONGLONG Pointer;
+    ULONG Size, Type;
+} ETWS_FILTER_DESC;
+
+static ULONG capture_event_id_filter(const ENABLE_TRACE_PARAMETERS_ *parameters, ETWS_EVENT_ID_FILTER *out)
+{
+    const ETWS_FILTER_DESC *descriptors = parameters->EnableFilterDesc;
+    ULONG count = parameters->FilterDescCount;
+    if (count > ETWS_FILTER_DESC_LIMIT || (count && !descriptors))
+        return ERROR_INVALID_PARAMETER;
+
+    HANDLE process = GetCurrentProcess();
+    for (ULONG i = 0; i < count; i++) {
+        ETWS_FILTER_DESC descriptor;
+        ULONG_PTR offset = i * sizeof(descriptor);
+        if ((ULONG_PTR)descriptors > (ULONG_PTR)-1 - offset ||
+            !ReadProcessMemory(process, (const void *)((ULONG_PTR)descriptors + offset), &descriptor,
+                               sizeof(descriptor), nullptr))
+            return ERROR_INVALID_PARAMETER;
+        if (descriptor.Type != ETWS_FILTER_TYPE_EVENT_ID)
+            continue;
+        if (out->Count || !descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
+            descriptor.Size < FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) || descriptor.Size > sizeof(*out))
+            return ERROR_INVALID_PARAMETER;
+
+        ETWS_EVENT_ID_FILTER filter = {};
+        if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, &filter, descriptor.Size, nullptr) ||
+            !filter.Count || filter.Count > ETWS_MAX_EVENT_IDS ||
+            descriptor.Size != FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) + filter.Count * sizeof(USHORT))
+            return ERROR_INVALID_PARAMETER;
+        *out = filter;
+    }
+    return ERROR_SUCCESS;
+}
+
 ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG code, UCHAR level, ULONGLONG any, ULONGLONG all,
                                    ULONG timeout, ENABLE_TRACE_PARAMETERS_ *parameters)
 {
     ULONG property = 0;
     ULONG error = ERROR_SUCCESS;
+    ETWS_EVENT_ID_FILTER event_ids = {};
     if (parameters) {
-        if (parameters->ControlFlags || (parameters->Version != 1 && parameters->Version != 2))
+        ENABLE_TRACE_PARAMETERS_ captured = {};
+        HANDLE process = GetCurrentProcess();
+        SIZE_T prefix = FIELD_OFFSET(ENABLE_TRACE_PARAMETERS_, FilterDescCount);
+        if (!ReadProcessMemory(process, parameters, &captured, prefix, nullptr) ||
+            captured.ControlFlags || (captured.Version != 1 && captured.Version != 2)) {
             error = ERROR_INVALID_PARAMETER;
-        else
-            property = parameters->EnableProperty;
-        if (!error && parameters->Version == 2 && parameters->FilterDescCount && !parameters->EnableFilterDesc)
-            error = ERROR_INVALID_PARAMETER;
+        } else {
+            property = captured.EnableProperty;
+            if (captured.Version == 2) {
+                ULONG_PTR base = (ULONG_PTR)parameters;
+                if (base > (ULONG_PTR)-1 - prefix ||
+                    !ReadProcessMemory(process, (const void *)(base + prefix), &captured.FilterDescCount,
+                                       sizeof(captured.FilterDescCount), nullptr))
+                    error = ERROR_INVALID_PARAMETER;
+                else
+                    error = capture_event_id_filter(&captured, &event_ids);
+            }
+        }
     }
     if (!error && (code > CONTROL_CAPTURE || !provider))
         error = ERROR_INVALID_PARAMETER;
@@ -679,6 +731,7 @@ ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG
                 slot->MatchAny = any;
                 slot->MatchAll = all;
                 slot->Property = property;
+                slot->EventIds = event_ids;
                 slot->Used = 1;
             } else {
                 error = ERROR_NO_SYSTEM_RESOURCES;
@@ -1315,6 +1368,14 @@ static BOOL next_event(CONSUMER *c, BYTE **buffer, ULONG *capacity, BOOL *finish
             while (c->Cursor < s->Write && !got) {
                 const ETWS_RECORD *record = (const ETWS_RECORD *)&s->Ring[c->Cursor % ETWS_RING];
                 ULONG length = record->Length;
+                ULONG remaining = ETWS_RING - (ULONG)(c->Cursor % ETWS_RING);
+                if (length < 8 || (length & 7) || length > remaining ||
+                    length > s->Write - c->Cursor || (record->Kind != 1 && record->Kind != 2) ||
+                    (record->Kind == 1 && (length < sizeof(*record) || record->PayloadSize > length - sizeof(*record)))) {
+                    c->Cursor = s->Write;
+                    s->RealTimeBuffersLost++;
+                    break;
+                }
                 if (record->Kind == 1) {
                     if (length > *capacity) {
                         AdvFree(*buffer);
@@ -1337,7 +1398,9 @@ static BOOL next_event(CONSUMER *c, BYTE **buffer, ULONG *capacity, BOOL *finish
     LARGE_INTEGER at;
     at.QuadPart = c->FileOffset;
     if (!SetFilePointerEx(c->FileHandle, at, nullptr, FILE_BEGIN) ||
-        !ReadFile(c->FileHandle, &header, sizeof(header), &read, nullptr) || read != sizeof(header) || header.Length < sizeof(header)) {
+        !ReadFile(c->FileHandle, &header, sizeof(header), &read, nullptr) || read != sizeof(header) ||
+        header.Length < sizeof(header) || header.Length > ETWS_RING / 2 ||
+        header.PayloadSize > header.Length - sizeof(header)) {
         *finished = TRUE;
         return FALSE;
     }
@@ -1363,8 +1426,9 @@ static void deliver_event(CONSUMER *c, const ETWS_RECORD *r)
     const BYTE *payload = (const BYTE *)r + sizeof(*r);
     if (c->RecordCallback) {
         EVENT_RECORD_ event = {};
-        event.Size = sizeof(event);
-        event.Flags = sizeof(PVOID) == 8 ? 0x40 : 0x20;
+        event.Size = 80; /* sizeof(EVENT_HEADER), not sizeof(EVENT_RECORD) */
+        event.Flags = r->Reserved == 0x20 || r->Reserved == 0x40 ? (USHORT)r->Reserved
+                                                               : sizeof(PVOID) == 8 ? 0x40 : 0x20;
         event.ThreadId = r->ThreadId;
         event.ProcessId = r->ProcessId;
         event.TimeStamp = r->Time;

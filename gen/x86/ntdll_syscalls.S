@@ -735,6 +735,20 @@ _NtQuerySystemInformation@16:
     int $0x2e
     retl $16
     .p2align 4, 0x90
+    .globl _NtPowerInformation@20
+_NtPowerInformation@20:
+    movl $0x5f, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $20
+    .p2align 4, 0x90
+    .globl _NtQuerySystemInformationEx@24
+_NtQuerySystemInformationEx@24:
+    movl $0x16e, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $24
+    .p2align 4, 0x90
     .globl _NtQuerySystemEnvironmentValueEx@20
 _NtQuerySystemEnvironmentValueEx@20:
     movl $0x16d, %eax
@@ -1354,6 +1368,14 @@ _NtQuerySecurityAttributesToken@24:
     .globl _NtQuerySecurityPolicy@24
 _NtQuerySecurityPolicy@24:
     movl $0x169, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $24
+
+    .p2align 4, 0x90
+    .globl _NtRaiseHardError@24
+_NtRaiseHardError@24:
+    movl $0x175, %eax
     movl %esp, %edx
     int $0x2e
     retl $24

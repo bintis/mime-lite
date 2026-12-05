@@ -205,6 +205,7 @@ EXPORTS
     KeWaitForMultipleObjects
     KeWaitForSingleObject
     KfRaiseIrql
+    MimeAddGlobalAtom @44 NONAME
     MimeCameraEvent @6 NONAME
     MimeCopyFromUser @7 NONAME
     MimeCopyToUser @8 NONAME

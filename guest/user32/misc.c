@@ -537,27 +537,7 @@ WINUSERAPI BOOL WINAPI FlashWindow(HWND hwnd, BOOL invert)
  */
 WINUSERAPI BOOL WINAPI FlashWindowEx(PFLASHWINFO info)
 {
-    if (!info || info->cbSize != sizeof(*info)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (!IsWindow(info->hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    MimeShellWindow w = {};
-    w.op = MIME_SHELL_FLASH;
-    w.window_id = (uint32_t)(ULONG_PTR)info->hwnd;
-    if (info->dwFlags & FLASHW_TRAY) {
-        if ((info->dwFlags & FLASHW_TIMERNOFG) == FLASHW_TIMERNOFG)
-            w.urgent = GetForegroundWindow() == info->hwnd ? 0 : 2;
-        else if (info->dwFlags & FLASHW_TIMER)
-            w.urgent = 2;
-        else
-            w.urgent = info->uCount ? 1 : 0;
-    }
-    NtUserMimeShell(MIME_SHELLOP_COMMAND, 0, (PUCHAR)&w, sizeof(w));
-    return TRUE;
+    return NtUserFlashWindowEx(info);
 }
 
 /* the compositor draws the minimize and restore animations of the host, there is nothing to draw here. */
@@ -784,24 +764,12 @@ WINUSERAPI int WINAPI GetWindowRgnBox(HWND hwnd, LPRECT rect)
 /* there is no touch digitizer: windows register normally and never receive WM_TOUCH. */
 WINUSERAPI BOOL WINAPI RegisterTouchWindow(HWND hwnd, ULONG flags)
 {
-    if (flags & ~(TWF_FINETOUCH | TWF_WANTPALM)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (!IsWindow(hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    return (BOOL)NtUserCallHwndParam(hwnd, MIME_TOUCH_REGISTERED | flags, MIME_HWNDPARAM_SETTOUCH);
+    return NtUserModifyWindowTouchCapability(hwnd, flags, TRUE);
 }
 
 WINUSERAPI BOOL WINAPI UnregisterTouchWindow(HWND hwnd)
 {
-    if (!IsWindow(hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    return (BOOL)NtUserCallHwndParam(hwnd, 0, MIME_HWNDPARAM_SETTOUCH);
+    return NtUserModifyWindowTouchCapability(hwnd, 0, FALSE);
 }
 
 WINUSERAPI BOOL WINAPI IsTouchWindow(HWND hwnd, PULONG flags)

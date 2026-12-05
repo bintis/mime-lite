@@ -42,6 +42,7 @@ static inline int UserMulDiv(int a, int b, int c)
 }
 
 extern HINSTANCE User32Instance;
+void UserFreeDeferThread(DWORD thread);
 
 /* dnd.c: handles WM_MIME_HOSTDND, drag and drop with host programs. */
 void UserHostDnd(const MSG *msg);
@@ -90,7 +91,7 @@ typedef struct CONV {
     LRESULT refusal;
 } CONV;
 BOOL UserConvBegin(CONV *c, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-LRESULT UserConvEnd(CONV *c, LRESULT result);
+LRESULT UserConvEnd(CONV *c, LRESULT result, BOOL synchronous);
 LRESULT UserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, ULONG_PTR info, DWORD type, BOOL ansi);
 LRESULT UserCallProc(WNDPROC proc, BOOL proc_ansi, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 BOOL UserDirectProc(HWND hwnd, UINT msg, BOOL send, WNDPROC *proc, BOOL *ansi);

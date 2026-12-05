@@ -257,10 +257,14 @@ typedef struct ADDRESS_WAITER {
 } ADDRESS_WAITER;
 
 #define WAIT_BUCKETS 128
+#define BUCKET_WAIT_NODES 8
+#define OVERFLOW_WAIT_NODES 256
 
 static struct {
     volatile LONG Lock;
+    BOOLEAN Ready;
     ADDRESS_WAITER *Head;
+    ADDRESS_WAITER *Free;
 } __attribute__((aligned(64))) g_wait_buckets[WAIT_BUCKETS];
 
 /*
@@ -268,40 +272,62 @@ static struct {
  * the others before the libraries are told, leaves its node in the list, and the stack it was on is gone by then. the pool is
  * not given back, a node that is left over only costs a useless alert of a thread that is gone.
  */
-#define WAIT_NODES 1024
-static ADDRESS_WAITER g_nodes[WAIT_NODES];
-static ADDRESS_WAITER *g_free_nodes;
-static volatile LONG g_nodes_lock;
-static BOOLEAN g_nodes_ready;
+static ADDRESS_WAITER g_bucket_nodes[WAIT_BUCKETS][BUCKET_WAIT_NODES];
+static ADDRESS_WAITER g_overflow_nodes[OVERFLOW_WAIT_NODES];
+static ADDRESS_WAITER *g_free_overflow;
+static volatile LONG g_overflow_lock;
+static BOOLEAN g_overflow_ready;
 
 static void bucket_lock(volatile LONG *lock);
 static void bucket_unlock(volatile LONG *lock);
 
-static ADDRESS_WAITER *take_node(void)
+static ADDRESS_WAITER *take_overflow_node(void)
 {
-    bucket_lock(&g_nodes_lock);
-    if (!g_nodes_ready) {
-        for (ULONG i = 0; i < WAIT_NODES; i++) {
-            g_nodes[i].Next = g_free_nodes;
-            g_free_nodes = &g_nodes[i];
+    bucket_lock(&g_overflow_lock);
+    if (!g_overflow_ready) {
+        for (ULONG i = 0; i < OVERFLOW_WAIT_NODES; i++) {
+            g_overflow_nodes[i].Next = g_free_overflow;
+            g_free_overflow = &g_overflow_nodes[i];
         }
-        g_nodes_ready = TRUE;
+        g_overflow_ready = TRUE;
     }
-    ADDRESS_WAITER *node = g_free_nodes;
+    ADDRESS_WAITER *node = g_free_overflow;
     if (node)
-        g_free_nodes = node->Next;
-    bucket_unlock(&g_nodes_lock);
+        g_free_overflow = node->Next;
+    bucket_unlock(&g_overflow_lock);
     return node;
 }
 
-static void give_node(ADDRESS_WAITER *node)
+static void give_overflow_node(ADDRESS_WAITER *node)
 {
-    if (node < g_nodes || node >= g_nodes + WAIT_NODES)
+    if (node < g_overflow_nodes || node >= g_overflow_nodes + OVERFLOW_WAIT_NODES)
         return;
-    bucket_lock(&g_nodes_lock);
-    node->Next = g_free_nodes;
-    g_free_nodes = node;
-    bucket_unlock(&g_nodes_lock);
+    bucket_lock(&g_overflow_lock);
+    node->Next = g_free_overflow;
+    g_free_overflow = node;
+    bucket_unlock(&g_overflow_lock);
+}
+
+static ADDRESS_WAITER *take_bucket_node_locked(ULONG b)
+{
+    if (!g_wait_buckets[b].Ready) {
+        for (ULONG i = 0; i < BUCKET_WAIT_NODES; i++) {
+            g_bucket_nodes[b][i].Next = g_wait_buckets[b].Free;
+            g_wait_buckets[b].Free = &g_bucket_nodes[b][i];
+        }
+        g_wait_buckets[b].Ready = TRUE;
+    }
+    ADDRESS_WAITER *node = g_wait_buckets[b].Free;
+    if (node) {
+        g_wait_buckets[b].Free = node->Next;
+        return node;
+    }
+    return take_overflow_node();
+}
+
+static BOOLEAN is_bucket_node(ULONG b, ADDRESS_WAITER *node)
+{
+    return node >= g_bucket_nodes[b] && node < g_bucket_nodes[b] + BUCKET_WAIT_NODES;
 }
 
 static ULONG bucket_of(const volatile void *address)
@@ -315,10 +341,12 @@ static void bucket_lock(volatile LONG *lock)
     ULONG spins = 0;
     while (__atomic_exchange_n(lock, 1, __ATOMIC_SEQ_CST)) {
         while (__atomic_load_n(lock, __ATOMIC_RELAXED)) {
-            if (++spins < 128 || !USER_SHARED_DATA->MimeReadyThreads)
+            if (++spins < 128 || !USER_SHARED_DATA->MimeReadyThreads) {
                 YieldProcessor();
-            else
+            } else {
+                spins = 0;
                 NtYieldExecution();
+            }
         }
     }
 }
@@ -348,19 +376,24 @@ NTDLL_EXPORT NTSTATUS NTAPI RtlWaitOnAddress(const void *address, const void *co
     if (size != 1 && size != 2 && size != 4 && size != 8)
         return STATUS_INVALID_PARAMETER;
     ADDRESS_WAITER local;
-    ADDRESS_WAITER *node = take_node();
-    ADDRESS_WAITER *w = node ? node : &local;
-    *w = (ADDRESS_WAITER){nullptr, address, NtCurrentThreadId(), 1};
     ULONG b = bucket_of(address);
     bucket_lock(&g_wait_buckets[b].Lock);
+    ADDRESS_WAITER *node = take_bucket_node_locked(b);
+    ADDRESS_WAITER *w = node ? node : &local;
+    *w = (ADDRESS_WAITER){g_wait_buckets[b].Head, address, NtCurrentThreadId(), 1};
     /* queue before comparing: a waker stores the value, then looks for waiters. */
-    w->Next = g_wait_buckets[b].Head;
     g_wait_buckets[b].Head = w;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (!same_value(address, compare, size)) {
         g_wait_buckets[b].Head = w->Next;
+        BOOLEAN owned = is_bucket_node(b, node);
+        if (owned) {
+            node->Next = g_wait_buckets[b].Free;
+            g_wait_buckets[b].Free = node;
+        }
         bucket_unlock(&g_wait_buckets[b].Lock);
-        give_node(node);
+        if (node && !owned)
+            give_overflow_node(node);
         return STATUS_SUCCESS;
     }
     bucket_unlock(&g_wait_buckets[b].Lock);
@@ -368,17 +401,25 @@ NTDLL_EXPORT NTSTATUS NTAPI RtlWaitOnAddress(const void *address, const void *co
     NTSTATUS status = STATUS_TIMEOUT;
     if (!timeout || timeout->QuadPart)
         status = NtWaitForAlertByThreadId((PVOID)address, (PLARGE_INTEGER)timeout);
-    if (__atomic_load_n(&w->Queued, __ATOMIC_ACQUIRE)) {
+    BOOLEAN owned = is_bucket_node(b, node);
+    if (__atomic_load_n(&w->Queued, __ATOMIC_ACQUIRE) || owned) {
         bucket_lock(&g_wait_buckets[b].Lock);
-        for (ADDRESS_WAITER **p = &g_wait_buckets[b].Head; *p; p = &(*p)->Next) {
-            if (*p == w) {
-                *p = w->Next;
-                break;
+        if (__atomic_load_n(&w->Queued, __ATOMIC_RELAXED)) {
+            for (ADDRESS_WAITER **p = &g_wait_buckets[b].Head; *p; p = &(*p)->Next) {
+                if (*p == w) {
+                    *p = w->Next;
+                    break;
+                }
             }
+        }
+        if (owned) {
+            node->Next = g_wait_buckets[b].Free;
+            g_wait_buckets[b].Free = node;
         }
         bucket_unlock(&g_wait_buckets[b].Lock);
     }
-    give_node(node);
+    if (node && !owned)
+        give_overflow_node(node);
     return status == STATUS_TIMEOUT ? STATUS_TIMEOUT : STATUS_SUCCESS;
 }
 

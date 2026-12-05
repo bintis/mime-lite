@@ -681,7 +681,7 @@ DWORD EmfObjectIndex(EMF_DC *emf, HGDIOBJ object, BOOL *created)
     if (!index)
         return 0;
     BOOL ok = FALSE;
-    switch (((ULONG_PTR)object >> 16) & 0xFF) {
+    switch (((ULONG_PTR)object >> 16) & 0x7F) {
     case 0x30:
         ok = record_pen(emf, index, object);
         break;

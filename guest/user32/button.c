@@ -258,6 +258,13 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
     br.left = right ? client->right - box.cx : client->left;
     br.right = br.left + box.cx;
     br.top = client->top + (client->bottom - client->top - box.cy) / 2;
+    if ((style & BS_VCENTER) == BS_TOP || (style & BS_VCENTER) == BS_BOTTOM) {
+        SIZE digit = {};
+        GetTextExtentPoint32W(dc, L"0", 1, &digit);
+        int line = digit.cy + digit.cy / 4;
+        br.top = (style & BS_VCENTER) == BS_TOP ? client->top + (line - box.cy) / 2
+                                               : client->bottom - line + (line - box.cy) / 2;
+    }
     br.bottom = br.top + box.cy;
     if (!themed || !UserThemeDrawBackground(dc, part, state, &br, dpi)) {
         FillRect(dc, &br, GetSysColorBrush(disabled ? COLOR_3DFACE : COLOR_WINDOW));

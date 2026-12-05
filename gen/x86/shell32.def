@@ -70,6 +70,7 @@ EXPORTS
     SHDoDragDrop=_SHDoDragDrop@20 @88
     SHFileOperationA=_SHFileOperationA@4
     SHFileOperationW=_SHFileOperationW@4
+    SHGetDataFromIDListA=_SHGetDataFromIDListA@20 @491
     SHGetDataFromIDListW=_SHGetDataFromIDListW@20 @492
     SHGetDesktopFolder=_SHGetDesktopFolder@4
     SHGetFileInfoA=_SHGetFileInfoA@20

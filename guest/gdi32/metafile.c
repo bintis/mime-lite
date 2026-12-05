@@ -307,12 +307,12 @@ static BOOL create_font(WMF_DC *w, HGDIOBJ font)
 
 static BOOL create_object(WMF_DC *w, HGDIOBJ object)
 {
-    switch (((ULONG_PTR)object >> 16) & 0xFF) {
+    switch (((ULONG_PTR)object >> 16) & 0x7F) {
     case 0x30:
     case 0x50: {
         DWORD style = PS_SOLID, width = 0;
         COLORREF color = 0;
-        if ((((ULONG_PTR)object >> 16) & 0xFF) == 0x50) {
+        if ((((ULONG_PTR)object >> 16) & 0x7F) == 0x50) {
             EXTLOGPEN elp;
             if (!GetObjectW(object, sizeof(elp), &elp))
                 return FALSE;
@@ -366,7 +366,7 @@ BOOL WmfSelectObject(HDC dc, HGDIOBJ object, HGDIOBJ *previous)
     WMF_DC *w = dc_of(dc);
     if (!w || !object)
         return FALSE;
-    UINT type = (UINT)(((ULONG_PTR)object >> 16) & 0xFF);
+    UINT type = (UINT)(((ULONG_PTR)object >> 16) & 0x7F);
     if (type == 0x04)
         return MfSelectClipRgn(dc, object, RGN_COPY);
     WORD slot = 0xFFFF;

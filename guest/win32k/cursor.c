@@ -311,6 +311,7 @@ void CursorDrawIcon(DC *dc, LONG x, LONG y, HICON icon, LONG cx, LONG cy, UINT f
     if (DcGetClip(dc, &clip)) {
         BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
         AlphaBlendSurface(dc->Surface, &clip, &dst, c->Image, &src, blend);
+        dc->Flags |= DC_DREW;
     }
     RgnFree(&clip);
 }

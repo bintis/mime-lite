@@ -9,6 +9,9 @@
 typedef struct { void *Routine; unsigned char StackArgs, Implemented; unsigned short Reserved; } SERVICE;
 void NtGdiAbortPath(void);
 void NtUserGetCursor(void);
+void NtUserLockWindowUpdate(void);
+void NtUserValidateTimerCallback(void);
+void NtUserRealChildWindowFromPoint(void);
 void NtUserShowCursor(void);
 void NtUserSetProcessMousewheelRoutingMode(void);
 void NtGdiAddFontMemResourceEx(void);
@@ -301,6 +304,30 @@ void NtUserUpdateLayeredWindow(void);
 void NtUserValidateRect(void);
 void NtUserWaitForInputIdle(void);
 void NtUserWaitMessage(void);
+void NtGdiPlgBlt(void);
+void NtGdiGetKerningPairs(void);
+void NtUserLogicalToPerMonitorDPIPhysicalPoint(void);
+void NtUserPerMonitorDPIPhysicalToLogicalPoint(void);
+void NtUserShowOwnedPopups(void);
+void NtUserModifyWindowTouchCapability(void);
+void NtUserBlockInput(void);
+void NtUserExcludeUpdateRgn(void);
+void NtUserRegisterShellHookWindow(void);
+void NtUserDeregisterShellHookWindow(void);
+void NtUserFlashWindowEx(void);
+void NtUserScrollDC(void);
+void NtUserScrollWindowEx(void);
+void NtUserSetImeHotKey(void);
+void NtUserGetImeHotKey(void);
+void NtUserLogicalToPhysicalPoint(void);
+void NtUserPhysicalToLogicalPoint(void);
+void NtUserSetGestureConfig(void);
+void NtUserGetPointerDeviceRects(void);
+void NtGdiGetMonitorID(void);
+void NtGdiSetIcmMode(void);
+void NtGdiSetLayout(void);
+void NtUserGetProcessDefaultLayout(void);
+void NtUserSetProcessDefaultLayout(void);
 
 void Win32kInitializeServices(SERVICE *table)
 {
@@ -1773,4 +1800,143 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtUserSetProcessMousewheelRoutingMode has no syscall number"
 #endif
+#ifdef MIME_SVC_NtUserRealChildWindowFromPoint
+    table[MIME_SVC_NtUserRealChildWindowFromPoint & 0xFFF] = (SERVICE){(void *)NtUserRealChildWindowFromPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserRealChildWindowFromPoint has no syscall number"
+#endif
+
+#ifdef MIME_SVC_NtUserValidateTimerCallback
+    table[MIME_SVC_NtUserValidateTimerCallback & 0xFFF] = (SERVICE){(void *)NtUserValidateTimerCallback, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserValidateTimerCallback has no syscall number"
+#endif
+
+#ifdef MIME_SVC_NtUserLockWindowUpdate
+    table[MIME_SVC_NtUserLockWindowUpdate & 0xFFF] = (SERVICE){(void *)NtUserLockWindowUpdate, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserLockWindowUpdate has no syscall number"
+#endif
+
+#ifdef MIME_SVC_NtGdiPlgBlt
+    table[MIME_SVC_NtGdiPlgBlt & 0xFFF] = (SERVICE){(void *)NtGdiPlgBlt, STACK_ARGS(11), 1, 0};
+#else
+#warning "NtGdiPlgBlt has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetKerningPairs
+    table[MIME_SVC_NtGdiGetKerningPairs & 0xFFF] = (SERVICE){(void *)NtGdiGetKerningPairs, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiGetKerningPairs has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserLogicalToPerMonitorDPIPhysicalPoint
+    table[MIME_SVC_NtUserLogicalToPerMonitorDPIPhysicalPoint & 0xFFF] = (SERVICE){(void *)NtUserLogicalToPerMonitorDPIPhysicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserLogicalToPerMonitorDPIPhysicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserPerMonitorDPIPhysicalToLogicalPoint
+    table[MIME_SVC_NtUserPerMonitorDPIPhysicalToLogicalPoint & 0xFFF] = (SERVICE){(void *)NtUserPerMonitorDPIPhysicalToLogicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserPerMonitorDPIPhysicalToLogicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserShowOwnedPopups
+    table[MIME_SVC_NtUserShowOwnedPopups & 0xFFF] = (SERVICE){(void *)NtUserShowOwnedPopups, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserShowOwnedPopups has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserModifyWindowTouchCapability
+    table[MIME_SVC_NtUserModifyWindowTouchCapability & 0xFFF] = (SERVICE){(void *)NtUserModifyWindowTouchCapability, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserModifyWindowTouchCapability has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserBlockInput
+    table[MIME_SVC_NtUserBlockInput & 0xFFF] = (SERVICE){(void *)NtUserBlockInput, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserBlockInput has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserExcludeUpdateRgn
+    table[MIME_SVC_NtUserExcludeUpdateRgn & 0xFFF] = (SERVICE){(void *)NtUserExcludeUpdateRgn, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserExcludeUpdateRgn has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserRegisterShellHookWindow
+    table[MIME_SVC_NtUserRegisterShellHookWindow & 0xFFF] = (SERVICE){(void *)NtUserRegisterShellHookWindow, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserRegisterShellHookWindow has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserDeregisterShellHookWindow
+    table[MIME_SVC_NtUserDeregisterShellHookWindow & 0xFFF] = (SERVICE){(void *)NtUserDeregisterShellHookWindow, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserDeregisterShellHookWindow has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserFlashWindowEx
+    table[MIME_SVC_NtUserFlashWindowEx & 0xFFF] = (SERVICE){(void *)NtUserFlashWindowEx, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserFlashWindowEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserScrollDC
+    table[MIME_SVC_NtUserScrollDC & 0xFFF] = (SERVICE){(void *)NtUserScrollDC, STACK_ARGS(7), 1, 0};
+#else
+#warning "NtUserScrollDC has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserScrollWindowEx
+    table[MIME_SVC_NtUserScrollWindowEx & 0xFFF] = (SERVICE){(void *)NtUserScrollWindowEx, STACK_ARGS(8), 1, 0};
+#else
+#warning "NtUserScrollWindowEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetImeHotKey
+    table[MIME_SVC_NtUserSetImeHotKey & 0xFFF] = (SERVICE){(void *)NtUserSetImeHotKey, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtUserSetImeHotKey has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetImeHotKey
+    table[MIME_SVC_NtUserGetImeHotKey & 0xFFF] = (SERVICE){(void *)NtUserGetImeHotKey, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetImeHotKey has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserLogicalToPhysicalPoint
+    table[MIME_SVC_NtUserLogicalToPhysicalPoint & 0xFFF] = (SERVICE){(void *)NtUserLogicalToPhysicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserLogicalToPhysicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserPhysicalToLogicalPoint
+    table[MIME_SVC_NtUserPhysicalToLogicalPoint & 0xFFF] = (SERVICE){(void *)NtUserPhysicalToLogicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserPhysicalToLogicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetGestureConfig
+    table[MIME_SVC_NtUserSetGestureConfig & 0xFFF] = (SERVICE){(void *)NtUserSetGestureConfig, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtUserSetGestureConfig has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetPointerDeviceRects
+    table[MIME_SVC_NtUserGetPointerDeviceRects & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDeviceRects, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserGetPointerDeviceRects has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetMonitorID
+    table[MIME_SVC_NtGdiGetMonitorID & 0xFFF] = (SERVICE){(void *)NtGdiGetMonitorID, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiGetMonitorID has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetIcmMode
+    table[MIME_SVC_NtGdiSetIcmMode & 0xFFF] = (SERVICE){(void *)NtGdiSetIcmMode, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiSetIcmMode has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetLayout
+    table[MIME_SVC_NtGdiSetLayout & 0xFFF] = (SERVICE){(void *)NtGdiSetLayout, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiSetLayout has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetProcessDefaultLayout
+    table[MIME_SVC_NtUserGetProcessDefaultLayout & 0xFFF] = (SERVICE){(void *)NtUserGetProcessDefaultLayout, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserGetProcessDefaultLayout has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetProcessDefaultLayout
+    table[MIME_SVC_NtUserSetProcessDefaultLayout & 0xFFF] = (SERVICE){(void *)NtUserSetProcessDefaultLayout, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserSetProcessDefaultLayout has no syscall number"
+#endif
+
 }

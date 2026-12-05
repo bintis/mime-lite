@@ -1,9 +1,16 @@
+    case MIME_SVC_NtUserLockWindowUpdate:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserValidateTimerCallback:
+        v[0] = a[0];
+        return MxCallService(number, v);
     case MIME_SVC_NtUserSetClassLongPtr:
         v[0] = (LONG64)(LONG)a[0];
         v[1] = (LONG64)(LONG)a[1];
         v[2] = a[2];
         v[3] = a[3];
-        return MxCallService(number, v);
+        /* Class extra offsets refer to bytes in the 32-bit caller's layout. */
+        return MxCallService((LONG)a[1] >= 0 ? MIME_SVC_NtUserSetClassLong : number, v);
     case MIME_SVC_NtUserSetClassLong:
         v[0] = (LONG64)(LONG)a[0];
         v[1] = (LONG64)(LONG)a[1];
@@ -1085,5 +1092,126 @@
         v[0] = a[0];
         return MxCallService(number, v);
     case MIME_SVC_NtUserSetProcessMousewheelRoutingMode:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiPlgBlt:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = (LONG64)(LONG)a[3];
+        v[4] = (LONG64)(LONG)a[4];
+        v[5] = (LONG64)(LONG)a[5];
+        v[6] = (LONG64)(LONG)a[6];
+        v[7] = a[7];
+        v[8] = (LONG64)(LONG)a[8];
+        v[9] = (LONG64)(LONG)a[9];
+        v[10] = a[10];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiGetKerningPairs:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserLogicalToPerMonitorDPIPhysicalPoint:
+    case MIME_SVC_NtUserPerMonitorDPIPhysicalToLogicalPoint:
+    case MIME_SVC_NtUserShowOwnedPopups:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserModifyWindowTouchCapability:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserBlockInput:
+    case MIME_SVC_NtUserRegisterShellHookWindow:
+    case MIME_SVC_NtUserDeregisterShellHookWindow:
+        v[0] = (LONG64)(LONG)a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserExcludeUpdateRgn:
+        v[0] = a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserFlashWindowEx: {
+        /* FLASHWINFO has a 32-bit HWND at offset 4 on x86, 64-bit at offset 8 on x64. */
+        struct {
+            UINT cbSize;
+            ULONG hwnd;
+            DWORD dwFlags;
+            UINT uCount;
+            DWORD dwTimeout;
+        } in32;
+        if (!a[0])
+            return MxCallService(number, v);
+        memcpy(&in32, (const void *)(ULONG_PTR)a[0], sizeof(in32));
+        FLASHWINFO in64 = {
+            in32.cbSize == sizeof(in32) ? (UINT)sizeof(in64) : in32.cbSize,
+            (HWND)(LONG_PTR)(LONG)in32.hwnd,
+            in32.dwFlags,
+            in32.uCount,
+            in32.dwTimeout,
+        };
+        v[0] = (ULONG64)(ULONG_PTR)&in64;
+        return MxCallService(number, v);
+    }
+    case MIME_SVC_NtUserScrollDC:
+        v[0] = a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        v[2] = (LONG64)(LONG)a[2];
+        v[3] = a[3];
+        v[4] = a[4];
+        v[5] = a[5];
+        v[6] = a[6];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserScrollWindowEx:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        v[2] = (LONG64)(LONG)a[2];
+        v[3] = a[3];
+        v[4] = a[4];
+        v[5] = a[5];
+        v[6] = a[6];
+        v[7] = a[7];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserSetImeHotKey:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = (LONG64)(LONG)a[3];
+        v[4] = a[4];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetImeHotKey: {
+        HKL layout = nullptr;
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = a[3] ? (ULONG64)(ULONG_PTR)&layout : 0;
+        ULONG64 r = MxCallService(number, v);
+        if (r && a[3])
+            *(ULONG *)(ULONG_PTR)a[3] = (ULONG)(ULONG_PTR)layout;
+        return r;
+    }
+    case MIME_SVC_NtUserLogicalToPhysicalPoint:
+    case MIME_SVC_NtUserPhysicalToLogicalPoint:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserSetGestureConfig:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = a[3];
+        v[4] = a[4];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetPointerDeviceRects:
+    case MIME_SVC_NtGdiGetMonitorID:
+    case MIME_SVC_NtGdiSetIcmMode:
+    case MIME_SVC_NtGdiSetLayout:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetProcessDefaultLayout:
+    case MIME_SVC_NtUserSetProcessDefaultLayout:
         v[0] = a[0];
         return MxCallService(number, v);

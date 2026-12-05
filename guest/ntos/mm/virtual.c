@@ -214,6 +214,8 @@ BOOLEAN MiRangeIsFree(PMMADDRESS_SPACE as, ULONG_PTR start, ULONG_PTR end)
 
 NTSTATUS MiInsertVad(PMMADDRESS_SPACE as, PMMVAD vad)
 {
+    if (!as->Root)
+        return STATUS_PROCESS_IS_TERMINATING;
     if (!vad_reserve_slots(as, 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     ULONG i = vad_lower_bound(as, vad->StartVa);
@@ -907,7 +909,9 @@ static NTSTATUS allocate_virtual(PEPROCESS process, PVOID *base_io, SIZE_T *size
 
     NTSTATUS status = STATUS_SUCCESS;
     MiLockAddressSpace(as);
-    if (reserve) {
+    if (!as->Root) {
+        status = STATUS_PROCESS_IS_TERMINATING;
+    } else if (reserve) {
         BOOLEAN commit = (type & MEM_COMMIT) != 0;
         BOOLEAN placeholder = (type & MEM_RESERVE_PLACEHOLDER) != 0;
         PMMVAD old = nullptr;
@@ -1167,9 +1171,11 @@ NTSTATUS MiQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION
     if (va > MM_HIGHEST_USER_ADDRESS)
         return STATUS_INVALID_PARAMETER;
     MiLockAddressSpace(as);
-    query_region(as, va, info, (SIZE_T)-1);
+    BOOLEAN deleted = !as->Root;
+    if (!deleted)
+        query_region(as, va, info, (SIZE_T)-1);
     MiUnlockAddressSpace(as);
-    return STATUS_SUCCESS;
+    return deleted ? STATUS_PROCESS_IS_TERMINATING : STATUS_SUCCESS;
 }
 
 /* maps the prototype page, a relocated one, or a private copy. */
@@ -1658,6 +1664,10 @@ void MmDeleteAddressSpace(PMMADDRESS_SPACE as)
         return;
     /* another process may be reading or changing it, and the fast queries read it without the kernel lock. */
     MiLockAddressSpace(as);
+    if (!as->Root) {
+        MiUnlockAddressSpace(as);
+        return;
+    }
     while (as->VadCount) {
         PMMVAD v = as->Vads[as->VadCount - 1];
         release_pages(as, v->StartVa, v->EndVa);
@@ -2434,6 +2444,42 @@ NTSTATUS NTAPI NtSetInformationVirtualMemory(HANDLE process_handle, ULONG klass,
     return status;
 }
 
+/*
+ * Copy readable caller pages with the address-space lock held during each
+ * check and copy. A resident PAGE_NOACCESS page is supervisor-readable on
+ * x64 even though its user bit is clear.
+ */
+NTSTATUS MiReadUserMemory(void *dest, const void *source, SIZE_T length)
+{
+    if (!length)
+        return STATUS_SUCCESS;
+    if (!KiIsUserRange(source, length))
+        return STATUS_ACCESS_VIOLATION;
+
+    PMMADDRESS_SPACE space = &((PEPROCESS)KiCurrentThread()->ApcStateProcess)->AddressSpace;
+    ULONG_PTR address = (ULONG_PTR)source;
+    for (SIZE_T done = 0; done < length;) {
+        SIZE_T chunk = PAGE_SIZE - (address & (PAGE_SIZE - 1));
+        if (chunk > length - done)
+            chunk = length - done;
+        MiLockAddressSpace(space);
+        ULONG64 pte = MiReadPte(space->Root, address);
+        if (!(pte & MM_PTE_VALID) || !MI_PTE_IS_USER(pte)) {
+            MiUnlockAddressSpace(space);
+            if (!MmAccessFault(address, FALSE, FALSE, UserMode))
+                return KiFaultResult();
+            continue;
+        }
+        NTSTATUS status = KiCopyFromUser((PUCHAR)dest + done, (const void *)address, chunk);
+        MiUnlockAddressSpace(space);
+        if (!NT_SUCCESS(status))
+            return status;
+        done += chunk;
+        address += chunk;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI NtReadVirtualMemory(HANDLE process_handle, PVOID base, PVOID buffer, SIZE_T size, PSIZE_T read)
 {
     PEPROCESS process;
@@ -2447,7 +2493,8 @@ NTSTATUS NTAPI NtReadVirtualMemory(HANDLE process_handle, PVOID base, PVOID buff
             ObDereferenceObject(process);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        status = KiCopyFromUser(tmp, base, size);
+        status = KeGetPreviousMode() == UserMode ? MiReadUserMemory(tmp, base, size)
+                                                 : KiCopyFromUser(tmp, base, size);
         if (NT_SUCCESS(status))
             status = KiCopyToUser(buffer, tmp, size);
         if (NT_SUCCESS(status))

@@ -292,3 +292,30 @@ EXPORTS
     NtUserGetCursor@0
     NtUserShowCursor@4
     NtUserSetProcessMousewheelRoutingMode@4
+    NtUserRealChildWindowFromPoint@12
+    NtUserValidateTimerCallback@4
+    NtUserLockWindowUpdate@4
+    NtGdiPlgBlt@44
+    NtGdiGetKerningPairs@12
+    NtUserLogicalToPerMonitorDPIPhysicalPoint@8
+    NtUserPerMonitorDPIPhysicalToLogicalPoint@8
+    NtUserShowOwnedPopups@8
+    NtUserModifyWindowTouchCapability@12
+    NtUserBlockInput@4
+    NtUserExcludeUpdateRgn@8
+    NtUserRegisterShellHookWindow@4
+    NtUserDeregisterShellHookWindow@4
+    NtUserFlashWindowEx@4
+    NtUserScrollDC@28
+    NtUserScrollWindowEx@32
+    NtUserSetImeHotKey@20
+    NtUserGetImeHotKey@16
+    NtUserLogicalToPhysicalPoint@8
+    NtUserPhysicalToLogicalPoint@8
+    NtUserSetGestureConfig@20
+    NtUserGetPointerDeviceRects@12
+    NtGdiGetMonitorID@12
+    NtGdiSetIcmMode@12
+    NtGdiSetLayout@12
+    NtUserGetProcessDefaultLayout@4
+    NtUserSetProcessDefaultLayout@4

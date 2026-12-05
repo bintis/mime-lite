@@ -589,6 +589,18 @@ static IPH_SNAPSHOT *build(void)
             continue;
         IPH_ADAPTER *a = &s->adapters[s->adapter_count++];
         a->index = l->Index;
+        a->rx_bytes = l->RxBytes;
+        a->rx_packets = l->RxPackets;
+        a->rx_multicast = l->RxMulticast;
+        a->rx_errors = l->RxErrors;
+        a->rx_dropped = l->RxDropped;
+        a->tx_bytes = l->TxBytes;
+        a->tx_packets = l->TxPackets;
+        a->tx_errors = l->TxErrors;
+        a->tx_dropped = l->TxDropped;
+        a->dhcp_lease = l->DhcpLease;
+        a->dhcp_obtained = l->DhcpObtained;
+        memcpy(a->dhcp_server, l->DhcpServer, 4);
         memcpy(a->host, l->Name, sizeof(a->host) - 1);
         a->hardware = !(l->Flags & MIME_AFD_IF_VIRTUAL);
         a->admin_up = (l->Flags & MIME_AFD_IF_UP) != 0;

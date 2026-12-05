@@ -54,16 +54,8 @@ static NTSTATUS power_information(POWER_INFORMATION_LEVEL level, PVOID input, UL
             return STATUS_BUFFER_TOO_SMALL;
         capabilities(output);
         return STATUS_SUCCESS;
-    case SystemBatteryState: {
-        if (output_size < sizeof(SYSTEM_BATTERY_STATE))
-            return STATUS_BUFFER_TOO_SMALL;
-        SYSTEM_BATTERY_STATE *state = output;
-        memset(state, 0, sizeof(*state));
-        state->AcOnLine = TRUE;
-        state->Rate = BATTERY_UNKNOWN_RATE;
-        state->EstimatedTime = BATTERY_UNKNOWN_TIME;
-        return STATUS_SUCCESS;
-    }
+    case SystemBatteryState:
+        return NtPowerInformation(level, input, input_size, output, output_size);
     case ProcessorInformation: {
         SYSTEM_INFO info;
         GetSystemInfo(&info);

@@ -68,6 +68,7 @@ typedef struct UX_BITMAP {
 } UX_BITMAP;
 
 UX_BITMAP *UxGetBitmap(const MimeMsstylesImage *image);
+void UxFreeSourceDC(void);
 
 /* false for border fill and parts without an image. */
 BOOL UxPartImage(UX_THEME *theme, int part, int state, const RECT *dest, MimeMsstylesImage *image);

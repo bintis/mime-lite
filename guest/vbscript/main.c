@@ -106,8 +106,6 @@ static const struct {
     {L"{B54F3741-5B07-11cf-A4B0-00AA004A55E8}", L"VB Script Language", L"VBScript", L"VBScript.1", L"VB Script Language", TRUE},
     {L"{B54F3743-5B07-11cf-A4B0-00AA004A55E8}", L"VBScript Language Encoding", L"VBScript.Encode", L"VBScript.Encode.1",
      L"VBScript Language Encoding", TRUE},
-    {L"{3F4DACA4-160D-11D2-A8E9-00104B365C9F}", L"Regular Expression Object", L"VBScript.RegExp", L"VBScript.RegExp.1",
-     L"Regular Expression Object", FALSE},
 };
 
 static LONG set_value(HKEY root, PCWSTR path, PCWSTR name, PCWSTR value)

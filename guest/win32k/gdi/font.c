@@ -211,6 +211,95 @@ static BOOLEAN read_table(const FONT_SOURCE *src, const TABLE_REF *t, PUCHAR buf
     return source_read(src, t->Offset, buffer, size);
 }
 
+static void append_word(PWSTR to, ULONG room, PCWSTR word, ULONG chars)
+{
+    ULONG at = (ULONG)wcslen(to);
+    if (at && at + 1 < room)
+        to[at++] = L' ';
+    for (ULONG i = 0; i < chars && at + 1 < room; i++)
+        to[at++] = word[i];
+    to[at] = 0;
+}
+
+/*
+ * measured on windows 11 with Bahnschrift: each named instance of a variable font is a face of GDI. its style is the
+ * name of the instance, its full name the family and that style, its weight the place on the weight axis. Regular
+ * and Bold stay in the family, any other word of the style goes into the name of a family of its own.
+ */
+static void register_instances(FONT_FACE *base, const FONT_SOURCE *src, const TABLE_REF *fvar, const UCHAR *names,
+                               ULONG names_size)
+{
+    UCHAR v[1024];
+    if (!fvar->Offset || fvar->Length < 16 || fvar->Length > sizeof(v) || !source_read(src, fvar->Offset, v, fvar->Length))
+        return;
+    ULONG axes_at = be16(v + 4), axes = be16(v + 8), axis_size = be16(v + 10), count = be16(v + 12), size = be16(v + 14);
+    ULONG first = axes_at + axes * axis_size;
+    if (!axes || axes > MIME_TTF_MAX_AXES || axis_size < 20 || size < 4 + 4 * axes || first + count * size > fvar->Length)
+        return;
+    FONT_FACE model = *base;
+    WCHAR family[LF_FACESIZE];
+    wcscpy(family, model.Family);
+    /* Keep the pre-existing default face and its localized aliases first. */
+    BOOLEAN used = TRUE;
+    for (ULONG i = 0; i < count; i++) {
+        const UCHAR *rec = v + first + i * size;
+        WCHAR style[LF_FACESIZE];
+        if (!name_record(names, names_size, be16(rec), style, LF_FACESIZE) || !style[0])
+            continue;
+        FONT_FACE *face = base;
+        if (used) {
+            if (g_face_count >= MAX_FACES)
+                return;
+            FONT_FACE **block = &g_faces[g_face_count / FACES_PER_BLOCK];
+            if (!*block && !(*block = W32Alloc(FACES_PER_BLOCK * sizeof(FONT_FACE))))
+                return;
+            face = face_at(g_face_count);
+            *face = model;
+        }
+        face->Instance = (USHORT)(i + 1);
+        wcscpy(face->Style, style);
+        for (ULONG a = 0; a < axes; a++)
+            if (be32(v + axes_at + a * axis_size) == 0x77676874) /* wght */
+                face->Weight = (LONG)(((LONGLONG)(LONG)be32(rec + 4 + 4 * a) + 0x8000) >> 16);
+        wcscpy(face->Family, family);
+        wcscpy(face->FullName, family);
+        append_word(face->FullName, LF_FULLFACESIZE, style, (ULONG)wcslen(style));
+        /* Instance names are local to the face; never reuse the base full name
+         * as an alias for every weight. Static CJK font aliases remain intact. */
+        face->AltFullName[0] = 0;
+        if (model.AltFamily[0]) {
+            WCHAR localized_style[LF_FACESIZE];
+            if (!name_record_ex(names, names_size, be16(rec), TRUE, localized_style, LF_FACESIZE))
+                wcscpy(localized_style, style);
+            wcscpy(face->AltFullName, model.AltFamily);
+            append_word(face->AltFullName, LF_FULLFACESIZE, localized_style, (ULONG)wcslen(localized_style));
+        }
+        face->Italic = model.Italic;
+        for (PCWSTR word = style; *word;) {
+            ULONG n = 0;
+            while (word[n] && word[n] != L' ')
+                n++;
+            BOOLEAN italic = n == 6 && !_wcsnicmp(word, L"Italic", 6);
+            if (italic)
+                face->Italic = TRUE;
+            else if (!(n == 4 && !_wcsnicmp(word, L"Bold", 4)) && !(n == 7 && !_wcsnicmp(word, L"Regular", 7)))
+            {
+                append_word(face->Family, LF_FACESIZE, word, n);
+                if (face->AltFamily[0])
+                    append_word(face->AltFamily, LF_FACESIZE, word, n);
+            }
+            word += n;
+            while (*word == L' ')
+                word++;
+        }
+        if (used) {
+            face->File->FaceCount++;
+            g_face_count++;
+        }
+        used = TRUE;
+    }
+}
+
 static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_offset, ULONG face_index)
 {
     UCHAR header[12];
@@ -225,7 +314,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
     UCHAR dir[64 * 16];
     if (!source_read(src, dir_offset + 12, dir, tables * 16u))
         return;
-    TABLE_REF name = {0, 0}, os2 = {0, 0}, head = {0, 0}, hhea = {0, 0}, cmap = {0, 0}, post = {0, 0};
+    TABLE_REF name = {0, 0}, os2 = {0, 0}, head = {0, 0}, hhea = {0, 0}, cmap = {0, 0}, post = {0, 0}, fvar = {0, 0};
     BOOLEAN glyf = FALSE;
     for (USHORT i = 0; i < tables; i++) {
         const UCHAR *t = dir + i * 16;
@@ -249,6 +338,9 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             break;
         case 0x706F7374: /* post */
             post = ref;
+            break;
+        case 0x66766172: /* fvar */
+            fvar = ref;
             break;
         case 0x676C7966: /* glyf */
             glyf = TRUE;
@@ -362,6 +454,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             face->Signature.fsCsb[0] |= 0x80000000u;
         file->FaceCount++;
         g_face_count++;
+        register_instances(face, src, &fvar, names, name.Length);
     }
     ExFreePool(names);
 }
@@ -803,6 +896,8 @@ BOOLEAN FontLoadFace(FONT_FACE *f)
         return FALSE;
     if (!mime_ttf_open(&f->Ttf, f->File->Data, f->File->Size, f->FaceIndex))
         return FALSE;
+    if (f->Instance && !mime_ttf_set_instance(&f->Ttf, &FontAllocator, f->Instance - 1u))
+        return FALSE;
     mime_ttf_metrics(&f->Ttf, &f->Metrics);
     f->Loaded = TRUE;
     return TRUE;
@@ -846,7 +941,7 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmLastChar = 0xFFFC;
     tm->tmDefaultChar = 0x1F;
     tm->tmBreakChar = 0x20;
-    tm->tmItalic = fi->Italic ? 255 : 0;
+    tm->tmItalic = fi->Italic || face->Italic ? 255 : 0;
     tm->tmUnderlined = fi->Underline ? 255 : 0;
     tm->tmStruckOut = fi->StrikeOut ? 255 : 0;
     /* TMPF_FIXED_PITCH is inverted: it is set for variable pitch fonts. */
@@ -1406,11 +1501,14 @@ void FontGetFaceName(FONT_INSTANCE *fi, PCWSTR requested, PWSTR name, ULONG char
     if (!chars)
         return;
     PCWSTR src = fi->Face->Family;
-    if (requested && requested[0] && fi->Face->AltFamily[0]) {
+    if (requested && requested[0]) {
         PCWSTR req = requested[0] == L'@' ? requested + 1 : requested;
-        if (!_wcsicmp(req, fi->Face->AltFamily) ||
-            (fi->Face->AltTypoFamily[0] && !_wcsicmp(req, fi->Face->AltTypoFamily)) ||
-            (fi->Face->AltFullName[0] && !_wcsicmp(req, fi->Face->AltFullName)))
+        if (_wcsicmp(req, src) && !_wcsicmp(req, fi->Face->FullName))
+            src = req;
+        else if (fi->Face->AltFamily[0] &&
+                 (!_wcsicmp(req, fi->Face->AltFamily) ||
+                  (fi->Face->AltTypoFamily[0] && !_wcsicmp(req, fi->Face->AltTypoFamily)) ||
+                  (fi->Face->AltFullName[0] && !_wcsicmp(req, fi->Face->AltFullName))))
             src = fi->Face->AltFamily;
     }
     ULONG n = (ULONG)wcslen(src);

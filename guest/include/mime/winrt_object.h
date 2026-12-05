@@ -8,7 +8,7 @@
 #include <mime/win32/winbase.h>
 #include <mime/win32/wgc.h>
 
-#define WRT_MAX_INTERFACES 8
+#define WRT_MAX_INTERFACES 10
 
 typedef struct WRT_OBJECT WRT_OBJECT;
 
@@ -112,7 +112,7 @@ FORCEINLINE HRESULT WrtGetRuntimeClassName(WRT_IFACE *self, HSTRING *name)
     if (!create)
         return E_FAIL;
     LPCWSTR text = self->Owner->Class->Name;
-    return create(text, (UINT32)wcslen(text), name);
+    return text ? create(text, (UINT32)wcslen(text), name) : S_OK;
 }
 
 FORCEINLINE HRESULT WrtGetTrustLevel(WRT_IFACE *self, TrustLevel *level)

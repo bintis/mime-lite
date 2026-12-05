@@ -52,7 +52,7 @@ WINUSERAPI BOOL WINAPI InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase)
 
 WINUSERAPI BOOL WINAPI InvalidateRgn(HWND hwnd, HRGN region, BOOL erase)
 {
-    return NtUserRedrawWindow(hwnd, nullptr, region, RDW_INVALIDATE | (erase ? RDW_ERASE : 0));
+    return hwnd && NtUserRedrawWindow(hwnd, nullptr, region, RDW_INVALIDATE | (erase ? RDW_ERASE : 0));
 }
 
 WINUSERAPI BOOL WINAPI ValidateRect(HWND hwnd, const RECT *rect)
@@ -62,7 +62,7 @@ WINUSERAPI BOOL WINAPI ValidateRect(HWND hwnd, const RECT *rect)
 
 WINUSERAPI BOOL WINAPI ValidateRgn(HWND hwnd, HRGN region)
 {
-    return NtUserRedrawWindow(hwnd, nullptr, region, RDW_VALIDATE | RDW_NOCHILDREN);
+    return hwnd && NtUserRedrawWindow(hwnd, nullptr, region, RDW_VALIDATE | RDW_NOCHILDREN);
 }
 
 WINUSERAPI BOOL WINAPI RedrawWindow(HWND hwnd, const RECT *rect, HRGN region, UINT flags)
@@ -82,7 +82,7 @@ WINUSERAPI int WINAPI GetUpdateRgn(HWND hwnd, HRGN region, BOOL erase)
 
 WINUSERAPI BOOL WINAPI LockWindowUpdate(HWND hwnd)
 {
-    return TRUE;
+    return NtUserLockWindowUpdate(hwnd);
 }
 
 /* ------------------------------------------------------------------ rectangles and edges */

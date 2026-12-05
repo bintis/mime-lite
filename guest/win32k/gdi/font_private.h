@@ -24,6 +24,7 @@ typedef struct FONT_FILE {
 typedef struct FONT_FACE {
     FONT_FILE *File;
     ULONG FaceIndex;
+    USHORT Instance; /* 1-based named variation, zero keeps the original default face. */
     ULONG DirOffset; /* table directory offset in the file. */
     WCHAR Family[LF_FACESIZE];
     WCHAR AltFamily[LF_FACESIZE];     /* localized CJK/non-English family name when distinct. */

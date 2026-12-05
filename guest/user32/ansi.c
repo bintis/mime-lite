@@ -341,7 +341,7 @@ BOOL UserConvBegin(CONV *c, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 }
 
 /* converts the result of the Unicode call back for the ANSI caller. */
-LRESULT UserConvEnd(CONV *c, LRESULT result)
+LRESULT UserConvEnd(CONV *c, LRESULT result, BOOL synchronous)
 {
     switch (c->kind) {
     case CV_STRING:
@@ -393,16 +393,24 @@ LRESULT UserConvEnd(CONV *c, LRESULT result)
         return bytes;
     }
     case CV_LENGTH:
-        if (result > 0 && dbcs_system()) {
-            /* the ANSI length needs the text itself. */
-            WCHAR *text = UserAlloc(((SIZE_T)result + 2) * sizeof(WCHAR));
+        if (result > 0 && result < 0x10000 &&
+            ((synchronous && c->msg == WM_GETTEXTLENGTH) ||
+             (dbcs_system() && (c->msg == WM_GETTEXTLENGTH || item_has_text(c->hwnd, c->msg))))) {
+            /* WM_GETTEXT accepts a capacity, so we can resolve estimated
+             * lengths even when the active code page uses single bytes. */
+            WCHAR local[128];
+            WCHAR *text = (SIZE_T)result < RTL_NUMBER_OF(local) ? local :
+                          UserAlloc(((SIZE_T)result + 1) * sizeof(WCHAR));
             if (text) {
+                memset(text, 0, ((SIZE_T)result + 1) * sizeof(WCHAR));
                 LRESULT n = c->msg == WM_GETTEXTLENGTH
                                 ? SendMessageW(c->hwnd, WM_GETTEXT, (WPARAM)result + 1, (LPARAM)text)
                                 : SendMessageW(c->hwnd, c->msg == LB_GETTEXTLEN ? LB_GETTEXT : CB_GETLBTEXT,
                                                c->user_wparam, (LPARAM)text);
-                result = n > 0 ? wide_ansi_size(text, (int)n) : result;
-                UserFree(text);
+                if (n > 0 && n <= result)
+                    result = wide_ansi_size(text, (int)n);
+                if (text != local)
+                    UserFree(text);
             }
         }
         break;
@@ -475,14 +483,14 @@ LRESULT UserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, ULONG
         /* the procedure's answer is in the structure, the return only says one came. */
         MIME_SEND_TIMEOUT *st = (MIME_SEND_TIMEOUT *)info;
         if (r)
-            st->Result = (ULONG_PTR)UserConvEnd(&c, (LRESULT)st->Result);
+            st->Result = (ULONG_PTR)UserConvEnd(&c, (LRESULT)st->Result, FALSE);
         else
-            UserConvEnd(&c, 0);
+            UserConvEnd(&c, 0, FALSE);
         return r;
     }
     if (type == MIME_MSGCALL_SEND)
-        return UserConvEnd(&c, r);
-    UserConvEnd(&c, 0);
+        return UserConvEnd(&c, r, TRUE);
+    UserConvEnd(&c, 0, FALSE);
     return r;
 }
 

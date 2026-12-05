@@ -384,37 +384,24 @@ WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI GetWindowDpiHostingBehavior(HWND hwnd)
     return (DPI_HOSTING_BEHAVIOR)NtUserCallHwnd(hwnd, MIME_HWND_GETDPIHOSTING);
 }
 
-static BOOL convert_point(HWND hwnd, LPPOINT point, ULONG op, BOOL window_optional)
-{
-    if (!point || (hwnd && !IsWindow(hwnd)) || (!hwnd && !window_optional)) {
-        SetLastError(hwnd || !point ? ERROR_INVALID_WINDOW_HANDLE : ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    MIME_DPI_CONVERT convert = {*point, op};
-    if (!NtUserCallHwndParam(hwnd, (ULONG_PTR)&convert, MIME_HWNDPARAM_DPICONVERT))
-        return FALSE;
-    *point = convert.Point;
-    return TRUE;
-}
-
 /* the pixels of the window and the physical ones. */
 WINUSERAPI BOOL WINAPI LogicalToPhysicalPoint(HWND hwnd, LPPOINT point)
 {
-    return convert_point(hwnd, point, MIME_DPI_WINDOW_TO_PHYSICAL, FALSE);
+    return NtUserLogicalToPhysicalPoint(hwnd, point);
 }
 
 WINUSERAPI BOOL WINAPI PhysicalToLogicalPoint(HWND hwnd, LPPOINT point)
 {
-    return convert_point(hwnd, point, MIME_DPI_PHYSICAL_TO_WINDOW, FALSE);
+    return NtUserPhysicalToLogicalPoint(hwnd, point);
 }
 
 /* the pixels of the calling thread, which a point of the window must be in. */
 WINUSERAPI BOOL WINAPI LogicalToPhysicalPointForPerMonitorDPI(HWND hwnd, LPPOINT point)
 {
-    return convert_point(hwnd, point, MIME_DPI_THREAD_TO_PHYSICAL, TRUE);
+    return NtUserLogicalToPerMonitorDPIPhysicalPoint(hwnd, point);
 }
 
 WINUSERAPI BOOL WINAPI PhysicalToLogicalPointForPerMonitorDPI(HWND hwnd, LPPOINT point)
 {
-    return convert_point(hwnd, point, MIME_DPI_PHYSICAL_TO_THREAD, TRUE);
+    return NtUserPerMonitorDPIPhysicalToLogicalPoint(hwnd, point);
 }

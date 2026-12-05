@@ -2515,7 +2515,7 @@ LRESULT CALLBACK ListViewProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return result;
     }
     case WM_ERASEBKGND: {
-        if (lv->Bk != CLR_NONE) {
+        if (lv->Bk != CLR_NONE && !(lv->ExStyle & LVS_EX_DOUBLEBUFFER)) {
             RECT r;
             GetClientRect(hwnd, &r);
             CcFillSolid((HDC)wparam, &r, lv->Bk);
@@ -2532,7 +2532,10 @@ LRESULT CALLBACK ListViewProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 GetClientRect(hwnd, &update);
             else
                 update = ps.rcPaint;
-            if (lv->ExStyle & LVS_EX_DOUBLEBUFFER) {
+            /* Mime paints child windows into the top-level backing surface and
+             * presents after pending paints finish, so BeginPaint is already
+             * double-buffered. Keep CcBeginBuffer only for external DCs. */
+            if (wparam && (lv->ExStyle & LVS_EX_DOUBLEBUFFER)) {
                 CC_DRAW_BUFFER b;
                 paint(lv, CcBeginBuffer(&b, dc, &update), &update);
                 CcEndBuffer(&b);

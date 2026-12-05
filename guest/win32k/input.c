@@ -32,8 +32,10 @@ void InputSetForeground(WND *w)
     WND *old = InputForeground;
     InputForeground = w;
     InputKeysChanged();
-    if (old != w)
+    if (old != w) {
         InputForegroundChanged();
+        ShellForeground(w);
+    }
 }
 
 static void queue_mouse_refresh(void);
@@ -452,9 +454,14 @@ DWORD InputLastTime;
 BOOLEAN InputPointerOutside;
 BOOLEAN InputCursorByProgram;
 
+/* the thread whose BlockInput keeps the input of the devices from the programs, gptiBlockInput. */
+static W32THREAD *g_block_input;
+
 static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR extra)
 {
     W32THREAD *t = nullptr;
+    if (g_block_input && !injected && in->type >= MIME_INPUT_MOUSE_MOVE && in->type <= MIME_INPUT_CHAR)
+        return;
     InputLastTime = W32TickCount();
     MimeInputEvent copy = *in;
     const MimeInputEvent *ev = &copy;
@@ -1109,7 +1116,7 @@ static BOOLEAN translate_mouse(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND 
                 WndActivate(popup, TRUE);
             MsgSend(w, WM_SETCURSOR, (WPARAM)WndHandle(w), MAKELPARAM(HTERROR, msg));
         } else if (remove) {
-            HostSetCursor(MIME_CURSOR_ARROW);
+            CursorSet(CursorSystem(32512 /* IDC_ARROW */));
         }
         *consumed = TRUE;
         return FALSE;
@@ -1247,8 +1254,44 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         *consumed = TRUE;
         return FALSE;
     }
+    /*
+     * the modifiers the host gives are the ones before the key of the event. windows has them once the key is taken:
+     * a modifier key counts itself, down when it is pressed, and up when it is let go unless its other side holds.
+     */
+    MimeInputEvent event = *ev;
+    ev = &event;
+    W32THREAD *keys = W32InputOwner(owner ? owner : t);
+    BOOLEAN alt_key = FALSE;
+    if (ev->type != MIME_INPUT_CHAR) {
+        static const struct {
+            UINT Left, Right, Generic;
+            ULONG Bit;
+        } sides[] = {{VK_LSHIFT, VK_RSHIFT, VK_SHIFT, MIME_MOD_SHIFT},
+                     {VK_LCONTROL, VK_RCONTROL, VK_CONTROL, MIME_MOD_CONTROL},
+                     {VK_LMENU, VK_RMENU, VK_MENU, MIME_MOD_ALT}};
+        for (ULONG i = 0; i < RTL_NUMBER_OF(sides); i++) {
+            if (ev->vk != sides[i].Left && ev->vk != sides[i].Right && ev->vk != sides[i].Generic)
+                continue;
+            UINT other = ev->vk == sides[i].Right ? sides[i].Left : sides[i].Right;
+            BOOLEAN on = ev->type == MIME_INPUT_KEY_DOWN ||
+                         (ev->vk != sides[i].Generic && (keys->KeyState[other] & 0x80));
+            event.modifiers = on ? event.modifiers | sides[i].Bit : event.modifiers & ~sides[i].Bit;
+            alt_key = sides[i].Bit == MIME_MOD_ALT;
+        }
+    }
     BOOLEAN alt = (ev->modifiers & MIME_MOD_ALT) != 0;
-    BOOLEAN sys = (alt && !(ev->modifiers & MIME_MOD_CONTROL)) || to_active || ev->vk == VK_F10;
+    /*
+     * as xxxUpdateGlobalsAndSendKeyEvent of win32kbase 26300 has it: a key is a system key while alt is down and
+     * control is not, but VK_JUNJA never is. the release of alt is one when alt last came down as a system key and
+     * no other system key went by since: alt alone ends with WM_SYSKEYUP, alt with a letter with WM_KEYUP.
+     */
+    static BOOLEAN alt_system;
+    BOOLEAN sys = alt && !(ev->modifiers & MIME_MOD_CONTROL) && ev->vk != 0x17 /* VK_JUNJA */;
+    if (alt_key && ev->type == MIME_INPUT_KEY_UP && !sys)
+        sys = alt_system;
+    else if (sys && remove && ev->type != MIME_INPUT_CHAR)
+        alt_system = alt_key;
+    sys = sys || to_active || ev->vk == VK_F10;
     if (ev->type == MIME_INPUT_CHAR) {
         WCHAR ch = ev->ch <= 0xFFFF ? (WCHAR)ev->ch : L'?';
         UINT msg = sys && alt ? WM_SYSCHAR : WM_CHAR;
@@ -1521,4 +1564,36 @@ BOOLEAN InputTranslate(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND filter, 
         break;
     }
     return FALSE;
+}
+
+/*
+ * _BlockInput: only a process of high integrity may block the input of the desktop, the others are refused.
+ * only one thread blocks at a time and only it lets go, with no error either way. the input of the
+ * devices is dropped meanwhile, what SendInput injects goes through.
+ */
+BOOL NTAPI NtUserBlockInput(BOOL block)
+{
+    if (block && SeThreadIntegrityRid() < SECURITY_MANDATORY_HIGH_RID) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    BOOL ok = FALSE;
+    if (block && t && !g_block_input) {
+        g_block_input = t;
+        ok = TRUE;
+    } else if (!block && t && g_block_input == t) {
+        g_block_input = nullptr;
+        ok = TRUE;
+    }
+    UserLeave();
+    return ok;
+}
+
+/* the input comes back when the thread that blocked it ends. */
+void InputBlockThreadGone(W32THREAD *t)
+{
+    if (g_block_input == t)
+        g_block_input = nullptr;
 }

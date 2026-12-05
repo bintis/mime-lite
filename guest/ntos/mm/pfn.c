@@ -424,13 +424,19 @@ static void drain_caches(void)
     PKPRCB self = KeGetCurrentPrcb();
     for (ULONG i = 0; i < KeNumberProcessors; i++) {
         MM_PAGE_CACHE *c = &g_cache[i];
-        if (i == self->Number || __atomic_exchange_n(&c->Busy, 1, __ATOMIC_ACQUIRE))
+        if (i == self->Number)
             continue;
-        ULONG64 state = pfn_lock();
-        return_run(c->Pages, c->Count);
-        c->Count = 0;
-        pfn_unlock(state);
-        cache_unlock(c);
+        /* A remote owner can wait for Busy with interrupts off while holding the kernel lock.
+         * Do not let an interrupt send us to wait for that lock before we release its cache. */
+        ULONG64 interrupts = KiDisableInterrupts();
+        if (!__atomic_exchange_n(&c->Busy, 1, __ATOMIC_ACQUIRE)) {
+            ULONG64 state = pfn_lock();
+            return_run(c->Pages, c->Count);
+            c->Count = 0;
+            pfn_unlock(state);
+            cache_unlock(c);
+        }
+        KiRestoreInterrupts(interrupts);
     }
 }
 

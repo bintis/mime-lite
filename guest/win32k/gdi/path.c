@@ -912,6 +912,7 @@ static BOOL paint_path(HDC hdc, BOOLEAN fill, BOOLEAN stroke)
                 fill_path(dc, &clip, &dirty);
             if (stroke)
                 stroke_path(dc, &clip, &dirty);
+            dc->Flags |= DC_DREW;
             SurfaceMarkDrawn(dc->Surface, &dirty, &clip);
         }
         RgnFree(&clip);

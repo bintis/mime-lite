@@ -76,6 +76,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         SubclassProcessAttach();
         RegisterControlClasses(0xFFFFFFFF);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        CcFreeBufferCache();
         SubclassProcessFree();
     }
     return TRUE;

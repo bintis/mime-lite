@@ -155,6 +155,20 @@ static void load_image_page(const UCHAR *file, ULONG64 file_size, const IMAGE_NT
  * returns a direct source physical page when the loaded PE page is byte-for-byte identical to a page-aligned
  * slice of the read-only source file (even when VirtualAddress != PointerToRawData after a .bss gap), or 0.
  */
+/* Copy file bytes through the aligned virtual end, bounded by the image itself. */
+ULONG MiImageRawSize(const IMAGE_NT_HEADERS64 *nt, const IMAGE_SECTION_HEADER *sec)
+{
+    ULONG size = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
+    ULONG align = nt->OptionalHeader.SectionAlignment > PAGE_SIZE ? nt->OptionalHeader.SectionAlignment : PAGE_SIZE;
+    ULONG64 end = ((ULONG64)size + align - 1) & ~(ULONG64)(align - 1);
+    ULONG image = nt->OptionalHeader.SizeOfImage;
+    if (sec->VirtualAddress >= image)
+        return 0;
+    if (end > image - sec->VirtualAddress)
+        end = image - sec->VirtualAddress;
+    return sec->SizeOfRawData < end ? sec->SizeOfRawData : (ULONG)end;
+}
+
 static ULONG64 direct_image_source_page(PSECTION s, const UCHAR *src, ULONG index)
 {
     ULONG64 start = (ULONG64)index << PAGE_SHIFT, end = start + PAGE_SIZE;
@@ -164,8 +178,7 @@ static ULONG64 direct_image_source_page(PSECTION s, const UCHAR *src, ULONG inde
 
     if (end <= headers) {
         for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-            ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+            ULONG raw = MiImageRawSize(nt, &sec[i]);
             if (!raw || !sec[i].PointerToRawData)
                 continue;
             ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
@@ -180,8 +193,7 @@ static ULONG64 direct_image_source_page(PSECTION s, const UCHAR *src, ULONG inde
 
     ULONG64 direct_pa = 0;
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if (!raw || !sec[i].PointerToRawData)
             continue;
         ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
@@ -637,6 +649,10 @@ NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *
     info->StackReserve = opt->SizeOfStackReserve;
     info->StackCommit = opt->SizeOfStackCommit;
     info->Relocatable = !(nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED);
+    info->ContainsCode = nt->OptionalHeader.SizeOfCode != 0 || opt->AddressOfEntryPoint != 0;
+    const IMAGE_SECTION_HEADER *table = IMAGE_FIRST_SECTION(nt);
+    for (ULONG i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        info->ContainsCode |= (table[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
     return STATUS_SUCCESS;
 }
 
@@ -754,8 +770,7 @@ static void load_image_page(const UCHAR *file, ULONG64 file_size, const IMAGE_NT
         memcpy(out, file + start, (headers < end ? headers : end) - start);
     const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if (!raw || !sec[i].PointerToRawData)
             continue;
         ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
@@ -967,7 +982,7 @@ static NTSTATUS create_copied_image(PFILE_OBJECT file, PSECTION *out)
     const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections && NT_SUCCESS(status); i++) {
         ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if ((ULONG64)sec[i].VirtualAddress + vsize > info.SizeOfImage) {
             status = STATUS_INVALID_IMAGE_FORMAT;
             break;
@@ -1501,6 +1516,10 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     SIZE_T bytes = pages << PAGE_SHIFT;
 
     MiLockAddressSpace(as);
+    if (!as->Root) {
+        MiUnlockAddressSpace(as);
+        return STATUS_PROCESS_IS_TERMINATING;
+    }
     ULONG_PTR va = (ULONG_PTR)*base;
     BOOLEAN relocated = FALSE;
     NTSTATUS status = STATUS_SUCCESS;
@@ -1681,6 +1700,10 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     *view_size = bytes;
     if (image && PspImageNotifyRegistered())
         PspNotifyImage(&s->FileName, process, (PVOID)va, bytes, s->File);
+    if (image && MIME_NATIVE_MACHINE == IMAGE_FILE_MACHINE_AMD64 && s->Image.ContainsCode &&
+        s->Image.Machine != process->Machine &&
+        !(PspIsWow64Process(process) && s->Image.Machine == IMAGE_FILE_MACHINE_AMD64))
+        return STATUS_IMAGE_MACHINE_TYPE_MISMATCH;
     return relocated ? STATUS_IMAGE_NOT_AT_BASE : STATUS_SUCCESS;
 }
 
@@ -1969,6 +1992,8 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section_handle, HANDLE process_handle, 
         KiCopyToUser(base, &b, sizeof(b));
         if (view_size)
             KiCopyToUser(view_size, &vs, sizeof(vs));
+        if ((section->Flags & SEC_IMAGE) && process == PsCurrentProcess())
+            DbgkMapViewOfSection(b);
     }
     ObDereferenceObject(process);
     ObDereferenceObject(section);
@@ -2021,6 +2046,8 @@ NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE section_handle, HANDLE process_handle
     if (NT_SUCCESS(status)) {
         KiCopyToUser(base, &b, sizeof(b));
         KiCopyToUser(view_size, &vs, sizeof(vs));
+        if ((section->Flags & SEC_IMAGE) && process == PsCurrentProcess())
+            DbgkMapViewOfSection(b);
     }
     ObDereferenceObject(process);
     ObDereferenceObject(section);
@@ -2048,13 +2075,27 @@ NTSTATUS NTAPI ZwMapViewOfSection(HANDLE section, HANDLE process, PVOID *base, U
     return status;
 }
 
+/* whether an image view starts at the address, which a debugger hears of when it goes. */
+static BOOLEAN image_view_at(PEPROCESS process, PVOID base)
+{
+    PMMADDRESS_SPACE as = &process->AddressSpace;
+    MiLockAddressSpace(as);
+    PMMVAD vad = MiFindVad(as, (ULONG_PTR)base);
+    BOOLEAN image = vad && vad->Type == MiVadImage && vad->StartVa == (ULONG_PTR)base;
+    MiUnlockAddressSpace(as);
+    return image;
+}
+
 NTSTATUS NTAPI NtUnmapViewOfSection(HANDLE process_handle, PVOID base)
 {
     PEPROCESS process;
     NTSTATUS status = PsReferenceProcessHandle(process_handle, PROCESS_VM_OPERATION, &process);
     if (!NT_SUCCESS(status))
         return status;
+    BOOLEAN told = process == PsCurrentProcess() && process->DebugPort && image_view_at(process, base);
     status = MiUnmapViewOfSection(process, base);
+    if (NT_SUCCESS(status) && told)
+        DbgkUnMapViewOfSection(base);
     ObDereferenceObject(process);
     return status;
 }
@@ -2071,7 +2112,10 @@ NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE process_handle, PVOID base, ULONG f
     NTSTATUS status = PsReferenceProcessHandle(process_handle, PROCESS_VM_OPERATION, &process);
     if (!NT_SUCCESS(status))
         return status;
+    BOOLEAN told = process == PsCurrentProcess() && process->DebugPort && image_view_at(process, base);
     status = MiUnmapViewOfSectionEx(process, base, flags);
+    if (NT_SUCCESS(status) && told)
+        DbgkUnMapViewOfSection(base);
     ObDereferenceObject(process);
     return status;
 }
@@ -2106,7 +2150,7 @@ void MmGetSectionImageInformation(PSECTION s, SECTION_IMAGE_INFORMATION *image)
     image->ImageCharacteristics = s->Image.Characteristics;
     image->DllCharacteristics = s->Image.DllCharacteristics;
     image->Machine = s->Image.Machine;
-    image->ImageContainsCode = TRUE;
+    image->ImageContainsCode = s->Image.ContainsCode;
 }
 
 NTSTATUS NTAPI NtQuerySection(HANDLE handle, ULONG klass, PVOID info, SIZE_T length, PSIZE_T returned)

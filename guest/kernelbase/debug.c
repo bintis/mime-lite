@@ -281,7 +281,11 @@ BOOL WINAPI CheckRemoteDebuggerPresent(HANDLE process, PBOOL present)
         KbSetError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    *present = FALSE;
+    ULONG_PTR port = 0;
+    NTSTATUS status = NtQueryInformationProcess(process, ProcessDebugPort, &port, sizeof(port), nullptr);
+    if (!NT_SUCCESS(status))
+        return KbSetStatus(status);
+    *present = port != 0;
     return TRUE;
 }
 

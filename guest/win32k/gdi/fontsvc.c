@@ -96,6 +96,17 @@ ULONG NTAPI NtGdiGetFontData(HDC hdc, DWORD table, DWORD offset, PVOID buffer, U
 
 static ULONG name_chars(FONT_FACE *f, unsigned id, PWSTR out, ULONG capacity)
 {
+    if (!capacity)
+        return 0;
+    PCWSTR own = !f->Instance ? nullptr : id == 1 ? f->Family : id == 2 ? f->Style : id == 3 || id == 4 ? f->FullName : nullptr;
+    if (own) {
+        ULONG n = (ULONG)wcslen(own);
+        if (n >= capacity)
+            n = capacity - 1;
+        memcpy(out, own, n * sizeof(WCHAR));
+        out[n] = 0;
+        return n;
+    }
     size_t length = 0;
     if (!mime_ttf_name(&f->Ttf, id, (uint16_t *)out, capacity, &length))
         return 0;
@@ -297,6 +308,51 @@ DWORD NTAPI NtGdiGetGlyphIndicesW(HDC hdc, LPCWSTR user_text, int count, LPWORD 
     W32Free(text);
     W32Free(indices);
     return result;
+}
+
+/*
+ * measured on windows 11: the pairs of the kern table in its order, as many as fit, and their count with no list.
+ * a glyph is named by the highest character it has, never by a0 or ad. the amount is rounded away from zero.
+ */
+typedef struct {
+    WORD wFirst, wSecond;
+    int iKernAmount;
+} KERNINGPAIR;
+
+ULONG NTAPI NtGdiGetKerningPairs(HDC hdc, ULONG count, PVOID user_pairs)
+{
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    FONT_INSTANCE *fi = dc ? DcGetFont(dc) : nullptr;
+    ULONG total = fi ? fi->Face->Ttf.kern_count : 0;
+    ULONG give = user_pairs && count < total ? count : total;
+    KERNINGPAIR *pairs = user_pairs && give ? W32Alloc(give * sizeof(KERNINGPAIR)) : nullptr;
+    WCHAR *names = pairs ? W32Alloc(65536 * sizeof(WCHAR)) : nullptr;
+    if (names) {
+        memset(names, 0, 65536 * sizeof(WCHAR));
+        for (ULONG c = 0x20; c < 0x10000; c++) {
+            USHORT g = c == 0xA0 || c == 0xAD ? 0 : mime_ttf_glyph_index(&fi->Face->Ttf, c);
+            if (g)
+                names[g] = (WCHAR)c;
+        }
+        LONG upm = W32Max(1, (LONG)fi->Face->Metrics.units_per_em);
+        LONG scale16 = (LONG)((((int64_t)fi->EmPixels << 16) + upm / 2) / upm);
+        for (ULONG i = 0; i < give; i++) {
+            uint16_t left = 0, right = 0;
+            int16_t value = 0;
+            mime_ttf_kern_pair(&fi->Face->Ttf, i, &left, &right, &value);
+            LONGLONG scaled = (LONGLONG)(value < 0 ? -value : value) * scale16 + 0x8000;
+            pairs[i].wFirst = names[left];
+            pairs[i].wSecond = names[right];
+            pairs[i].iKernAmount = value < 0 ? -(int)(scaled >> 16) : (int)(scaled >> 16);
+        }
+    }
+    UserLeave();
+    if (user_pairs && give && (!names || !NT_SUCCESS(MimeCopyToUser(user_pairs, pairs, give * sizeof(KERNINGPAIR)))))
+        give = 0;
+    W32Free(names);
+    W32Free(pairs);
+    return give;
 }
 
 /* ------------------------------------------------------------------ outlines */
@@ -1177,8 +1233,11 @@ ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, L
 {
     WCHAR face[LF_FACESIZE] = {};
     ULONG capacity = 0;
-    if (face_chars >= LF_FACESIZE || !user_size || !NT_SUCCESS(MimeCopyFromUser(&capacity, user_size, sizeof(ULONG))))
+    if (face_chars > LF_FACESIZE || !user_size || !NT_SUCCESS(MimeCopyFromUser(&capacity, user_size, sizeof(ULONG))))
         return 0;
+    /* The caller includes the terminator of a maximum-length family name. */
+    if (face_chars == LF_FACESIZE)
+        face_chars--;
     if (face_chars && (!user_face || !NT_SUCCESS(MimeCopyFromUser(face, user_face, face_chars * sizeof(WCHAR)))))
         return 0;
     face[face_chars] = 0;

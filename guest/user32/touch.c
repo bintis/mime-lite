@@ -77,15 +77,7 @@ WINUSERAPI BOOL WINAPI GetGestureConfig(HWND hwnd, DWORD reserved, DWORD flags, 
 
 WINUSERAPI BOOL WINAPI SetGestureConfig(HWND hwnd, DWORD reserved, UINT count, PGESTURECONFIG config, UINT size)
 {
-    if (reserved || size != sizeof(GESTURECONFIG) || (count && !config)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (!IsWindow(hwnd)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    return TRUE;
+    return NtUserSetGestureConfig(hwnd, reserved, count, (const DWORD *)config, size);
 }
 
 static DWORD g_orientation = ORIENTATION_PREFERENCE_NONE;

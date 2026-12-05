@@ -622,6 +622,13 @@ static void scroll_caret(EDIT *e)
             e->x_scroll = 0;
             return;
         }
+        if (!e->len) {
+            if (e->x_scroll) {
+                e->x_scroll = 0;
+                InvalidateRect(e->hwnd, nullptr, FALSE);
+            }
+            return;
+        }
         HGDIOBJ old;
         HDC dc = text_dc(e, &old);
         int W = format_width(e), cx = width_of(e, dc, 0, e->caret), tw = sl_text_width(e, dc);
@@ -2455,9 +2462,16 @@ LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         }
         UINT start = umin((UINT)wparam, e->len), end = umin((UINT)lparam, e->len);
         if (!e->multi) {
-            set_selection(e, umin(start, end), umax(start, end));
+            UINT min = umin(start, end), max = umax(start, end);
+            BOOL changed = min != e->sel_min || max != e->sel_max;
+            int old_scroll = e->x_scroll;
+            /* Publish the selection and scroll before drawing it once. A
+             * repeated selection, especially an empty combo edit, changes no pixels. */
+            e->sel_min = min;
+            e->sel_max = e->caret = max;
             scroll_caret(e);
-            redraw(e, FALSE);
+            if (changed || old_scroll != e->x_scroll)
+                redraw(e, FALSE);
         } else {
             set_selection(e, start, end);
         }

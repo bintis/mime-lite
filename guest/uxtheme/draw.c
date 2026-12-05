@@ -13,6 +13,16 @@ static struct {
     UX_BITMAP *List;
 } g_bitmaps;
 
+/* A borrowed source DC always returns with its default bitmap selected. */
+static PVOID volatile g_idle_source_dc;
+
+void UxFreeSourceDC(void)
+{
+    HDC dc = InterlockedExchangePointer(&g_idle_source_dc, nullptr);
+    if (dc)
+        DeleteDC(dc);
+}
+
 static ULONG NTAPI init_bitmaps(PRTL_RUN_ONCE once, PVOID param, PVOID *context)
 {
     RtlInitializeCriticalSection(&g_bitmaps.Lock);
@@ -261,10 +271,16 @@ static BOOL draw_image(HDC dc, const MimeMsstylesImage *img, const RECT *rect, u
     UX_BITMAP *b = UxGetBitmap(img);
     if (!b)
         return FALSE;
-    DRAW_SRC src = {CreateCompatibleDC(dc), b};
+    DRAW_SRC src = {InterlockedExchangePointer(&g_idle_source_dc, nullptr), b};
+    if (!src.Dc)
+        src.Dc = CreateCompatibleDC(dc);
     if (!src.Dc)
         return FALSE;
     HGDIOBJ old = SelectObject(src.Dc, b->Bitmap);
+    if (!old) {
+        DeleteDC(src.Dc);
+        return FALSE;
+    }
     if (img->bg_fill && !(omit & OMIT_CONTENT)) {
         HBRUSH brush = CreateSolidBrush(img->fill_color);
         FillRect(dc, rect, brush);
@@ -273,8 +289,8 @@ static BOOL draw_image(HDC dc, const MimeMsstylesImage *img, const RECT *rect, u
     draw_frame(dc, img, &img->src, &src, rect, omit);
     if (img->composed)
         draw_frame(dc, img, &img->overlay_src, &src, rect, omit);
-    SelectObject(src.Dc, old);
-    DeleteDC(src.Dc);
+    if (!SelectObject(src.Dc, old) || InterlockedCompareExchangePointer(&g_idle_source_dc, src.Dc, nullptr))
+        DeleteDC(src.Dc);
     return TRUE;
 }
 
@@ -594,7 +610,10 @@ static HRESULT draw_background(UX_THEME *theme, HDC dc, int part, int state, con
     if (!glyph_only) {
         MimeMsstylesImage img;
         if (type == BT_IMAGEFILE) {
-            if (!(UxPartImage(theme, part, state, rect, &img) && draw_image(dc, &img, rect, omit)))
+            int w = rect->right - rect->left, h = rect->bottom - rect->top;
+            if (!(mime_msstyles_get_image(&UxStyles, theme->Class, part, state, theme->Dpi, w > 0 ? w : 0,
+                                          h > 0 ? h : 0, 0, &img) &&
+                  draw_image(dc, &img, rect, omit)))
                 draw_color_image(dc, theme, part, state, rect, omit);
         } else {
             draw_border_fill(dc, theme, part, state, rect, omit);

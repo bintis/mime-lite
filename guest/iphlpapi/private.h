@@ -60,6 +60,11 @@ typedef struct {
     IFTYPE type;
     ULONG mtu;
     ULONG64 speed;
+    ULONG64 rx_bytes, rx_packets, rx_multicast, rx_errors, rx_dropped;
+    ULONG64 tx_bytes, tx_packets, tx_errors, tx_dropped;
+    BYTE dhcp_server[4];
+    ULONG dhcp_lease;
+    ULONG64 dhcp_obtained;
     BYTE mac[8];
     ULONG mac_length;
     BOOL admin_up;
