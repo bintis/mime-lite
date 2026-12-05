@@ -1135,10 +1135,13 @@ static DWORD WINAPI watch_tree(void *param)
 
 /*
  * device handle filters are accepted but never called: devices here cannot be queried for removal.
+ * sechost.dll!I_ScRegisterDeviceNotification resolves CMP_Register_Notification directly and passes an optional
+ * service name for DEVICE_NOTIFY_SERVICE_HANDLE; CM_Register_Notification wraps it with nullptr.
  */
-CMAPI CONFIGRET WINAPI CM_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID context, PCM_NOTIFY_CALLBACK callback,
-                                                PHCMNOTIFICATION notify)
+CMAPI CONFIGRET WINAPI CMP_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID context, PCM_NOTIFY_CALLBACK callback,
+                                                 PCWSTR service_name, PHCMNOTIFICATION notify)
 {
+    (void)service_name;
     if (!filter || !callback || !notify)
         return CR_INVALID_POINTER;
     if (filter->cbSize != sizeof(CM_NOTIFY_FILTER))
@@ -1185,6 +1188,12 @@ CMAPI CONFIGRET WINAPI CM_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID 
     }
     *notify = (HCMNOTIFICATION)n;
     return CR_SUCCESS;
+}
+
+CMAPI CONFIGRET WINAPI CM_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID context, PCM_NOTIFY_CALLBACK callback,
+                                                PHCMNOTIFICATION notify)
+{
+    return CMP_Register_Notification(filter, context, callback, nullptr, notify);
 }
 
 CMAPI CONFIGRET WINAPI CM_Unregister_Notification(HCMNOTIFICATION notify)

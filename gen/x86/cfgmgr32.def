@@ -55,6 +55,7 @@ EXPORTS
     CM_Open_DevNode_Key=_CM_Open_DevNode_Key@24
     CM_Open_Device_Interface_KeyW=_CM_Open_Device_Interface_KeyW@20
     CM_Query_And_Remove_SubTreeW=_CM_Query_And_Remove_SubTreeW@20
+    CMP_Register_Notification=_CMP_Register_Notification@20
     CM_Register_Notification=_CM_Register_Notification@16
     CM_Set_Class_PropertyW=_CM_Set_Class_PropertyW@24
     CM_Set_Class_Registry_PropertyW=_CM_Set_Class_Registry_PropertyW@24
