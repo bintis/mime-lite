@@ -616,3 +616,18 @@ everything:
         *granted = 0;
     return STATUS_SUCCESS;
 }
+
+/*
+ * a token's grant of a descriptor for the kernel's exported checks: what the lists give, and what the privileges
+ * for ownership and the system list add on top. call with SeLock held.
+ */
+void SepTokenGrant(PTOKEN token, const void *sd, const ULONG *mapping, ACCESS_MASK *by_list, ACCESS_MASK *granted,
+                   BOOLEAN *security, BOOLEAN *ownership)
+{
+    VERDICT v;
+    check_token(token, sd, mapping, nullptr, &v);
+    *by_list = v.ByList;
+    *granted = v.Granted;
+    *security = v.HasSecurity;
+    *ownership = v.HasOwnership;
+}

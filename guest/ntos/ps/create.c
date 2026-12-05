@@ -391,7 +391,8 @@ static NTSTATUS dos_to_nt(PCUNICODE_STRING dos, PUNICODE_STRING nt)
 
 static NTSTATUS create_process(const PSP_PARAMS *p, struct _TOKEN *token, ULONG64 request_id, MIME_CONSOLE *console,
                                BOOLEAN suspended, PEPROCESS parent, PEPROCESS *out, PETHREAD *initial_thread,
-                               SD_BLOB *process_offer, SD_BLOB *thread_offer, KPROCESSOR_MODE mode)
+                               SD_BLOB *process_offer, SD_BLOB *thread_offer, KPROCESSOR_MODE mode,
+                               BOOLEAN defer_notify)
 {
     PCUNICODE_STRING image = &p->Image;
     UNICODE_STRING nt_path;
@@ -499,7 +500,8 @@ static NTSTATUS create_process(const PSP_PARAMS *p, struct _TOKEN *token, ULONG6
     SIZE_T slash = n;
     while (slash > 0 && image->Buffer[slash - 1] != '\\')
         slash--;
-    for (SIZE_T i = 0; i < 15 && slash + i < n; i++)
+    /* windows keeps 14 characters and a nul: smartscreen.exe is smartscreen.ex. */
+    for (SIZE_T i = 0; i < 14 && slash + i < n; i++)
         process->ImageFileName[i] = (CHAR)image->Buffer[slash + i];
 
     PKPROCESS saved = KiCurrentThread()->ApcStateProcess;
@@ -587,19 +589,23 @@ static NTSTATUS create_process(const PSP_PARAMS *p, struct _TOKEN *token, ULONG6
         ObDereferenceObject(process);
         return status;
     }
-    status = PspNotifyProcessCreate(process, image, &p->CommandLine);
-    if (!NT_SUCCESS(status)) {
-        KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId, image, status);
-        PspTerminateProcess(process, status);
-        ObDereferenceObject(thread);
-        ObDereferenceObject(process);
-        return status;
+    if (!defer_notify) {
+        status = PspNotifyProcessCreate(process, image, &p->CommandLine);
+        if (!NT_SUCCESS(status)) {
+            KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId, image,
+                        status);
+            PspTerminateProcess(process, status);
+            ObDereferenceObject(thread);
+            ObDereferenceObject(process);
+            return status;
+        }
+        PspNotifyThread(thread, TRUE);
+        /* the arguments help tell processes of one program apart in the log. */
+        UNICODE_STRING shown = p->CommandLine;
+        if (shown.Length > 300 * sizeof(WCHAR))
+            shown.Length = 300 * sizeof(WCHAR);
+        KiLogPrintf("created process %u (%wZ) %wZ", (ULONG)(ULONG_PTR)process->UniqueProcessId, image, &shown);
     }
-    /* the arguments help tell processes of one program apart in the log. */
-    UNICODE_STRING shown = p->CommandLine;
-    if (shown.Length > 300 * sizeof(WCHAR))
-        shown.Length = 300 * sizeof(WCHAR);
-    KiLogPrintf("created process %u (%wZ) %wZ", (ULONG)(ULONG_PTR)process->UniqueProcessId, image, &shown);
     if (initial_thread)
         *initial_thread = thread;
     else
@@ -622,7 +628,7 @@ NTSTATUS PsStartServiceController(void)
     if (!token)
         return STATUS_INSUFFICIENT_RESOURCES;
     PEPROCESS process;
-    NTSTATUS status = create_process(&p, token, 0, nullptr, FALSE, PsCurrentProcess(), &process, nullptr, nullptr, nullptr, KernelMode);
+    NTSTATUS status = create_process(&p, token, 0, nullptr, FALSE, PsCurrentProcess(), &process, nullptr, nullptr, nullptr, KernelMode, FALSE);
     ObDereferenceObject(token);
     if (!NT_SUCCESS(status)) {
         KiLogPrintf("cannot start the service control manager: %08x", status);
@@ -652,7 +658,7 @@ NTSTATUS PsStartConsoleHost(PEPROCESS parent, ULONG64 console, PULONG pid)
     PSP_PARAMS p = {.Image = image, .CommandLine = cmdline, .CurrentDirectory = cwd, .Detached = TRUE,
                     .ShowWindowFlags = 1 /* SW_SHOWNORMAL */};
     PEPROCESS process;
-    NTSTATUS status = create_process(&p, nullptr, 0, nullptr, FALSE, parent, &process, nullptr, nullptr, nullptr, KernelMode);
+    NTSTATUS status = create_process(&p, nullptr, 0, nullptr, FALSE, parent, &process, nullptr, nullptr, nullptr, KernelMode, FALSE);
     if (!NT_SUCCESS(status))
         return status;
     *pid = (ULONG)(ULONG_PTR)process->UniqueProcessId;
@@ -671,7 +677,7 @@ NTSTATUS PsStartHardErrorBox(PVOID request, USHORT size, PEPROCESS *process, PET
     PSP_PARAMS p = {.Image = image, .CommandLine = image, .CurrentDirectory = cwd, .Detached = TRUE,
                     .ShowWindowFlags = 1 /* SW_SHOWNORMAL */, .RuntimeData = request, .RuntimeDataLength = size};
     return create_process(&p, nullptr, 0, nullptr, FALSE, PsSubsystemProcess, process, thread, nullptr, nullptr,
-                          KernelMode);
+                          KernelMode, FALSE);
 }
 
 NTSTATUS PsCreateUserProcess(PCUNICODE_STRING image, PCUNICODE_STRING cmdline, PCUNICODE_STRING cwd, ULONG64 request_id,
@@ -688,7 +694,7 @@ NTSTATUS PsCreateUserProcess(PCUNICODE_STRING image, PCUNICODE_STRING cmdline, P
     struct _TOKEN *token = elevated ? SepCreateElevatedUserToken() : nullptr;
     if (elevated && !token)
         return STATUS_INSUFFICIENT_RESOURCES;
-    NTSTATUS status = create_process(&p, token, request_id, console, FALSE, PsCurrentProcess(), out, nullptr, nullptr, nullptr, KernelMode);
+    NTSTATUS status = create_process(&p, token, request_id, console, FALSE, PsCurrentProcess(), out, nullptr, nullptr, nullptr, KernelMode, FALSE);
     if (token)
         ObDereferenceObject(token);
     return status;
@@ -1332,10 +1338,9 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
     if (NT_SUCCESS(status))
         /* a creator without a console, like the elevation broker, passes on the console of the parent it names. */
         status = create_process(&params, token, 0, creator->Console ? creator->Console : parent->Console, TRUE, parent,
-                                &process, &thread, process_sd, thread_sd, KeGetPreviousMode());
+                                &process, &thread, process_sd, thread_sd, KeGetPreviousMode(), TRUE);
     if (!NT_SUCCESS(status) && create_info)
         report_failed_image(&params.Image, status, create_info);
-    free_params(&params);
     if (token)
         ObDereferenceObject(token);
     if (NT_SUCCESS(status)) {
@@ -1375,6 +1380,7 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
     if (thread_sd)
         SeSdDereference(thread_sd);
     if (!NT_SUCCESS(status)) {
+        free_params(&params);
         if (parent_referenced)
             ObDereferenceObject(parent);
         free_attributes(&attrs);
@@ -1396,6 +1402,24 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
         if (!NT_SUCCESS(status))
             ObDereferenceObject(thread);
     }
+    /*
+     * like PspInsertProcess and PspInsertThread of windows 26300, the creator's handles are created before the process
+     * and initial-thread notification callbacks run.
+     */
+    if (NT_SUCCESS(status)) {
+        status = PspNotifyProcessCreate(process, &params.Image, &params.CommandLine);
+        if (!NT_SUCCESS(status))
+            KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
+                        &params.Image, status);
+    }
+    if (NT_SUCCESS(status)) {
+        PspNotifyThread(thread, TRUE);
+        UNICODE_STRING shown = params.CommandLine;
+        if (shown.Length > 300 * sizeof(WCHAR))
+            shown.Length = 300 * sizeof(WCHAR);
+        KiLogPrintf("created process %u (%wZ) %wZ", (ULONG)(ULONG_PTR)process->UniqueProcessId, &params.Image, &shown);
+    }
+    free_params(&params);
     if (NT_SUCCESS(status))
         status = KiCopyToUser(process_handle, &ph, sizeof(ph));
     if (NT_SUCCESS(status))

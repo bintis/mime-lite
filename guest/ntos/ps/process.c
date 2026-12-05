@@ -3,9 +3,9 @@
 #include "../se/se.h"
 #include "classref.h"
 
-POBJECT_TYPE PsProcessTypeObject;
-POBJECT_TYPE PsThreadTypeObject;
-PEPROCESS PsInitialSystemProcess;
+KI_ALMOSTRO POBJECT_TYPE PsProcessTypeObject;
+KI_ALMOSTRO POBJECT_TYPE PsThreadTypeObject;
+KI_ALMOSTRO PEPROCESS PsInitialSystemProcess;
 PEPROCESS PsIdleProcess;
 LIST_ENTRY PsActiveProcessHead;
 
@@ -214,6 +214,7 @@ NTSTATUS PspCreateProcessObject(PEPROCESS parent, PEPROCESS *out)
     KeInitializeEvent(&process->ExitEvent, NotificationEvent, FALSE);
 
     status = ObInitializeHandleTable(&process->HandleTable);
+    process->ObjectTable = &process->HandleTable;
     if (NT_SUCCESS(status)) {
         process->AddressSpace.Asid = g_next_asid++;
         if (g_next_asid == 0)
@@ -259,6 +260,8 @@ void PspProcessExit(PEPROCESS process)
     ExReleaseTimerResolution(process);
     PsWin32ProcessCallout(process, FALSE);
     PspNotifyProcess(process, FALSE);
+    extern void FASTCALL ExWaitForRundownProtectionRelease(PVOID ref);
+    ExWaitForRundownProtectionRelease(&process->RundownProtect);
     ObKillProcessHandles(process);
     /* leave the address space before tearing it down. */
     KiCurrentThread()->ApcStateProcess = &PsInitialSystemProcess->Pcb;
@@ -382,6 +385,34 @@ ULONG PsGetDeviceImagePath(PEPROCESS process, PWCHAR out, ULONG capacity)
         n = capacity - prefix;
     memcpy((PUCHAR)out + prefix, path, n);
     return prefix + n;
+}
+
+/* the device path of a process's image in one pool block the caller frees, the string first and its text after. */
+NTSTATUS NTAPI SeLocateProcessImageName(PEPROCESS process, PUNICODE_STRING *name)
+{
+    WCHAR path[MIME_IMAGE_NAME_CHARS + 64];
+    ULONG bytes = PsGetDeviceImagePath(process, path, sizeof(path));
+    PUNICODE_STRING s = ExAllocatePool2(POOL_FLAG_PAGED, sizeof(*s) + bytes + sizeof(WCHAR), KI_TAG('S', 'e', 'P', 'a'));
+    if (!s)
+        return STATUS_NO_MEMORY;
+    s->Buffer = (PWCHAR)(s + 1);
+    memcpy(s->Buffer, path, bytes);
+    s->Buffer[bytes / sizeof(WCHAR)] = 0;
+    s->Length = (USHORT)bytes;
+    s->MaximumLength = (USHORT)(bytes + sizeof(WCHAR));
+    *name = s;
+    return STATUS_SUCCESS;
+}
+
+/* the file object of a process's image, referenced. */
+NTSTATUS NTAPI PsReferenceProcessFilePointer(PEPROCESS process, PFILE_OBJECT *file)
+{
+    PSECTION image = process->ImageSection;
+    if (!image || !image->File)
+        return STATUS_UNSUCCESSFUL;
+    ObReferenceObject(image->File);
+    *file = image->File;
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -540,6 +571,46 @@ static NTSTATUS read_parameter_string(PEPROCESS process, ULONG offset, PWCHAR ou
     KeStackAttachProcess(&process->Pcb, &saved);
     status = s.Length ? KiCopyFromUser(out, s.Buffer, s.Length) : STATUS_SUCCESS;
     KeUnstackDetachProcess(&saved);
+    return status;
+}
+
+/*
+ * the command line of the process as a UNICODE_STRING and its whole buffer after it, the size that takes told first.
+ * a command line that is empty or malformed is not found.
+ */
+NTSTATUS NTAPI PsQueryProcessCommandLine(PEPROCESS process, PUNICODE_STRING out, ULONG length, KPROCESSOR_MODE mode,
+                                         PULONG needed)
+{
+    UNICODE_STRING s;
+    NTSTATUS status = read_parameters(process, 0x70, &s, sizeof(s));
+    if (!NT_SUCCESS(status))
+        return status == STATUS_UNSUCCESSFUL ? STATUS_NOT_FOUND : status;
+    if (!s.Length || s.Length > s.MaximumLength || (s.Length & 1) || (s.MaximumLength & 1) || !s.Buffer)
+        return STATUS_NOT_FOUND;
+    ULONG size = s.MaximumLength + 16;
+    if (needed)
+        *needed = size;
+    if (length < size)
+        return STATUS_INFO_LENGTH_MISMATCH;
+    PWCHAR text = ExAllocatePool2(POOL_FLAG_NON_PAGED, s.MaximumLength, KI_TAG('P', 's', 'P', 'a'));
+    if (!text)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    PKPROCESS saved;
+    KeStackAttachProcess(&process->Pcb, &saved);
+    status = KiCopyFromUser(text, s.Buffer, s.MaximumLength);
+    KeUnstackDetachProcess(&saved);
+    if (NT_SUCCESS(status)) {
+        UNICODE_STRING head = {s.Length, s.MaximumLength, (PWSTR)((PUCHAR)out + 16)};
+        if (mode == UserMode) {
+            status = KiCopyToUser(out, &head, sizeof(head));
+            if (NT_SUCCESS(status))
+                status = KiCopyToUser(head.Buffer, text, s.MaximumLength);
+        } else {
+            *out = head;
+            memcpy(head.Buffer, text, s.MaximumLength);
+        }
+    }
+    ExFreePool(text);
     return status;
 }
 
@@ -1547,6 +1618,42 @@ static PETHREAD next_thread(PEPROCESS process, PETHREAD previous)
     return found;
 }
 
+#ifdef __x86_64__
+__attribute__((section("PAGE")))
+#endif
+PETHREAD PsGetNextProcessThread(PEPROCESS process, PETHREAD previous)
+{
+#ifdef __x86_64__
+    ULONG64 took = KiForeignEnter(nullptr, nullptr);
+#endif
+    PETHREAD next = next_thread(process, previous);
+    if (previous)
+        ObDereferenceObject(previous);
+#ifdef __x86_64__
+    KiForeignLeave(took);
+#endif
+    return next;
+}
+
+#ifndef __x86_64__
+NTSTATUS PsEnumProcessThreads(PEPROCESS process, NTSTATUS (*callback)(PEPROCESS, PETHREAD, PVOID), PVOID context)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    PETHREAD thread = nullptr;
+    for (;;) {
+        thread = PsGetNextProcessThread(process, thread);
+        if (!thread)
+            break;
+        status = callback(process, thread, context);
+        if (!NT_SUCCESS(status)) {
+            ObDereferenceObject(thread);
+            break;
+        }
+    }
+    return status;
+}
+#endif
+
 NTSTATUS NTAPI NtGetNextThread(HANDLE process_handle, HANDLE thread_handle, ACCESS_MASK access, ULONG attributes,
                                ULONG flags, PHANDLE out)
 {
@@ -1711,6 +1818,7 @@ void PsInitialize(void)
     InitializeListHead(&system->Pcb.ThreadListHead);
     InitializeListHead(&system->ThreadListHead);
     ObInitializeHandleTable(&system->HandleTable);
+    system->ObjectTable = &system->HandleTable;
     system->SystemProcess = TRUE;
     system->Pcb.BasePriority = 8;
     system->PriorityClass = PROCESS_PRIORITY_CLASS_NORMAL;
@@ -1727,6 +1835,7 @@ void PsInitialize(void)
     ExInitializeFastMutex(&system->AddressSpace.Lock);
     system->AddressSpace.RootPhys = g_system_root;
     system->AddressSpace.Root = HalPhysmap(g_system_root);
+    MiMapSharedPages(&system->AddressSpace);
     KeInitializeEvent(&system->ExitEvent, NotificationEvent, FALSE);
     InsertTailList(&PsActiveProcessHead, &system->ActiveProcessLinks);
     PsInitialSystemProcess = system;

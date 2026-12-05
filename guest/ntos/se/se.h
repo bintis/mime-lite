@@ -166,4 +166,12 @@ NTSTATUS SepSetProcessAccessToken(HANDLE process_handle, PVOID info, ULONG lengt
 NTSTATUS SepReferenceTokenForNewProcess(HANDLE handle, PTOKEN *out);
 void SeSetVirtualizationToken(PTOKEN token, BOOLEAN enable);
 
+/* tokenapi.c */
+void SepInitializeExports(void);
+
+/* semore.c */
+void SepInitializeLogonSessions(void);
+void SepLogonSessionReference(ULONG64 id);
+void SepLogonSessionDereference(ULONG64 id);
+
 #endif

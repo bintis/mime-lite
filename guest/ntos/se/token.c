@@ -9,7 +9,7 @@
 #include "se.h"
 #include <mime/wow32.h>
 
-POBJECT_TYPE SeTokenObjectType;
+KI_PAGEDATA POBJECT_TYPE SeTokenObjectType;
 FAST_MUTEX SeLock;
 
 static volatile ULONG64 g_luid = 1001;
@@ -142,6 +142,8 @@ static void token_delete(PVOID object)
         ExFreePool(t->DefaultDacl);
     if (t->Linked)
         ObDereferenceObject(t->Linked);
+    if (t->AuthenticationId)
+        SepLogonSessionDereference(t->AuthenticationId);
 }
 
 static PTOKEN token_new(void)
@@ -252,6 +254,7 @@ static PTOKEN make_system_token(void)
         return nullptr;
     memcpy(t->Source, "*SYSTEM*", 8);
     t->AuthenticationId = SYSTEM_LUID;
+    SepLogonSessionReference(t->AuthenticationId);
     t->Type = TokenPrimary;
     t->InUse = TRUE;
     t->ElevationType = SEP_ELEVATION_DEFAULT;
@@ -310,6 +313,7 @@ static PTOKEN make_user_token(BOOLEAN elevated)
     memcpy(t->Source, "User32 ", 8);
     memcpy(t->Source + 8, &source, sizeof(source));
     t->AuthenticationId = LOGON_SESSION_ID;
+    SepLogonSessionReference(t->AuthenticationId);
     t->Type = TokenPrimary;
     t->SessionId = 1;
     /* no write up, and a new process takes the lower of the levels of its token and its image. */
@@ -349,6 +353,7 @@ static PTOKEN make_anonymous_token(void)
         return nullptr;
     memcpy(t->Source, "*SYSTEM*", 8);
     t->AuthenticationId = ANONYMOUS_LUID;
+    SepLogonSessionReference(t->AuthenticationId);
     t->Type = TokenImpersonation;
     t->ImpersonationLevel = SecurityImpersonation;
     t->ElevationType = SEP_ELEVATION_DEFAULT;
@@ -369,6 +374,7 @@ static NTSTATUS token_copy(PTOKEN dst, const TOKEN *src)
 {
     memcpy(dst->Source, src->Source, sizeof(dst->Source));
     dst->AuthenticationId = src->AuthenticationId;
+    SepLogonSessionReference(dst->AuthenticationId);
     dst->ParentTokenId = src->ParentTokenId;
     dst->Origin = src->Origin;
     dst->ExpirationTime = src->ExpirationTime;
@@ -914,6 +920,17 @@ PTOKEN SepReferencePrimaryToken(PEPROCESS process)
     return t;
 }
 
+PVOID NTAPI PsReferencePrimaryToken(PEPROCESS process)
+{
+    return SepReferencePrimaryToken(process);
+}
+
+void NTAPI PsDereferencePrimaryToken(PVOID token)
+{
+    if (token)
+        ObDereferenceObject(token);
+}
+
 /* kernel callers hold every privilege. */
 BOOLEAN SepSinglePrivilegeCheck(ULONG luid, KPROCESSOR_MODE mode)
 {
@@ -1061,6 +1078,7 @@ PTOKEN SepLinkedToken(PTOKEN token)
 void SepInitialize(void)
 {
     ExInitializeFastMutex(&SeLock);
+    SepInitializeLogonSessions();
     OBJECT_TYPE_INITIALIZER init = {};
     init.ValidAccessMask = TOKEN_ALL_ACCESS;
     init.DeleteProcedure = token_delete;
@@ -1089,4 +1107,5 @@ void SepInitialize(void)
     g_system_token->InUse = TRUE;
     ObReferenceObject(g_system_token);
     PsInitialSystemProcess->Token = g_system_token;
+    SepInitializeExports();
 }

@@ -96,9 +96,13 @@ typedef struct EJOB {
     LONG64 PeakCommitPages;
     SIZE_T PeakProcessCommit;  /* in bytes. */
     PVOID Atoms;               /* private global atom table, made on first use. */
+    ULONG SessionId;           /* of the process that made it. */
+    PVOID Properties;          /* PsSetJobProperty's. */
 } EJOB;
 
-POBJECT_TYPE PsJobType;
+KI_ALMOSTRO POBJECT_TYPE PsJobType;
+
+ULONG NTAPI PsGetProcessSessionId(PEPROCESS process);
 
 /* one lock for the job tree, its lists and counts, which change rarely. */
 static KSPIN_LOCK g_lock;
@@ -289,6 +293,7 @@ static void job_close(PEPROCESS process, PVOID object, ULONG handle_count)
 static void job_delete(PVOID object)
 {
     EJOB *job = object;
+    PspDeleteProperties(&job->Properties);
     if (job->Parent) {
         KIRQL irql;
         KeAcquireSpinLock(&g_lock, &irql);
@@ -490,6 +495,7 @@ NTSTATUS NTAPI NtCreateJobObject(PHANDLE handle, ACCESS_MASK access, POBJECT_ATT
     status = ObCreateObject(PsJobType, attributes ? &oa : nullptr, KeGetPreviousMode(), sizeof(*job), (PVOID *)&job);
     if (NT_SUCCESS(status)) {
         init_job(job);
+        job->SessionId = PsGetProcessSessionId(PsCurrentProcess());
         HANDLE h;
         status = ObInsertObjectNamed(job, attributes ? &oa : nullptr, access, KeGetPreviousMode(), &h);
         if (NT_SUCCESS(status)) {
@@ -534,6 +540,14 @@ NTSTATUS NTAPI NtAssignProcessToJobObject(HANDLE job_handle, HANDLE process_hand
     }
     ObDereferenceObject(job);
     return status;
+}
+
+/* a driver's assignment, with no handle to check: the process must still be running. */
+NTSTATUS NTAPI PsAssignProcessToJobObject(PVOID job, PEPROCESS process, ULONG flags)
+{
+    if (process->Terminating || process->SystemProcess)
+        return STATUS_ACCESS_DENIED;
+    return join(job, process);
 }
 
 NTSTATUS NTAPI NtIsProcessInJob(HANDLE process_handle, HANDLE job_handle)
@@ -755,4 +769,30 @@ NTSTATUS NTAPI NtQueryInformationJobObject(HANDLE job_handle, ULONG klass, PVOID
     if (NT_SUCCESS(status) && returned)
         status = KiCopyToUser(returned, &size, sizeof(size));
     return status;
+}
+
+ULONG NTAPI PsGetJobSessionId(PVOID job)
+{
+    ULONG session = ((EJOB *)job)->SessionId;
+    return session > 0xFFFFFFFD ? ~0u : session;
+}
+
+/* a referenced object kept under a key, by a job or the first job above it that has one. */
+PVOID NTAPI PsGetJobProperty(PVOID job, ULONG_PTR key)
+{
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL && ObGetObjectType(job) != PsJobType)
+        return nullptr;
+    for (EJOB *j = job; j; j = j->Parent) {
+        PVOID value = PspGetProperty(&j->Properties, key);
+        if (value)
+            return value;
+    }
+    return nullptr;
+}
+
+NTSTATUS NTAPI PsSetJobProperty(PVOID job, ULONG_PTR key, PVOID value)
+{
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL && ObGetObjectType(job) != PsJobType)
+        return STATUS_INVALID_PARAMETER;
+    return PspSetProperty(&((EJOB *)job)->Properties, key, value);
 }

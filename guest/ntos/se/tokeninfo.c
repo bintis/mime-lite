@@ -60,6 +60,16 @@ enum {
 
 /* ------------------------------------------------------------------ the caller's memory */
 
+static NTSTATUS read_from(KPROCESSOR_MODE mode, void *dst, const void *src, SIZE_T length)
+{
+    if (!length)
+        return STATUS_SUCCESS;
+    if (mode == UserMode)
+        return KiCopyFromUser(dst, src, length);
+    memcpy(dst, src, length);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS read_caller(void *dst, const void *src, SIZE_T length)
 {
     if (!length)
@@ -86,29 +96,29 @@ static NTSTATUS write_length(PULONG returned, ULONG value)
 }
 
 /* validates a caller sid. sid must hold SEP_SID_MAX bytes. */
-static NTSTATUS capture_sid(const void *user, UCHAR *sid)
+static NTSTATUS capture_sid_from(KPROCESSOR_MODE mode, const void *user, UCHAR *sid)
 {
     UCHAR header[2];
-    NTSTATUS status = read_caller(header, user, 2);
+    NTSTATUS status = read_from(mode, header, user, 2);
     if (!NT_SUCCESS(status))
         return status;
     if (header[1] > 15)
         return STATUS_INVALID_SID;
-    status = read_caller(sid, user, 8 + 4 * (SIZE_T)header[1]);
+    status = read_from(mode, sid, user, 8 + 4 * (SIZE_T)header[1]);
     if (!NT_SUCCESS(status))
         return status;
     return SepSidValid(sid, 8 + 4 * (SIZE_T)header[1]) ? STATUS_SUCCESS : STATUS_INVALID_SID;
 }
 
 /* a caller TOKEN_GROUPS as groups. free the array with ExFreePool. */
-static NTSTATUS capture_groups(const void *user, SEP_GROUP **out, ULONG *count)
+static NTSTATUS capture_groups_from(KPROCESSOR_MODE mode, const void *user, SEP_GROUP **out, ULONG *count)
 {
     *out = nullptr;
     *count = 0;
     if (!user)
         return STATUS_SUCCESS;
     ULONG n;
-    NTSTATUS status = read_caller(&n, user, sizeof(n));
+    NTSTATUS status = read_from(mode, &n, user, sizeof(n));
     if (!NT_SUCCESS(status) || !n)
         return status;
     if (n > SEP_MAX_GROUPS)
@@ -121,10 +131,10 @@ static NTSTATUS capture_groups(const void *user, SEP_GROUP **out, ULONG *count)
             const void *Sid;
             ULONG Attributes;
         } entry;
-        status = read_caller(&entry, (const UCHAR *)user + 8 + 16 * (SIZE_T)i, sizeof(entry));
+        status = read_from(mode, &entry, (const UCHAR *)user + 8 + 16 * (SIZE_T)i, sizeof(entry));
         if (!NT_SUCCESS(status))
             break;
-        status = capture_sid(entry.Sid, groups[i].Sid);
+        status = capture_sid_from(mode, entry.Sid, groups[i].Sid);
         if (NT_SUCCESS(status) && (entry.Attributes & SE_GROUP_INVALID_BITS))
             status = STATUS_INVALID_PARAMETER;
         groups[i].Attributes = entry.Attributes;
@@ -139,14 +149,15 @@ static NTSTATUS capture_groups(const void *user, SEP_GROUP **out, ULONG *count)
 }
 
 /* a caller TOKEN_PRIVILEGES: the luids, of which only the low part counts, and the attributes. */
-static NTSTATUS capture_privileges(const void *user, ULONG **luids, ULONG **attributes, ULONG *count)
+static NTSTATUS capture_privileges_from(KPROCESSOR_MODE mode, const void *user, ULONG **luids, ULONG **attributes,
+                                       ULONG *count)
 {
     *luids = *attributes = nullptr;
     *count = 0;
     if (!user)
         return STATUS_SUCCESS;
     ULONG n;
-    NTSTATUS status = read_caller(&n, user, sizeof(n));
+    NTSTATUS status = read_from(mode, &n, user, sizeof(n));
     if (!NT_SUCCESS(status) || !n)
         return status;
     if (n > SEP_MAX_GROUPS)
@@ -156,7 +167,7 @@ static NTSTATUS capture_privileges(const void *user, ULONG **luids, ULONG **attr
         return STATUS_INSUFFICIENT_RESOURCES;
     for (ULONG i = 0; i < n && NT_SUCCESS(status); i++) {
         ULONG entry[3];
-        status = read_caller(entry, (const UCHAR *)user + 4 + 12 * (SIZE_T)i, sizeof(entry));
+        status = read_from(mode, entry, (const UCHAR *)user + 4 + 12 * (SIZE_T)i, sizeof(entry));
         l[i] = entry[1] ? ~0u : entry[0];
         l[n + i] = entry[2];
     }
@@ -168,6 +179,21 @@ static NTSTATUS capture_privileges(const void *user, ULONG **luids, ULONG **attr
     *attributes = l + n;
     *count = n;
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS capture_sid(const void *user, UCHAR *sid)
+{
+    return capture_sid_from(KeGetPreviousMode(), user, sid);
+}
+
+static NTSTATUS capture_groups(const void *user, SEP_GROUP **out, ULONG *count)
+{
+    return capture_groups_from(KeGetPreviousMode(), user, out, count);
+}
+
+static NTSTATUS capture_privileges(const void *user, ULONG **luids, ULONG **attributes, ULONG *count)
+{
+    return capture_privileges_from(KeGetPreviousMode(), user, luids, attributes, count);
 }
 
 /* ------------------------------------------------------------------ opening */
@@ -521,6 +547,45 @@ NTSTATUS NTAPI NtFilterToken(HANDLE token_handle, ULONG flags, PVOID sids_to_dis
     return SepInsertToken(filtered, TOKEN_ALL_ACCESS, 0, new_token);
 }
 
+/* NtFilterToken for a driver: kernel structures in, the filtered token object out, no handle. */
+NTSTATUS NTAPI SeFilterToken(PVOID existing, ULONG flags, PVOID sids_to_disable, PVOID privileges_to_delete,
+                             PVOID restricted_sids, PVOID *filtered_token)
+{
+    *filtered_token = nullptr;
+    SEP_GROUP *disable = nullptr, *restricting = nullptr;
+    ULONG disable_count = 0, restrict_count = 0, delete_count = 0, *luids = nullptr, *attributes;
+    NTSTATUS status = capture_groups_from(KernelMode, restricted_sids, &restricting, &restrict_count);
+    for (ULONG i = 0; NT_SUCCESS(status) && i < restrict_count; i++)
+        if (restricting[i].Attributes)
+            status = STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(status))
+        status = capture_groups_from(KernelMode, sids_to_disable, &disable, &disable_count);
+    if (NT_SUCCESS(status))
+        status = capture_privileges_from(KernelMode, privileges_to_delete, &luids, &attributes, &delete_count);
+    PTOKEN filtered = nullptr;
+    if (NT_SUCCESS(status)) {
+        ExAcquireFastMutex(&SeLock);
+        status = SepFilter(existing, flags, disable_count, disable, delete_count, luids, restrict_count, restricting,
+                           &filtered);
+        ExReleaseFastMutex(&SeLock);
+    }
+    if (disable)
+        ExFreePool(disable);
+    if (restricting)
+        ExFreePool(restricting);
+    if (luids)
+        ExFreePool(luids);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = SepAssignTokenSecurity(filtered, nullptr, FALSE);
+    if (!NT_SUCCESS(status)) {
+        ObDereferenceObject(filtered);
+        return status;
+    }
+    *filtered_token = filtered;
+    return STATUS_SUCCESS;
+}
+
 /*
  * NtCreateToken: makes a token from nothing, for the service control manager and logon code. it needs
  * SeCreateTokenPrivilege enabled. the user comes first, then the groups, and a group with SE_GROUP_INTEGRITY is the
@@ -631,6 +696,7 @@ NTSTATUS NTAPI NtCreateToken(PHANDLE token_handle, ACCESS_MASK access, POBJECT_A
         t->DynamicCharged = 500;
         memcpy(t->Source, source_copy, sizeof(t->Source));
         t->AuthenticationId = ((ULONG64)(ULONG)luid.HighPart << 32) | luid.LowPart;
+        SepLogonSessionReference(t->AuthenticationId);
         t->Type = type;
         t->ImpersonationLevel = type == TokenImpersonation ? level : 0;
         t->ElevationType = SEP_ELEVATION_DEFAULT;
@@ -1118,6 +1184,39 @@ static ACCESS_MASK query_access(ULONG klass)
     return klass == TokenSource ? TOKEN_QUERY_SOURCE : TOKEN_QUERY;
 }
 
+/* a class laid out in a block of paged pool whose pointers point into it, as SeQueryInformationToken hands it out. */
+NTSTATUS SepQueryTokenToPool(PTOKEN token, ULONG klass, PVOID *out)
+{
+    *out = nullptr;
+    PUCHAR buffer = nullptr;
+    ULONG capacity = 0;
+    for (;;) {
+        OUTPUT measure = {nullptr, (ULONG_PTR)buffer, 0, 0};
+        ExAcquireFastMutex(&SeLock);
+        NTSTATUS status = query_fill(token, klass, capacity, &measure);
+        BOOLEAN filled = FALSE;
+        if (NT_SUCCESS(status) && buffer && measure.Size <= capacity) {
+            OUTPUT fill = {buffer, (ULONG_PTR)buffer, 0, 0};
+            query_fill(token, klass, capacity, &fill);
+            filled = TRUE;
+        }
+        ExReleaseFastMutex(&SeLock);
+        if (!NT_SUCCESS(status) || filled) {
+            if (!NT_SUCCESS(status) && buffer)
+                ExFreePool(buffer);
+            else
+                *out = buffer;
+            return status;
+        }
+        if (buffer)
+            ExFreePool(buffer);
+        capacity = measure.Size ? measure.Size : 1;
+        buffer = ExAllocatePool2(POOL_FLAG_PAGED, capacity, KI_TAG('S', 'e', ' ', ' '));
+        if (!buffer)
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
+}
+
 /* a handle to the linked token: an identify only copy, or a primary one for the trusted. */
 static NTSTATUS query_linked(PTOKEN token, ULONG length, PVOID info, PULONG returned)
 {
@@ -1235,7 +1334,8 @@ NTSTATUS NTAPI NtQueryInformationToken(HANDLE handle, ULONG klass, PVOID info, U
 NTSTATUS NTAPI NtQuerySecurityAttributesToken(HANDLE handle, PUNICODE_STRING names, ULONG count, PVOID info,
                                               ULONG length, PULONG returned)
 {
-    if (count && !names)
+    /* a buffer and its length come together or not at all. */
+    if ((count && !names) || !length != !info)
         return STATUS_INVALID_PARAMETER;
     PTOKEN token;
     NTSTATUS status = SepReferenceTokenByHandle(handle, TOKEN_QUERY, &token, nullptr);
@@ -2062,5 +2162,25 @@ NTSTATUS SepSetProcessAccessToken(HANDLE process_handle, PVOID info, ULONG lengt
     }
     ObDereferenceObject(token);
     ObDereferenceObject(process);
+    return status;
+}
+
+/* the session of a token not yet in use and of its linked token, the two halves of one logon. */
+NTSTATUS NTAPI SeSetSessionIdTokenWithLinked(HANDLE handle, ULONG session, PVOID reserved, ULONG reserved2)
+{
+    PTOKEN t;
+    NTSTATUS status = SepReferenceTokenByHandle(handle, TOKEN_QUERY, &t, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
+    ExAcquireFastMutex(&SeLock);
+    if (t->InUse) {
+        status = STATUS_TOKEN_ALREADY_IN_USE;
+    } else {
+        t->SessionId = session;
+        if (t->Linked)
+            t->Linked->SessionId = session;
+    }
+    ExReleaseFastMutex(&SeLock);
+    ObDereferenceObject(t);
     return status;
 }

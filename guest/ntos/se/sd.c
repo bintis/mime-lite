@@ -581,6 +581,13 @@ NTSTATUS SeSdAssign(const SD_BLOB *parent, const SD_BLOB *creator, SD_MAPPING ma
     return assign(parent, creator, mapping, container, mode, nullptr, out);
 }
 
+/* the same for the subject a driver captured: the token it acts with makes the object. */
+NTSTATUS SeSdAssignForSubject(const SD_BLOB *parent, const SD_BLOB *creator, SD_MAPPING mapping, BOOLEAN container,
+                              KPROCESSOR_MODE mode, PTOKEN token, SD_BLOB **out)
+{
+    return assign(parent, creator, mapping, container, mode, token, out);
+}
+
 /*
  * the descriptor files without their own show depends only on the directory's descriptor. it is cached by that
  * descriptor's serial, so the files of a directory share one blob, which also lets access check results be cached.

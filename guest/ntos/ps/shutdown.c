@@ -397,9 +397,11 @@ static void end_everything(void)
             KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, nullptr);
     }
     end_everything();
+    IoNotifyShutdown(FALSE);
     /* flush host files still held by handles, then the registry journal, so the drive sync covers both. */
     FsWbFlushAll();
     CmpJournalShutdown();
+    IoNotifyShutdown(TRUE);
     HalHypercall(MIME_HC_FS_SYNC, 0, 0, 0, 0, 0, 0, nullptr);
     /* the host starts the machine again after a restart, and names the program that asked. */
     ULONG64 by[2];
@@ -516,7 +518,7 @@ NTSTATUS MimeShutdownStart(ULONG flags, ULONG reason, ULONG delay_seconds, ULONG
     g.Reason = reason;
     PEPROCESS requester = PsGetCurrentProcess();
     g.Requester = (ULONG_PTR)requester->UniqueProcessId;
-    memcpy(g.RequesterName, requester->ImageFileName, sizeof(g.RequesterName));
+    memcpy(g.RequesterName, requester->ImageFileName, sizeof(requester->ImageFileName));
     g.Control = control;
     g.DelayMs = delay_seconds * 1000;
     g.LimitMs = limit_ms;

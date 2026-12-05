@@ -33,6 +33,7 @@ static void initialize_idle(PETHREAD idle, PVOID stack_top, PVOID stack_limit, P
     t->Process = &PsInitialSystemProcess->Pcb;
     t->ApcStateProcess = t->Process;
     t->InitialStack = stack_top;
+    t->StackBase = stack_top;
     t->StackLimit = stack_limit;
     t->State = Running;
     t->Priority = 0;
@@ -41,6 +42,9 @@ static void initialize_idle(PETHREAD idle, PVOID stack_top, PVOID stack_limit, P
     t->Processor = (UCHAR)prcb->Number;
     idle->SystemThread = TRUE;
     prcb->CurrentThread = t;
+#ifdef __x86_64__
+    prcb->RspBase = (ULONG64)t->InitialStack;
+#endif
     prcb->IdleThread = t;
 }
 
@@ -86,6 +90,8 @@ void PspThreadDelete(PVOID object)
     if (thread->Cid.UniqueThread)
         PspFreeId(thread->Cid.UniqueThread);
     SepFreeThreadToken(thread);
+    PspDeleteProperties(&thread->Properties);
+    PspTlsRundown(thread);
     if (thread->Tcb.Process)
         ObDereferenceObject(thread->Tcb.Process);
 }
@@ -152,6 +158,8 @@ NTSTATUS PspCreateThread(PEPROCESS process, BOOLEAN system, PKSTART_ROUTINE rout
     thread->SystemThread = system;
     thread->StartAddress = (PVOID)routine;
     thread->CreateTime = KiQueryTickSystemTime();
+    thread->IoPriority = 2; /* IoPriorityNormal. */
+    thread->PagePriority = 5;
     KiInitializeThread(&thread->Tcb, &process->Pcb, top, limit, routine, context);
 
     static ULONG64 sequence;
@@ -163,7 +171,9 @@ NTSTATUS PspCreateThread(PEPROCESS process, BOOLEAN system, PKSTART_ROUTINE rout
 
     /* one reference stays with the running thread until it exits. */
     ObReferenceObject(thread);
-    PspNotifyThread(thread, TRUE);
+    /* a new user process's first thread notifies after the process creation callbacks, as PspInsertThread does. */
+    if (system || process->ThreadCount > 1)
+        PspNotifyThread(thread, TRUE);
     *out = thread;
     return STATUS_SUCCESS;
 }
@@ -1250,12 +1260,12 @@ static NTSTATUS query_thread(HANDLE handle, THREADINFOCLASS klass, PVOID info, U
         out.u32 = thread->HideFromDebugger;
         size = 1;
         break;
-    case 22: /* ThreadIoPriority: normal. */
-        out.u32 = 2;
+    case 22: /* ThreadIoPriority */
+        out.u32 = thread->IoPriority;
         size = sizeof(ULONG);
         break;
-    case 24: /* ThreadPagePriority: normal. */
-        out.u32 = 5;
+    case 24: /* ThreadPagePriority */
+        out.u32 = thread->PagePriority;
         size = sizeof(ULONG);
         break;
     case 25: /* ThreadActualBasePriority */

@@ -333,3 +333,51 @@ NTSTATUS PspMapPebBlocks(PEPROCESS process, PPEB peb)
     peb->pShimData = shim;
     return STATUS_SUCCESS;
 }
+
+static BOOLEAN ascii_prefix(PCSTR name, PCSTR prefix)
+{
+    for (; *prefix; name++, prefix++)
+        if (!*name || (*name >= 'A' && *name <= 'Z' ? *name + 32 : *name) != *prefix)
+            return FALSE;
+    return TRUE;
+}
+
+/* the rule of the schema for a contract name without its last version, compared without case. */
+static const API_SET_RULE *rule_of(PCSTR name, SIZE_T length)
+{
+    for (ULONG i = 0; i < API_SET_COUNT; i++) {
+        PCWSTR p = g_api_sets[i].Prefix;
+        SIZE_T k = 0;
+        while (k < length && p[k] && RtlUpcaseUnicodeChar(p[k]) == RtlUpcaseUnicodeChar((UCHAR)name[k]))
+            k++;
+        if (k == length && !p[k])
+            return &g_api_sets[i];
+    }
+    return nullptr;
+}
+
+/*
+ * whether the schema has a host for an api set of at least the version named. a name that is no contract of the
+ * schema is a wrong parameter, one it lacks or names past its highest version is not found.
+ */
+NTSTATUS NTAPI RtlIsApiSetImplemented(PCSTR name)
+{
+    SIZE_T length = strlen(name);
+    if (length < 4 || length > 0xFFFF || !(ascii_prefix(name, "api-") || ascii_prefix(name, "ext-")))
+        return STATUS_INVALID_PARAMETER;
+    SIZE_T cut = length;
+    while (cut > 1 && name[cut - 1] != '-')
+        cut--;
+    if (cut <= 1 || cut == length)
+        return STATUS_INVALID_PARAMETER;
+    ULONG version = 0;
+    for (SIZE_T i = cut; i < length; i++) {
+        if (name[i] < '0' || name[i] > '9')
+            return STATUS_INVALID_PARAMETER;
+        version = version * 10 + (ULONG)(name[i] - '0');
+    }
+    const API_SET_RULE *rule = rule_of(name, cut - 1);
+    if (!rule || version > rule->Version || !rule->Host || !rule->Host[0])
+        return STATUS_NOT_FOUND;
+    return STATUS_SUCCESS;
+}
