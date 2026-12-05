@@ -352,3 +352,63 @@ int _snwprintf(wchar_t *buf, size_t count, const wchar_t *fmt, ...)
     va_end(ap);
     return n;
 }
+
+#ifdef MIME_KERNEL
+#define TRUNCATE_ ((size_t)-1)
+
+/* the secure forms the kernel exports: a call that does not fit leaves an empty string, or a cut one for _TRUNCATE. */
+int _vsnprintf_s(char *buf, size_t size, size_t count, const char *fmt, va_list ap)
+{
+    if (!buf || !size || !fmt)
+        return -1;
+    size_t limit = count == TRUNCATE_ || count >= size ? size - 1 : count;
+    if (count != TRUNCATE_ && count >= size) {
+        va_list probe;
+        va_copy(probe, ap);
+        int need = mime_vformat(nullptr, 0, fmt, probe);
+        va_end(probe);
+        if ((size_t)need > limit) {
+            buf[0] = 0;
+            return -1;
+        }
+    }
+    int n = mime_vformat(buf, limit + 1, fmt, ap);
+    if (n < 0 || (size_t)n > limit) {
+        if (count != TRUNCATE_)
+            buf[0] = 0;
+        return -1;
+    }
+    return n;
+}
+
+int _snprintf_s(char *buf, size_t size, size_t count, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = _vsnprintf_s(buf, size, count, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
+int vswprintf_s(wchar_t *buf, size_t count, const wchar_t *fmt, va_list ap)
+{
+    if (!buf || !count || !fmt)
+        return -1;
+    int n = _vsnwprintf(buf, count - 1, fmt, ap);
+    if (n < 0) {
+        buf[0] = 0;
+        return -1;
+    }
+    buf[n] = 0;
+    return n;
+}
+
+int swprintf_s(wchar_t *buf, size_t count, const wchar_t *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vswprintf_s(buf, count, fmt, ap);
+    va_end(ap);
+    return n;
+}
+#endif

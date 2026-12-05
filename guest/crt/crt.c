@@ -378,3 +378,90 @@ wchar_t *_wcslwr(wchar_t *s)
         *p = towlower(*p);
     return s;
 }
+
+/* the secure copies of the kernel's crt: errno values, and an empty destination when the call fails. */
+#define EINVAL_ 22
+#define ERANGE_ 34
+#define STRUNCATE_ 80
+#define TRUNCATE_ ((size_t)-1)
+
+int strcpy_s(char *dst, size_t size, const char *src)
+{
+    if (!dst || !size)
+        return EINVAL_;
+    if (!src) {
+        dst[0] = 0;
+        return EINVAL_;
+    }
+    for (size_t i = 0; i < size; i++)
+        if (!(dst[i] = src[i]))
+            return 0;
+    dst[0] = 0;
+    return ERANGE_;
+}
+
+int strncpy_s(char *dst, size_t size, const char *src, size_t count)
+{
+    if (!count && !dst && !size)
+        return 0;
+    if (!dst || !size)
+        return EINVAL_;
+    if (!count) {
+        dst[0] = 0;
+        return 0;
+    }
+    if (!src) {
+        dst[0] = 0;
+        return EINVAL_;
+    }
+    size_t i = 0;
+    for (; i < size && (count == TRUNCATE_ || i < count) && src[i]; i++)
+        dst[i] = src[i];
+    if (i < size) {
+        dst[i] = 0;
+        return 0;
+    }
+    if (count == TRUNCATE_) {
+        dst[size - 1] = 0;
+        return STRUNCATE_;
+    }
+    dst[0] = 0;
+    return ERANGE_;
+}
+
+int wcscpy_s(wchar_t *dst, size_t count, const wchar_t *src)
+{
+    if (!dst || !count)
+        return EINVAL_;
+    if (!src) {
+        dst[0] = 0;
+        return EINVAL_;
+    }
+    for (size_t i = 0; i < count; i++)
+        if (!(dst[i] = src[i]))
+            return 0;
+    dst[0] = 0;
+    return ERANGE_;
+}
+
+int wcscat_s(wchar_t *dst, size_t count, const wchar_t *src)
+{
+    if (!dst || !count)
+        return EINVAL_;
+    if (!src) {
+        dst[0] = 0;
+        return EINVAL_;
+    }
+    size_t at = 0;
+    while (at < count && dst[at])
+        at++;
+    if (at == count) {
+        dst[0] = 0;
+        return EINVAL_;
+    }
+    for (size_t i = 0; at + i < count; i++)
+        if (!(dst[at + i] = src[i]))
+            return 0;
+    dst[0] = 0;
+    return ERANGE_;
+}
