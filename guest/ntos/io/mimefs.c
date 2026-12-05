@@ -578,14 +578,14 @@ BOOLEAN IoGetFileWindow(PFILE_OBJECT file, PULONG64 pa, PULONG64 size, PVOID *re
 }
 
 /*
- * the image of a file of the manifest maps microsoft's copy, the only bytes there are for it: the rom has none. when
- * the host cannot map it, the section reads the file instead, which is that copy too.
+ * pure manifest files (rom->size == 0) map microsoft's copy; dual-entry files (rom->size != 0 && rom->genuine != 0)
+ * execute mime's image from ROM while exposing microsoft's signed file on disk through mimefs reads/data sections.
  */
 BOOLEAN IoGetImageFileWindow(PFILE_OBJECT file, PULONG64 pa, PULONG64 size, PVOID *ref)
 {
     *ref = nullptr;
     if (file->DeviceObject && file->DeviceObject->DriverObject == g_driver && file->FsContext &&
-        ((MIMEFS_FCB *)file->FsContext)->Rom && !((MIMEFS_FCB *)file->FsContext)->Rom->genuine) {
+        ((MIMEFS_FCB *)file->FsContext)->Rom && ((MIMEFS_FCB *)file->FsContext)->Rom->size) {
         const MimeRomEntry *rom = ((MIMEFS_FCB *)file->FsContext)->Rom;
         *pa = HalRomPhysical(rom);
         *size = rom->size;
@@ -2057,6 +2057,51 @@ static NTSTATUS NTAPI mimefs_query_info(PDEVICE_OBJECT device, PIRP irp)
     case 55: /* FileRemoteProtocolInformation: a local volume has no remote protocol, as ntfs answers. */
         status = length < 0x74 ? STATUS_INFO_LENGTH_MISMATCH : STATUS_INVALID_PARAMETER;
         break;
+    case 71: /* FileCaseSensitiveInformation: no directory is case sensitive. */
+    case 76: /* FileKnownFolderInformation: KnownFolderNone. */
+        if (length < sizeof(ULONG)) {
+            status = STATUS_INFO_LENGTH_MISMATCH;
+            break;
+        }
+        *(PULONG)out = 0;
+        written = sizeof(ULONG);
+        break;
+    case 74: /* FileStorageReserveIdInformation: no reserve, ntfs fills 16 bytes when they fit. */
+        if (length < sizeof(ULONG)) {
+            status = STATUS_INFO_LENGTH_MISMATCH;
+            break;
+        }
+        written = length < 16 ? sizeof(ULONG) : 16;
+        memset(out, 0, written);
+        break;
+    case 75: /* FileCaseSensitiveInformationForceAccessCheck is the kernel's, ntfs refuses it from a program. */
+        status = STATUS_INVALID_PARAMETER;
+        break;
+    case 77: { /* FileStatBasicInformation */
+        if (length < 104) {
+            status = STATUS_INFO_LENGTH_MISMATCH;
+            break;
+        }
+        MIMEFS_VOLUME *vol = device->DeviceExtension;
+        memset(out, 0, 104);
+        *(PLONGLONG)(out + 0) = (LONGLONG)info->file_id;
+        *(PLONGLONG)(out + 8) = (LONGLONG)info->creation_time;
+        *(PLONGLONG)(out + 16) = (LONGLONG)info->access_time;
+        *(PLONGLONG)(out + 24) = (LONGLONG)info->write_time;
+        *(PLONGLONG)(out + 32) = (LONGLONG)info->change_time;
+        *(PLONGLONG)(out + 40) = (LONGLONG)info->allocation_size;
+        *(PLONGLONG)(out + 48) = (LONGLONG)info->size;
+        *(PULONG)(out + 56) = info->attributes ? info->attributes : FILE_ATTRIBUTE_NORMAL;
+        *(PULONG)(out + 60) = (info->attributes & FILE_ATTRIBUTE_REPARSE_POINT) ? info->reparse_tag : 0;
+        *(PULONG)(out + 64) = info->links ? info->links : 1;
+        /* the volume's device type and characteristics as ntfs gives them for c: on windows 11, FILE_DEVICE_SECURE_OPEN. */
+        *(PULONG)(out + 68) = device->DeviceType == FILE_DEVICE_CD_ROM ? FILE_DEVICE_CD_ROM : FILE_DEVICE_DISK;
+        *(PULONG)(out + 72) = 0x100;
+        *(PLONGLONG)(out + 80) = (LONGLONG)vol->Serial;
+        memcpy(out + 88, &info->file_id, sizeof(info->file_id));
+        written = 104;
+        break;
+    }
     default:
         status = STATUS_INVALID_INFO_CLASS;
         break;
@@ -2853,9 +2898,12 @@ static NTSTATUS NTAPI mimefs_set_security(PDEVICE_OBJECT device, PIRP irp)
 #define IOCTL_STORAGE_GET_DEVICE_NUMBER 0x002D1080u
 #define IOCTL_STORAGE_CHECK_VERIFY 0x002D4800u
 #define IOCTL_DISK_GET_DRIVE_GEOMETRY_EX 0x000700A0u
+#define IOCTL_DISK_GET_DRIVE_LAYOUT_EX 0x00070050u
 #define IOCTL_DISK_GET_LENGTH_INFO 0x0007405Cu
 #define IOCTL_DISK_GET_PARTITION_INFO_EX 0x00070048u
 #define IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS 0x00560000u
+#define IOCTL_VOLUME_QUERY_VOLUME_NUMBER 0x0056001Cu
+#define IOCTL_VOLUME_GET_GPT_ATTRIBUTES 0x00560038u
 
 typedef struct MIMEFS_DEVICE_NUMBER {
     ULONG DeviceType;
@@ -2944,13 +2992,13 @@ static NTSTATUS storage_query(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME 
     /* only the standard queries of the device and the adapter are answered. */
     if (stack->Parameters.DeviceIoControl.InputBufferLength < 8)
         return complete(irp, STATUS_INFO_LENGTH_MISMATCH, 0);
-    const ULONG *query = irp->UserBuffer;
+    const ULONG *query = irp->AssociatedIrp.SystemBuffer;
     if (query[1] != 0)
         return complete(irp, STATUS_INVALID_PARAMETER, 0);
     if (query[0] == 1) {
         if (length < sizeof(MIMEFS_ADAPTER_DESCRIPTOR))
             return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(MIMEFS_ADAPTER_DESCRIPTOR));
-        MIMEFS_ADAPTER_DESCRIPTOR *adapter = (MIMEFS_ADAPTER_DESCRIPTOR *)irp->UserBuffer;
+        MIMEFS_ADAPTER_DESCRIPTOR *adapter = (MIMEFS_ADAPTER_DESCRIPTOR *)irp->AssociatedIrp.SystemBuffer;
         memset(adapter, 0, sizeof(*adapter));
         adapter->Version = sizeof(*adapter);
         adapter->Size = sizeof(*adapter);
@@ -2980,7 +3028,7 @@ static NTSTATUS storage_query(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME 
     if (length < need)
         return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
 
-    MIMEFS_DEVICE_DESCRIPTOR *desc = (MIMEFS_DEVICE_DESCRIPTOR *)irp->UserBuffer;
+    MIMEFS_DEVICE_DESCRIPTOR *desc = (MIMEFS_DEVICE_DESCRIPTOR *)irp->AssociatedIrp.SystemBuffer;
     memset(desc, 0, need);
     desc->Version = sizeof(*desc);
     desc->Size = need;
@@ -3011,8 +3059,12 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     ULONG length = stack->Parameters.DeviceIoControl.OutputBufferLength;
     ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
-    /* a handle of a file or directory is no volume: ntfs refuses the volume's own queries there. */
-    if (stack->FileObject->FileName.Length && (code == 0x4D0008 || code == 0x4D0000 || code == 0x2D0C14))
+    /*
+     * a handle of a file or directory is no volume: ntfs refuses the volume's own queries there. a request built in
+     * the kernel comes with no file object and is the volume's.
+     */
+    BOOLEAN of_file = stack->FileObject && stack->FileObject->FileName.Length;
+    if (of_file && (code == 0x4D0008 || code == 0x4D0000 || code == 0x2D0C14))
         return complete(irp, STATUS_INVALID_PARAMETER, 0);
     switch (code) {
     case 0x2D0C14: { /* IOCTL_STORAGE_GET_HOTPLUG_INFO: a fixed disk, nothing removable or hot plugged. */
@@ -3064,7 +3116,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
     case IOCTL_STORAGE_GET_DEVICE_NUMBER: {
         if (length < sizeof(MIMEFS_DEVICE_NUMBER))
             return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(MIMEFS_DEVICE_NUMBER));
-        MIMEFS_DEVICE_NUMBER *number = (MIMEFS_DEVICE_NUMBER *)irp->UserBuffer;
+        MIMEFS_DEVICE_NUMBER *number = (MIMEFS_DEVICE_NUMBER *)irp->AssociatedIrp.SystemBuffer;
         number->DeviceType = FILE_DEVICE_DISK;
         /* a host drive is a disk of its own with one partition. */
         BOOLEAN drive = vol->HostVolume >= MIME_FS_VOLUME_DRIVE;
@@ -3081,7 +3133,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
             return complete(irp, status, 0);
         if (length < sizeof(bytes))
             return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(bytes));
-        *(ULONGLONG *)irp->UserBuffer = bytes;
+        *(ULONGLONG *)irp->AssociatedIrp.SystemBuffer = bytes;
         return complete(irp, STATUS_SUCCESS, sizeof(bytes));
     }
     case IOCTL_DISK_GET_PARTITION_INFO_EX: {
@@ -3096,7 +3148,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         ULONG need = 32 + 2 * sizeof(GUID) + sizeof(ULONGLONG) + 36 * sizeof(WCHAR);
         if (length < need)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        UCHAR *out = irp->UserBuffer;
+        UCHAR *out = irp->AssociatedIrp.SystemBuffer;
         memset(out, 0, need);
         *(ULONG *)out = 1; /* partition style: gpt */
         *(USHORT *)(out + 4) = 4; /* ordinal */
@@ -3110,15 +3162,47 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         memcpy(gpt + 2 * sizeof(GUID) + sizeof(ULONGLONG), name, sizeof(name) - sizeof(WCHAR));
         return complete(irp, STATUS_SUCCESS, need);
     }
+    case IOCTL_DISK_GET_DRIVE_LAYOUT_EX: {
+        ULONGLONG bytes;
+        NTSTATUS status = volume_bytes(vol, &bytes);
+        if (!NT_SUCCESS(status))
+            return complete(irp, status, 0);
+        ULONG part_size = 32 + 2 * sizeof(GUID) + sizeof(ULONGLONG) + 36 * sizeof(WCHAR);
+        ULONG need = 48 + part_size;
+        if (length < need)
+            return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+        UCHAR *out = irp->AssociatedIrp.SystemBuffer;
+        memset(out, 0, need);
+        *(ULONG *)out = 1; /* PARTITION_STYLE_GPT */
+        *(ULONG *)(out + 4) = 1; /* PartitionCount */
+        gpt_guid(out + 8, 0); /* Gpt.DiskId */
+        *(LONGLONG *)(out + 24) = (LONGLONG)(34ull * 512); /* Gpt.StartingUsableOffset */
+        *(LONGLONG *)(out + 32) = (LONGLONG)bytes; /* Gpt.UsableLength */
+        *(ULONG *)(out + 40) = 128; /* Gpt.MaxPartitionCount */
+        UCHAR *entry = out + 48;
+        *(ULONG *)entry = 1; /* PARTITION_STYLE_GPT */
+        *(USHORT *)(entry + 4) = 4; /* ordinal */
+        *(LONGLONG *)(entry + 8) = (LONGLONG)(411648ull * 512);
+        *(LONGLONG *)(entry + 16) = (LONGLONG)bytes;
+        *(ULONG *)(entry + 24) = 4; /* partition number */
+        UCHAR *gpt = entry + 32;
+        memcpy(gpt, gpt_basic, sizeof(gpt_basic));
+        gpt_guid(gpt + sizeof(GUID), 4);
+        static const WCHAR name[] = L"Basic data partition";
+        memcpy(gpt + 2 * sizeof(GUID) + sizeof(ULONGLONG), name, sizeof(name) - sizeof(WCHAR));
+        return complete(irp, STATUS_SUCCESS, need);
+    }
+    case 0x70000: /* IOCTL_DISK_GET_DRIVE_GEOMETRY: the geometry without the size after it. */
     case IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: {
         ULONGLONG bytes;
         NTSTATUS status = volume_bytes(vol, &bytes);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
-        ULONG need = sizeof(MIMEFS_DISK_GEOMETRY) + sizeof(LONGLONG);
+        BOOLEAN ex = code == IOCTL_DISK_GET_DRIVE_GEOMETRY_EX;
+        ULONG need = sizeof(MIMEFS_DISK_GEOMETRY) + (ex ? sizeof(LONGLONG) : 0);
         if (length < need)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        MIMEFS_DISK_GEOMETRY *geometry = (MIMEFS_DISK_GEOMETRY *)irp->UserBuffer;
+        MIMEFS_DISK_GEOMETRY *geometry = (MIMEFS_DISK_GEOMETRY *)irp->AssociatedIrp.SystemBuffer;
         memset(geometry, 0, need);
         geometry->MediaType = 12; /* fixed */
         geometry->TracksPerCylinder = 255;
@@ -3126,7 +3210,8 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         geometry->BytesPerSector = 512;
         ULONGLONG sectors = bytes / 512;
         geometry->Cylinders = (LONGLONG)(sectors / (255ull * 63ull));
-        *(ULONGLONG *)((PUCHAR)geometry + sizeof(*geometry)) = bytes;
+        if (ex)
+            *(ULONGLONG *)((PUCHAR)geometry + sizeof(*geometry)) = bytes;
         return complete(irp, STATUS_SUCCESS, need);
     }
     case IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: {
@@ -3134,7 +3219,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         ULONG need = 4 * sizeof(LONGLONG);
         if (length < need)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        LONGLONG *extent = (LONGLONG *)irp->UserBuffer;
+        LONGLONG *extent = (LONGLONG *)irp->AssociatedIrp.SystemBuffer;
         extent[0] = 1;
         extent[1] = vol->HostVolume >= MIME_FS_VOLUME_DRIVE ? vol->HostVolume - MIME_FS_VOLUME_DRIVE : vol->HostVolume;
         extent[2] = 0;
@@ -3143,11 +3228,27 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
             return complete(irp, status, 0);
         return complete(irp, STATUS_SUCCESS, need);
     }
+    case IOCTL_VOLUME_QUERY_VOLUME_NUMBER: {
+        ULONG need = sizeof(ULONG) + 8 * sizeof(WCHAR);
+        if (length < need)
+            return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+        UCHAR *out = irp->AssociatedIrp.SystemBuffer;
+        BOOLEAN drive = vol->HostVolume >= MIME_FS_VOLUME_DRIVE;
+        *(ULONG *)out = drive ? vol->HostVolume - MIME_FS_VOLUME_DRIVE : vol->HostVolume;
+        static const WCHAR mgr[8] = {L'V', L'O', L'L', L'M', L'G', L'R', L' ', L' '};
+        memcpy(out + sizeof(ULONG), mgr, sizeof(mgr));
+        return complete(irp, STATUS_SUCCESS, need);
+    }
+    case IOCTL_VOLUME_GET_GPT_ATTRIBUTES: {
+        if (length < sizeof(ULONGLONG))
+            return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(ULONGLONG));
+        *(ULONGLONG *)irp->AssociatedIrp.SystemBuffer = 0;
+        return complete(irp, STATUS_SUCCESS, sizeof(ULONGLONG));
+    }
     default:
         /* ntfs sends a control it does not know down the stack of the volume only for the volume itself, a handle of a
          * file or directory gets STATUS_INVALID_PARAMETER. */
-        return complete(irp, stack->FileObject->FileName.Length ? STATUS_INVALID_PARAMETER : STATUS_INVALID_DEVICE_REQUEST,
-                        0);
+        return complete(irp, of_file ? STATUS_INVALID_PARAMETER : STATUS_INVALID_DEVICE_REQUEST, 0);
     }
 }
 
