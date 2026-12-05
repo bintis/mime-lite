@@ -102,7 +102,7 @@ static const SYSTEM_CLASS g_builtin[] = {
     {L"ComboLBox", 0, MIME_FNID_COMBOLBOX, CS_DBLCLKS | CS_SAVEBITS, 8, 0, IDC_ARROW},
     {L"#32770", 32770, MIME_FNID_DIALOG, CS_SAVEBITS | CS_DBLCLKS, 30 + 8 * 3, COLOR_3DFACE + 1, IDC_ARROW},
     {L"#32769", 32769, MIME_FNID_DESKTOP, CS_DBLCLKS, 8, COLOR_BACKGROUND + 1, IDC_ARROW},
-    {L"#32768", 32768, MIME_FNID_MENU, CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, 8, COLOR_MENU + 1, IDC_ARROW},
+    {L"#32768", 32768, MIME_FNID_MENU, CS_DROPSHADOW | CS_SAVEBITS, 8, COLOR_MENU + 1, IDC_ARROW},
     {L"Message", 0, MIME_FNID_MESSAGE, 0, 0, 0, nullptr},
 };
 
@@ -117,7 +117,7 @@ void ClassInitialize(void)
             continue;
         c->Name = W32StrDup(sc->Name, wcslen(sc->Name));
         c->Atom = sc->Atom ? sc->Atom : AtomAdd(sc->Name);
-        c->Style = sc->Style | CS_GLOBALCLASS;
+        c->Style = sc->Style;
         c->WindowExtra = sc->WindowExtra;
         c->System = TRUE;
         c->Fnid = sc->Fnid;
@@ -180,8 +180,60 @@ WNDPROC ClassProc(const WND_CLASS *c, W32PROCESS *p)
     return c->Proc;
 }
 
+/* Call data keeps the procedure's encoding while a subclass holds the old proc.
+ * Monotonic opaque values are never recycled, including after class teardown. */
+typedef struct CALL_PROC {
+    struct CALL_PROC *Next;
+    WND_CLASS *Class;
+    W32PROCESS *Process;
+    WNDPROC Proc;
+    ULONG Handle;
+    BOOLEAN Ansi;
+} CALL_PROC;
+static CALL_PROC *g_call_procs;
+static ULONG g_call_next;
+
+BOOLEAN CallProcResolve(ULONG_PTR value, WNDPROC *proc, BOOLEAN *ansi)
+{
+    for (CALL_PROC *p = g_call_procs; p; p = p->Next)
+        if (p->Handle == (ULONG)value && p->Process == W32GetProcess()) {
+            *proc = p->Proc;
+            *ansi = p->Ansi;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+ULONG_PTR CallProcShown(WND_CLASS *cls, WNDPROC proc, BOOLEAN proc_ansi, BOOLEAN caller_ansi)
+{
+    if (!proc || proc_ansi == caller_ansi) return (ULONG_PTR)proc;
+    W32PROCESS *process = W32GetProcess();
+    for (CALL_PROC *p = g_call_procs; p; p = p->Next)
+        if (p->Class == cls && p->Process == process && p->Proc == proc && p->Ansi == proc_ansi)
+            return p->Handle;
+    if (g_call_next == 0xfffe) { W32SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    CALL_PROC *p = W32Alloc(sizeof(*p));
+    if (!p) { W32SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    *p = (CALL_PROC){g_call_procs, cls, process, proc, 0xffff0000u | ++g_call_next, proc_ansi};
+    g_call_procs = p;
+    return p->Handle;
+}
+
+static void free_call_procs(WND_CLASS *cls, W32PROCESS *process)
+{
+    CALL_PROC **link = &g_call_procs;
+    while (*link) {
+        CALL_PROC *p = *link;
+        if ((cls && p->Class == cls) || (process && p->Process == process)) {
+            *link = p->Next;
+            W32Free(p);
+        } else link = &p->Next;
+    }
+}
+
 static void free_class(WND_CLASS *c)
 {
+    free_call_procs(c, nullptr);
     RemoveEntryList(&c->Links);
     W32Free(c->Name);
     W32Free(c->MenuName);
@@ -191,6 +243,7 @@ static void free_class(WND_CLASS *c)
 
 void ClassFreeProcess(W32PROCESS *p)
 {
+    free_call_procs(nullptr, p);
     while (!IsListEmpty(&p->Classes))
         free_class(CONTAINING_RECORD(p->Classes.Flink, WND_CLASS, Links));
     for (PLIST_ENTRY e = g_global_classes.Flink; e != &g_global_classes;) {
@@ -252,6 +305,7 @@ ATOM NTAPI NtUserRegisterClassExWOW(const WNDCLASSEXW *user_wc, PUNICODE_STRING 
             c->Style = wc.style;
             c->Proc = wc.lpfnWndProc;
             c->Ansi = (flags & MIME_CLASS_ANSI) != 0;
+            CallProcResolve((ULONG_PTR)c->Proc, &c->Proc, &c->Ansi);
             c->ClassExtra = wc.cbClsExtra;
             c->WindowExtra = wc.cbWndExtra;
             c->Instance = wc.hInstance;
@@ -320,7 +374,7 @@ BOOL NTAPI NtUserGetClassInfoEx(HINSTANCE instance, PUNICODE_STRING user_name, L
     if (c) {
         wc.cbSize = sizeof(wc);
         wc.style = c->Style;
-        wc.lpfnWndProc = ClassProc(c, W32GetProcess());
+        wc.lpfnWndProc = (WNDPROC)CallProcShown(c, ClassProc(c, W32GetProcess()), c->Ansi, ansi != 0);
         wc.cbClsExtra = c->ClassExtra;
         wc.cbWndExtra = c->WindowExtra;
         wc.hInstance = c->Instance;
@@ -475,9 +529,10 @@ static ULONG_PTR set_class_value(HWND hwnd, int index, ULONG_PTR value, BOOL ans
     PWSTR menu = nullptr;
     switch (index) {
     case GCLP_WNDPROC:
-        old = (ULONG_PTR)c->Proc;
+        old = CallProcShown(c, c->Proc, c->Ansi, ansi != 0);
         c->Proc = (WNDPROC)value;
         c->Ansi = ansi != 0;
+        CallProcResolve(value, &c->Proc, &c->Ansi);
         break;
     case GCLP_HBRBACKGROUND:
         old = (ULONG_PTR)c->Background;

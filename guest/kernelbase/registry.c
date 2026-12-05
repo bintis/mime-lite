@@ -134,6 +134,17 @@ static ACCESS_MASK clean_access(REGSAM access)
     return access & ~(REGSAM)(KEY_WOW64_32KEY | KEY_WOW64_64KEY);
 }
 
+static NTSTATUS tag_view(HANDLE key, REGSAM access)
+{
+    ULONG view = access & KEY_WOW64_RES;
+    if (!view) return STATUS_SUCCESS;
+    ULONG tags = 0, size = 0;
+    NTSTATUS status = NtQueryKey(key, 7, &tags, sizeof(tags), &size);
+    if (!NT_SUCCESS(status)) return status;
+    tags = (tags & ~KEY_WOW64_RES) | view;
+    return NtSetInformationKey(key, 5, &tags, sizeof(tags));
+}
+
 /* ------------------------------------------------------------------ opening and creating */
 
 LSTATUS WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subkey, DWORD options, REGSAM access, HKEY *result)
@@ -167,6 +178,8 @@ LSTATUS WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subkey, DWORD options, REGSAM acc
     }
     if (!NT_SUCCESS(status))
         return to_error(status);
+    status = tag_view(h, access);
+    if (!NT_SUCCESS(status)) {NtClose(h);return to_error(status);}
     *result = (HKEY)h;
     return ERROR_SUCCESS;
 }
@@ -290,6 +303,8 @@ LSTATUS WINAPI RegCreateKeyExW(HKEY key, LPCWSTR subkey, DWORD reserved, LPWSTR 
                                        options & ~(DWORD)REG_OPTION_OPEN_LINK, &disp);
     if (!NT_SUCCESS(status))
         return to_error(status);
+    status = tag_view(h, access);
+    if (!NT_SUCCESS(status)) {NtClose(h);return to_error(status);}
     *result = (HKEY)h;
     if (disposition)
         *disposition = disp;

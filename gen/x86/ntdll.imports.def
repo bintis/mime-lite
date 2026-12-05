@@ -722,3 +722,34 @@ EXPORTS
     WinSqmSetDWORD@12
     NtQuerySystemInformationEx@24
     NtPowerInformation@20
+    NtAlpcCreatePort@12
+    NtAlpcConnectPort@44
+    NtAlpcConnectPortEx@44
+    NtAlpcAcceptConnectPort@36
+    NtAlpcCreatePortSection@24
+    NtAlpcDeletePortSection@12
+    NtAlpcCreateSectionView@12
+    NtAlpcDeleteSectionView@12
+    NtAlpcCreateSecurityContext@12
+    NtAlpcDeleteSecurityContext@12
+    NtAlpcRevokeSecurityContext@12
+    NtAlpcCreateResourceReserve@16
+    NtAlpcDeleteResourceReserve@12
+    NtAlpcSendWaitReceivePort@32
+    NtAlpcCancelMessage@12
+    NtAlpcDisconnectPort@8
+    NtAlpcImpersonateClientOfPort@12
+    NtAlpcImpersonateClientContainerOfPort@12
+    NtAlpcOpenSenderProcess@24
+    NtAlpcOpenSenderThread@24
+    NtAlpcQueryInformationMessage@24
+    NtAlpcQueryInformation@20
+    NtAlpcSetInformation@16
+    NtCreateWorkerFactory@40
+    NtQueryInformationWorkerFactory@20
+    NtSetInformationWorkerFactory@16
+    NtShutdownWorkerFactory@8
+    NtReleaseWorkerFactoryWorker@4
+    NtWorkerFactoryWorkerReady@4
+    NtWaitForWorkViaWorkerFactory@20
+    NtSetInformationKey@16

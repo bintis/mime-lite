@@ -16,6 +16,8 @@ static void rel(void *p) {
 typedef HRESULT(STDMETHODCALLTYPE *GETOBJ)(void *, void **);
 typedef HRESULT(STDMETHODCALLTYPE *GET32)(void *, UINT32 *);
 typedef HRESULT(STDMETHODCALLTYPE *GET64)(void *, UINT64 *);
+typedef HRESULT(STDMETHODCALLTYPE *ISARCH)(void *, INT32, BOOLEAN *);
+typedef HRESULT(STDMETHODCALLTYPE *GETARCH)(void *, INT32 *);
 static const GUID statics_iid = {
     0x2f41b260,
     0xb49f,
@@ -25,6 +27,8 @@ static const GUID sys_iid = {0xd404ac21,
                              0xfc7d,
                              0x45f0,
                              {0x9a, 0x3f, 0x39, 0x20, 0x3a, 0xed, 0x9f, 0x7e}};
+static const GUID sys_statics2_iid = {
+    0x79ded189, 0x6af9, 0x4da9, {0xa4, 0x22, 0x15, 0xf7, 0x32, 0x55, 0xb3, 0xeb}};
 static void *factory(const WCHAR *n, const GUID *i) {
   HSTRING h = 0;
   WindowsCreateString(n, lstrlenW(n), &h);
@@ -102,14 +106,76 @@ void mainCRTStartup(void) {
       if (u) {
         check(CALL(u, 6, GETOBJ)(u, &r) == S_OK && r, "system memory report");
         if (r) {
-          UINT64 n = 0;
-          check(CALL(r, 6, GET64)(r, &n) == S_OK && n > 0,
+          UINT64 total = 0, available = 0, commit = 0;
+          check(CALL(r, 6, GET64)(r, &total) == S_OK && total > 0,
                 "system physical memory");
+          check(CALL(r, 7, GET64)(r, &available) == S_OK &&
+                    available > 0 && available < total,
+                "system available memory");
+          check(CALL(r, 8, GET64)(r, &commit) == S_OK && commit > 0,
+                "system commit charge");
           rel(r);
         }
         rel(u);
       }
+      check(CALL(i, 7, GETOBJ)(i, &u) == S_OK && u, "system cpu usage");
+      if (u) {
+        void *first = 0, *second = 0;
+        check(CALL(u, 6, GETOBJ)(u, &first) == S_OK && first,
+              "system cpu report");
+        if (first) {
+          UINT64 kernel = 0, user = 0, idle = 0;
+          check(CALL(first, 6, GET64)(first, &kernel) == S_OK && kernel > 0,
+                "cpu kernel includes idle");
+          check(CALL(first, 7, GET64)(first, &user) == S_OK && kernel + user > 0,
+                "cpu user time readable");
+          check(CALL(first, 8, GET64)(first, &idle) == S_OK && idle > 0 &&
+                    kernel >= idle,
+                "cpu idle time bounded by kernel time");
+          Sleep(40);
+          check(CALL(u, 6, GETOBJ)(u, &second) == S_OK && second,
+                "system cpu report advances");
+          if (second) {
+            UINT64 k2 = 0, u2 = 0, i2 = 0;
+            check(CALL(second, 6, GET64)(second, &k2) == S_OK && k2 >= kernel,
+                  "cpu kernel time monotonic");
+            check(CALL(second, 7, GET64)(second, &u2) == S_OK && u2 >= user,
+                  "cpu user time monotonic");
+            check(CALL(second, 8, GET64)(second, &i2) == S_OK && i2 > idle,
+                  "cpu idle time advances");
+            rel(second);
+          }
+          rel(first);
+        }
+        rel(u);
+      }
       rel(i);
+    }
+    void *s2 = 0;
+    check(((IUnknown *)f)->lpVtbl->QueryInterface(f, &sys_statics2_iid, &s2) ==
+                  S_OK &&
+              s2,
+          "system diagnostics statics2");
+    if (s2) {
+      SYSTEM_INFO native;
+      INT32 preferred = -1;
+      GetNativeSystemInfo(&native);
+      check(CALL(s2, 7, GETARCH)(s2, &preferred) == S_OK &&
+                preferred == native.wProcessorArchitecture,
+            "preferred architecture is the machine's");
+      BOOLEAN supported = FALSE;
+      check(CALL(s2, 6, ISARCH)(s2, preferred, &supported) == S_OK && supported,
+            "preferred architecture supported");
+      if (sizeof(void *) == 8) {
+        check(CALL(s2, 6, ISARCH)(s2, 0, &supported) == S_OK && supported,
+              "x64 host runs the x86 guest");
+      } else {
+        check(CALL(s2, 6, ISARCH)(s2, 9, &supported) == S_OK && supported,
+              "x86 guest sees the x64 host");
+      }
+      check(CALL(s2, 6, ISARCH)(s2, 999, &supported) == S_OK && !supported,
+            "unknown architecture rejected");
+      rel(s2);
     }
     rel(f);
   }

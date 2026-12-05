@@ -319,3 +319,38 @@ EXPORTS
     NtGdiSetLayout@12
     NtUserGetProcessDefaultLayout@4
     NtUserSetProcessDefaultLayout@4
+    NtUserBeginDeferWindowPos@4
+    NtUserDeferWindowPosAndBand@40
+    NtUserEndDeferWindowPosEx@8
+    NtGdiExtFloodFill@20
+    NtGdiGetRasterizerCaps@8
+    NtUserGetKeyboardType@4
+    NtUserMapVirtualKeyEx@16
+    NtUserToUnicodeEx@28
+    NtUserVkKeyScanEx@12
+    NtUserGetKeyNameText@12
+    NtUserActivateKeyboardLayout@8
+    NtUserUnloadKeyboardLayout@4
+    NtUserGetKeyboardLayout@4
+    NtUserGetKeyboardLayoutList@8
+    NtUserLoadKeyboardLayoutEx@32
+    NtGdiCreateColorSpace@4
+    NtGdiDeleteColorSpace@4
+    NtGdiSetColorSpace@8
+    NtGdiCreateClientObj@4
+    NtGdiDeleteClientObj@4
+    NtGdiGetDeviceCapsAll@8
+    NtGdiConvertMetafileRect@8
+    NtGdiSetSizeDevice@12
+    NtUserEnableNonClientDpiScaling@4
+    NtUserIsTopLevelWindow@4
+    NtUserSetDialogControlDpiChangeBehavior@12
+    NtUserEnableMouseInPointer@4
+    NtUserIsMouseInPointerEnabled@0
+    NtUserGetCurrentInputMessageSource@4
+    NtUserGetPointerInfoList@32
+    NtUserGetPointerInputTransform@12
+    NtUserDragDetect@12
+    NtUserSetMenuContextHelpId@8
+    NtUserConvertMemHandle@8
+    NtUserCreateLocalMemHandle@16

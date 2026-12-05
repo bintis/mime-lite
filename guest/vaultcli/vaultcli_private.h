@@ -53,7 +53,13 @@ ULONG STDMETHODCALLTYPE VaultFactoryRelease(void *This);
 HRESULT CredentialFactory(IActivationFactory **out);
 HRESULT StoreFactory(IActivationFactory **out);
 HRESULT StoreNew(IInspectable **out);
-HRESULT StoreCreateSet(const GUID *application_id, BOOLEAN hidden, IInspectable **out);
+HRESULT StoreCreateSet(const WCHAR *application, const GUID *application_id, BOOLEAN hidden, IInspectable **out);
+HRESULT StoreRead(IInspectable *store, HSTRING *application, GUID *application_id, BOOLEAN *hidden);
+HRESULT CredentialCreate(HSTRING resource, HSTRING user, HSTRING password, const WCHAR *application,
+                         const GUID *application_id, BOOLEAN hidden, void **out);
+HRESULT CredentialFields(void *credential, HSTRING *resource, HSTRING *user, HSTRING *password, IInspectable **store);
+HRESULT PasswordVaultFactory(IActivationFactory **out);
+HRESULT PasswordVaultPassword(HSTRING resource, HSTRING user, HSTRING *password);
 
 HRESULT WebAccountProviderFactory(IActivationFactory **out);
 HRESULT WebAccountFactory(IActivationFactory **out);

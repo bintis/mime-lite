@@ -32,6 +32,9 @@ typedef struct MDI_CLIENT {
     HWND Active;
     UINT FirstChild, Created;
     HMENU WindowMenu;
+    HMENU FrameMenu;
+    HWND MenuChild;
+    BOOL UpdatingMenu;
 } MDI_CLIENT;
 
 static const WCHAR g_client_property[] = L"Mime.MdiClientState";
@@ -54,6 +57,41 @@ static BOOL is_document(HWND client, HWND child)
     return IsWindow(child) && GetParent(child) == client &&
            (GetWindowLongW(child, GWL_EXSTYLE) & WS_EX_MDICHILD) != 0 &&
            GetWindow(child, GW_OWNER) == nullptr;
+}
+
+static HWND frame_of(HWND client);
+
+/* The self-developed user32 attaches the child's menu directly, without a deskheap holder. */
+static void sync_frame_menu(HWND client)
+{
+    MDI_CLIENT *state=client_state(client);if(!state || state->UpdatingMenu)return;
+    HWND frame=frame_of(client),child=state->Active;
+    HMENU menu=frame?GetMenu(frame):nullptr;
+    if(!child || !IsWindow(child) || !(GetWindowLongW(child,GWL_STYLE)&WS_MAXIMIZE))child=nullptr;
+    if(state->FrameMenu==menu && state->MenuChild==child)return;
+    state->UpdatingMenu=TRUE;
+    if(state->FrameMenu && IsMenu(state->FrameMenu)) {
+        for(int i=GetMenuItemCount(state->FrameMenu)-1;i>=0;i--) {
+            MENUITEMINFOW item={.cbSize=sizeof(item),.fMask=MIIM_DATA};
+            if(GetMenuItemInfoW(state->FrameMenu,i,TRUE,&item) && item.dwItemData==(ULONG_PTR)state)
+                RemoveMenu(state->FrameMenu,i,MF_BYPOSITION);
+        }
+    }
+    state->FrameMenu=menu;state->MenuChild=child;
+    if(menu && child) {
+        HMENU sys=GetSystemMenu(child,FALSE);
+        MENUITEMINFOW icon={.cbSize=sizeof(icon),.fMask=MIIM_BITMAP|MIIM_SUBMENU|MIIM_DATA,
+            .hbmpItem=(HBITMAP)1,.hSubMenu=sys,.dwItemData=(ULONG_PTR)state};
+        InsertMenuItemW(menu,0,TRUE,&icon);
+        const UINT commands[]={SC_MINIMIZE,SC_RESTORE,SC_CLOSE};const ULONG bitmap[]={3,2,5};
+        for(int i=0;i<3;i++) {
+            MENUITEMINFOW button={.cbSize=sizeof(button),.fMask=MIIM_BITMAP|MIIM_ID|MIIM_FTYPE|MIIM_DATA,
+                .fType=MFT_RIGHTJUSTIFY|0x1000,.wID=commands[i],.hbmpItem=(HBITMAP)(ULONG_PTR)bitmap[i],.dwItemData=(ULONG_PTR)state};
+            InsertMenuItemW(menu,(UINT)-1,TRUE,&button);
+        }
+    }
+    if(frame)DrawMenuBar(frame);
+    state->UpdatingMenu=FALSE;
 }
 
 /* the documents are the MDI child windows that are not icon titles or non-MDI overlays. */
@@ -89,8 +127,9 @@ static HWND frame_of(HWND client)
 static void refresh_window_menu(HWND client)
 {
     MDI_CLIENT *state = client_state(client);
-    if (!state || !state->WindowMenu)
-        return;
+    if (!state) return;
+    sync_frame_menu(client);
+    if(!state->WindowMenu) return;
     HMENU menu = state->WindowMenu;
     for (UINT i = 0; i <= MDI_LISTED; i++)
         DeleteMenu(menu, state->FirstChild + i, MF_BYCOMMAND);
@@ -180,6 +219,7 @@ static void maximize(HWND client, HWND child)
     if (!(GetWindowLongW(child, GWL_STYLE) & WS_MAXIMIZE))
         ShowWindow(child, SW_SHOWMAXIMIZED);
     activate(client, child);
+    sync_frame_menu(client);
 }
 
 static void restore(HWND client, HWND child)
@@ -187,6 +227,7 @@ static void restore(HWND client, HWND child)
     if (GetWindowLongW(child, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE))
         ShowWindow(child, SW_RESTORE);
     activate(client, child);
+    sync_frame_menu(client);
 }
 
 /* ------------------------------------------------------------------ the creation of a document */
@@ -314,6 +355,7 @@ LRESULT CALLBACK MdiClientProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
         return 0;
     }
     case WM_NCDESTROY:
+        if(state){state->Active=nullptr;sync_frame_menu(hwnd);}
         RemovePropW(hwnd, g_client_property);
         if (state) {
             HeapFree(GetProcessHeap(), 0, state);
@@ -443,6 +485,9 @@ static LRESULT frame_proc(HWND hwnd, HWND client, UINT msg, WPARAM wparam, LPARA
             SetFocus(client);
             return 0;
         case WM_COMMAND:
+            if(state && state->MenuChild && (LOWORD(wparam)==SC_MINIMIZE || LOWORD(wparam)==SC_RESTORE || LOWORD(wparam)==SC_CLOSE)) {
+                SendMessageW(state->MenuChild,WM_SYSCOMMAND,LOWORD(wparam),0);sync_frame_menu(client);return 0;
+            }
             if (state && LOWORD(wparam) >= state->FirstChild && LOWORD(wparam) < state->FirstChild + MDI_LISTED) {
                 HWND list[64];
                 int count = documents_in_order(client, list, RTL_NUMBER_OF(list));
@@ -477,6 +522,9 @@ static LRESULT child_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOO
     HWND client = GetParent(hwnd);
     BOOL in_client = is_client(client);
     switch (msg) {
+    case WM_SIZE:
+        if(in_client)sync_frame_menu(client);
+        break;
     case WM_CHILDACTIVATE:
         if (in_client && (GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE))
             SendMessageW(client, WM_MDIACTIVATE, (WPARAM)hwnd, 0);

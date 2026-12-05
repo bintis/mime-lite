@@ -5,7 +5,7 @@ static LIST_ENTRY g_menus = {&g_menus, &g_menus};
 
 #define ITEM_STATE_MASK (MFS_GRAYED | MFS_CHECKED | MFS_HILITE | MFS_DEFAULT)
 #define ITEM_TYPE_MASK (MFT_BITMAP | MFT_MENUBARBREAK | MFT_MENUBREAK | MFT_OWNERDRAW | MFT_RADIOCHECK | \
-                        MFT_SEPARATOR | MFT_RIGHTORDER | MFT_RIGHTJUSTIFY)
+                        MFT_SEPARATOR | MFT_RIGHTORDER | MFT_RIGHTJUSTIFY | 0x1000)
 
 MENU *MenuLookup(HMENU h)
 {
@@ -59,25 +59,16 @@ static void free_item(MENU_ITEM *it)
     it->TextLength = 0;
 }
 
-static void menu_destroy(MENU *m)
+static void menu_destroy(MENU *m);
+static void menu_unlist(MENU *m){m->Header.Destroyed=TRUE;RemoveEntryList(&m->Links);}
+static void menu_free_items(MENU *m)
 {
-    if (!m || m->Header.Destroyed)
-        return;
-    m->Header.Destroyed = TRUE;
-    RemoveEntryList(&m->Links);
-    for (ULONG i = 0; i < m->Count; i++) {
-        MENU_ITEM *it = &m->Items[i];
-        if (it->SubMenu)
-            menu_destroy(menu_lookup(it->SubMenu));
-        free_item(it);
-    }
-    W32Free(m->Items);
-    m->Items = nullptr;
-    m->Count = 0;
-    if (m->SystemOf && m->SystemOf->SystemMenu == (HMENU)m->Header.Handle)
-        m->SystemOf->SystemMenu = nullptr;
+    for(ULONG i=0;i<m->Count;i++){MENU_ITEM *it=&m->Items[i];if(it->SubMenu)menu_destroy(menu_lookup(it->SubMenu));free_item(it);}
+    W32Free(m->Items);m->Items=nullptr;m->Count=0;
+    if(m->SystemOf&&m->SystemOf->SystemMenu==(HMENU)m->Header.Handle)m->SystemOf->SystemMenu=nullptr;
     UserDereference(&m->Header);
 }
+static void menu_destroy(MENU *m){if(!m||m->Header.Destroyed)return;menu_unlist(m);menu_free_items(m);}
 
 /* the system menu decides whether the caption close button is enabled. */
 static void sync_close_button(MENU *m)
@@ -260,14 +251,20 @@ void MenuWindowDestroyed(WND *w)
         /* the menu goes with the last window that has it. */
         MENU *m = menu_lookup((HMENU)w->Id);
         w->Id = 0;
-        if (m && m->Users > 0 && --m->Users == 0)
-            menu_destroy(m);
+        if (m && m->Users > 0 && --m->Users == 0) menu_destroy(m);
+        else if(m) {
+            menu_unlist(m);
+            for(WND *o=WndDesktop()->FirstChild;o;o=o->Next)
+                if(o!=w&&o->Id==(UINT_PTR)m->Header.Handle&&!(o->Style&WS_CHILD)){o->Id=0;o->HeldMenu=m;}
+        }
     }
+    if(w->HeldMenu){MENU*m=w->HeldMenu;w->HeldMenu=nullptr;if(m->Users>0&&--m->Users==0)menu_free_items(m);}
     MenuBarFree(w);
 }
 
 void MenuWindowSetMenu(WND *w, HMENU menu)
 {
+    if(w->HeldMenu){MENU*held=w->HeldMenu;w->HeldMenu=nullptr;if(held->Users>0&&--held->Users==0)menu_free_items(held);}
     MENU *old = w->Id ? menu_lookup((HMENU)w->Id) : nullptr;
     MENU *m = menu ? menu_lookup(menu) : nullptr;
     if (old == m && w->Id == (UINT_PTR)menu)
@@ -291,6 +288,12 @@ typedef struct SYSMENU_ENTRY {
 static const SYSMENU_ENTRY g_sysmenu[] = {
     {SC_RESTORE, L"&Restore"}, {SC_MOVE, L"&Move"},          {SC_SIZE, L"&Size"}, {SC_MINIMIZE, L"Mi&nimize"},
     {SC_MAXIMIZE, L"Ma&ximize"}, {0, nullptr},                  {SC_CLOSE, L"&Close\tAlt+F4"},
+};
+
+static const SYSMENU_ENTRY g_child_sysmenu[] = {
+    {SC_RESTORE, L"&Restore"}, {SC_MOVE, L"&Move"},   {SC_SIZE, L"&Size"},
+    {SC_MINIMIZE, L"Mi&nimize"}, {SC_MAXIMIZE, L"Ma&ximize"}, {0, nullptr},
+    {SC_CLOSE, L"&Close\tCtrl+F4"}, {0, nullptr}, {SC_NEXTWINDOW, L"Nex&t\tCtrl+F6"},
 };
 
 static void append_item(MENU *m, UINT id, PCWSTR text, UINT type, UINT state)
@@ -349,13 +352,17 @@ static MENU *system_menu(WND *w, BOOLEAN create)
     m = menu_create(TRUE);
     if (!m)
         return nullptr;
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_sysmenu); i++)
-        append_item(m, g_sysmenu[i].Id, g_sysmenu[i].Text, g_sysmenu[i].Text ? MFT_STRING : MFT_SEPARATOR,
-                    g_sysmenu[i].Id == SC_CLOSE ? MFS_DEFAULT : 0);
+    BOOLEAN mdi=(w->ExStyle&WS_EX_MDICHILD)!=0;
+    const SYSMENU_ENTRY *entries=mdi?g_child_sysmenu:g_sysmenu;
+    ULONG count=mdi?RTL_NUMBER_OF(g_child_sysmenu):RTL_NUMBER_OF(g_sysmenu);
+    for(ULONG i=0;i<count;i++) {
+        UINT state=mdi ? (!entries[i].Text || entries[i].Id==SC_MINIMIZE ? MFS_GRAYED:0) : (entries[i].Id==SC_CLOSE?MFS_DEFAULT:0);
+        append_item(m,entries[i].Id,entries[i].Text,entries[i].Text?MFT_STRING:MFT_SEPARATOR,state);
+    }
     m->SystemOf = w;
     m->OwnerPid = w->Thread ? w->Thread->Process->Pid : m->OwnerPid;
     w->SystemMenu = (HMENU)m->Header.Handle;
-    MenuRefreshWindowState(w);
+    if(!mdi)MenuRefreshWindowState(w);
     return m;
 }
 
@@ -436,6 +443,11 @@ BOOL NTAPI NtUserThunkedMenuItemInfo(HMENU menu, UINT item, BOOL by_position, BO
                 pos = index;
             else
                 owner = m;
+        }
+        BOOLEAN mdi_item=(mii.fMask&MIIM_BITMAP) && (ULONG_PTR)mii.hbmpItem-1<=6;
+        if(!owner->Popup && owner->Count && !mdi_item) {
+            if(pos) {while(pos>1 && (ULONG_PTR)owner->Items[pos-1].Bitmap-1<6)pos--;}
+            else if((ULONG_PTR)owner->Items[0].Bitmap==1)pos=1;
         }
         if (insert_slot(owner, pos)) {
             ok = apply_info(owner, &owner->Items[pos], &mii, text, chars);
@@ -854,3 +866,5 @@ ULONG MenuFlattenForHost(HMENU handle, MimeTrayItem *items, ULONG *ids, ULONG ma
     flatten_menu(menu_lookup(handle), 0, items, ids, &count, max, 0);
     return count;
 }
+
+BOOL NTAPI NtUserSetMenuContextHelpId(HMENU handle,DWORD id){UserEnter();MENU*m=menu_lookup(handle);if(m)m->HelpId=id;else W32SetLastError(ERROR_INVALID_MENU_HANDLE);UserLeave();return m!=nullptr;}

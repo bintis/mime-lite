@@ -1,0 +1,7 @@
+101 MENU
+BEGIN
+ POPUP "&Resource"
+ BEGIN
+  MENUITEM "Fixture", 123
+ END
+END

@@ -124,6 +124,7 @@ typedef struct CM_NOTIFY CM_NOTIFY;
 typedef struct CM_KEY_BODY {
     CM_NODE *Node;
     CM_NOTIFY *Notify;
+    USHORT HandleTags;
     UCHAR RegistryView;
     BOOLEAN PhysicalView;
 } CM_KEY_BODY;

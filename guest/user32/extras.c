@@ -78,7 +78,10 @@ WINUSERAPI BOOL WINAPI GetClassInfoExA(HINSTANCE instance, LPCSTR name, LPWNDCLA
     WNDCLASSEXW ex;
     memset(&ex, 0, sizeof(ex));
     ex.cbSize = sizeof(ex);
-    BOOL ok = GetClassInfoExW(instance, wide, &ex);
+    UNICODE_STRING klass = {};
+    if (IS_INTRESOURCE(wide)) klass.Buffer = wide;
+    else RtlInitUnicodeString(&klass, wide);
+    BOOL ok = NtUserGetClassInfoEx(instance, &klass, &ex, nullptr, TRUE);
     UserFreeConverted(wide, name);
     if (!ok)
         return FALSE;

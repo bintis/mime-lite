@@ -1,3 +1,138 @@
+    case MIME_SVC_NtUserConvertMemHandle:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserCreateLocalMemHandle:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = a[3];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserEnableMouseInPointer:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserIsMouseInPointerEnabled:
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetCurrentInputMessageSource:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetPointerInputTransform:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserSetMenuContextHelpId:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserEnableNonClientDpiScaling:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserIsTopLevelWindow:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserSetDialogControlDpiChangeBehavior:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiCreateClientObj:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiDeleteClientObj:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiGetDeviceCapsAll:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiConvertMetafileRect:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiSetSizeDevice:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiCreateColorSpace:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiDeleteColorSpace:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiSetColorSpace:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetKeyboardType:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserMapVirtualKeyEx:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = a[3];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserToUnicodeEx:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        v[3] = a[3];
+        v[4] = a[4];
+        v[5] = a[5];
+        v[6] = a[6];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserVkKeyScanEx:
+        v[0] = a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetKeyNameText:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        v[2] = a[2];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserActivateKeyboardLayout:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserUnloadKeyboardLayout:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserGetKeyboardLayout:
+        v[0] = a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiExtFloodFill:
+        v[0] = a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        v[2] = (LONG64)(LONG)a[2];
+        v[3] = a[3];
+        v[4] = a[4];
+        return MxCallService(number, v);
+    case MIME_SVC_NtGdiGetRasterizerCaps:
+        v[0] = a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserBeginDeferWindowPos:
+        v[0] = (LONG64)(LONG)a[0];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserDeferWindowPosAndBand:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = (LONG64)(LONG)a[1];
+        v[2] = (LONG64)(LONG)a[2];
+        v[3] = (LONG64)(LONG)a[3];
+        v[4] = (LONG64)(LONG)a[4];
+        v[5] = (LONG64)(LONG)a[5];
+        v[6] = (LONG64)(LONG)a[6];
+        v[7] = a[7];
+        v[8] = a[8];
+        v[9] = a[9];
+        return MxCallService(number, v);
+    case MIME_SVC_NtUserEndDeferWindowPosEx:
+        v[0] = (LONG64)(LONG)a[0];
+        v[1] = a[1];
+        return MxCallService(number, v);
     case MIME_SVC_NtUserLockWindowUpdate:
         v[0] = a[0];
         return MxCallService(number, v);

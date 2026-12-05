@@ -237,7 +237,8 @@ EMF_DC *EmfCreateDC(HDC ref, LPCWSTR file, const RECT *frame, LPCWSTR descriptio
     }
     h->szlDevice = (SIZEL){emf->Caps[DESKTOPHORZRES], emf->Caps[DESKTOPVERTRES]};
     h->szlMillimeters = (SIZEL){emf->Caps[HORZSIZE], emf->Caps[VERTSIZE]};
-    h->szlMicrometers = (SIZEL){emf->Caps[HORZSIZE] * 1000, emf->Caps[VERTSIZE] * 1000};
+    h->szlMicrometers = (SIZEL){MulDiv(emf->Caps[HORZRES],25400,emf->Caps[LOGPIXELSX]),
+                                  MulDiv(emf->Caps[VERTRES],25400,emf->Caps[LOGPIXELSY])};
     emf->Handles = 1;
     emf->Bounds = (RECTL){0, 0, -1, -1};
     RtlAcquireSRWLockExclusive(&g_lock);

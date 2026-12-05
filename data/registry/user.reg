@@ -31,13 +31,13 @@
 [HKCU\Software\Microsoft\Accessibility]
 [HKCU\Software\Microsoft\Windows\DWM]
 
-; Default profile data is replayed under the user's saved values. The WinHTTP
-; settings writer owns MigrateProxy after a connection is configured.
+; Default profile data is replayed under the user's saved values.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings]
 "CertificateRevocation"=dword:00000001
 "DisableCachingOfSSLPages"=dword:00000000
 "EnableNegotiate"=dword:00000001
 "IE5_UA_Backup_Flag"="5.0"
+"MigrateProxy"=dword:00000001
 "PrivacyAdvanced"=dword:00000001
 "ProxyEnable"=dword:00000000
 "SecureProtocols"=dword:00002800

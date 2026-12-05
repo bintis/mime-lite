@@ -274,9 +274,47 @@ BOOL UserDirectProc(HWND hwnd, UINT msg, BOOL send, WNDPROC *proc, BOOL *ansi)
     return TRUE;
 }
 
+#ifdef __i386__
+typedef void (__fastcall *ACTIVATE_FAST)(PRTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED,PACTIVATION_CONTEXT);
+typedef void (__fastcall *DEACTIVATE_FAST)(PRTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED);
+static ACTIVATE_FAST activate_fast;
+static DEACTIVATE_FAST deactivate_fast;
+#endif
+
 LRESULT UserCallDirect(WNDPROC proc, BOOL proc_ansi, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    LRESULT result = UserCallProc(proc, proc_ansi, hwnd, msg, wparam, lparam);
+    UserCaptureWindowContext(hwnd,msg);
+    BOOL found;HANDLE context=UserWindowContext(hwnd,&found);
+    if(!found) {
+        LRESULT result=UserCallProc(proc,proc_ansi,hwnd,msg,wparam,lparam);
+        if(msg==WM_NCDESTROY){UserFreeScrollData(hwnd);UserReleaseWindowContext(hwnd);}
+        if(msg==WM_DESTROYCLIPBOARD)UserClearClipboardCache();
+        return result;
+    }
+    RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED frame={0};
+    frame.Size=sizeof(frame);frame.Format=RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_FORMAT_WHISTLER;
+#ifdef __i386__
+    if(!activate_fast) {
+        HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+        activate_fast=(ACTIVATE_FAST)GetProcAddress(ntdll,"RtlActivateActivationContextUnsafeFast");
+        deactivate_fast=(DEACTIVATE_FAST)GetProcAddress(ntdll,"RtlDeactivateActivationContextUnsafeFast");
+    }
+    if(found && activate_fast) activate_fast(&frame,context);
+#else
+    if(found) RtlActivateActivationContextUnsafeFast(&frame,context);
+#endif
+    LRESULT result;
+    __try { result=UserCallProc(proc,proc_ansi,hwnd,msg,wparam,lparam); }
+    __finally {
+#ifdef __i386__
+        if(found && deactivate_fast) deactivate_fast(&frame);
+#else
+        if(found) RtlDeactivateActivationContextUnsafeFast(&frame);
+#endif
+        if(context) ReleaseActCtx(context);
+        if(msg==WM_NCDESTROY) UserReleaseWindowContext(hwnd);
+        if(msg==WM_DESTROYCLIPBOARD) UserClearClipboardCache();
+    }
     /* scroll bar state lives in properties, released with the window. */
     if (msg == WM_NCDESTROY)
         UserFreeScrollData(hwnd);
@@ -451,13 +489,30 @@ WINUSERAPI LRESULT WINAPI DefWindowProcA(HWND hwnd, UINT msg, WPARAM wparam, LPA
     return UserConvEnd(&c, DefWindowProcW(hwnd, msg, c.wparam, c.lparam), FALSE);
 }
 
+static BOOL resolve_call_proc(WNDPROC *proc, BOOL *ansi)
+{
+    ULONG_PTR value = (ULONG_PTR)*proc;
+    if ((value & 0xffff0000u) != 0xffff0000u ||
+        (sizeof(value) > 4 && (value >> 16 >> 16) && (value >> 16 >> 16) != 0xffffffffu))
+        return TRUE;
+    MIME_CALLPROC_QUERY q = {.Handle = value};
+    if (!NtUserCallOneParam((ULONG_PTR)&q, MIME_ONEPARAM_RESOLVECALLPROC)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    *proc = (WNDPROC)(ULONG_PTR)q.Proc;
+    *ansi = q.Ansi;
+    return TRUE;
+}
+
 WINUSERAPI LRESULT WINAPI CallWindowProcW(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    return proc ? proc(hwnd, msg, wparam, lparam) : 0;
+    BOOL ansi = FALSE;
+    return proc && resolve_call_proc(&proc, &ansi) ? UserCallProc(proc, ansi, hwnd, msg, wparam, lparam) : 0;
 }
 
 /* user32's class procedures take unicode, even when an ansi program holds them. */
-static BOOL is_system_proc(WNDPROC proc)
+BOOL UserIsSystemProc(WNDPROC proc)
 {
     if (proc == DefWindowProcW || proc == DefDlgProcW)
         return TRUE;
@@ -471,7 +526,9 @@ WINUSERAPI LRESULT WINAPI CallWindowProcA(WNDPROC proc, HWND hwnd, UINT msg, WPA
 {
     if (!proc)
         return 0;
-    if (!is_system_proc(proc))
+    BOOL ansi = !UserIsSystemProc(proc);
+    if (!resolve_call_proc(&proc, &ansi)) return 0;
+    if (ansi && !UserIsSystemProc(proc))
         return proc(hwnd, msg, wparam, lparam);
     CONV c;
     if (!UserConvBegin(&c, hwnd, msg, wparam, lparam))

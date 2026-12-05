@@ -320,6 +320,40 @@ HANDLE NTAPI NtGdiGetStockObject(int index)
     return o ? o->Handle : nullptr;
 }
 
+/*
+ * NtGdiCreateClientObj of win32kfull: a handle of type 6 for an object gdi32 keeps itself, a metafile among them, with
+ * the kind it asks for in the upper bits. win32k holds nothing for it.
+ */
+HANDLE NTAPI NtGdiCreateClientObj(ULONG type)
+{
+    if ((type & 0xFF00FFFF) || !(type & 0x600000) || (type & 0x1F0000) != 0x60000)
+        return nullptr;
+    UserEnter();
+    GDI_OBJECT *o = W32Alloc(sizeof(*o));
+    HANDLE h = nullptr;
+    if (o) {
+        memset(o, 0, sizeof(*o));
+        h = GdiCreateHandle(o, (UCHAR)(type >> 16));
+        if (!h)
+            W32Free(o);
+    }
+    UserLeave();
+    return h;
+}
+
+BOOL NTAPI NtGdiDeleteClientObj(HANDLE handle)
+{
+    UserEnter();
+    GDI_OBJECT *o = GdiLookup(handle, 0);
+    BOOL ok = o && o->OwnerPid == PsGetCurrentProcessId() && (o->Type & 0x1F) == 6;
+    if (ok) {
+        GdiFreeHandle(o);
+        W32Free(o);
+    }
+    UserLeave();
+    return ok;
+}
+
 BOOL NTAPI NtGdiDeleteObjectApp(HANDLE handle)
 {
     UserEnter();
@@ -431,6 +465,7 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
         } extpen;
         LOGFONTW font;
         DIBSECTION dib;
+        LOGCOLORSPACEW space;
     } out;
     int needed = 0;
     memset(&out, 0, sizeof(out));
@@ -489,6 +524,10 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
             }
             break;
         }
+        case GDI_TYPE_COLORSPACE:
+            out.space = *ColorSpaceLog(o);
+            needed = buffer && size >= (int)sizeof(LOGCOLORSPACEW) ? sizeof(LOGCOLORSPACEW) : 0;
+            break;
         case GDI_TYPE_REGION:
             needed = 0;
             break;

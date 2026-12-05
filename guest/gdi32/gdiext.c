@@ -272,11 +272,7 @@ WINGDIAPI BOOL WINAPI RemoveFontResourceA(LPCSTR name)
 /* truetype is enabled and available, the language id is the system's. a short buffer gets what fits. */
 WINGDIAPI BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS status, UINT bytes)
 {
-    RASTERIZER_STATUS full = {sizeof(RASTERIZER_STATUS), TT_ENABLED | TT_AVAILABLE, 0x0409};
-    if (!status)
-        return FALSE;
-    memcpy(status, &full, bytes < sizeof(full) ? bytes : sizeof(full));
-    return TRUE;
+    return NtGdiGetRasterizerCaps(status, bytes);
 }
 
 /* ------------------------------------------------------------------ text */
@@ -579,54 +575,16 @@ WINGDIAPI UINT WINAPI SetDIBColorTable(HDC dc, UINT start, UINT count, const RGB
 #define ICM_ON 2
 #define ICM_QUERY 3
 #define ICM_DONE_OUTSIDEDC 4
-#define ICM_MAX 32
-
-/* no color is converted, so color management is a mode that is kept for the device context and read back. */
-static struct {
-    HDC Dc;
-    int Mode;
-} g_icm[ICM_MAX];
-static RTL_SRWLOCK g_icm_lock;
-
-static void forget_icm(HDC dc)
-{
-    RtlAcquireSRWLockExclusive(&g_icm_lock);
-    for (UINT i = 0; i < ICM_MAX; i++)
-        if (g_icm[i].Dc == dc)
-            g_icm[i].Dc = nullptr;
-    RtlReleaseSRWLockExclusive(&g_icm_lock);
-}
+static void forget_icm(HDC dc) { (void)dc; }
 
 WINGDIAPI int WINAPI SetICMMode(HDC dc, int mode)
 {
-    if (mode < ICM_OFF || mode > ICM_DONE_OUTSIDEDC) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    if (!dc_valid(dc))
-        return 0;
-    RtlAcquireSRWLockExclusive(&g_icm_lock);
-    UINT free_slot = ICM_MAX, found = ICM_MAX;
-    for (UINT i = 0; i < ICM_MAX; i++) {
-        if (g_icm[i].Dc == dc)
-            found = i;
-        else if (!g_icm[i].Dc && free_slot == ICM_MAX)
-            free_slot = i;
-    }
-    int current = found < ICM_MAX ? g_icm[found].Mode : ICM_OFF;
-    int result = mode == ICM_QUERY ? current : 1;
-    if (mode != ICM_QUERY) {
-        UINT slot = found < ICM_MAX ? found : free_slot;
-        if (slot < ICM_MAX) {
-            g_icm[slot].Dc = dc;
-            g_icm[slot].Mode = mode == ICM_DONE_OUTSIDEDC ? ICM_OFF : mode;
-        } else {
-            result = 0;
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        }
-    }
-    RtlReleaseSRWLockExclusive(&g_icm_lock);
-    return result;
+    if (mode < ICM_OFF || mode > ICM_DONE_OUTSIDEDC) { SetLastError(ERROR_INVALID_PARAMETER);return 0; }
+    DWORD state;
+    if (!NtGdiGetDCDword(dc, MIME_DCDW_ICM, &state)) return 0;
+    int current = (state & 0xf00) == 0x400 ? ICM_DONE_OUTSIDEDC : (state & 0xf00) ? ICM_ON : ICM_OFF;
+    if (mode == ICM_QUERY) return current;
+    return NtGdiSetIcmMode(dc, 1, mode == ICM_ON ? 256 : mode == ICM_DONE_OUTSIDEDC ? 1024 : 0) ? 1 : 0;
 }
 
 /* no color profile is installed for any device, so none is listed. */
@@ -642,16 +600,7 @@ WINGDIAPI int WINAPI EnumICMProfilesW(HDC dc, int (CALLBACK *callback)(LPWSTR, L
 }
 
 /* the mode a dc was last given, off for a dc that was never asked. */
-static int icm_mode(HDC dc)
-{
-    int mode = ICM_OFF;
-    RtlAcquireSRWLockExclusive(&g_icm_lock);
-    for (UINT i = 0; i < ICM_MAX; i++)
-        if (g_icm[i].Dc == dc)
-            mode = g_icm[i].Mode;
-    RtlReleaseSRWLockExclusive(&g_icm_lock);
-    return mode;
-}
+static int icm_mode(HDC dc) { return SetICMMode(dc, ICM_QUERY); }
 
 /*
  * there are no color spaces: none can be made, so none is a valid handle, and no profile is installed for a device to
@@ -662,39 +611,41 @@ static int icm_mode(HDC dc)
 
 WINGDIAPI HCOLORSPACE WINAPI CreateColorSpaceW(LPLOGCOLORSPACEW color_space)
 {
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return nullptr;
+    if (!color_space) { SetLastError(ERROR_INVALID_PARAMETER);return nullptr; }
+    struct { LOGCOLORSPACEW Log;DWORD Flags; } in = {*color_space,0};
+    return NtGdiCreateColorSpace(&in);
 }
 
 WINGDIAPI BOOL WINAPI DeleteColorSpace(HCOLORSPACE color_space)
 {
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return NtGdiDeleteColorSpace(color_space);
 }
 
 WINGDIAPI HCOLORSPACE WINAPI GetColorSpace(HDC dc)
 {
-    if (!dc_valid(dc))
-        return nullptr;
-    return nullptr;
+    return NtGdiGetDCObject(dc, OBJ_COLORSPACE);
 }
 
 WINGDIAPI HCOLORSPACE WINAPI SetColorSpace(HDC dc, HCOLORSPACE color_space)
 {
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return nullptr;
+    HCOLORSPACE old = GetColorSpace(dc);
+    return old && NtGdiSetColorSpace(dc, color_space) ? old : nullptr;
 }
 
 WINGDIAPI BOOL WINAPI GetLogColorSpaceA(HCOLORSPACE color_space, LPLOGCOLORSPACEA buffer, DWORD size)
 {
-    SetLastError(!buffer || size < sizeof(LOGCOLORSPACEA) ? ERROR_INSUFFICIENT_BUFFER : ERROR_INVALID_PARAMETER);
-    return FALSE;
+    if (!buffer || size < sizeof(*buffer)) { SetLastError(ERROR_INSUFFICIENT_BUFFER);return FALSE; }
+    LOGCOLORSPACEW wide;
+    if (!GetLogColorSpaceW(color_space, &wide, sizeof(wide))) return FALSE;
+    memcpy(buffer, &wide, offsetof(LOGCOLORSPACEW, lcsFilename));
+    buffer->lcsSize = sizeof(*buffer);
+    return WideCharToMultiByte(CP_ACP, 0, wide.lcsFilename, -1, buffer->lcsFilename, MAX_PATH, nullptr, nullptr) != 0;
 }
 
 WINGDIAPI BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE color_space, LPLOGCOLORSPACEW buffer, DWORD size)
 {
-    SetLastError(!buffer || size < sizeof(LOGCOLORSPACEW) ? ERROR_INSUFFICIENT_BUFFER : ERROR_INVALID_PARAMETER);
-    return FALSE;
+    if (!buffer || size < sizeof(*buffer)) { SetLastError(ERROR_INSUFFICIENT_BUFFER);return FALSE; }
+    return NtGdiExtGetObjectW(color_space, sizeof(*buffer), buffer) == sizeof(*buffer);
 }
 
 WINGDIAPI BOOL WINAPI SetICMProfileW(HDC dc, LPWSTR file)

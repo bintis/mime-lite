@@ -4,6 +4,7 @@
 
 #include <mime/nt.h>
 #include <mime/ntrtl.h>
+#include <mime/ntactctx.h>
 #include <mime/ntuser.h>
 #include <mime/win32/winbase.h>
 #include <mime/win32/winnls.h>
@@ -90,6 +91,7 @@ typedef struct CONV {
     BOOL refused;                /* nothing to send, refusal is the result. */
     LRESULT refusal;
 } CONV;
+BOOL UserIsSystemProc(WNDPROC proc);
 BOOL UserConvBegin(CONV *c, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 LRESULT UserConvEnd(CONV *c, LRESULT result, BOOL synchronous);
 LRESULT UserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, ULONG_PTR info, DWORD type, BOOL ansi);
@@ -177,4 +179,16 @@ BOOL UserMdiCreate(HWND *result, DWORD ex_style, LPCWSTR class_name, LPCWSTR nam
 HWND UserCreateWindowRaw(DWORD ex_style, LPCWSTR class_name, LPCWSTR name, DWORD style, int x, int y, int width, int height,
                          HWND parent, HMENU menu, HINSTANCE instance, LPVOID param);
 
+typedef struct USER_CREATE_CONTEXT {struct USER_CREATE_CONTEXT *Previous;HANDLE Context;HWND Window;} USER_CREATE_CONTEXT;
+void UserBeginCreateContext(USER_CREATE_CONTEXT *scope);
+void UserEndCreateContext(USER_CREATE_CONTEXT *scope,HWND window);
+void UserCaptureWindowContext(HWND hwnd,UINT msg);
+HANDLE UserWindowContext(HWND hwnd,BOOL *found);
+void UserReleaseWindowContext(HWND hwnd);
+void UserFreeContextThread(DWORD tid);
+void UserClearClipboardCache(void);
+void *UserRegisterMenuDrop(HWND popup,HWND owner,HMENU menu);
+void UserRevokeMenuDrop(void *opaque);
 #endif
+
+HKL UserLoadKeyboardLayout(PCWSTR name, UINT flags);

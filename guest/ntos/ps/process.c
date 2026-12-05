@@ -246,6 +246,7 @@ void PspProcessExit(PEPROCESS process)
     PsWin32ProcessCallout(process, FALSE);
     PspNotifyProcess(process, FALSE);
     ObKillProcessHandles(process);
+    ExAlpcProcessExit(process);
     /* leave the address space before tearing it down. */
     KiCurrentThread()->ApcStateProcess = &PsInitialSystemProcess->Pcb;
     KiSwitchAddressSpace(&PsInitialSystemProcess->Pcb);

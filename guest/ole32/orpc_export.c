@@ -337,6 +337,7 @@ typedef struct EXPORT {
     EXPORT_IPID *Ipids;
     LONG Refs;
     LONG Strong;
+    BOOL Agile;
 } EXPORT;
 
 static SRWLOCK g_export_lock = SRWLOCK_INIT;
@@ -544,6 +545,9 @@ HRESULT OrpcDisconnectObject(IUnknown *object)
 /* makes the export when missing. takes over the identity reference. */
 static HRESULT export_get(IUnknown *identity, APARTMENT *apartment, EXPORT **result)
 {
+    static const IID iid_agile={0x94ea2b94,0xe9cc,0x49e0,{0xc0,0xff,0xee,0x64,0xca,0x8f,0x5b,0x90}};
+    IUnknown *agile=nullptr;BOOL is_agile=SUCCEEDED(identity->lpVtbl->QueryInterface(identity,&iid_agile,(void**)&agile));
+    if(agile)agile->lpVtbl->Release(agile);
     AcquireSRWLockExclusive(&g_export_lock);
     EXPORT *e = export_find_object(identity);
     if (!e) {
@@ -554,6 +558,7 @@ static HRESULT export_get(IUnknown *identity, APARTMENT *apartment, EXPORT **res
         }
         e->Oid = ((ULONG64)GetCurrentProcessId() << 32) | (ULONG)(++g_oid_serial);
         e->Object = identity;
+        e->Agile = is_agile;
         identity->lpVtbl->AddRef(identity);
         e->Apartment = apartment;
         e->Next = g_exports;
@@ -795,6 +800,11 @@ HRESULT OrpcUnmarshalAfterHead(IStream *stream, const OBJREF_HEAD *head, REFIID 
     if (FAILED(hr))
         return hr;
     if ((ULONG)(std.Oxid >> 32) == GetCurrentProcessId()) {
+        APARTMENT *current=OrpcCurrentApartment();BOOL direct=FALSE;
+        AcquireSRWLockShared(&g_export_lock);
+        for(EXPORT*e=g_exports;e;e=e->Next)if(e->Oid==std.Oid){direct=e->Agile||e->Apartment==current;break;}
+        ReleaseSRWLockShared(&g_export_lock);
+        if(!direct)return OrpcProxyUnmarshal(&std,endpoint,&head->Iid,IsEqualGUID(wanted,&GUID_NULL)?&head->Iid:wanted,object);
         hr = local_object(&std, IsEqualGUID(wanted, &GUID_NULL) ? &head->Iid : wanted, object);
         /* a normal reference gives its references back, a table reference keeps them. */
         if (!(std.Flags & (SORF_TABLE_STRONG | SORF_TABLE_WEAK)) && std.PublicRefs)
@@ -802,6 +812,17 @@ HRESULT OrpcUnmarshalAfterHead(IStream *stream, const OBJREF_HEAD *head, REFIID 
         return hr;
     }
     return OrpcProxyUnmarshal(&std, endpoint, &head->Iid, IsEqualGUID(wanted, &GUID_NULL) ? &head->Iid : wanted, object);
+}
+
+static void release_local_marshal(void *context)
+{
+    const STDOBJREF *std=context;
+    if(std->Flags & (SORF_TABLE_STRONG | SORF_TABLE_WEAK)) {
+        AcquireSRWLockExclusive(&g_export_lock);
+        for(EXPORT*e=g_exports;e;e=e->Next)if(e->Oid==std->Oid&&e->Strong>0)e->Strong--;
+        ReleaseSRWLockExclusive(&g_export_lock);
+        export_drop_refs(std->Oid,&std->Ipid,0);
+    }else export_drop_refs(std->Oid,&std->Ipid,std->PublicRefs);
 }
 
 HRESULT OrpcReleaseMarshalData(IStream *stream)
@@ -814,16 +835,12 @@ HRESULT OrpcReleaseMarshalData(IStream *stream)
     if (FAILED(hr))
         return hr;
     if ((ULONG)(std.Oxid >> 32) == GetCurrentProcessId()) {
-        if (std.Flags & (SORF_TABLE_STRONG | SORF_TABLE_WEAK)) {
-            AcquireSRWLockExclusive(&g_export_lock);
-            for (EXPORT *e = g_exports; e; e = e->Next)
-                if (e->Oid == std.Oid && e->Strong > 0)
-                    e->Strong--;
-            ReleaseSRWLockExclusive(&g_export_lock);
-            export_drop_refs(std.Oid, &std.Ipid, 0);
-        } else {
-            export_drop_refs(std.Oid, &std.Ipid, std.PublicRefs);
-        }
+        APARTMENT *apartment=nullptr;
+        AcquireSRWLockShared(&g_export_lock);
+        for(EXPORT*e=g_exports;e;e=e->Next)if(e->Oid==std.Oid){apartment=e->Apartment;break;}
+        ReleaseSRWLockShared(&g_export_lock);
+        /* Keep the export registered until the owner releases it, so apartment teardown can drain it. */
+        if(apartment)OrpcRunInApartment(apartment,release_local_marshal,&std);
         return S_OK;
     }
     /* references from another process are returned to it. */

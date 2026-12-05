@@ -121,6 +121,11 @@ static const UCHAR *table_data(const MimeTtfTable *t, ULONG need)
     return t->data && t->size >= need ? t->data : nullptr;
 }
 
+static LONG scaled(const FONT_INSTANCE *fi,LONG units)
+{
+    return fi->ScaleX==fi->ScaleY ? FontFixMul(fi->Scale16,units) : round_f((float)units*fi->ScaleY);
+}
+
 ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXTMETRICW *user_otm, PVOID tmdiff)
 {
     WCHAR family[LF_FACESIZE], face_name[LF_FULLFACESIZE], style[LF_FACESIZE], full[LF_FULLFACESIZE];
@@ -129,10 +134,46 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
     UserEnter();
     DC *dc = DcLookup(hdc);
     FONT_INSTANCE *fi = dc ? DcGetFont(dc) : nullptr;
-    if (fi) {
+    if (fi && fi->Face->Raster) {
+        /*
+         * a raster font has outline metrics on windows 11, made by vBmfdFill_IFIMETRICS of the bitmap driver from the
+         * face before it is stretched: the em is the height less the internal leading, the lines are a twelfth of the
+         * height thick, the strikeout sits a third up the em. the family is both names, the other two are empty.
+         */
+        const FNT_INFO *fnt = &fi->Face->Fnt;
+        const TEXTMETRICW *tm = &fi->Metrics;
+        LONG kx = (LONG)fi->ScaleX, ky = (LONG)fi->ScaleY;
+        LONG tall = fnt->PixHeight, lead = W32Max(0, (LONG)fnt->InternalLeading), em = tall - lead;
+        LONG thick = tall <= 12 ? 1 : tall / 12, descent = tall - fnt->Ascent;
+        LONG under = (thick + 1) / 2 - descent;
+        if (under + thick / 2 + 1 <= 0)
+            under = -(thick / 2) - 1;
+        wcscpy(family, fi->Face->Family);
+        wcscpy(face_name, fi->Face->Family);
+        style[0] = full[0] = 0;
+        otm.otmTextMetrics = *tm;
+        BOOLEAN swiss = (fnt->PitchAndFamily & 0xF0) == FF_SWISS;
+        UCHAR panose[10] = {swiss ? 2 : 4, swiss ? 11 : 0, fi->Face->Weight > FW_NORMAL ? 8 : 5,
+                            fnt->PitchAndFamily & 1 ? 0 : 9};
+        memcpy(&otm.otmPanoseNumber, panose, sizeof(PANOSE));
+        otm.otmfsSelection = (tm->tmItalic ? 1 : 0) | (tm->tmWeight > FW_NORMAL ? 0x20 : 0);
+        otm.otmsCharSlopeRise = 1;
+        otm.otmEMSquare = (UINT)em;
+        otm.otmAscent = tm->tmAscent;
+        otm.otmDescent = -tm->tmDescent;
+        otm.otmsCapEmHeight = (UINT)(em / 2 * ky);
+        otm.otmsXHeight = (UINT)(em / 4 * ky);
+        otm.otmrcFontBox = (RECT){0, tm->tmAscent, fnt->MaxWidth * kx, -tm->tmDescent};
+        otm.otmMacAscent = tm->tmAscent;
+        otm.otmMacDescent = -tm->tmDescent;
+        otm.otmsStrikeoutSize = (UINT)(thick * ky);
+        otm.otmsStrikeoutPosition = (fnt->Ascent - lead + 2) / 3 * ky;
+        otm.otmsUnderscoreSize = thick * ky;
+        otm.otmsUnderscorePosition = under * ky;
+    } else if (fi) {
         FONT_FACE *f = fi->Face;
         const MimeTtfMetrics *m = &f->Metrics;
-        float sy = fi->ScaleY, sx = fi->ScaleX;
+
         ULONG nf = name_chars(f, 1, family, LF_FACESIZE);
         if (!nf)
             nf = (ULONG)wcslen(wcscpy(family, f->Family));
@@ -152,12 +193,14 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
         if (os2) {
             memcpy(&otm.otmPanoseNumber, os2 + 32, sizeof(PANOSE));
             otm.otmfsSelection = be16(os2 + 62);
+            if(fi->SimBold || fi->SimItalic)
+                otm.otmfsSelection=(otm.otmfsSelection & ~0x40u) | (fi->SimBold?0x20:0) | (fi->SimItalic?1:0);
             otm.otmfsType = be16(os2 + 8);
-            otm.otmptSubscriptSize = (POINT){round_f((SHORT)be16(os2 + 10) * sx), round_f((SHORT)be16(os2 + 12) * sy)};
-            otm.otmptSubscriptOffset = (POINT){round_f((SHORT)be16(os2 + 14) * sx), round_f((SHORT)be16(os2 + 16) * sy)};
-            otm.otmptSuperscriptSize = (POINT){round_f((SHORT)be16(os2 + 18) * sx), round_f((SHORT)be16(os2 + 20) * sy)};
+            otm.otmptSubscriptSize = (POINT){scaled(fi,(SHORT)be16(os2 + 10)), scaled(fi,(SHORT)be16(os2 + 12))};
+            otm.otmptSubscriptOffset = (POINT){scaled(fi,(SHORT)be16(os2 + 14)), scaled(fi,(SHORT)be16(os2 + 16))};
+            otm.otmptSuperscriptSize = (POINT){scaled(fi,(SHORT)be16(os2 + 18)), scaled(fi,(SHORT)be16(os2 + 20))};
             otm.otmptSuperscriptOffset =
-                (POINT){round_f((SHORT)be16(os2 + 22) * sx), round_f((SHORT)be16(os2 + 24) * sy)};
+                (POINT){scaled(fi,(SHORT)be16(os2 + 22)), scaled(fi,(SHORT)be16(os2 + 24))};
         }
         otm.otmsCharSlopeRise = 1;
         otm.otmsCharSlopeRun = 0;
@@ -166,33 +209,35 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
             otm.otmsCharSlopeRun = (SHORT)be16(hhea + 20);
         }
         /* post italicAngle is 16.16 degrees, otmItalicAngle tenths of a degree. */
-        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) / 65536);
+        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) >> 16);
         otm.otmEMSquare = (UINT)m->units_per_em;
-        otm.otmAscent = round_f(m->typo_ascender * sy);
-        otm.otmDescent = round_f(m->typo_descender * sy);
-        otm.otmLineGap = (UINT)W32Max(0, round_f(m->typo_line_gap * sy));
-        otm.otmsCapEmHeight = (UINT)W32Max(0, round_f(m->cap_height * sy));
-        otm.otmsXHeight = (UINT)W32Max(0, round_f(m->x_height * sy));
-        otm.otmrcFontBox = (RECT){round_f(m->x_min * sx), round_f(m->y_max * sy), round_f(m->x_max * sx),
-                                  round_f(m->y_min * sy)};
-        otm.otmMacAscent = round_f(m->ascender * sy);
-        otm.otmMacDescent = round_f(m->descender * sy);
-        otm.otmMacLineGap = (UINT)W32Max(0, round_f(m->line_gap * sy));
+        otm.otmAscent = scaled(fi,m->typo_ascender);
+        otm.otmDescent = scaled(fi,m->typo_descender);
+        otm.otmLineGap = (UINT)W32Max(0, scaled(fi,m->typo_line_gap));
+        otm.otmsCapEmHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16,m->units_per_em/2));
+        otm.otmsXHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16,m->units_per_em/4));
+        otm.otmrcFontBox = (RECT){scaled(fi,m->x_min), scaled(fi,m->y_max), scaled(fi,m->x_max),
+                                  scaled(fi,m->y_min)};
+        otm.otmMacAscent = scaled(fi,m->ascender);
+        otm.otmMacDescent = scaled(fi,m->descender);
+        otm.otmMacLineGap = (UINT)W32Max(0, scaled(fi,m->line_gap));
         otm.otmusMinimumPPEM = head ? be16(head + 46) : 0;
-        otm.otmsStrikeoutSize = (UINT)W32Max(1, round_f(m->strikeout_size * sy));
-        otm.otmsStrikeoutPosition = round_f(m->strikeout_position * sy);
-        otm.otmsUnderscoreSize = W32Max(1, round_f(m->underline_thickness * sy));
-        otm.otmsUnderscorePosition = round_f(m->underline_position * sy);
+        otm.otmsStrikeoutSize = (UINT)W32Max(0, scaled(fi,m->strikeout_size));
+        otm.otmsStrikeoutPosition = scaled(fi,m->strikeout_position);
+        otm.otmsUnderscoreSize = W32Max(0, scaled(fi,m->underline_thickness));
+        otm.otmsUnderscorePosition = scaled(fi,m->underline_position);
+    }
+    if(fi) {
         /* the strings follow the structure; the name fields hold their byte offsets. */
         ULONG offset = sizeof(OUTLINETEXTMETRICW);
         otm.otmpFamilyName = (PSTR)(ULONG_PTR)offset;
-        offset += (nf + 1) * sizeof(WCHAR);
+        offset += (wcslen(family) + 1) * sizeof(WCHAR);
         otm.otmpFaceName = (PSTR)(ULONG_PTR)offset;
-        offset += (nface + 1) * sizeof(WCHAR);
+        offset += (wcslen(face_name) + 1) * sizeof(WCHAR);
         otm.otmpStyleName = (PSTR)(ULONG_PTR)offset;
-        offset += (ns + 1) * sizeof(WCHAR);
+        offset += (wcslen(style) + 1) * sizeof(WCHAR);
         otm.otmpFullName = (PSTR)(ULONG_PTR)offset;
-        offset += (nfull + 1) * sizeof(WCHAR);
+        offset += (wcslen(full) + 1) * sizeof(WCHAR);
         otm.otmSize = offset;
     }
     UserLeave();
@@ -219,6 +264,15 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
 
 static BOOLEAN build_ranges(FONT_FACE *f)
 {
+    if(f->Raster) {
+        if(!f->Ranges) {
+            f->Ranges=W32Alloc(sizeof(WCRANGE));if(!f->Ranges) return FALSE;
+            f->Ranges[0]=(WCRANGE){f->Fnt.FirstChar,f->Fnt.LastChar-f->Fnt.FirstChar+1};
+            f->RangeCount=1;f->GlyphsSupported=f->Ranges[0].cGlyphs;
+        }
+        return TRUE;
+    }
+
     if (f->Ranges)
         return TRUE;
     ULONG count = 0, total = 0;
@@ -297,7 +351,14 @@ DWORD NTAPI NtGdiGetGlyphIndicesW(HDC hdc, LPCWSTR user_text, int count, LPWORD 
         if (fi) {
             for (int i = 0; i < count; i++) {
                 USHORT g = FontGlyphIndex(fi, text[i]);
-                indices[i] = !g && (flags & GGI_MARK_NONEXISTING_GLYPHS) ? 0xFFFF : g;
+                BOOLEAN missing=!g;
+                if(fi->Face->Raster) {
+                    int b=FntFromUnicode(1252,text[i]);missing=b<fi->Face->Fnt.FirstChar || b>fi->Face->Fnt.LastChar;
+                } else if(fi->Face->Symbol) {
+                    WCHAR c=text[i];int b=FntFromUnicode(1252,c);
+                    missing=!(c<0x80 || (c>=0xa0&&c<=0xff) || (c>=0xf020&&c<=0xf0ff) || (c>0xff&&b>=0x80&&b<=0x9f));
+                }
+                indices[i] = missing && (flags & GGI_MARK_NONEXISTING_GLYPHS) ? 0xffff : g;
             }
             result = (DWORD)count;
         }
@@ -445,14 +506,17 @@ static BOOLEAN outline_load_ex(FONT_INSTANCE *fi, USHORT glyph, BOOLEAN hinted, 
     MimeTtfSink sink = {outline_point, outline_end, o};
     MimeTtfHinter *h = hinted ? FontHinter(fi) : nullptr;
     if (h) {
-        if (mime_ttf_hint_walk(h, glyph, &sink) && !o->Failed) {
+        if (mime_ttf_hint_walk(h, glyph, fi->SimBold ? fi->BoldX : 0, fi->SimBold ? fi->BoldY : 0, &sink) && !o->Failed) {
             o->Pixels = TRUE;
             return TRUE;
         }
         outline_free(o);
         memset(o, 0, sizeof(*o));
     }
-    if (!mime_ttf_walk_outline(&fi->Face->Ttf, glyph, &sink) || o->Failed) {
+    float shrink=FontGlyphShrink(fi);
+    BOOLEAN walked=fi->SimBold ? mime_ttf_walk_bold(&fi->Face->Ttf,&FontAllocator,glyph,fi->ScaleX*shrink,
+        fi->ScaleY*shrink,fi->ScaleX,fi->ScaleY,fi->BoldX,fi->BoldY,&sink) : mime_ttf_walk_outline(&fi->Face->Ttf,glyph,&sink);
+    if (!walked || o->Failed) {
         outline_free(o);
         return FALSE;
     }
@@ -778,6 +842,15 @@ static void rasterize_outline(const OUTLINE *o, const GLYPH_XFORM *t, LONG left,
  * renders a glyph through the 2x2 part of a world transform, which maps y down logical pixels to y down device
  * pixels. returns pool coverage and its offset from the glyph origin, or NULL for an empty glyph.
  */
+static void bold_scaled(const FONT_INSTANCE *fi, float scale, MimeTtfRenderParams *p)
+{
+    LONG em=(LONG)((float)fi->EmPixels*scale+0.5f);
+    p->embolden=0;
+    if(!fi->SimBold || em<=0)return;
+    float shrink=(float)FontBoldSize(em,&p->bold_x,&p->bold_y)/em;
+    p->scale_x*=shrink;p->scale_y*=shrink;p->bold_alloc=&FontAllocator;
+}
+
 UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG *left, LONG *top, LONG *width,
                              LONG *height)
 {
@@ -787,7 +860,8 @@ UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LO
     UCHAR *cov = nullptr;
     if (a12 == 0 && a11 > 0 && a22 > 0) {
         MimeTtfRenderParams params = {sx * a11, sy * a22, 0, 0, (shear * a11 + a21) / a22,
-                                      fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+                                      0};
+        bold_scaled(fi,a22,&params);
         int x0, y0, x1, y1;
         if (!mime_ttf_glyph_box_ex(&fi->Face->Ttf, index, &params, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0)
             return nullptr;
@@ -949,7 +1023,8 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
     LONG bx0 = 0, by0 = 0, bx1 = 0, by1 = 0; /* bitmap box, y down. */
     /* without rotation the rasterizer takes the matrix as scales and a shear: oblique = (shear m11 + m21) / m22. */
     MimeTtfRenderParams params = {sx * m11, sy * m22, 0, 0, m22 ? (shear * m11 + m21) / m22 : 0,
-                                  fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+                                  0};
+    bold_scaled(fi,m22<0?-m22:m22,&params);
     OUTLINE o;
     BOOLEAN have_outline = outline_load_ex(fi, index, identity && !rotated && !(format & GGO_UNHINTED), &o);
     if (have_outline && o.Pixels) {
@@ -990,13 +1065,14 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
     }
     /* a bilevel bitmap is scan converted from the outline hinted for it, with the dropout control of the font. */
     UCHAR *bilevel = nullptr;
-    if (kind == GGO_BITMAP && !rotated && identity && !(format & GGO_UNHINTED) && FontHinterAliased(fi) && !fi->SimBold) {
+    if (kind == GGO_BITMAP && !rotated && identity && !(format & GGO_UNHINTED) && FontHinterAliased(fi)) {
         MimeTtfRenderParams ap = {sx, sy, 0, 0, shear, 0};
         ap.hinter = FontHinterAliased(fi);
-        MimeTtfScan scan = {0, 0, (int)fi->EmPixels, false, false};
+        MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
         mime_ttf_hinter_scan(ap.hinter, &scan.control, &scan.type);
         MimeTtfBitmap bm;
-        if (mime_ttf_scan_bitmap(&fi->Face->Ttf, &FontAllocator, index, &ap, &scan, &bm) && bm.data) {
+        if (mime_ttf_scan_bitmap(&fi->Face->Ttf, &FontAllocator, index, &ap, &scan, &bm) && bm.data &&
+            (!fi->SimBold || mime_ttf_bitmap_embolden(&FontAllocator,&bm,fi->BoldX,fi->BoldY))) {
             /* the black box is the ink, runs too short for a sample do not count. */
             LONG gw = bm.x1 - bm.x0, gh = bm.y1 - bm.y0;
             LONG tx0 = gw, ty0 = gh, tx1 = 0, ty1 = 0;
@@ -1060,7 +1136,9 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
                 } else if (bilevel) {
                     memcpy(cov, bilevel, (SIZE_T)w * h);
                 } else if (identity && cached && cached->Coverage && cached->Width == w && cached->Height == h) {
-                    memcpy(cov, cached->Coverage, (SIZE_T)w * h);
+                    if(cached->Gray) {
+                        for(SIZE_T j=0;j<(SIZE_T)w*h;j++)cov[j]=cached->Coverage[j]*17;
+                    } else memcpy(cov, cached->Coverage, (SIZE_T)w * h);
                 } else {
                     params.shift_x = 0;
                     params.shift_y = 0;
@@ -1126,7 +1204,7 @@ static const CHARSET_INFO *face_charset(FONT_FACE *f, ULONG wanted)
         const CHARSET_INFO *c = &g_charsets[i];
         if (wanted != DEFAULT_CHARSET && wanted != c->Charset)
             continue;
-        if (f->Signature.fsCsb[0] & (1u << c->Bit))
+        if (f->Raster ? f->Fnt.CharSet==c->Charset : (f->Signature.fsCsb[0] & (1u << c->Bit)))
             return c;
     }
     return nullptr;
@@ -1194,7 +1272,16 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, BOOLEAN use_alt, B
     copy_prefixed(r->Font.elfFullName, LF_FULLFACESIZE, full, at_prefix);
     wcscpy(r->Font.elfStyle, f->Style);
     wcscpy(r->Font.elfScript, cs->Script);
-    r->Type = TRUETYPE_FONTTYPE;
+    r->Type = f->Raster ? RASTER_FONTTYPE : TRUETYPE_FONTTYPE;
+    if(f->Raster) {
+        LONG h=f->Fnt.PixHeight;
+        tm->tmHeight=h;tm->tmAscent=f->Fnt.Ascent;tm->tmDescent=h-tm->tmAscent;
+        tm->tmInternalLeading=f->Fnt.InternalLeading;tm->tmExternalLeading=f->Fnt.ExternalLeading;
+        tm->tmAveCharWidth=f->Fnt.AvgWidth;tm->tmMaxCharWidth=f->Fnt.MaxWidth;
+        tm->tmPitchAndFamily=f->Fnt.PitchAndFamily;
+        tm->tmFirstChar=f->Fnt.FirstChar;tm->tmLastChar=f->Fnt.LastChar;
+        lf->lfHeight=h;lf->lfWidth=tm->tmAveCharWidth;
+    }
 }
 
 /* how far a face is from the regular style, to pick one face per family. */
@@ -1415,4 +1502,11 @@ BOOL NTAPI NtGdiRemoveFontMemResourceEx(HANDLE handle)
     }
     UserLeave();
     return ok;
+}
+
+BOOL NTAPI NtGdiGetRasterizerCaps(PVOID user_status, ULONG size)
+{
+    const USHORT status[3] = {6, 3, 0x0409};
+    if (!size) return FALSE;
+    return NT_SUCCESS(MimeCopyToUser(user_status, status, size < sizeof(status) ? size : sizeof(status)));
 }

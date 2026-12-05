@@ -1688,6 +1688,8 @@ WINUSERAPI BOOL WINAPI AdjustWindowRect(LPRECT rect, DWORD style, BOOL menu);
 WINUSERAPI int WINAPI GetDlgCtrlID(HWND hwnd);
 WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd, int index);
 WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd, int index, LONG_PTR value);
+WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrA(HWND hwnd, int index, LONG_PTR value);
+WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd, int index);
 WINUSERAPI LONG WINAPI GetWindowLongW(HWND hwnd, int index);
 WINUSERAPI LONG WINAPI SetWindowLongW(HWND hwnd, int index, LONG value);
 WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd, int index);

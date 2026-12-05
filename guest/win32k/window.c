@@ -689,6 +689,16 @@ static void wake_paint(WND *w)
         QueueWake(w->Thread, QS_PAINT);
 }
 
+static ULONG g_sync_marking;
+static void mark_sync_paint(WND *w)
+{
+    w->SyncPaint=TRUE;
+    for(WND *p=w;p&&p!=g_desktop;p=p->Parent){
+        if(p->SyncSubtree)break;
+        p->SyncSubtree=TRUE;
+    }
+}
+
 /* screen_rgn NULL invalidates the whole window. flags are RDW_*. */
 void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
 {
@@ -717,14 +727,17 @@ void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
                 RgnCombine(&w->FrameUpdate, &w->FrameUpdate, &rgn, RGN_OR);
             RgnOffset(&rgn, w->WindowRect.left, w->WindowRect.top);
             w->Flags |= WNDF_FRAME_DIRTY;
+            if(g_sync_marking) mark_sync_paint(w);
         }
         REGION client;
         RgnInit(&client);
         RgnCombineRect(&client, &rgn, &w->ClientRect, RGN_AND);
         if (!RgnIsEmpty(&client)) {
             RgnCombine(&w->Update, &w->Update, &client, RGN_OR);
-            if (flags & RDW_ERASE)
+            if (flags & RDW_ERASE) {
                 w->Flags |= WNDF_NEEDS_ERASE | WNDF_ERASE_PENDING;
+                if(g_sync_marking) mark_sync_paint(w);
+            }
         }
         RgnFree(&client);
         if (flags & RDW_INTERNALPAINT)
@@ -989,7 +1002,7 @@ static void invalidate_screen_rect(WND *parent, const RECT *r)
     REGION rgn;
     RgnInit(&rgn);
     RgnSetRect(&rgn, r);
-    WndInvalidateRegion(parent, &rgn, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    WndInvalidateRegion(parent, &rgn, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     RgnFree(&rgn);
 }
 
@@ -1173,6 +1186,34 @@ static void zgroup_end(ZGROUP *g)
     W32Free(g->list);
 }
 
+static ULONG zorder_stamp(WND *parent)
+{
+    ULONG stamp=2166136261u;
+    for(WND *c=parent->FirstChild;c;c=c->Next) {
+        stamp=(stamp^(ULONG)(ULONG_PTR)WndHandle(c))*16777619u;
+        stamp=(stamp^((c->ExStyle&WS_EX_TOPMOST)?1u:0u))*16777619u;
+    }
+    return stamp;
+}
+static void sync_paint(WND *w)
+{
+    if(!w || w==g_desktop || !WndIsVisible(w) || (w->Flags&WNDF_DESTROYING)) return;
+    if(!w->SyncSubtree&&!w->SyncPaint)return;
+    w->SyncSubtree=FALSE;
+    UserReference(&w->Header);
+    if(w->SyncPaint) {w->SyncPaint=FALSE;PaintSync(w);}
+    if(alive(w) && (w->Style&WS_CLIPCHILDREN)) {
+        ULONG count=0;for(WND *c=w->FirstChild;c;c=c->Next) count++;
+        HWND *list=count?W32Alloc(count*sizeof(HWND)):nullptr;
+        if(list) {
+            count=0;for(WND *c=w->FirstChild;c;c=c->Next)list[count++]=WndHandle(c);
+            for(ULONG i=0;i<count&&alive(w);i++){WND*c=WndLookup(list[i]);if(c&&c->Parent==w)sync_paint(c);}
+            W32Free(list);
+        }
+    }
+    UserDereference(&w->Header);
+}
+
 void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT flags)
 {
     if (!w || w == g_desktop)
@@ -1280,10 +1321,12 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     }
 
     if (!(pos.flags & SWP_NOZORDER) && w->Parent) {
+        ULONG before=zorder_stamp(w->Parent);
         if (w->Parent != g_desktop || is_message_window(w) || (pos.flags & SWP_NOOWNERZORDER))
             zorder_alone(w, pos.hwndInsertAfter);
         else
             zorder_top_level(w, pos.hwndInsertAfter);
+        if(before==zorder_stamp(w->Parent))pos.flags|=SWP_NOZORDER;
     }
 
     if (pos.flags & SWP_SHOWWINDOW)
@@ -1297,6 +1340,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     if (visible != was_visible)
         ShellWindowShown(w, visible);
 
+    g_sync_marking++;
     if (WndIsTopLevel(w)) {
         if (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             w->ShownInactive = (pos.flags & SWP_SHOWWINDOW) && (pos.flags & SWP_NOACTIVATE) && InputForeground != w;
@@ -1308,10 +1352,22 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
         }
         if (visible && !(w->Style & WS_MINIMIZE) && !(pos.flags & SWP_SHOWWINDOW))
             client_bits(w, &old_screen, &old_client_screen, pos.flags);
-        if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
+        if (!(pos.flags & SWP_NOREDRAW) && (sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
             w->Flags |= WNDF_FRAME_DIRTY;
             RgnClear(&w->FrameUpdate);
-            WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+            UINT cls=w->Class?w->Class->Style:0;
+            LONG ow=old_client_screen.right-old_client_screen.left,oh=old_client_screen.bottom-old_client_screen.top;
+            LONG nw=w->ClientRect.right-w->ClientRect.left,nh=w->ClientRect.bottom-w->ClientRect.top;
+            BOOLEAN whole=(pos.flags&(SWP_FRAMECHANGED|SWP_SHOWWINDOW)) || !w->Surface ||
+                ((cls&CS_HREDRAW)&&ow!=nw) || ((cls&CS_VREDRAW)&&oh!=nh);
+            if(whole) WndInvalidateRegion(w,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME|RDW_ALLCHILDREN);
+            else {
+                REGION grown;RgnInit(&grown);RgnSetRect(&grown,&w->ClientRect);
+                RECT kept={w->ClientRect.left,w->ClientRect.top,w->ClientRect.left+ow,w->ClientRect.top+oh};
+                RgnCombineRect(&grown,&grown,&kept,RGN_DIFF);
+                if(!RgnIsEmpty(&grown))WndInvalidateRegion(w,&grown,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+                RgnFree(&grown);mark_sync_paint(w);
+            }
         }
         if (w->Flags & WNDF_HOST_WINDOW)
             WndUpdateHostConfig(w, FALSE);
@@ -1341,20 +1397,36 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             RgnSetRect(&left, &old_screen);
             cut_shaped_window(&left, w);
             if (!RgnIsEmpty(&left))
-                WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             RgnFree(&left);
             RgnFree(&kept);
             RgnFree(&new_vis);
         } else if (changed) {
-            if (was_visible)
-                invalidate_screen_rect(w->Parent, &old_screen);
-            if (visible) {
-                if (sized || (pos.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(pos.flags & SWP_NOZORDER) ||
+                UINT cls=w->Class?w->Class->Style:0;
+                LONG ow=old_screen.right-old_screen.left,oh=old_screen.bottom-old_screen.top;
+                LONG nw=w->WindowRect.right-w->WindowRect.left,nh=w->WindowRect.bottom-w->WindowRect.top;
+                BOOLEAN keeps=sized&&!moved&&was_visible&&(pos.flags&SWP_NOZORDER)&&
+                    !(pos.flags&(SWP_SHOWWINDOW|SWP_FRAMECHANGED|SWP_NOCOPYBITS))&&
+                    !((cls&CS_HREDRAW)&&ow!=nw)&&!((cls&CS_VREDRAW)&&oh!=nh);
+            if(was_visible){
+                REGION uncovered;RgnInit(&uncovered);RgnSetRect(&uncovered,&old_screen);
+                if(visible)RgnCombineRect(&uncovered,&uncovered,&w->WindowRect,RGN_DIFF);
+                if(!RgnIsEmpty(&uncovered))WndInvalidateRegion(w->Parent,&uncovered,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+                RgnFree(&uncovered);
+            }else if(visible)invalidate_screen_rect(w->Parent,&w->WindowRect);
+            if(visible){
+                if(keeps){
+                    REGION grown;RgnInit(&grown);RgnSetRect(&grown,&w->WindowRect);
+                    RgnCombineRect(&grown,&grown,&old_screen,RGN_DIFF);
+                    if(!RgnIsEmpty(&grown))WndInvalidateRegion(w->Parent,&grown,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+                    RgnFree(&grown);
+                } else if (sized || (pos.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(pos.flags & SWP_NOZORDER) ||
                     !(pos.flags & SWP_NOCOPYBITS) || moved)
                     WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
             }
         }
     }
+    g_sync_marking--;
     RgnFree(&old_vis);
 
     /* a visible top level window placed without SWP_NOACTIVATE becomes active, as BringWindowToTop makes it. */
@@ -1392,6 +1464,13 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     /* Windows does not tell a window of a call that changed nothing. */
     BOOLEAN same = !moved && !sized && !client_moved && !client_sized && (pos.flags & SWP_NOZORDER) &&
                    !(pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW));
+    if(!same && !(pos.flags&(SWP_DEFERERASE|SWP_NOREDRAW))) {
+        W32THREAD *self=W32GetThread();WND *top=WndTopLevel(w),*previous=self?self->UpdatingTop:nullptr;
+        if(self && top && top->Thread==self)self->UpdatingTop=top;
+        sync_paint(WndIsTopLevel(w)?w:w->Parent);
+        if(self)self->UpdatingTop=previous;
+        if(!alive(w))goto done;
+    }
     zgroup_changed(&group, TRUE);
     if (!same && (!(pos.flags & SWP_NOSENDCHANGING) || moved || sized || (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
         send_kernel(w, WM_WINDOWPOSCHANGED, 0, &pos, MIME_LPARAM_IN, sizeof(pos));
@@ -2728,6 +2807,8 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
                                 int x, int y, int cx, int cy, HWND parent_h, HMENU menu, HINSTANCE instance,
                                 LPVOID param, DWORD flags)
 {
+    BOOLEAN ansi_creator = (ex_style & 0x80000000u) != 0;
+    ex_style &= ~0x80000000u;
     PWSTR class_name = nullptr, name = nullptr;
     ATOM atom;
     SIZE_T name_chars = 0;
@@ -2809,7 +2890,8 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
     w->Class = cls;
     cls->Windows++;
     w->Proc = ClassProc(cls, t->Process);
-    w->Ansi = cls->Ansi;
+    w->Ansi = cls->Ansi || (ansi_creator && cls->Fnid);
+    w->AnsiCreator = ansi_creator;
     w->Instance = instance;
     w->Owner = owner;
     /*
@@ -2829,7 +2911,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
     if (message_only)
         ex_style |= 0x80000000u; /* private marker: message only window, never visible. */
     if (!(style & WS_CHILD)) {
-        style |= WS_CLIPSIBLINGS;
+        if(cls->Fnid!=MIME_FNID_MENU) style |= WS_CLIPSIBLINGS;
         if (!(style & WS_POPUP))
             style |= WS_CAPTION;
     }
@@ -2841,6 +2923,8 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING user_class, PUNI
     w->MinPosition = (POINT){-1, -1};
     w->MaxPosition = (POINT){-1, -1};
     w->ExStyle = ex_style;
+    if ((style & WS_CHILD) && parent && parent != desktop)
+        w->UiState = parent->UiState;
     if (style & WS_CHILD) {
         w->Id = (UINT_PTR)menu;
     } else {
@@ -3150,6 +3234,170 @@ BOOL NTAPI NtUserSetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int c
     return ok;
 }
 
+/*
+ * BeginDeferWindowPos, DeferWindowPos and EndDeferWindowPos, like win32kfull 26300: a list of positions a thread
+ * owns, which the end applies in the order they came and frees. the end answers TRUE whatever it applied. a
+ * position for a window band is for the shell alone, as a program has no access to bands.
+ */
+#define ERROR_INVALID_DWP_HANDLE_ 1405
+#define ERROR_SCREEN_ALREADY_LOCKED_ 1440
+#define DWP_MAX 0xC30C30
+
+typedef struct DEFER_POS {
+    HWND Hwnd, After;
+    int X, Y, Cx, Cy;
+    UINT Flags;
+} DEFER_POS;
+
+typedef struct DEFER_LIST {
+    USER_OBJECT Header;
+    struct DEFER_LIST *Next;
+    W32THREAD *Thread;
+    ULONG Count, Size;
+    DEFER_POS *Pos;
+} DEFER_LIST;
+
+static DEFER_LIST *g_defer_lists;
+
+static void defer_free(DEFER_LIST *d)
+{
+    if (d->Header.Destroyed)
+        return;
+    DEFER_LIST **link = &g_defer_lists;
+    while (*link && *link != d) link = &(*link)->Next;
+    if (*link) *link = d->Next;
+    d->Header.Destroyed = TRUE;
+    W32Free(d->Pos);
+    d->Pos = nullptr;
+    UserDereference(&d->Header);
+}
+
+HANDLE NTAPI NtUserBeginDeferWindowPos(int count)
+{
+    ULONG size = count ? (ULONG)count : 8;
+    if (count < 0 || size > DWP_MAX) {
+        W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return nullptr;
+    }
+    DEFER_LIST *d = W32Alloc(sizeof(*d));
+    DEFER_POS *pos = W32Alloc(size * sizeof(DEFER_POS));
+    HANDLE h = nullptr;
+    if (d && pos) {
+        UserEnter();
+        d->Thread = W32GetThread();
+        d->Size = size;
+        d->Pos = pos;
+        h = UserCreateHandle(&d->Header, USER_TYPE_SETWINDOWPOS);
+        if (h) { d->Next = g_defer_lists; g_defer_lists = d; }
+        UserLeave();
+    }
+    if (!h) {
+        W32Free(pos);
+        W32Free(d);
+        W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    return h;
+}
+
+static int clamp_coord(int v, int low)
+{
+    return v > 0x7FFF ? 0x7FFF : v < low ? low : v;
+}
+
+HANDLE NTAPI NtUserDeferWindowPosAndBand(HANDLE hdwp, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags,
+                                         ULONG band, ULONG band_options)
+{
+    if (flags & 0xFFFD9800) {
+        W32SetLastError(ERROR_INVALID_FLAGS);
+        return nullptr;
+    }
+    UserEnter();
+    DEFER_LIST *d = (DEFER_LIST *)UserLookup(hdwp, USER_TYPE_SETWINDOWPOS);
+    HANDLE result = nullptr;
+    ULONG error = 0;
+    WND *w = d ? WndLookup(hwnd) : nullptr;
+    if (!d || d->Thread != W32GetThread()) {
+        error = ERROR_INVALID_DWP_HANDLE_;
+    } else if (!can_touch(w) ||
+               (after && after != HWND_BOTTOM && after != HWND_TOPMOST && after != HWND_NOTOPMOST && !WndLookup(after))) {
+        error = ERROR_INVALID_WINDOW_HANDLE;
+    } else if (band_options) {
+        error = ERROR_ACCESS_DENIED;
+    } else if (flags & ~0x3FFu) {
+        error = ERROR_INVALID_PARAMETER;
+    } else {
+        if (!(flags & SWP_NOMOVE)) {
+            x = clamp_coord(x, -0x8000);
+            y = clamp_coord(y, -0x8000);
+        }
+        if (!(flags & SWP_NOSIZE)) {
+            cx = clamp_coord(cx, 0);
+            cy = clamp_coord(cy, 0);
+        }
+        if (d->Count == d->Size) {
+            ULONG size = d->Size + 4;
+            DEFER_POS *pos = size <= DWP_MAX ? W32Alloc(size * sizeof(DEFER_POS)) : nullptr;
+            if (pos) {
+                memcpy(pos, d->Pos, d->Count * sizeof(DEFER_POS));
+                W32Free(d->Pos);
+                d->Pos = pos;
+                d->Size = size;
+            }
+        }
+        if (d->Count < d->Size) {
+            d->Pos[d->Count++] = (DEFER_POS){hwnd, after, x, y, cx, cy, flags};
+            result = hdwp;
+        } else {
+            defer_free(d);
+            error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    if (error && d && d->Thread == W32GetThread() && band_options)
+        defer_free(d);
+    UserLeave();
+    if (error)
+        W32SetLastError(error);
+    return result;
+}
+
+BOOL NTAPI NtUserEndDeferWindowPosEx(HANDLE hdwp, BOOL async)
+{
+    UserEnter();
+    DEFER_LIST *d = (DEFER_LIST *)UserLookup(hdwp, USER_TYPE_SETWINDOWPOS);
+    if (!d || d->Thread != W32GetThread()) {
+        UserLeave();
+        W32SetLastError(ERROR_INVALID_DWP_HANDLE_);
+        return FALSE;
+    }
+    /* the list leaves the handle table first, so a procedure called by a move cannot end it again. */
+    DEFER_POS *pos = d->Pos;
+    ULONG count = d->Count;
+    d->Pos = nullptr;
+    defer_free(d);
+    UserLeave();
+    (void)async;
+    for (ULONG i = 0; i < count; i++) {
+        /* every position is worked out from the window as it was, so of two for one window the last one counts. */
+        ULONG later = i + 1;
+        while (later < count && pos[later].Hwnd != pos[i].Hwnd)
+            later++;
+        if (later == count)
+            NtUserSetWindowPos(pos[i].Hwnd, pos[i].After, pos[i].X, pos[i].Y, pos[i].Cx, pos[i].Cy, pos[i].Flags);
+    }
+    W32Free(pos);
+    return TRUE;
+}
+
+void WndDeferThreadGone(W32THREAD *thread)
+{
+    DEFER_LIST *d = g_defer_lists;
+    while (d) {
+        DEFER_LIST *next = d->Next;
+        if (d->Thread == thread) defer_free(d);
+        d = next;
+    }
+}
+
 BOOL NTAPI NtUserEnableWindow(HWND hwnd, BOOL enable)
 {
     UserEnter();
@@ -3296,9 +3544,10 @@ static LONG_PTR set_long(WND *w, int index, LONG_PTR value, BOOL ansi, SIZE_T si
     LONG_PTR old;
     switch (index) {
     case GWLP_WNDPROC:
-        old = (LONG_PTR)w->Proc;
+        old = (LONG_PTR)CallProcShown(w->Class, w->Proc, w->Ansi, ansi != 0);
         w->Proc = (WNDPROC)value;
         w->Ansi = ansi != 0;
+        CallProcResolve((ULONG_PTR)value, &w->Proc, &w->Ansi);
         return old;
     case GWLP_HINSTANCE:
         old = (LONG_PTR)w->Instance;
@@ -3910,6 +4159,12 @@ ULONG_PTR NTAPI NtUserCallHwndParam(HWND hwnd, ULONG_PTR param, ULONG routine)
     if (!w && !((routine == MIME_HWNDPARAM_MAPPOINTS || routine == MIME_HWNDPARAM_DPICONVERT) && !hwnd))
         goto out;
     switch (routine) {
+    case MIME_HWNDPARAM_GETWINDOWPROC:
+        r = CallProcShown(w->Class, w->Proc, w->Ansi, param != 0);
+        break;
+    case MIME_HWNDPARAM_GETCLASSPROC:
+        r = CallProcShown(w->Class, ClassProc(w->Class, W32GetProcess()), w->Class->Ansi, param != 0);
+        break;
     case MIME_HWNDPARAM_GETWINDOWLONG: {
         BOOLEAN ok;
         r = (ULONG_PTR)get_long(w, (int)param, FALSE, &ok);

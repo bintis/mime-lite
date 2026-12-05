@@ -139,6 +139,23 @@ ULONG_PTR NTAPI NtUserCallOneParam(ULONG_PTR param, ULONG routine)
     W32THREAD *t = W32GetThread();
     ULONG_PTR r = 0;
     switch (routine) {
+    case MIME_ONEPARAM_GETLAYOUTID:
+        r = LayoutCurrentId();
+        break;
+    case MIME_ONEPARAM_RESOLVECALLPROC: {
+        MIME_CALLPROC_QUERY q;
+        if (NT_SUCCESS(MimeCopyFromUser(&q, (PVOID)param, sizeof(q)))) {
+            WNDPROC proc = nullptr;
+            BOOLEAN ansi = FALSE;
+            if (CallProcResolve((ULONG_PTR)q.Handle, &proc, &ansi)) {
+                q.Proc = (ULONG_PTR)proc;
+                q.Ansi = ansi;
+                r = NT_SUCCESS(MimeCopyToUser((PVOID)param, &q, sizeof(q)));
+            }
+        }
+        break;
+    }
+
     case MIME_ONEPARAM_GETSYSCOLOR:
         r = MetricsSysColor((int)param);
         break;

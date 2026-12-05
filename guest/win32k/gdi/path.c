@@ -742,7 +742,7 @@ static void fill_path(DC *dc, REGION *clip, RECT *dirty)
         RgnInit(&c);
         RgnCombine(&c, clip, &area, RGN_AND);
         if (!RgnIsEmpty(&c) && dc->State.Brush->Style != BS_NULL) {
-            DrawBrushRect(dc, &c, &c.Extents, dc->State.Brush, PATCOPY);
+            DrawShapeBrushRect(dc, &c, &c.Extents, dc->State.Brush, PATCOPY);
             RectUnion(dirty, dirty, &c.Extents);
         }
         RgnFree(&c);

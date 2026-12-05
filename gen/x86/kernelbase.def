@@ -748,6 +748,7 @@ EXPORTS
     IsValidLanguageGroup=_IsValidLanguageGroup@8
     IsValidLocale=_IsValidLocale@8
     IsValidLocaleName=_IsValidLocaleName@4
+    IsWow64GuestMachineSupported=_IsWow64GuestMachineSupported@8
     IsWow64Process2=_IsWow64Process2@12
     IsWow64Process=_IsWow64Process@8
     K32EmptyWorkingSet=_K32EmptyWorkingSet@4

@@ -405,6 +405,13 @@ static void cff_box_point(void *ctx, float x, float y, bool on_curve)
 
 static void cff_box_end(void *ctx) { (void)ctx; }
 
+static void cff_box_cubic(void *ctx, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+    cff_box_point(ctx, x1, y1, false);
+    cff_box_point(ctx, x2, y2, false);
+    cff_box_point(ctx, x3, y3, true);
+}
+
 /* the glyph's outline box in font units, zero for a glyph without one. */
 static BOOL glyph_box(const DwFontData *d, UINT16 glyph, int *x_min, int *y_min, int *x_max, int *y_max)
 {
@@ -414,7 +421,7 @@ static BOOL glyph_box(const DwFontData *d, UINT16 glyph, int *x_min, int *y_min,
         return FALSE;
     if (f->has_cff) {
         CffBoxCtx b = {0};
-        MimeTtfSink sink = {cff_box_point, cff_box_end, &b};
+        MimeTtfSink sink = {cff_box_point, cff_box_end, &b, cff_box_cubic};
         if (!mime_ttf_walk_outline(f, glyph, &sink) || !b.any)
             return FALSE;
         *x_min = (int)floor_f(b.min_x);

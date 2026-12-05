@@ -1379,3 +1379,251 @@ _NtRaiseHardError@24:
     movl $_Wow64SystemServiceCall, %edx
     calll *%edx
     retl $24
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCreatePort@12
+_NtAlpcCreatePort@12:
+    movl $0x007D, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcConnectPort@44
+_NtAlpcConnectPort@44:
+    movl $0x007B, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $44
+
+    .p2align 4, 0x90
+    .globl _NtAlpcConnectPortEx@44
+_NtAlpcConnectPortEx@44:
+    movl $0x007C, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $44
+
+    .p2align 4, 0x90
+    .globl _NtAlpcAcceptConnectPort@36
+_NtAlpcAcceptConnectPort@36:
+    movl $0x0079, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $36
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCreatePortSection@24
+_NtAlpcCreatePortSection@24:
+    movl $0x007E, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $24
+
+    .p2align 4, 0x90
+    .globl _NtAlpcDeletePortSection@12
+_NtAlpcDeletePortSection@12:
+    movl $0x0082, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCreateSectionView@12
+_NtAlpcCreateSectionView@12:
+    movl $0x0080, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcDeleteSectionView@12
+_NtAlpcDeleteSectionView@12:
+    movl $0x0084, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCreateSecurityContext@12
+_NtAlpcCreateSecurityContext@12:
+    movl $0x0081, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcDeleteSecurityContext@12
+_NtAlpcDeleteSecurityContext@12:
+    movl $0x0085, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcRevokeSecurityContext@12
+_NtAlpcRevokeSecurityContext@12:
+    movl $0x008D, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCreateResourceReserve@16
+_NtAlpcCreateResourceReserve@16:
+    movl $0x007F, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $16
+
+    .p2align 4, 0x90
+    .globl _NtAlpcDeleteResourceReserve@12
+_NtAlpcDeleteResourceReserve@12:
+    movl $0x0083, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcSendWaitReceivePort@32
+_NtAlpcSendWaitReceivePort@32:
+    movl $0x008E, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $32
+
+    .p2align 4, 0x90
+    .globl _NtAlpcCancelMessage@12
+_NtAlpcCancelMessage@12:
+    movl $0x007A, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcDisconnectPort@8
+_NtAlpcDisconnectPort@8:
+    movl $0x0086, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtAlpcImpersonateClientOfPort@12
+_NtAlpcImpersonateClientOfPort@12:
+    movl $0x0088, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcImpersonateClientContainerOfPort@12
+_NtAlpcImpersonateClientContainerOfPort@12:
+    movl $0x0087, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtAlpcOpenSenderProcess@24
+_NtAlpcOpenSenderProcess@24:
+    movl $0x0089, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $24
+
+    .p2align 4, 0x90
+    .globl _NtAlpcOpenSenderThread@24
+_NtAlpcOpenSenderThread@24:
+    movl $0x008A, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $24
+
+    .p2align 4, 0x90
+    .globl _NtAlpcQueryInformationMessage@24
+_NtAlpcQueryInformationMessage@24:
+    movl $0x008C, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $24
+
+    .p2align 4, 0x90
+    .globl _NtAlpcQueryInformation@20
+_NtAlpcQueryInformation@20:
+    movl $0x008B, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $20
+
+    .p2align 4, 0x90
+    .globl _NtAlpcSetInformation@16
+_NtAlpcSetInformation@16:
+    movl $0x008F, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $16
+
+    .p2align 4, 0x90
+    .globl _NtCreateWorkerFactory@40
+_NtCreateWorkerFactory@40:
+    movl $0x00D5, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $40
+
+    .p2align 4, 0x90
+    .globl _NtQueryInformationWorkerFactory@20
+_NtQueryInformationWorkerFactory@20:
+    movl $0x015B, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $20
+
+    .p2align 4, 0x90
+    .globl _NtSetInformationWorkerFactory@16
+_NtSetInformationWorkerFactory@16:
+    movl $0x01B1, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $16
+
+    .p2align 4, 0x90
+    .globl _NtShutdownWorkerFactory@8
+_NtShutdownWorkerFactory@8:
+    movl $0x01C7, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtReleaseWorkerFactoryWorker@4
+_NtReleaseWorkerFactoryWorker@4:
+    movl $0x017E, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtWorkerFactoryWorkerReady@4
+_NtWorkerFactoryWorkerReady@4:
+    movl $0x0001, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtWaitForWorkViaWorkerFactory@20
+_NtWaitForWorkViaWorkerFactory@20:
+    movl $0x01E6, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $20
+
+    .p2align 4, 0x90
+    .globl _NtSetInformationKey@16
+_NtSetInformationKey@16:
+    movl $0x01AA, %eax
+    movl $_Wow64SystemServiceCall, %edx
+    calll *%edx
+    retl $16

@@ -37,8 +37,8 @@ static void menu_item_width(HWND window, HDC dc) {
   inserted = inserted && InsertMenuItemW(menu, 1, TRUE, &item) && SetMenu(window, menu);
   RECT text, mixed;
   check(inserted && GetMenuItemRect(window, menu, 0, &text) && GetMenuItemRect(window, menu, 1, &mixed) &&
-            mixed.right - mixed.left == text.right - text.left + bitmap_width,
-        "menu bar uses the same text padding with and without a bitmap");
+            mixed.right - mixed.left == text.right - text.left + bitmap_width + 4,
+        "menu bar preserves shared padding plus required four-pixel bitmap/text gap");
   if (inserted)
     SetMenu(window, nullptr);
   if (menu)

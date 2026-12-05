@@ -1,5 +1,6 @@
 LIBRARY urlmon.dll
 EXPORTS
+    CoInternetCreateZoneManager@12
     CoInternetCombineIUri@20
     CoInternetCombineUrl@28
     CoInternetCompareUrl@12

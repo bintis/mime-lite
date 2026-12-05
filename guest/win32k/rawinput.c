@@ -737,7 +737,9 @@ UINT NTAPI NtUserGetRawInputDeviceInfo(HANDLE device, UINT command, PVOID user_d
                                              copy.Info.UsagePage, copy.Info.Usage};
         } else if (keyboard) {
             info.dwType = RIM_TYPEKEYBOARD;
-            info.keyboard = (RID_DEVICE_INFO_KEYBOARD){4, 0, 1, 12, 3, 101};
+            const KEYBOARD_ATTRIBUTES *a = KeyboardAttributes();
+            info.keyboard = (RID_DEVICE_INFO_KEYBOARD){a->KeyboardIdentifier.Type, a->KeyboardIdentifier.Subtype,
+                a->KeyboardMode, a->NumberOfFunctionKeys, a->NumberOfIndicators, a->NumberOfKeysTotal};
         } else {
             info.dwType = RIM_TYPEMOUSE;
             info.mouse = (RID_DEVICE_INFO_MOUSE){256, 5, 0, TRUE};

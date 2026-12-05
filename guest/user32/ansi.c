@@ -470,7 +470,7 @@ LRESULT UserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, ULONG
     WNDPROC proc = nullptr;
     BOOL proc_ansi = FALSE;
     BOOL direct = type == MIME_MSGCALL_SEND && UserDirectProc(hwnd, msg, TRUE, &proc, &proc_ansi);
-    if (direct && (!ansi || proc_ansi))
+    if (direct && (!ansi || (proc_ansi && !UserIsSystemProc(proc))))
         return UserCallDirect(proc, proc_ansi && !ansi, hwnd, msg, wparam, lparam);
     if (!ansi)
         return NtUserMessageCall(hwnd, msg, wparam, lparam, info, type, FALSE);
@@ -656,7 +656,7 @@ LRESULT UserCallProc(WNDPROC proc, BOOL proc_ansi, HWND hwnd, UINT msg, WPARAM w
 {
     if (!proc)
         return 0;
-    if (proc_ansi && msg < 0x400)
+    if (proc_ansi && !UserIsSystemProc(proc) && msg < 0x400)
         return call_ansi_proc(proc, hwnd, msg, wparam, lparam);
     return proc(hwnd, msg, wparam, lparam);
 }

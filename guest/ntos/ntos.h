@@ -1315,6 +1315,8 @@ void ObMakeTemporaryObject(PVOID object);
 typedef struct _ETHREAD {
     KTHREAD Tcb;
     CLIENT_ID Cid;
+    PVOID WorkerFactory; /* referenced until thread rundown */
+    BOOLEAN WorkerReady, WorkerWaited;
     PVOID StartAddress;
     PVOID Win32StartAddress;
     PVOID TopLevelIrp;          /* IoSetTopLevelIrp's, for file systems and filters. */
@@ -1512,6 +1514,15 @@ extern BOOLEAN KiTimelineOn;
 void NpfsDumpState(void);
 PVOID KiSatisfiedWaitObject(PKTHREAD thread);
 void KiDumpServiceCalls(void);
+void ExInitializeAlpc(void);
+void ExAlpcProcessExit(PEPROCESS process);
+void ExInitializeWorkerFactory(void);
+void ExWorkerFactoryThreadExit(PETHREAD thread);
+PVOID ExWorkerFactoryPacketQueued(PVOID factory);
+void ExWorkerFactoryCheck(PVOID factory);
+NTSTATUS IopRemoveCompletionPackets(PVOID port, PVOID out, ULONG count, PULONG removed, PLARGE_INTEGER timeout);
+LONG IopCompletionDepth(PVOID port);
+void IopBindCompletionFactory(PVOID port, PVOID factory, BOOLEAN bind);
 extern POBJECT_TYPE IoCompletionObjectType;
 PEPROCESS PspLookupProcess(HANDLE pid);
 PETHREAD PspLookupThread(HANDLE tid);
@@ -1933,6 +1944,7 @@ typedef struct CON_STARTUP {
 MIME_CONSOLE *ConsoleCreateWindow(const CON_STARTUP *startup);
 void ConsoleStartHost(MIME_CONSOLE *console, PEPROCESS parent);
 NTSTATUS PsStartConsoleHost(PEPROCESS parent, ULONG64 console, PULONG pid);
+NTSTATUS PsStartHardErrorBox(PVOID request, USHORT size, PEPROCESS *process, PETHREAD *thread);
 void ConsoleSetHint(PEPROCESS process, MIME_CONSOLE *console);
 void ConsoleInitialTitle(MIME_CONSOLE *console, PCUNICODE_STRING title);
 MIME_CONSOLE *ConsoleOfPtyHandle(HANDLE handle);

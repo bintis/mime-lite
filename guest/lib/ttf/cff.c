@@ -357,7 +357,14 @@ static void curve_to(CffCtx *c, float dx1, float dy1, float dx2, float dy2, floa
     float x1 = x0 + dx1, y1 = y0 + dy1;
     float x2 = x1 + dx2, y2 = y1 + dy2;
     float x3 = x2 + dx3, y3 = y2 + dy3;
-    emit_cubic(c, x0, y0, x1, y1, x2, y2, x3, y3, 0);
+    if (c->sink->cubic) {
+        if (c->points <= CFF_MAX_POINTS - 3) {
+            c->points += 3;
+            c->sink->cubic(c->sink->ctx, x1, y1, x2, y2, x3, y3);
+        }
+    } else {
+        emit_cubic(c, x0, y0, x1, y1, x2, y2, x3, y3, 0);
+    }
     c->x = x3;
     c->y = y3;
 }

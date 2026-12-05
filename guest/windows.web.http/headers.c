@@ -254,6 +254,33 @@ WCHAR *HttpHeadersText(HEADERS *h)
     return text;
 }
 
+/* The caller holds the source and destination locks, and the destination is empty. */
+static HRESULT copy_entries(HEADERS *to, const HEADERS *from)
+{
+    if (!from->Count)
+        return S_OK;
+    ENTRY *entries = HeapAlloc(GetProcessHeap(), 0, from->Count * sizeof(*entries));
+    if (!entries)
+        return E_OUTOFMEMORY;
+    for (UINT32 i = 0; i < from->Count; ++i) {
+        const ENTRY *src = &from->Entries[i];
+        entries[i] = (ENTRY){copy(src->Name, wcslen(src->Name)), copy(src->Value, wcslen(src->Value)), src->Hash};
+        if (!entries[i].Name || !entries[i].Value) {
+            for (UINT32 j = 0; j <= i; ++j) {
+                HeapFree(GetProcessHeap(), 0, entries[j].Name);
+                HeapFree(GetProcessHeap(), 0, entries[j].Value);
+            }
+            HeapFree(GetProcessHeap(), 0, entries);
+            return E_OUTOFMEMORY;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, to->Entries);
+    to->Entries = entries;
+    to->Count = to->Capacity = from->Count;
+    to->Bins = from->Bins;
+    return S_OK;
+}
+
 HRESULT HttpHeadersMerge(HEADERS *to, HEADERS *from)
 {
     if (to == from)
@@ -261,10 +288,16 @@ HRESULT HttpHeadersMerge(HEADERS *to, HEADERS *from)
     HRESULT hr = S_OK;
     AcquireSRWLockShared(&from->Lock);
     AcquireSRWLockExclusive(&to->Lock);
-    for (UINT32 i = 0; i < from->Count && SUCCEEDED(hr); i++) {
-        ENTRY *e = &from->Entries[i];
-        if (find(to, e->Name, wcslen(e->Name)) < 0)
-            hr = put_value(to, e->Name, wcslen(e->Name), e->Value, wcslen(e->Value), FALSE, nullptr);
+    if (!to->Count) {
+        hr = copy_entries(to, from);
+    } else {
+        /* Insertion prepends to a bucket. Traverse defaults back to front to retain their relative order. */
+        for (UINT32 i = from->Count; i && SUCCEEDED(hr); --i) {
+            ENTRY *e = &from->Entries[i - 1];
+            SIZE_T length = wcslen(e->Name);
+            if (find(to, e->Name, length) < 0)
+                hr = put_value(to, e->Name, length, e->Value, wcslen(e->Value), FALSE, nullptr);
+        }
     }
     ReleaseSRWLockExclusive(&to->Lock);
     ReleaseSRWLockShared(&from->Lock);
@@ -637,13 +670,11 @@ static HRESULT STDMETHODCALLTYPE headers_append(void *This, HSTRING name, HSTRIN
     }
     if (!is_token(name_text, n))
         return E_INVALIDARG;
-    if (single_valued(name_text, n)) {
-        WCHAR *present = HttpHeadersFind(h, name_text);
-        HeapFree(GetProcessHeap(), 0, present);
-        if (present)
-            return E_ILLEGAL_METHOD_CALL;
-    }
-    return HttpHeadersAppend(h, name_text, n, value_text, v);
+    AcquireSRWLockExclusive(&h->Lock);
+    HRESULT hr = single_valued(name_text, n) && find(h, name_text, n) >= 0 ? E_ILLEGAL_METHOD_CALL :
+                 put_value(h, name_text, n, value_text, v, TRUE, nullptr);
+    ReleaseSRWLockExclusive(&h->Lock);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE headers_try_append(void *This, HSTRING name, HSTRING value, BOOLEAN *out)
@@ -1402,11 +1433,8 @@ static HRESULT view_new(HEADERS *h, void **out)
     WrtAgileInit(&v->Object, &g_view_class, vtables);
     InitializeSRWLock(&v->Lock);
     v->Kind = h->Kind;
-    HRESULT hr = S_OK;
     AcquireSRWLockShared(&h->Lock);
-    for (UINT32 i = 0; i < h->Count && SUCCEEDED(hr); i++)
-        hr = put_value(v, h->Entries[i].Name, wcslen(h->Entries[i].Name), h->Entries[i].Value,
-                       wcslen(h->Entries[i].Value), FALSE, nullptr);
+    HRESULT hr = copy_entries(v, h);
     ReleaseSRWLockShared(&h->Lock);
     if (FAILED(hr)) {
         WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&v->Object));

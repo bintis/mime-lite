@@ -827,13 +827,14 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
         /* The array elements and each UNICODE_STRING contain 32-bit pointers.
          * Read via the kernel so invalid descriptors return a status, not a
          * translator exception. String contents are captured by the service. */
-        if (a[1] > 4)
+        const ULONG count_limit = (a[0] & ~0x10000000u) == 0xc000021du ? 5 : 4;
+        if (a[1] > count_limit)
             return STATUS_INVALID_PARAMETER_2;
         if (a[4] > 8)
             return STATUS_INVALID_PARAMETER_4;
-        ULONG narrow[4] = {0};
-        ULONG_PTR values[4] = {0};
-        UNICODE_STRING strings[4] = {0};
+        ULONG narrow[5] = {0};
+        ULONG_PTR values[5] = {0};
+        UNICODE_STRING strings[5] = {0};
         if (a[1]) {
             status = NtReadVirtualMemory(NtCurrentProcess(), pointer32(a[3]), narrow, a[1] * sizeof(ULONG), nullptr);
             if (!NT_SUCCESS(status))
@@ -1266,6 +1267,44 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
     case MIME_SVC_NtDelayExecution:
         return NtDelayExecution(a[0], pointer32(a[1]));
 
+    case MIME_SVC_NtAlpcCreatePort:
+    case MIME_SVC_NtAlpcConnectPort:
+    case MIME_SVC_NtAlpcConnectPortEx:
+    case MIME_SVC_NtAlpcAcceptConnectPort:
+    case MIME_SVC_NtAlpcCreatePortSection:
+    case MIME_SVC_NtAlpcDeletePortSection:
+    case MIME_SVC_NtAlpcCreateSectionView:
+    case MIME_SVC_NtAlpcDeleteSectionView:
+    case MIME_SVC_NtAlpcCreateSecurityContext:
+    case MIME_SVC_NtAlpcDeleteSecurityContext:
+    case MIME_SVC_NtAlpcRevokeSecurityContext:
+    case MIME_SVC_NtAlpcCreateResourceReserve:
+    case MIME_SVC_NtAlpcDeleteResourceReserve:
+    case MIME_SVC_NtAlpcSendWaitReceivePort:
+    case MIME_SVC_NtAlpcCancelMessage:
+    case MIME_SVC_NtAlpcDisconnectPort:
+    case MIME_SVC_NtAlpcImpersonateClientOfPort:
+    case MIME_SVC_NtAlpcImpersonateClientContainerOfPort:
+    case MIME_SVC_NtAlpcOpenSenderProcess:
+    case MIME_SVC_NtAlpcOpenSenderThread:
+    case MIME_SVC_NtAlpcQueryInformationMessage:
+    case MIME_SVC_NtAlpcQueryInformation:
+    case MIME_SVC_NtAlpcSetInformation:
+        return Mx32AlpcCall(number, a);
+    case MIME_SVC_NtCreateWorkerFactory:
+        oa = attributes32(a[2], &name);
+        if (!a[0]) return STATUS_ACCESS_VIOLATION;
+        *(volatile ULONG *)pointer32(a[0]) = *(volatile ULONG *)pointer32(a[0]);
+        status = NtCreateWorkerFactory(&handle, a[1], a[2] ? &oa : nullptr, handle32(a[3]), handle32(a[4]),
+                                       pointer32(a[5]), pointer32(a[6]), a[7], a[8], a[9]);
+        return handle_out(status, a[0], handle);
+    case MIME_SVC_NtQueryInformationWorkerFactory:
+    case MIME_SVC_NtSetInformationWorkerFactory:
+    case MIME_SVC_NtShutdownWorkerFactory:
+    case MIME_SVC_NtReleaseWorkerFactoryWorker:
+    case MIME_SVC_NtWorkerFactoryWorkerReady:
+    case MIME_SVC_NtWaitForWorkViaWorkerFactory:
+        return Mx32WorkerFactoryCall(number, a);
     /* completion ports: keys and contexts are pointer sized, zero extended and narrowed back. */
     case MIME_SVC_NtCreateIoCompletion:
         oa = attributes32(a[2], &name);
@@ -1515,6 +1554,7 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
     case MIME_SVC_NtOpenKey:
     case MIME_SVC_NtOpenKeyEx:
     case MIME_SVC_NtCreateKey: {
+        if ((a[1] & 0x300) == 0x300) return STATUS_INVALID_PARAMETER;
         oa = attributes32(a[2], &name);
         if (number == MIME_SVC_NtCreateKey) {
             UNICODE_STRING klass = a[4] ? string32(a[4]) : (UNICODE_STRING){0};
@@ -1533,6 +1573,8 @@ NTSTATUS Mx32SystemCall(ULONG number, const ULONG *a)
                              a[5], &handle, nullptr);
         return a[6] ? handle_out(status, a[6], handle) : status;
     }
+    case MIME_SVC_NtSetInformationKey:
+        return NtSetInformationKey(handle32(a[0]), a[1], pointer32(a[2]), a[3]);
     case MIME_SVC_NtQueryKey:
         return NtQueryKey(handle32(a[0]), a[1], pointer32(a[2]), a[3], pointer32(a[4]));
     case MIME_SVC_NtQueryValueKey:

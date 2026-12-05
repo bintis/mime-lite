@@ -10,8 +10,12 @@
 
 #include "actxprxy/ps.h"
 
+static HINSTANCE g_instance;
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
+    if (reason == DLL_PROCESS_ATTACH)
+        g_instance = instance;
     return TRUE;
 }
 
@@ -27,10 +31,10 @@ DECLSPEC_EXPORT HRESULT WINAPI DllCanUnloadNow(void)
 
 DECLSPEC_EXPORT HRESULT WINAPI DllRegisterServer(void)
 {
-    return actxps_DllRegisterProxy(GetModuleHandleW(nullptr));
+    return actxps_DllRegisterProxy(g_instance);
 }
 
 DECLSPEC_EXPORT HRESULT WINAPI DllUnregisterServer(void)
 {
-    return actxps_DllUnregisterProxy(GetModuleHandleW(nullptr));
+    return actxps_DllUnregisterProxy(g_instance);
 }

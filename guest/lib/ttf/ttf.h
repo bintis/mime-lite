@@ -101,6 +101,12 @@ typedef struct MimeTtfRenderParams {
     const struct MimeTtfHinter *hinter;
     /* samples per pixel across and down for the scan converter, below 2 means one. shifts are in samples. */
     int over_x, over_y;
+    /*
+     * the simulated bold of windows, strengths in pixels across and up, done on the outline after hinting. without a
+     * hinter the outline goes through the allocator, and the matrix is not emboldened.
+     */
+    int bold_x, bold_y;
+    const MimeAllocator *bold_alloc;
 } MimeTtfRenderParams;
 
 /* number of faces in a font file, 1 for a plain ttf, 0 if unrecognized. */
@@ -133,7 +139,11 @@ unsigned mime_ttf_ltsh_threshold(const MimeTtfFont *font, uint16_t glyph);
 
 /* VDMX ascent and descent extremes in pixels for an aspect ratio and ppem, false when the table has none. */
 bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, int *y_max, int *y_min);
+/* the first ppem of the VDMX table whose ascent and descent make a cell of the height, as the windows driver looks. */
+bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int height, int *ppem, int *y_max, int *y_min);
 
+/* whether the head flags say the instructions neither depend on the size nor change the advances, which then scale. */
+bool mime_ttf_linear_advances(const MimeTtfFont *font);
 /* gasp behavior flags for a ppem, 0xffff when the table is absent. */
 unsigned mime_ttf_gasp(const MimeTtfFont *font, int ppem);
 /* whether the gasp table has one of the flags at any size, true when the table is absent. */
@@ -215,9 +225,22 @@ typedef struct MimeTtfBitmap {
 
 void mime_ttf_bitmap_free(const MimeAllocator *alloc, MimeTtfBitmap *bitmap);
 
+/*
+ * the simulated bold windows gives the bitmaps it scans, sbit_Embolden: each sample also turns on the dx to its right
+ * and the dy above it, and the box grows by as much.
+ */
+bool mime_ttf_bitmap_embolden(const MimeAllocator *alloc, MimeTtfBitmap *bitmap, int dx, int dy);
+
 /* the scan converted samples, 1 for on, in the tight box of the samples that are on. an empty glyph has an empty box. */
 bool mime_ttf_scan_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph,
                           const MimeTtfRenderParams *params, const MimeTtfScan *scan, MimeTtfBitmap *out);
+
+/*
+ * gray glyphs as GDI makes them: the outline is scanned over samples across and down a pixel, and each pixel is the
+ * count of its samples that are on. a simulated bold adds up the counts of its neighbors. the box is in pixels.
+ */
+bool mime_ttf_gray_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph,
+                          const MimeTtfRenderParams *params, int over, const MimeTtfScan *scan, MimeTtfBitmap *out);
 
 /*
  * ClearType glyphs: the outline is scanned six samples across a pixel, and one or five down, then each of the three
@@ -243,6 +266,8 @@ enum {
     MIME_TTF_HINT_SUBPIXEL = 8,
     MIME_TTF_HINT_SYMMETRIC = 16,
     MIME_TTF_HINT_GRAY_CLEARTYPE = 32,
+    MIME_TTF_HINT_KEEP_CVT = 64, /* a control value a glyph program writes stays for the glyphs after it. */
+    MIME_TTF_HINT_BOLD = 128,    /* the compatible widths are those of a simulated bold. */
 };
 
 /* GETINFO version override in the upper bits of the flags, 0 for the default. */

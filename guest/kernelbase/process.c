@@ -1487,6 +1487,22 @@ HRESULT WINAPI GetMachineTypeAttributes(USHORT machine, MACHINE_ATTRIBUTES *attr
     return S_OK;
 }
 
+/* whether a program of the machine runs here, the user mode translation the attributes describe. */
+DECLSPEC_EXPORT BOOL WINAPI IsWow64GuestMachineSupported(USHORT machine, BOOL *supported)
+{
+    if (!supported) {
+        KbSetError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    MACHINE_ATTRIBUTES attributes;
+    if (FAILED(GetMachineTypeAttributes(machine, &attributes))) {
+        KbSetError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *supported = (attributes & UserEnabled) != 0;
+    return TRUE;
+}
+
 /*
  * sets the machine the thread's guest code targets, the process machine by default, and returns the previous one.
  * Guess: the setting is per process here, not per thread.

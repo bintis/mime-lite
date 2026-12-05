@@ -483,3 +483,16 @@ BOOL NTAPI NtUserLogicalToPhysicalPoint(HWND hwnd, POINT *point)
 {
     return window_point(hwnd, point, FALSE);
 }
+
+BOOL NTAPI NtUserEnableNonClientDpiScaling(HWND hwnd)
+{
+    return (BOOL)NtUserCallHwndParam(hwnd,0,MIME_HWNDPARAM_ENABLENCDPI);
+}
+BOOL NTAPI NtUserIsTopLevelWindow(HWND hwnd)
+{
+    UserEnter();WND *w=WndLookup(hwnd);BOOL yes=w && WndIsTopLevel(w);UserLeave();return yes;
+}
+BOOL NTAPI NtUserSetDialogControlDpiChangeBehavior(HWND hwnd,ULONG mask,ULONG values)
+{
+    return (BOOL)NtUserCallHwndParam(hwnd,((ULONG_PTR)values<<8)|(mask&0xff),MIME_HWNDPARAM_CONTROLDPIBEHAVIOR);
+}

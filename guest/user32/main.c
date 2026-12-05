@@ -244,8 +244,10 @@ static void initialize_process(void)
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    if (reason == DLL_THREAD_DETACH)
+    if (reason == DLL_THREAD_DETACH) {
         UserFreeDeferThread(GetCurrentThreadId());
+        UserFreeContextThread(GetCurrentThreadId());
+    }
     if (reason == DLL_PROCESS_ATTACH) {
         User32Instance = instance;
         /* a process without the win32k system calls loads user32 and connects to nothing. */

@@ -2683,11 +2683,11 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         }
         break;
     case FDC_RADIO: {
-        int n = 0;
         control->Label = make_child(dialog, L"Static", control->Text ? control->Text : L"", SS_LEFT | SS_NOPREFIX, 0, -1);
-        for (struct _FD_ITEM *item = control->Items; item; item = item->Next, n++) {
+        for (struct _FD_ITEM *item = control->Items; item; item = item->Next) {
+            DWORD group = item == control->Items ? WS_GROUP : 0;
             item->Window = make_child(dialog, L"Button", item->Text ? item->Text : L"",
-                                      BS_AUTORADIOBUTTON | WS_TABSTOP | (n ? 0 : WS_GROUP), 0, id + 1 + n);
+                                      BS_AUTORADIOBUTTON | WS_TABSTOP | group, 0, id);
             if (control->HasSelection && item->Id == control->Selected)
                 SendMessageW(item->Window, BM_SETCHECK, BST_CHECKED, 0);
         }
@@ -2827,11 +2827,9 @@ HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
         SendMessageW(control->Window, CB_SETITEMDATA, at, item_id);
     }
     if (dialog->Hwnd && control->Kind == FDC_RADIO) {
-        int n = 0, id_base = control_command_id(dialog, control);
-        for (struct _FD_ITEM *i = control->Items; i; i = i->Next)
-            n++;
-        item->Window = make_child(dialog, L"Button", text ? text : L"", BS_AUTORADIOBUTTON | WS_TABSTOP | (n == 1 ? WS_GROUP : 0),
-                                  0, id_base + n);
+        DWORD group = item == control->Items ? WS_GROUP : 0;
+        item->Window = make_child(dialog, L"Button", text ? text : L"", BS_AUTORADIOBUTTON | WS_TABSTOP | group,
+                                  0, control_command_id(dialog, control));
         SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
     }
     return S_OK;
@@ -2860,6 +2858,10 @@ HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item_id)
     if (!item)
         return E_INVALIDARG;
     *p = item->Next;
+    if (control->Kind == FDC_RADIO && p == &control->Items && *p && (*p)->Window) {
+        HWND first = (*p)->Window;
+        SetWindowLongW(first, GWL_STYLE, GetWindowLongW(first, GWL_STYLE) | WS_GROUP);
+    }
     if (control->Kind == FDC_COMBO && combo_row(control, item_id) >= 0)
         SendMessageW(control->Window, CB_DELETESTRING, combo_row(control, item_id), 0);
     if (control->HasSelection && control->Selected == item_id)
@@ -4275,9 +4277,9 @@ static void drop_menu(FILEDLG *dialog, FD_CONTROL *control)
         }
 }
 
-static void on_control_command(FILEDLG *dialog, int id, int code)
+static void on_control_command(FILEDLG *dialog, int id, int code, HWND sender)
 {
-    int n = (id - IDC_CUSTOM_BASE) / 64, sub = (id - IDC_CUSTOM_BASE) % 64;
+    int n = (id - IDC_CUSTOM_BASE) / 64;
     FD_CONTROL *control = dialog->Controls;
     while (control && n--)
         control = control->Next;
@@ -4306,10 +4308,9 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
         }
         break;
     case FDC_RADIO:
-        if (code == BN_CLICKED && sub >= 1) {
-            int index = 1;
-            for (struct _FD_ITEM *item = control->Items; item; item = item->Next, index++)
-                if (index == sub) {
+        if (code == BN_CLICKED && sender) {
+            for (struct _FD_ITEM *item = control->Items; item; item = item->Next)
+                if (item->Window == sender) {
                     control->Selected = item->Id;
                     control->HasSelection = TRUE;
                     dialog->ControlHandler(dialog, dialog->ControlContext, 2, control->Id, item->Id, FALSE);
@@ -4753,7 +4754,7 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
             return TRUE;
         default:
             if (id >= IDC_CUSTOM_BASE)
-                on_control_command(dialog, id, code);
+                on_control_command(dialog, id, code, (HWND)lparam);
             return FALSE;
         }
     }

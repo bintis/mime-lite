@@ -63,6 +63,9 @@ void DcResetState(DC *dc)
     RgnClear(&s->MetaRgn);
     s->HasMeta = FALSE;
     s->MiterLimit = 10.0f;
+    select_unref(s->ColorSpace);
+    s->ColorSpace = nullptr;
+    s->IcmMode = 0;
 }
 
 void DcSelectDefaults(DC *dc)
@@ -132,6 +135,7 @@ static void free_saved(DC *dc)
         select_unref(&sv->State.Brush->Header);
         select_unref(&sv->State.Pen->Header);
         select_unref(&sv->State.Font->Header);
+        select_unref(sv->State.ColorSpace);
         RgnFree(&sv->State.ClipRgn);
         RgnFree(&sv->State.MetaRgn);
         W32Free(sv);
@@ -161,6 +165,7 @@ void DcFree(DC *dc)
     select_unref(&dc->State.Brush->Header);
     select_unref(&dc->State.Pen->Header);
     select_unref(&dc->State.Font->Header);
+        select_unref(dc->State.ColorSpace);
     if ((dc->Flags & DC_MEMORY) && dc->Surface)
         select_unref(&dc->Surface->Header);
     if (dc->DefaultBitmap)
@@ -431,11 +436,13 @@ HDC NTAPI NtGdiCreateMetafileDC(HDC hdc)
     DC *dc = ref ? DcCreate(DC_METAFILE) : nullptr;
     HDC result = nullptr;
     if (dc) {
+        dc->Header.Handle = (HANDLE)((ULONG_PTR)dc->Header.Handle | 0x200000);
         dc->Dpi = ref->Dpi;
         dc->Awareness = ref->Awareness;
         /* a printer measures the mapping modes in its own pixels. */
         dc->VirtualPixels = ref->VirtualPixels;
         dc->VirtualMm = ref->VirtualMm;
+        dc->VirtualUm = ref->VirtualUm;
         RECT all = {0, 0, W32Display.Width, W32Display.Height};
         RgnSetRect(&dc->VisRgn, &all);
         result = (HDC)dc->Header.Handle;
@@ -625,6 +632,7 @@ static BOOL set_map_mode(DC *dc, int mode, DWORD *old)
             py = dc->VirtualPixels.cy;
             mx = dc->VirtualMm.cx;
             my = dc->VirtualMm.cy;
+            if (dc->VirtualUm.cx) { mx=dc->VirtualUm.cx;my=dc->VirtualUm.cy;virt=FALSE; }
         } else {
             px = DpiScale(W32Display.Width, W32SystemDpi(), DpiScaleOf(dc->Awareness));
             py = DpiScale(W32Display.Height, W32SystemDpi(), DpiScaleOf(dc->Awareness));
@@ -856,6 +864,12 @@ BOOL NTAPI NtGdiGetDCDword(HDC hdc, UINT index, DWORD *result)
     if (dc) {
         DC_STATE *s = &dc->State;
         switch (index) {
+        case MIME_DCDW_OBJECTTYPE:
+            v=(dc->Flags & DC_METAFILE) ? OBJ_ENHMETADC : (dc->Flags & DC_MEMORY) ? OBJ_MEMDC : OBJ_DC;
+            break;
+        case MIME_DCDW_ICM:
+            v = dc->State.IcmMode;
+            break;
         case MIME_DCDW_TEXTCOLOR:
             v = s->TextColor;
             break;
@@ -1095,6 +1109,11 @@ HANDLE NTAPI NtGdiGetDCObject(HDC hdc, int type)
     HANDLE h = nullptr;
     if (dc) {
         switch (type) {
+        case OBJ_COLORSPACE: {
+            GDI_OBJECT *o = dc->State.ColorSpace ? dc->State.ColorSpace : ColorSpaceStock();
+            h = o ? o->Handle : nullptr;
+            break;
+        }
         case OBJ_BRUSH:
             h = dc->State.Brush->Header.Handle;
             break;
@@ -1185,6 +1204,7 @@ HFONT NTAPI NtGdiSelectFont(HDC hdc, HFONT font)
     if (dc && f) {
         old = (HFONT)dc->State.Font->Header.Handle;
         select_unref(&dc->State.Font->Header);
+        select_unref(dc->State.ColorSpace);
         dc->State.Font = f;
         dc->Realized = nullptr;
         dc->RealizedFor = nullptr;
@@ -1213,6 +1233,7 @@ int NTAPI NtGdiSaveDC(HDC hdc)
             select_ref(&sv->State.Brush->Header);
             select_ref(&sv->State.Pen->Header);
             select_ref(&sv->State.Font->Header);
+        select_ref(sv->State.ColorSpace);
             sv->Next = dc->Saved;
             dc->Saved = sv;
             level = ++dc->SaveLevel;
@@ -1238,6 +1259,7 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
                     select_unref(&dc->State.Brush->Header);
                     select_unref(&dc->State.Pen->Header);
                     select_unref(&dc->State.Font->Header);
+        select_unref(dc->State.ColorSpace);
                     RgnFree(&dc->State.ClipRgn);
                     RgnFree(&dc->State.MetaRgn);
                     REGION saved_clip, saved_meta;
@@ -1256,6 +1278,7 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
                     select_unref(&sv->State.Brush->Header);
                     select_unref(&sv->State.Pen->Header);
                     select_unref(&sv->State.Font->Header);
+        select_unref(sv->State.ColorSpace);
                     RgnFree(&sv->State.ClipRgn);
                     RgnFree(&sv->State.MetaRgn);
                 }
@@ -1477,11 +1500,21 @@ BOOL NTAPI NtGdiFlush(void)
  */
 BOOL NTAPI NtGdiSetIcmMode(HDC hdc, ULONG kind, ULONG mode)
 {
-    UserEnter();
-    BOOL ok = DcLookup(hdc) != nullptr;
-    UserLeave();
-    (void)kind, (void)mode;
-    return ok;
+    /* The self-developed caller historically passed public ICM_ON (2). Keep
+       that alias while also accepting the native host/device/outside flags. */
+    if (kind == 1 && mode == 2) mode = 256;
+    UserEnter();DC *dc = DcLookup(hdc);BOOL ok = dc != nullptr;
+    if (dc) {
+        ULONG now = dc->State.IcmMode, high = now & 0xf0000000u, low = now & 0xff, by = now & 0xf00;
+        if (kind == 1 && !mode) { by = 0;low &= 0xf0; }
+        else if (kind == 1 && (mode == 256 || mode == 512 || mode == 1024)) {
+            by = mode;low = (low & 0xf0) | (mode == 512 ? 1 : (mode >> 8) & 15);
+        } else if (kind == 2) low = mode ? low | 0x20 : low & 0xdf;
+        else if ((kind == 3 || kind == 4) && (mode == 8 || mode == 16)) high = 0x20000000;
+        else ok = FALSE;
+        if (ok && kind != 4) dc->State.IcmMode = by | low | high | (now & 0xf000);
+    }
+    UserLeave();return ok;
 }
 
 /* ------------------------------------------------------------------ world transform */
@@ -1614,3 +1647,71 @@ BOOL NTAPI NtGdiSetPixelFormat(HDC hdc, int format)
         W32SetLastError(error);
     return !error;
 }
+
+BOOL NTAPI NtGdiGetDeviceCapsAll(HDC hdc, ULONG *user_caps)
+{
+    UserEnter();
+    BOOLEAN known = DcLookup(hdc) != nullptr;
+    UserLeave();
+    if (!known || !user_caps)
+        return FALSE;
+    static const int index[36] = {DRIVERVERSION, TECHNOLOGY, HORZSIZE, VERTSIZE, -1, -1, HORZRES, VERTRES,
+                                  BITSPIXEL, PLANES, NUMPENS, NUMFONTS, NUMCOLORS, RASTERCAPS, ASPECTX, ASPECTY,
+                                  ASPECTXY, LOGPIXELSX, LOGPIXELSY, SIZEPALETTE, COLORRES, PHYSICALWIDTH,
+                                  PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, TEXTCAPS, VREFRESH,
+                                  DESKTOPHORZRES, DESKTOPVERTRES, BLTALIGNMENT, -1, -1, -1, -1, SHADEBLENDCAPS,
+                                  COLORMGMTCAPS};
+    ULONG caps[36] = {};
+    for (int i = 0; i < 36; i++)
+        if (index[i] >= 0)
+            caps[i] = (ULONG)NtGdiGetDeviceCaps(hdc, index[i]);
+    /* the micrometers measured as windows does: 1280 pixels at 96 dpi are 338666. */
+    if (caps[17] && caps[18]) {
+        caps[4] = (ULONG)W32MulDiv((LONG)caps[6], 25400, (LONG)caps[17]);
+        caps[5] = (ULONG)W32MulDiv((LONG)caps[7], 25400, (LONG)caps[18]);
+    }
+    return NT_SUCCESS(MimeCopyToUser(user_caps, caps, sizeof(caps)));
+}
+
+
+int NTAPI NtGdiConvertMetafileRect(HDC hdc, RECT *user_rect)
+{
+    RECT r;
+    if (!NT_SUCCESS(MimeCopyFromUser(&r, user_rect, sizeof(r)))) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    int kind = 0;
+    if (dc) {
+        DcLogicalToDevice(dc, &r.left, &r.top);
+        DcLogicalToDevice(dc, &r.right, &r.bottom);
+        r = (RECT){W32Min(r.left,r.right),W32Min(r.top,r.bottom),W32Max(r.left,r.right),W32Max(r.top,r.bottom)};
+        r.right--;
+        r.bottom--;
+        kind = r.right < r.left || r.bottom < r.top ? 1 : 2;
+        DcDeviceToLogical(dc, &r.left, &r.top);
+        DcDeviceToLogical(dc, &r.right, &r.bottom);
+    }
+    UserLeave();
+    if (!kind || !NT_SUCCESS(MimeCopyToUser(user_rect, &r, sizeof(r)))) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return kind;
+}
+
+/* SetSizeDevice: the size of the virtual device in micrometers, which playing an enhanced metafile sets. */
+BOOL NTAPI NtGdiSetSizeDevice(HDC hdc, int cx, int cy)
+{
+    if (!cx || !cy)
+        return FALSE;
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    if (dc)
+        dc->VirtualUm = (SIZE){cx, cy};
+    UserLeave();
+    return dc != nullptr;
+}
+

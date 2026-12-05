@@ -83,3 +83,9 @@ EXPORTS
     ColorProfileGetDisplayDefault=_ColorProfileGetDisplayDefault@28 @234
     ColorProfileGetDisplayUserScope=_ColorProfileGetDisplayUserScope@16 @235
     ColorProfileGetDeviceCapabilities=_ColorProfileGetDeviceCapabilities@24 @236
+    InternalGetDeviceConfig=_InternalGetDeviceConfig@24
+    InternalSetDeviceGammaRamp=_InternalSetDeviceGammaRamp@12 @203
+    InternalGetAppliedGammaRamp=_InternalGetAppliedGammaRamp@8 @205
+    InternalGetDeviceGammaCapability=_InternalGetDeviceGammaCapability@4 @206
+    InternalGetAppliedGDIGammaRamp=_InternalGetAppliedGDIGammaRamp@8 @207
+    InternalSetDeviceGDIGammaRamp=_InternalSetDeviceGDIGammaRamp@12 @208

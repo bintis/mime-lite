@@ -257,10 +257,10 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
     BOOL right = (style & BS_LEFTTEXT) != 0;
     br.left = right ? client->right - box.cx : client->left;
     br.right = br.left + box.cx;
+    SIZE digit = {};
+    GetTextExtentPoint32W(dc, L"0", 1, &digit);
     br.top = client->top + (client->bottom - client->top - box.cy) / 2;
     if ((style & BS_VCENTER) == BS_TOP || (style & BS_VCENTER) == BS_BOTTOM) {
-        SIZE digit = {};
-        GetTextExtentPoint32W(dc, L"0", 1, &digit);
         int line = digit.cy + digit.cy / 4;
         br.top = (style & BS_VCENTER) == BS_TOP ? client->top + (line - box.cy) / 2
                                                : client->bottom - line + (line - box.cy) / 2;
@@ -275,9 +275,9 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
             FillRect(dc, &in, GetSysColorBrush(COLOR_WINDOWTEXT));
         }
     }
-    /* the label starts a theme defined gap after the box, 3 pixels at 96 dpi. */
+    /* Button_CalcRect separates the box and its label by half a digit. */
     RECT text = *client;
-    int gap = UserMulDiv(3, (int)dpi, 96);
+    int gap = digit.cx / 2;
     if (right)
         text.right = br.left - gap;
     else
@@ -286,22 +286,64 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
     UINT flags = text_flags(hwnd, b, 0);
     if (!(style & BS_CENTER))
         flags = (flags & ~(DT_CENTER | DT_RIGHT)) | DT_LEFT;
-    draw_label(hwnd, b, dc, &text, flags, color);
-    if (focused && !(b->UiState & UISF_HIDEFOCUS)) {
-        LPWSTR label = window_text(hwnd);
-        if (label) {
-            RECT calc = text;
-            DrawTextW(dc, label, -1, &calc, (flags & ~(DT_VCENTER | DT_CENTER | DT_RIGHT)) | DT_CALCRECT);
-            int h = calc.bottom - calc.top;
-            calc.top = text.top + (text.bottom - text.top - h) / 2;
-            calc.bottom = calc.top + h;
-            InflateRect(&calc, 1, 0);
-            if (calc.right > client->right)
-                calc.right = client->right;
-            UserDrawFocusRect(dc, &calc);
-            UserFree(label);
-        }
+    LPWSTR label = window_text(hwnd);
+    SIZE picture = {};
+    BOOL image = b->Image && image_size(b->Image, b->ImageType, &picture);
+    BOOL words = label && label[0] && !(image && (style & (BS_ICON | BS_BITMAP)));
+    RECT measured = text;
+    if (image && words)
+        measured.right -= picture.cx + gap;
+    int width = 0, height = 0;
+    if (words) {
+        DrawTextW(dc, label, -1, &measured,
+                  (flags & ~(DT_VCENTER | DT_BOTTOM | DT_CENTER | DT_RIGHT)) | DT_CALCRECT);
+        width = measured.right - measured.left;
+        height = measured.bottom - measured.top;
     }
+    if (image) {
+        width += picture.cx + (words ? gap : 0);
+        if (height < picture.cy)
+            height = picture.cy;
+    }
+    if (width && height) {
+        if (height < box.cy)
+            text.top = br.top;
+        else if (flags & DT_VCENTER)
+            text.top += (text.bottom - text.top - height) / 2;
+        else if (flags & DT_BOTTOM)
+            text.top = text.bottom - height;
+        TEXTMETRICW tm = {};
+        if (words && GetTextMetricsW(dc, &tm) && !tm.tmInternalLeading)
+            text.top += GetSystemMetrics(SM_CYBORDER);
+        text.bottom = text.top + height;
+        if (flags & DT_CENTER)
+            text.left += (text.right - text.left - width) / 2;
+        else if (flags & DT_RIGHT)
+            text.left = text.right - width;
+        text.right = text.left + width;
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, client->left, client->top, client->right, client->bottom);
+        RECT content = text;
+        if (image) {
+            RECT r = {content.left, content.top + (height - picture.cy) / 2,
+                      content.left + picture.cx, content.top + (height + picture.cy) / 2};
+            draw_image(hwnd, b, dc, &r);
+            content.left += picture.cx + gap;
+        }
+        if (words) {
+            SetTextColor(dc, color);
+            SetBkMode(dc, TRANSPARENT);
+            DrawTextW(dc, label, -1, &content, flags & ~(DT_VCENTER | DT_BOTTOM | DT_CENTER | DT_RIGHT));
+        }
+        if (focused && !(b->UiState & UISF_HIDEFOCUS)) {
+            RECT focus = text;
+            InflateRect(&focus, 1, 1);
+            IntersectRect(&focus, &focus, client);
+            UserDrawFocusRect(dc, &focus);
+        }
+        RestoreDC(dc, saved);
+    }
+    UserFree(label);
 }
 
 static void paint_group(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL disabled)

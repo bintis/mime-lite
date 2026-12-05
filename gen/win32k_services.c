@@ -9,6 +9,41 @@
 typedef struct { void *Routine; unsigned char StackArgs, Implemented; unsigned short Reserved; } SERVICE;
 void NtGdiAbortPath(void);
 void NtUserGetCursor(void);
+void NtUserBeginDeferWindowPos(void);
+void NtUserDeferWindowPosAndBand(void);
+void NtUserEndDeferWindowPosEx(void);
+void NtGdiExtFloodFill(void);
+void NtGdiGetRasterizerCaps(void);
+void NtUserGetKeyboardType(void);
+void NtUserMapVirtualKeyEx(void);
+void NtUserToUnicodeEx(void);
+void NtUserVkKeyScanEx(void);
+void NtUserGetKeyNameText(void);
+void NtUserActivateKeyboardLayout(void);
+void NtUserUnloadKeyboardLayout(void);
+void NtUserGetKeyboardLayout(void);
+void NtUserGetKeyboardLayoutList(void);
+void NtUserLoadKeyboardLayoutEx(void);
+void NtGdiCreateColorSpace(void);
+void NtGdiDeleteColorSpace(void);
+void NtGdiSetColorSpace(void);
+void NtGdiCreateClientObj(void);
+void NtGdiDeleteClientObj(void);
+void NtGdiGetDeviceCapsAll(void);
+void NtGdiConvertMetafileRect(void);
+void NtGdiSetSizeDevice(void);
+void NtUserEnableNonClientDpiScaling(void);
+void NtUserIsTopLevelWindow(void);
+void NtUserSetDialogControlDpiChangeBehavior(void);
+void NtUserEnableMouseInPointer(void);
+void NtUserIsMouseInPointerEnabled(void);
+void NtUserGetCurrentInputMessageSource(void);
+void NtUserGetPointerInfoList(void);
+void NtUserGetPointerInputTransform(void);
+void NtUserDragDetect(void);
+void NtUserSetMenuContextHelpId(void);
+void NtUserConvertMemHandle(void);
+void NtUserCreateLocalMemHandle(void);
 void NtUserLockWindowUpdate(void);
 void NtUserValidateTimerCallback(void);
 void NtUserRealChildWindowFromPoint(void);
@@ -1812,6 +1847,111 @@ void Win32kInitializeServices(SERVICE *table)
 #warning "NtUserValidateTimerCallback has no syscall number"
 #endif
 
+#ifdef MIME_SVC_NtUserBeginDeferWindowPos
+    table[MIME_SVC_NtUserBeginDeferWindowPos & 0xFFF] = (SERVICE){(void *)NtUserBeginDeferWindowPos, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserDeferWindowPosAndBand
+    table[MIME_SVC_NtUserDeferWindowPosAndBand & 0xFFF] = (SERVICE){(void *)NtUserDeferWindowPosAndBand, STACK_ARGS(10), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserEndDeferWindowPosEx
+    table[MIME_SVC_NtUserEndDeferWindowPosEx & 0xFFF] = (SERVICE){(void *)NtUserEndDeferWindowPosEx, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiExtFloodFill
+    table[MIME_SVC_NtGdiExtFloodFill & 0xFFF] = (SERVICE){(void *)NtGdiExtFloodFill, STACK_ARGS(5), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiGetRasterizerCaps
+    table[MIME_SVC_NtGdiGetRasterizerCaps & 0xFFF] = (SERVICE){(void *)NtGdiGetRasterizerCaps, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetKeyboardType
+    table[MIME_SVC_NtUserGetKeyboardType & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardType, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserMapVirtualKeyEx
+    table[MIME_SVC_NtUserMapVirtualKeyEx & 0xFFF] = (SERVICE){(void *)NtUserMapVirtualKeyEx, STACK_ARGS(4), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserToUnicodeEx
+    table[MIME_SVC_NtUserToUnicodeEx & 0xFFF] = (SERVICE){(void *)NtUserToUnicodeEx, STACK_ARGS(7), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserVkKeyScanEx
+    table[MIME_SVC_NtUserVkKeyScanEx & 0xFFF] = (SERVICE){(void *)NtUserVkKeyScanEx, STACK_ARGS(3), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetKeyNameText
+    table[MIME_SVC_NtUserGetKeyNameText & 0xFFF] = (SERVICE){(void *)NtUserGetKeyNameText, STACK_ARGS(3), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserActivateKeyboardLayout
+    table[MIME_SVC_NtUserActivateKeyboardLayout & 0xFFF] = (SERVICE){(void *)NtUserActivateKeyboardLayout, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserUnloadKeyboardLayout
+    table[MIME_SVC_NtUserUnloadKeyboardLayout & 0xFFF] = (SERVICE){(void *)NtUserUnloadKeyboardLayout, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetKeyboardLayout
+    table[MIME_SVC_NtUserGetKeyboardLayout & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardLayout, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetKeyboardLayoutList
+    table[MIME_SVC_NtUserGetKeyboardLayoutList & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardLayoutList, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserLoadKeyboardLayoutEx
+    table[MIME_SVC_NtUserLoadKeyboardLayoutEx & 0xFFF] = (SERVICE){(void *)NtUserLoadKeyboardLayoutEx, STACK_ARGS(8), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiCreateColorSpace
+    table[MIME_SVC_NtGdiCreateColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiCreateColorSpace, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiDeleteColorSpace
+    table[MIME_SVC_NtGdiDeleteColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiDeleteColorSpace, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiSetColorSpace
+    table[MIME_SVC_NtGdiSetColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiSetColorSpace, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiCreateClientObj
+    table[MIME_SVC_NtGdiCreateClientObj & 0xFFF] = (SERVICE){(void *)NtGdiCreateClientObj, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiDeleteClientObj
+    table[MIME_SVC_NtGdiDeleteClientObj & 0xFFF] = (SERVICE){(void *)NtGdiDeleteClientObj, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiGetDeviceCapsAll
+    table[MIME_SVC_NtGdiGetDeviceCapsAll & 0xFFF] = (SERVICE){(void *)NtGdiGetDeviceCapsAll, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiConvertMetafileRect
+    table[MIME_SVC_NtGdiConvertMetafileRect & 0xFFF] = (SERVICE){(void *)NtGdiConvertMetafileRect, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtGdiSetSizeDevice
+    table[MIME_SVC_NtGdiSetSizeDevice & 0xFFF] = (SERVICE){(void *)NtGdiSetSizeDevice, STACK_ARGS(3), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserEnableNonClientDpiScaling
+    table[MIME_SVC_NtUserEnableNonClientDpiScaling & 0xFFF] = (SERVICE){(void *)NtUserEnableNonClientDpiScaling, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserIsTopLevelWindow
+    table[MIME_SVC_NtUserIsTopLevelWindow & 0xFFF] = (SERVICE){(void *)NtUserIsTopLevelWindow, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserSetDialogControlDpiChangeBehavior
+    table[MIME_SVC_NtUserSetDialogControlDpiChangeBehavior & 0xFFF] = (SERVICE){(void *)NtUserSetDialogControlDpiChangeBehavior, STACK_ARGS(3), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserEnableMouseInPointer
+    table[MIME_SVC_NtUserEnableMouseInPointer & 0xFFF] = (SERVICE){(void *)NtUserEnableMouseInPointer, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserIsMouseInPointerEnabled
+    table[MIME_SVC_NtUserIsMouseInPointerEnabled & 0xFFF] = (SERVICE){(void *)NtUserIsMouseInPointerEnabled, STACK_ARGS(0), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetCurrentInputMessageSource
+    table[MIME_SVC_NtUserGetCurrentInputMessageSource & 0xFFF] = (SERVICE){(void *)NtUserGetCurrentInputMessageSource, STACK_ARGS(1), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetPointerInfoList
+    table[MIME_SVC_NtUserGetPointerInfoList & 0xFFF] = (SERVICE){(void *)NtUserGetPointerInfoList, STACK_ARGS(8), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserGetPointerInputTransform
+    table[MIME_SVC_NtUserGetPointerInputTransform & 0xFFF] = (SERVICE){(void *)NtUserGetPointerInputTransform, STACK_ARGS(3), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserDragDetect
+    table[MIME_SVC_NtUserDragDetect & 0xFFF] = (SERVICE){(void *)NtUserDragDetect, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserSetMenuContextHelpId
+    table[MIME_SVC_NtUserSetMenuContextHelpId & 0xFFF] = (SERVICE){(void *)NtUserSetMenuContextHelpId, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserConvertMemHandle
+    table[MIME_SVC_NtUserConvertMemHandle & 0xFFF] = (SERVICE){(void *)NtUserConvertMemHandle, STACK_ARGS(2), 1, 0};
+#endif
+#ifdef MIME_SVC_NtUserCreateLocalMemHandle
+    table[MIME_SVC_NtUserCreateLocalMemHandle & 0xFFF] = (SERVICE){(void *)NtUserCreateLocalMemHandle, STACK_ARGS(4), 1, 0};
+#endif
 #ifdef MIME_SVC_NtUserLockWindowUpdate
     table[MIME_SVC_NtUserLockWindowUpdate & 0xFFF] = (SERVICE){(void *)NtUserLockWindowUpdate, STACK_ARGS(1), 1, 0};
 #else

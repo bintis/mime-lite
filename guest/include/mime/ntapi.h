@@ -192,6 +192,7 @@ NTSYSCALLAPI NTSTATUS NTAPI NtEnumerateKey(HANDLE key, ULONG index, ULONG klass,
                                            PULONG returned);
 NTSYSCALLAPI NTSTATUS NTAPI NtEnumerateValueKey(HANDLE key, ULONG index, ULONG klass, PVOID info, ULONG length,
                                                 PULONG returned);
+NTSYSCALLAPI NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG length);
 NTSYSCALLAPI NTSTATUS NTAPI NtQueryKey(HANDLE key, ULONG klass, PVOID info, ULONG length, PULONG returned);
 NTSYSCALLAPI NTSTATUS NTAPI NtSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG title_index, ULONG type,
                                           PVOID data, ULONG size);
@@ -272,4 +273,49 @@ NTSYSCALLAPI NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process, PHANDLE thread,
     ACCESS_MASK thread_access, POBJECT_ATTRIBUTES process_attributes, POBJECT_ATTRIBUTES thread_attributes,
     ULONG process_flags, ULONG thread_flags, PRTL_USER_PROCESS_PARAMETERS parameters, PVOID create_info,
     PVOID attributes);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCreatePort(PHANDLE handle, POBJECT_ATTRIBUTES attributes, PVOID port_attributes);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcConnectPort(PHANDLE handle, PUNICODE_STRING port_name, POBJECT_ATTRIBUTES attributes,
+                                 PVOID port_attributes, ULONG flags, PVOID required_sid, PVOID message,
+                                 PSIZE_T length, PVOID out_attributes, PVOID in_attributes, PLARGE_INTEGER timeout);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcConnectPortEx(PHANDLE handle, POBJECT_ATTRIBUTES connection_attributes,
+                                   POBJECT_ATTRIBUTES client_attributes, PVOID port_attributes, ULONG flags,
+                                   PVOID server_requirements, PVOID message, PSIZE_T length, PVOID out_attributes,
+                                   PVOID in_attributes, PLARGE_INTEGER timeout);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcAcceptConnectPort(PHANDLE handle, HANDLE connection_handle, ULONG flags,
+                                       POBJECT_ATTRIBUTES attributes, PVOID port_attributes, PVOID context,
+                                       PVOID request_message, PVOID message_attributes, BOOLEAN accept);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCreatePortSection(HANDLE port_handle, ULONG flags, HANDLE section_handle, SIZE_T size,
+                                       PHANDLE alpc_section, PSIZE_T actual_size);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcDeletePortSection(HANDLE port_handle, ULONG flags, HANDLE alpc_section);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCreateSectionView(HANDLE port_handle, ULONG flags, PVOID view_attributes);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcDeleteSectionView(HANDLE port_handle, ULONG flags, PVOID base);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCreateSecurityContext(HANDLE port_handle, ULONG flags, PVOID security_attribute);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcDeleteSecurityContext(HANDLE port_handle, ULONG flags, HANDLE context);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcRevokeSecurityContext(HANDLE port_handle, ULONG flags, HANDLE context);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCreateResourceReserve(HANDLE port_handle, ULONG flags, SIZE_T size, PHANDLE reserve);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcDeleteResourceReserve(HANDLE port_handle, ULONG flags, HANDLE reserve);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send, PVOID send_attributes,
+                                         PVOID receive_buffer, PSIZE_T length, PVOID receive_attributes,
+                                         PLARGE_INTEGER timeout);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcCancelMessage(HANDLE port_handle, ULONG flags, PVOID context_attribute);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcDisconnectPort(HANDLE port_handle, ULONG flags);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcImpersonateClientOfPort(HANDLE port_handle, PVOID message, PVOID flags);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcImpersonateClientContainerOfPort(HANDLE port_handle, PVOID message, ULONG flags);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcOpenSenderProcess(PHANDLE handle, HANDLE port_handle, PVOID message, ULONG flags,
+                                       ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcOpenSenderThread(PHANDLE handle, HANDLE port_handle, PVOID message, ULONG flags,
+                                      ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcQueryInformationMessage(HANDLE port_handle, PVOID message, ULONG klass, PVOID info, ULONG length,
+                                             PULONG returned);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcQueryInformation(HANDLE port_handle, ULONG klass, PVOID info, ULONG length, PULONG returned);
+NTSYSCALLAPI NTSTATUS NTAPI NtAlpcSetInformation(HANDLE port_handle, ULONG klass, PVOID info, ULONG length);
+NTSYSCALLAPI NTSTATUS NTAPI NtCreateWorkerFactory(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, HANDLE port_handle,
+                                     HANDLE process_handle, PVOID start, PVOID parameter, ULONG maximum,
+                                     SIZE_T stack_reserve, SIZE_T stack_commit);
+NTSYSCALLAPI NTSTATUS NTAPI NtQueryInformationWorkerFactory(HANDLE handle, ULONG klass, PVOID info, ULONG length, PULONG returned);
+NTSYSCALLAPI NTSTATUS NTAPI NtSetInformationWorkerFactory(HANDLE handle, ULONG klass, PVOID info, ULONG length);
+NTSYSCALLAPI NTSTATUS NTAPI NtShutdownWorkerFactory(HANDLE handle, volatile LONG *pending);
+NTSYSCALLAPI NTSTATUS NTAPI NtReleaseWorkerFactoryWorker(HANDLE handle);
+NTSYSCALLAPI NTSTATUS NTAPI NtWorkerFactoryWorkerReady(HANDLE handle);
+NTSYSCALLAPI NTSTATUS NTAPI NtWaitForWorkViaWorkerFactory(HANDLE handle, PVOID packets, ULONG count, PULONG removed, PVOID deferred);
 #endif

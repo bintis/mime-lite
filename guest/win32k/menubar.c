@@ -141,7 +141,6 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
 {
     *cx = 0;
     *cy = row;
-    BOOLEAN pad = TRUE;
     if (item_owner_drawn(it)) {
         MEASUREITEMSTRUCT mi = {ODT_MENU, 0, it->Id, 0, 0, it->Data};
         MsgSendKernel(w, WM_MEASUREITEM, 0, (LPARAM)&mi, MIME_LPARAM_INOUT, sizeof(mi));
@@ -155,13 +154,14 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
             bitmap_size(w, it, dpi, &bw, &bh);
         if (n && fi)
             tw = FontTextWidth(fi, label, n, 0);
-        *cx = bw + tw + (tw ? 2 : 0);
+        ULONG_PTR system=(ULONG_PTR)it->Bitmap;
+        if(system>=2&&system<=7&&(it->Type&0x1000)){*cx=bw;if(bh>*cy)*cy=bh;return;}
+        if(system>=2&&system<=7)bw=bh=0;
+        *cx = bw + (bw&&tw?4:0) + tw;
         if (bh > *cy)
             *cy = bh;
-        pad = !bw || tw;
     }
-    if (pad)
-        *cx += 2 * char_width;
+    *cx += 2 + 2 * char_width;
 }
 
 static void layout(WND *w, MENU *m, LONG x, LONG y, LONG width)
@@ -184,7 +184,8 @@ static void layout(WND *w, MENU *m, LONG x, LONG y, LONG width)
         }
     }
     FONT_INSTANCE *fi = menu_font(dpi);
-    LONG char_width = fi ? fi->Metrics.tmAveCharWidth : 6;
+    LOGFONTW base=W32MessageFontForDpi(dpi);FONT_INSTANCE *bf=FontRealize(&base,dpi);
+    LONG char_width = bf?bf->Metrics.tmAveCharWidth:fi?fi->Metrics.tmAveCharWidth:6;
     LONG row = MetricsGet(SM_CYMENU, dpi) - 1;
     LONG cx = 0, cy = 0, row_height = 0, first_justified = -1;
     for (ULONG i = 0; i < m->Count && i < bar->Count; i++) {

@@ -21,6 +21,33 @@ typedef struct FONT_FILE {
     ULONG FaceCount;
 } FONT_FILE;
 
+typedef struct FNT_INFO {
+    USHORT Version;
+    USHORT Points;
+    USHORT VertRes;
+    USHORT HorizRes;
+    USHORT Ascent;
+    USHORT InternalLeading;
+    USHORT ExternalLeading;
+    USHORT Weight;
+    USHORT PixWidth; /* 0 for a font of variable pitch. */
+    USHORT PixHeight;
+    USHORT AvgWidth;
+    USHORT MaxWidth;
+    UCHAR Italic;
+    UCHAR Underline;
+    UCHAR StrikeOut;
+    UCHAR CharSet;
+    UCHAR PitchAndFamily;
+    UCHAR FirstChar;
+    UCHAR LastChar;
+    UCHAR DefaultChar; /* from the first character. */
+    UCHAR BreakChar;
+    ULONG Table; /* where the character table starts. */
+    ULONG Size;
+    char Face[LF_FACESIZE];
+} FNT_INFO;
+
 typedef struct FONT_FACE {
     FONT_FILE *File;
     ULONG FaceIndex;
@@ -38,6 +65,8 @@ typedef struct FONT_FACE {
     BOOLEAN Fixed;
     BOOLEAN Symbol;
     BOOLEAN Loaded;
+    BOOLEAN Raster;
+    FNT_INFO Fnt;
     USHORT UnitsPerEm;
     LONG WinAscent;
     LONG WinDescent;
@@ -54,6 +83,23 @@ typedef struct FONT_FACE {
 } FONT_FACE;
 
 extern const MimeAllocator FontAllocator;
+LONG FontFixMul(LONG scale,LONG units);
+
+static inline LONG FontBoldSize(LONG em, int *bx, int *by)
+{
+    *by = em > 0 ? (int)((em * 20 - 10) / 1000) : 0;
+    *bx = *by + 1;
+    return em > 50 ? em - (LONG)((1310 * (int64_t)em) >> 16) : em;
+}
+static inline float FontGlyphShrink(const FONT_INSTANCE *fi)
+{
+    return fi->EmPixels > 0 ? (float)fi->GlyphPixels / fi->EmPixels : 1.0f;
+}
+static inline void FontBoldParams(const FONT_INSTANCE *fi, MimeTtfRenderParams *p)
+{
+    p->embolden = 0;
+    if (fi->SimBold) { p->bold_x=fi->BoldX;p->bold_y=fi->BoldY;p->bold_alloc=&FontAllocator; }
+}
 
 FONT_FACE *FontMatchFace(const LOGFONTW *lf);
 BOOLEAN FontLoadFace(FONT_FACE *f);
@@ -65,4 +111,10 @@ ULONG FontFaceCount(void);
 FONT_FACE *FontFaceAt(ULONG index);
 BOOLEAN FontFaceVisible(FONT_FACE *f);
 
+ULONG FntList(const UCHAR *data,SIZE_T size,ULONG *offsets,ULONG *sizes,ULONG max);
+BOOLEAN FntRead(const UCHAR *fnt,ULONG size,FNT_INFO *info);
+BOOLEAN FntGlyph(const UCHAR *fnt,const FNT_INFO *info,ULONG code,ULONG *width,ULONG *bits);
+BOOLEAN FntPixel(const UCHAR *fnt,const FNT_INFO *info,ULONG bits,ULONG x,ULONG y);
+WCHAR FntToUnicode(UINT codepage,UCHAR c);
+int FntFromUnicode(UINT codepage,WCHAR c);
 #endif

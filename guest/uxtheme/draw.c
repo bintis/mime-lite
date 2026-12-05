@@ -150,6 +150,35 @@ UX_BITMAP *UxGetBitmap(const MimeMsstylesImage *image)
     return b;
 }
 
+/* Visual-style data is mapped once for the process. Cache complete lookups by every
+ * selector, including target dimensions used by size-dependent image selection. */
+typedef struct IMAGE_LOOKUP {
+    BOOL Used,Found;
+    int Class,Part,State,Width,Height;
+    UINT Dpi,Flags;
+    MimeMsstylesImage Image;
+} IMAGE_LOOKUP;
+static IMAGE_LOOKUP g_images[128];
+static ULONG g_image_next;
+static BOOL part_image(UX_THEME *theme,int part,int state,int width,int height,UINT flags,MimeMsstylesImage *image)
+{
+    RtlRunOnceExecuteOnce(&g_bitmaps.Once,init_bitmaps,nullptr,nullptr);
+    RtlEnterCriticalSection(&g_bitmaps.Lock);
+    for(ULONG i=0;i<RTL_NUMBER_OF(g_images);i++){
+        IMAGE_LOOKUP*c=&g_images[i];
+        if(c->Used&&c->Class==theme->Class&&c->Part==part&&c->State==state&&c->Dpi==theme->Dpi&&c->Width==width&&c->Height==height&&c->Flags==flags){
+            BOOL found=c->Found;if(found)*image=c->Image;RtlLeaveCriticalSection(&g_bitmaps.Lock);return found;
+        }
+    }
+    RtlLeaveCriticalSection(&g_bitmaps.Lock);
+    MimeMsstylesImage got;BOOL found=mime_msstyles_get_image(&UxStyles,theme->Class,part,state,theme->Dpi,width,height,flags,&got);
+    RtlEnterCriticalSection(&g_bitmaps.Lock);
+    IMAGE_LOOKUP*c=&g_images[g_image_next++%RTL_NUMBER_OF(g_images)];
+    *c=(IMAGE_LOOKUP){.Used=TRUE,.Found=found,.Class=theme->Class,.Part=part,.State=state,.Dpi=theme->Dpi,.Width=width,.Height=height,.Flags=flags};
+    if(found)c->Image=got;
+    RtlLeaveCriticalSection(&g_bitmaps.Lock);if(found)*image=got;return found;
+}
+
 int UxBackgroundType(UX_THEME *theme, int part, int state)
 {
     int32_t v;
@@ -161,8 +190,7 @@ BOOL UxPartImage(UX_THEME *theme, int part, int state, const RECT *dest, MimeMss
     if (UxBackgroundType(theme, part, state) != BT_IMAGEFILE)
         return FALSE;
     int w = dest ? dest->right - dest->left : 0, h = dest ? dest->bottom - dest->top : 0;
-    return mime_msstyles_get_image(&UxStyles, theme->Class, part, state, theme->Dpi, w > 0 ? w : 0, h > 0 ? h : 0,
-                                   0, image);
+    return part_image(theme,part,state,w>0?w:0,h>0?h:0,0,image);
 }
 
 /* ------------------------------------------------------------------ blitting */
@@ -295,30 +323,32 @@ static BOOL draw_image(HDC dc, const MimeMsstylesImage *img, const RECT *rect, u
 }
 
 /* aerolite color images: a border color around a fill pixel, stretched with the sizing margins. */
+typedef struct COLOR_BITMAP {struct COLOR_BITMAP *Next;MimeMsstylesColorImage Image;UX_BITMAP Bitmap;} COLOR_BITMAP;
+static COLOR_BITMAP *g_color_bitmaps;
+static UX_BITMAP *color_bitmap(const MimeMsstylesColorImage *ci)
+{
+    RtlRunOnceExecuteOnce(&g_bitmaps.Once,init_bitmaps,nullptr,nullptr);
+    RtlEnterCriticalSection(&g_bitmaps.Lock);
+    for(COLOR_BITMAP*c=g_color_bitmaps;c;c=c->Next)if(!memcmp(&c->Image,ci,sizeof(*ci))){RtlLeaveCriticalSection(&g_bitmaps.Lock);return &c->Bitmap;}
+    RtlLeaveCriticalSection(&g_bitmaps.Lock);
+    DWORD *bits;HBITMAP bm=create_dib(ci->width,ci->height,&bits);if(!bm)return nullptr;
+    for(int y=0;y<ci->height;y++)for(int x=0;x<ci->width;x++){
+        DWORD v=0;if(x>=ci->inset.left&&x<ci->width-ci->inset.right&&y>=ci->inset.top&&y<ci->height-ci->inset.bottom){
+            BOOL fill=x==ci->inset.left+ci->sizing.left&&y==ci->inset.top+ci->sizing.top;
+            v=fill?ci->fill:ci->border;DWORD a=v>>24;v=a<<24|((v>>16&255)*a/255)<<16|((v>>8&255)*a/255)<<8|(v&255)*a/255;
+        }bits[y*ci->width+x]=v;
+    }
+    COLOR_BITMAP*c=UxAlloc(sizeof(*c));if(!c){DeleteObject(bm);return nullptr;}
+    c->Image=*ci;c->Bitmap=(UX_BITMAP){nullptr,nullptr,CLR_INVALID,bm,bits,ci->width,ci->height};
+    RtlEnterCriticalSection(&g_bitmaps.Lock);
+    for(COLOR_BITMAP*other=g_color_bitmaps;other;other=other->Next)if(!memcmp(&other->Image,ci,sizeof(*ci))){RtlLeaveCriticalSection(&g_bitmaps.Lock);DeleteObject(bm);UxFree(c);return &other->Bitmap;}
+    c->Next=g_color_bitmaps;g_color_bitmaps=c;RtlLeaveCriticalSection(&g_bitmaps.Lock);return &c->Bitmap;
+}
 static BOOL draw_color_image(HDC dc, UX_THEME *theme, int part, int state, const RECT *rect, unsigned omit)
 {
     MimeMsstylesColorImage ci;
-    if (!mime_msstyles_get_color_image(&UxStyles, theme->Class, part, state, &ci) || ci.width <= 0 ||
-        ci.height <= 0 || ci.width > 4096 || ci.height > 4096)
-        return FALSE;
-    DWORD *bits;
-    HBITMAP bm = create_dib(ci.width, ci.height, &bits);
-    if (!bm)
-        return FALSE;
-    for (int y = 0; y < ci.height; y++) {
-        for (int x = 0; x < ci.width; x++) {
-            DWORD v = 0;
-            if (x >= ci.inset.left && x < ci.width - ci.inset.right && y >= ci.inset.top &&
-                y < ci.height - ci.inset.bottom) {
-                BOOL fill = x == ci.inset.left + ci.sizing.left && y == ci.inset.top + ci.sizing.top;
-                v = fill ? ci.fill : ci.border;
-                DWORD a = v >> 24;
-                v = a << 24 | ((v >> 16 & 0xFF) * a / 255) << 16 | ((v >> 8 & 0xFF) * a / 255) << 8 |
-                    ((v & 0xFF) * a / 255);
-            }
-            bits[y * ci.width + x] = v;
-        }
-    }
+    if(!mime_msstyles_get_color_image(&UxStyles,theme->Class,part,state,&ci)||ci.width<=0||ci.height<=0||ci.width>4096||ci.height>4096)return FALSE;
+    UX_BITMAP*b=color_bitmap(&ci);if(!b)return FALSE;
     MimeMsstylesImage img;
     memset(&img, 0, sizeof(img));
     img.sizing_type = ST_STRETCH;
@@ -329,13 +359,11 @@ static BOOL draw_color_image(HDC dc, UX_THEME *theme, int part, int state, const
     img.sizing_margins.top = ci.sizing.top + ci.inset.top;
     img.sizing_margins.bottom = ci.sizing.bottom + ci.inset.bottom;
     MimeMsstylesRect frame = {0, 0, ci.width, ci.height};
-    UX_BITMAP fake = {nullptr, nullptr, CLR_INVALID, bm, bits, ci.width, ci.height};
-    DRAW_SRC src = {CreateCompatibleDC(dc), &fake};
-    HGDIOBJ old = SelectObject(src.Dc, bm);
-    draw_frame(dc, &img, &frame, &src, rect, omit);
-    SelectObject(src.Dc, old);
-    DeleteDC(src.Dc);
-    DeleteObject(bm);
+    DRAW_SRC src={InterlockedExchangePointer(&g_idle_source_dc,nullptr),b};
+    if(!src.Dc)src.Dc=CreateCompatibleDC(dc);if(!src.Dc)return FALSE;
+    HGDIOBJ old=SelectObject(src.Dc,b->Bitmap);
+    draw_frame(dc,&img,&frame,&src,rect,omit);
+    if(!SelectObject(src.Dc,old)||InterlockedCompareExchangePointer(&g_idle_source_dc,src.Dc,nullptr))DeleteDC(src.Dc);
     return TRUE;
 }
 
@@ -556,8 +584,7 @@ static void draw_glyph(HDC dc, UX_THEME *theme, int part, int state, const RECT 
     deflate(&content, m.cxLeftWidth, m.cyTopHeight, m.cxRightWidth, m.cyBottomHeight);
     if (type == GT_IMAGEGLYPH) {
         MimeMsstylesImage glyph;
-        if (!mime_msstyles_get_image(&UxStyles, theme->Class, part, state, theme->Dpi, content.right - content.left,
-                                     content.bottom - content.top, MIME_MSSTYLES_GLYPH, &glyph))
+        if (!part_image(theme,part,state,content.right-content.left,content.bottom-content.top,MIME_MSSTYLES_GLYPH,&glyph))
             return;
         glyph.sizing_type = ST_TRUESIZE;
         glyph.bg_fill = false;
@@ -611,8 +638,7 @@ static HRESULT draw_background(UX_THEME *theme, HDC dc, int part, int state, con
         MimeMsstylesImage img;
         if (type == BT_IMAGEFILE) {
             int w = rect->right - rect->left, h = rect->bottom - rect->top;
-            if (!(mime_msstyles_get_image(&UxStyles, theme->Class, part, state, theme->Dpi, w > 0 ? w : 0,
-                                          h > 0 ? h : 0, 0, &img) &&
+            if (!(part_image(theme,part,state,w>0?w:0,h>0?h:0,0,&img) &&
                   draw_image(dc, &img, rect, omit)))
                 draw_color_image(dc, theme, part, state, rect, omit);
         } else {

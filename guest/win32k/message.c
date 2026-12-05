@@ -926,6 +926,7 @@ scan_posted:
                                  : type <= MIME_INPUT_MOUSE_WHEEL ? IMDT_MOUSE
                                                                   : IMDT_UNAVAILABLE;
                 t->InputOrigin = t->InputDevice ? (UCHAR)qm->Origin : IMO_UNAVAILABLE;
+                if(t->InputDevice==IMDT_MOUSE && (t->Process->MouseInPointer&4))InputMousePointer(t,out);
                 t->ExtraInfo = qm->ExtraInfo;
             }
             if (consumed || (got && remove)) {
@@ -980,8 +981,10 @@ scan_posted:
         }
 
         PaintFlushThread(t);
-        if (!wait)
+        if (!wait) {
+            if(remove)t->InputDevice=t->InputOrigin=0;
             return FALSE;
+        }
 
         LONG64 due = TimerNextDue(t);
         LARGE_INTEGER timeout, *pt = nullptr;
@@ -1340,7 +1343,15 @@ BOOL NTAPI NtUserTranslateMessage(const MSG *user_msg, UINT flags)
         return TRUE;
     UserEnter();
     W32THREAD *t = W32GetThread();
-    if (t) {
+    const LAYOUT_TABLES *tables = t ? LayoutThreadTables(t) : nullptr;
+    if (tables) {
+        WCHAR typed[8];
+        int n = LayoutToUnicode(tables, (UINT)m.wParam & 0xff, W32InputOwner(t)->KeyState,
+                                &t->DeadChar, typed, RTL_NUMBER_OF(typed), FALSE);
+        BOOLEAN sys = m.message == WM_SYSKEYDOWN;
+        if (n < 0) QueuePost(t, m.hwnd, sys ? WM_SYSDEADCHAR : WM_DEADCHAR, typed[0], m.lParam);
+        for (int i = 0; i < n; i++) QueuePost(t, m.hwnd, sys ? WM_SYSCHAR : WM_CHAR, typed[i], m.lParam);
+    } else if (t) {
         const UCHAR *keys = W32InputOwner(t)->KeyState;
         WCHAR ch = control_char((UINT)m.wParam, keys[VK_SHIFT] >> 7, keys[VK_CONTROL] >> 7, keys[VK_MENU] >> 7);
         if (ch)
@@ -1361,6 +1372,10 @@ BOOL NTAPI NtUserTranslateMessage(const MSG *user_msg, UINT flags)
         if (found) {
             for (ULONG i = 0; i < found->Count; i++)
                 QueuePost(t, m.hwnd, found->Chars[i].Message, found->Chars[i].Char, m.lParam);
+            if (found->Injected && !found->Translated && !found->Count && !ch) {
+                WCHAR typed = KeyboardChar((UINT)m.wParam & 0xff, keys);
+                if (typed) QueuePost(t, m.hwnd, m.message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, typed, m.lParam);
+            }
             found->Count = 0;
             found->Translated = TRUE;
         }
@@ -2099,6 +2114,12 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
             w->UiState = now;
             if (w->MenuBarHeight)
                 MenuBarRedraw(w);
+            ULONG count=0;for(WND*c=w->FirstChild;c;c=c->Next)count++;
+            HWND*children=count?W32Alloc(count*sizeof(HWND)):nullptr;
+            if(children){ULONG n=0;for(WND*c=w->FirstChild;c&&n<count;c=c->Next)children[n++]=WndHandle(c);
+                for(ULONG i=0;i<n;i++){WND*c=WndLookup(children[i]);if(c&&c->Parent==w)MsgSend(c,WM_UPDATEUISTATE,wparam,lparam);}
+                W32Free(children);}
+
         }
         return 0;
     }
@@ -2110,6 +2131,10 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         POINT pt = {(SHORT)LOWORD(lparam), (SHORT)HIWORD(lparam)};
         return FrameHitTest(w, pt);
     }
+
+    case WM_SYNCPAINT:
+        PaintSync(w);
+        return 0;
 
     case WM_NCPAINT:
         FramePaint(w);

@@ -523,6 +523,7 @@ void PspExitThread(NTSTATUS status)
     if (thread->Tcb.Win32Thread)
         PsWin32ThreadCallout(thread, FALSE);
     CmNotifyRunDown(thread);
+    ExWorkerFactoryThreadExit(thread);
 
     /* abandon owned mutants. */
     while (!IsListEmpty(&thread->Tcb.MutantListHead)) {

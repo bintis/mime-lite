@@ -5,6 +5,25 @@
  */
 #include "user32_private.h"
 
+/* Byte-oriented client helpers preserve the self-developed conversion pipeline;
+ * their transport is the native immutable clipboard object ABI on both bitnesses. */
+static HANDLE set_clip_bytes(UINT format,HANDLE handle,MIME_CLIPBOARD_DATA *d){
+    SETCLIPBDATA data={d&&d->Data,TRUE};
+    if(data.fGlobalHandle){if(d->Size>0xffffffffu)return nullptr;handle=NtUserConvertMemHandle(d->Data,(UINT)d->Size);if(!handle)return nullptr;}
+    return NtUserSetClipboardData(format,handle,&data)?(handle?handle:(HANDLE)1):nullptr;
+}
+static HANDLE get_clip_bytes_checked(UINT format,MIME_CLIPBOARD_DATA *d,BOOL *allowed){
+    GETCLIPBDATA got={};HANDLE h=NtUserGetClipboardData(format,&got);
+    if(allowed)*allowed=h!=nullptr;
+    if(!h||got.uFmtRet!=format)return nullptr;
+    d->Sequence=NtUserGetClipboardSequenceNumber();d->Gdi=!got.fGlobalHandle;
+    if(d->Gdi){d->Size=0;return h;}
+    UINT needed=0;NTSTATUS status=NtUserCreateLocalMemHandle(h,d->Data,(UINT)d->Size,&needed);d->Size=needed;
+    return NT_SUCCESS(status)||(!d->Data&&status==STATUS_BUFFER_TOO_SMALL)?h:nullptr;
+}
+
+static HANDLE get_clip_bytes(UINT format,MIME_CLIPBOARD_DATA *d){return get_clip_bytes_checked(format,d,nullptr);}
+
 typedef struct CLIP_CACHE {
     UINT Format;
     HGLOBAL Handle;
@@ -12,8 +31,9 @@ typedef struct CLIP_CACHE {
     DWORD Sequence; /* clipboard sequence number of the data. */
 } CLIP_CACHE;
 
-#define CACHE_SIZE 32
+#define CACHE_SIZE 128
 static CLIP_CACHE g_cache[CACHE_SIZE];
+static BOOL g_cache_wrote;
 
 static BOOL is_gdi_format(UINT format)
 {
@@ -23,7 +43,9 @@ static BOOL is_gdi_format(UINT format)
 
 static void cache_drop(CLIP_CACHE *c)
 {
-    if (c->Handle && c->Gdi)
+    if(c->Handle && c->Gdi==2) DeleteEnhMetaFile((HENHMETAFILE)c->Handle);
+    else if(c->Handle && c->Gdi==3){METAFILEPICT*p=GlobalLock(c->Handle);if(p){DeleteMetaFile(p->hMF);GlobalUnlock(c->Handle);}GlobalFree(c->Handle);}
+    else if (c->Handle && c->Gdi)
         DeleteObject((HGDIOBJ)c->Handle);
     else if (c->Handle)
         GlobalFree(c->Handle);
@@ -31,6 +53,11 @@ static void cache_drop(CLIP_CACHE *c)
     c->Gdi = FALSE;
     c->Format = 0;
     c->Sequence = 0;
+}
+
+void UserClearClipboardCache(void)
+{
+    for(int i=0;i<CACHE_SIZE;i++)cache_drop(&g_cache[i]);
 }
 
 static CLIP_CACHE *cache_find(UINT format)
@@ -73,12 +100,17 @@ static void cache_store_kind(UINT format, HGLOBAL handle, DWORD sequence, BOOL g
 
 WINUSERAPI BOOL WINAPI OpenClipboard(HWND owner)
 {
-    return NtUserOpenClipboard(owner, 0);
+    BOOL empty=FALSE;BOOL ok=NtUserOpenClipboard(owner,&empty);
+    if(ok&&empty)UserClearClipboardCache();
+    return ok;
 }
 
 WINUSERAPI BOOL WINAPI CloseClipboard(void)
 {
-    return NtUserCloseClipboard();
+    BOOL wrote=g_cache_wrote;g_cache_wrote=FALSE;
+    BOOL ok=NtUserCloseClipboard();
+    if(ok&&wrote){DWORD sequence=NtUserGetClipboardSequenceNumber();for(int i=0;i<CACHE_SIZE;i++)if(g_cache[i].Handle)g_cache[i].Sequence=sequence;}
+    return ok;
 }
 
 WINUSERAPI BOOL WINAPI EmptyClipboard(void)
@@ -86,8 +118,7 @@ WINUSERAPI BOOL WINAPI EmptyClipboard(void)
     if (!NtUserEmptyClipboard())
         return FALSE;
     /* the clipboard frees the data it owned. */
-    for (int i = 0; i < CACHE_SIZE; i++)
-        cache_drop(&g_cache[i]);
+    UserClearClipboardCache();
     return TRUE;
 }
 
@@ -108,16 +139,41 @@ WINUSERAPI DWORD WINAPI GetClipboardSequenceNumber(void)
 
 /* ------------------------------------------------------------------ data */
 
+static BOOL meta_format(UINT f){return f==CF_ENHMETAFILE||f==CF_DSPENHMETAFILE||f==CF_METAFILEPICT||f==CF_DSPMETAFILEPICT;}
+static BOOL enhanced_format(UINT f){return f==CF_ENHMETAFILE||f==CF_DSPENHMETAFILE;}
+static BOOL set_meta(UINT format,HANDLE data)
+{
+    BOOL enhanced=enhanced_format(format);METAFILEPICT*m=enhanced?nullptr:GlobalLock(data);
+    if(!enhanced&&!m)return FALSE;
+    UINT n=enhanced?GetEnhMetaFileBits(data,0,nullptr):GetMetaFileBitsEx(m->hMF,0,nullptr);
+    BYTE*bytes=n?UserAlloc((SIZE_T)n+(enhanced?0:12)):nullptr;
+    BOOL ok=FALSE;
+    if(bytes){if(m){LONG*h=(void*)bytes;h[0]=m->mm;h[1]=m->xExt;h[2]=m->yExt;}
+        UINT got=enhanced?GetEnhMetaFileBits(data,n,bytes):GetMetaFileBitsEx(m->hMF,n,bytes+12);
+        MIME_CLIPBOARD_DATA d={bytes,n+(enhanced?0:12),0,FALSE};
+        ok=got==n&&set_clip_bytes(format,nullptr,&d)!=nullptr;
+        UserFree(bytes);
+    }
+    if(m)GlobalUnlock(data);
+    if(ok){DWORD seq=NtUserGetClipboardSequenceNumber();g_cache_wrote=TRUE;for(int i=0;i<CACHE_SIZE;i++)if(g_cache[i].Handle)g_cache[i].Sequence=seq;cache_store_kind(format,data,seq,enhanced?2:3);}
+    return ok;
+}
+
 WINUSERAPI HANDLE WINAPI SetClipboardData(UINT format, HANDLE data)
 {
     MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
     if (!data) {
         /* delayed rendering: the owner gets WM_RENDERFORMAT when the format is read. */
-        NtUserSetClipboardData(format, nullptr, nullptr);
+        set_clip_bytes(format, nullptr, nullptr);
         return nullptr;
     }
-    if (is_gdi_format(format))
-        return NtUserSetClipboardData(format, data, &d) ? data : nullptr;
+    if(meta_format(format))return set_meta(format,data)?data:nullptr;
+    if (is_gdi_format(format)||format==CF_OWNERDISPLAY) {
+        if(!set_clip_bytes(format,data,&d))return nullptr;
+        g_cache_wrote=TRUE;DWORD sequence=NtUserGetClipboardSequenceNumber();
+        for(int i=0;i<CACHE_SIZE;i++)if(g_cache[i].Handle)g_cache[i].Sequence=sequence;
+        return data;
+    }
     SIZE_T size = GlobalSize(data);
     void *p = GlobalLock(data);
     if (!p) {
@@ -126,19 +182,23 @@ WINUSERAPI HANDLE WINAPI SetClipboardData(UINT format, HANDLE data)
     }
     d.Data = p;
     d.Size = size;
-    HANDLE r = NtUserSetClipboardData(format, nullptr, &d);
+    HANDLE r = set_clip_bytes(format, nullptr, &d);
     GlobalUnlock(data);
     if (!r)
         return nullptr;
     /* the clipboard owns the memory now, this process keeps reading it until the contents change. */
-    cache_store(format, data, NtUserGetClipboardSequenceNumber());
+    g_cache_wrote=TRUE;
+    DWORD sequence=NtUserGetClipboardSequenceNumber();
+    /* Adding one format does not replace the other objects this owner already supplied. */
+    for(int i=0;i<CACHE_SIZE;i++)if(g_cache[i].Handle)g_cache[i].Sequence=sequence;
+    cache_store(format, data, sequence);
     return data;
 }
 
 static HGLOBAL fetch_memory(UINT format, DWORD *sequence)
 {
     MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
-    HANDLE h = NtUserGetClipboardData(format, &d);
+    HANDLE h = get_clip_bytes(format, &d);
     if (!h || d.Gdi)
         return nullptr;
     *sequence = d.Sequence;
@@ -150,7 +210,7 @@ static HGLOBAL fetch_memory(UINT format, DWORD *sequence)
         return nullptr;
     void *p = GlobalLock(mem);
     d.Data = p;
-    h = NtUserGetClipboardData(format, &d);
+    h = get_clip_bytes(format, &d);
     GlobalUnlock(mem);
     if (!h) {
         GlobalFree(mem);
@@ -158,6 +218,14 @@ static HGLOBAL fetch_memory(UINT format, DWORD *sequence)
     }
     cache_store(format, mem, d.Sequence);
     return mem;
+}
+
+static UINT clipboard_codepage(BOOL oem)
+{
+    DWORD sequence;HGLOBAL locale=fetch_memory(CF_LOCALE,&sequence);LCID id=0;UINT cp=0;
+    if(locale&&GlobalSize(locale)>=sizeof(id)){LCID*p=GlobalLock(locale);if(p){id=*p;GlobalUnlock(locale);}}
+    if(id)GetLocaleInfoW(id,(oem?LOCALE_IDEFAULTCODEPAGE:LOCALE_IDEFAULTANSICODEPAGE)|LOCALE_RETURN_NUMBER,(WCHAR*)&cp,sizeof(cp)/sizeof(WCHAR));
+    return cp?cp:oem?CP_OEMCP:CP_ACP;
 }
 
 static HANDLE synthesize_text(UINT format)
@@ -181,7 +249,7 @@ static HANDLE synthesize_text(UINT format)
             int chars = 0;
             while ((SIZE_T)(chars + 1) * sizeof(WCHAR) <= size && w[chars])
                 chars++;
-            UINT cp = format == CF_OEMTEXT ? CP_OEMCP : CP_ACP;
+            UINT cp = clipboard_codepage(format == CF_OEMTEXT);
             int n = WideCharToMultiByte(cp, 0, w, chars, nullptr, 0, nullptr, nullptr);
             out = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)n + 1);
             char *a = out ? GlobalLock(out) : nullptr;
@@ -195,7 +263,7 @@ static HANDLE synthesize_text(UINT format)
             int chars = 0;
             while ((SIZE_T)chars < size && a[chars])
                 chars++;
-            UINT cp = from == CF_OEMTEXT ? CP_OEMCP : CP_ACP;
+            UINT cp = clipboard_codepage(from == CF_OEMTEXT);
             if (format == CF_UNICODETEXT) {
                 int n = MultiByteToWideChar(cp, 0, a, chars, nullptr, 0);
                 out = GlobalAlloc(GMEM_MOVEABLE, ((SIZE_T)n + 1) * sizeof(WCHAR));
@@ -211,7 +279,7 @@ static HANDLE synthesize_text(UINT format)
                 WCHAR *w = UserAlloc(((SIZE_T)n + 1) * sizeof(WCHAR));
                 if (w) {
                     MultiByteToWideChar(cp, 0, a, chars, w, n);
-                    UINT to = format == CF_OEMTEXT ? CP_OEMCP : CP_ACP;
+                    UINT to = clipboard_codepage(format == CF_OEMTEXT);
                     int m = WideCharToMultiByte(to, 0, w, n, nullptr, 0, nullptr, nullptr);
                     out = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)m + 1);
                     char *b = out ? GlobalLock(out) : nullptr;
@@ -451,7 +519,7 @@ static HANDLE synthesize_image(UINT format)
         DWORD sequence = 0;
         if (from == CF_BITMAP) {
             MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
-            HANDLE bitmap = NtUserGetClipboardData(CF_BITMAP, &d);
+            HANDLE bitmap = get_clip_bytes(CF_BITMAP, &d);
             if (!bitmap || !d.Gdi)
                 continue;
             sequence = d.Sequence;
@@ -497,10 +565,41 @@ static HANDLE synthesize_image(UINT format)
     return nullptr;
 }
 
+static HANDLE get_meta(UINT format)
+{
+    MIME_CLIPBOARD_DATA d={};HANDLE h=get_clip_bytes(format,&d),out=nullptr;
+    DWORD seq=NtUserGetClipboardSequenceNumber();CLIP_CACHE*c=cache_find(format);
+    /* Validate access through win32k before returning a cached local object. A
+     * synthesized format still validates its stored source below. */
+    if(h&&c&&c->Sequence==seq)return c->Handle;
+    BOOL enhanced=enhanced_format(format);
+    if(h&&!d.Gdi&&d.Size&&(enhanced||d.Size>12)){
+        BYTE*bytes=UserAlloc(d.Size);if(!bytes)return nullptr;d.Data=bytes;
+        if(get_clip_bytes(format,&d)){
+            if(enhanced)out=SetEnhMetaFileBits((UINT)d.Size,bytes);
+            else {HMETAFILE mf=SetMetaFileBitsEx((UINT)d.Size-12,bytes+12);if(mf){out=GlobalAlloc(GMEM_MOVEABLE,sizeof(METAFILEPICT));METAFILEPICT*m=out?GlobalLock(out):nullptr;if(m){LONG*head=(void*)bytes;*m=(METAFILEPICT){head[0],head[1],head[2],mf};GlobalUnlock(out);}else DeleteMetaFile(mf);}}
+        }UserFree(bytes);
+    } else if(format==CF_ENHMETAFILE||format==CF_METAFILEPICT){
+        UINT source=enhanced?CF_METAFILEPICT:CF_ENHMETAFILE;MIME_CLIPBOARD_DATA original={};
+        if(get_clip_bytes(source,&original)){
+            if(c&&c->Sequence==NtUserGetClipboardSequenceNumber())return c->Handle;
+            HANDLE from=get_meta(source);HDC dc=GetDC(nullptr);
+            if(enhanced&&from){METAFILEPICT*m=GlobalLock(from);UINT n=m?GetMetaFileBitsEx(m->hMF,0,nullptr):0;BYTE*b=n?UserAlloc(n):nullptr;if(b){GetMetaFileBitsEx(m->hMF,n,b);out=SetWinMetaFileBits(n,b,dc,m);UserFree(b);}if(m)GlobalUnlock(from);}
+            else if(from){UINT n=GetWinMetaFileBits(from,0,nullptr,MM_ANISOTROPIC,dc);BYTE*b=n?UserAlloc(n):nullptr;if(b){GetWinMetaFileBits(from,n,b,MM_ANISOTROPIC,dc);HMETAFILE mf=SetMetaFileBitsEx(n,b);if(mf){ENHMETAHEADER eh={};GetEnhMetaFileHeader(from,sizeof(eh),&eh);out=GlobalAlloc(GMEM_MOVEABLE,sizeof(METAFILEPICT));METAFILEPICT*m=out?GlobalLock(out):nullptr;if(m){*m=(METAFILEPICT){MM_ANISOTROPIC,eh.rclFrame.right-eh.rclFrame.left,eh.rclFrame.bottom-eh.rclFrame.top,mf};GlobalUnlock(out);}else DeleteMetaFile(mf);}UserFree(b);}}
+            ReleaseDC(nullptr,dc);
+        }
+    }
+    if(out)cache_store_kind(format,out,NtUserGetClipboardSequenceNumber(),enhanced?2:3);
+    return out;
+}
+
 WINUSERAPI HANDLE WINAPI GetClipboardData(UINT format)
 {
+    if(meta_format(format))return get_meta(format);
     MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
-    HANDLE h = NtUserGetClipboardData(format, &d);
+    BOOL allowed=FALSE;
+    HANDLE h = get_clip_bytes_checked(format,&d,&allowed);
+    if(!allowed)return nullptr;
     if (h && d.Gdi)
         return h;
     if (h) {

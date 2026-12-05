@@ -551,6 +551,12 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordVault]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccount]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
@@ -575,6 +581,12 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordVault]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccount]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
@@ -584,5 +596,99 @@
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccountProvider]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.CertificateKeyUsages]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.CertificateKeyUsages]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+; Native diagnostics.
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.SubjectAlternativeNameInfo]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.SubjectAlternativeNameInfo]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+; Native diagnostics.
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.CertificateExtension]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Cryptography.Certificates.CertificateExtension]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\certenroll.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+; Native diagnostics.
+
+; Windows.Media.Devices.dll, in the multithreaded apartment as windows registers it.
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Media.Devices.MediaDevice]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\System32\\Windows.Media.Devices.dll"
+"Threading"=dword:00000002
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Media.Devices.MediaDevice]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\SysWOW64\\Windows.Media.Devices.dll"
+"Threading"=dword:00000002
+"TrustLevel"=dword:00000000
+
+; Windows.Devices.Enumeration.dll
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Devices.Enumeration.DeviceInformation]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\System32\\Windows.Devices.Enumeration.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Devices.Enumeration.DeviceInformation]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\SysWOW64\\Windows.Devices.Enumeration.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+; Windows.Networking.Connectivity.dll
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Networking.Connectivity.NetworkInformation]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\System32\\Windows.Networking.Connectivity.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Networking.Connectivity.NetworkInformation]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\SysWOW64\\Windows.Networking.Connectivity.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+; CryptoWinRT.dll
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.KeyCredentialManager]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\System32\\CryptoWinRT.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.KeyCredentialManager]
+"ActivationType"=dword:00000000
+"DllPath"="C:\\Windows\\SysWOW64\\CryptoWinRT.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000

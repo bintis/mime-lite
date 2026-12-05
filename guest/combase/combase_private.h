@@ -1,7 +1,9 @@
 #ifndef MIME_COMBASE_PRIVATE_H
 #define MIME_COMBASE_PRIVATE_H
 
+#ifndef ROAPI
 #define ROAPI DECLSPEC_EXPORT
+#endif
 #include <mime/win32/roapi.h>
 #include <rtl.h>
 
@@ -86,6 +88,11 @@ typedef struct CB_AUDIO_ENDPOINT {
     BOOLEAN IsDefault;
 } CB_AUDIO_ENDPOINT;
 #define CB_AUDIO_MAX 32
+#define CB_AUDIO_RENDER_CLASS L"{e6327cad-dcec-4949-ae8a-991e976a79d2}"
+#define CB_AUDIO_CAPTURE_CLASS L"{2eef81be-33fa-4800-9670-1cd474972c3f}"
+void CbAudioEndpointPath(INT32 flow, LPCWSTR id, WCHAR path[CB_AUDIO_PATH]);
+BOOLEAN CbAudioDefaultPath(INT32 flow, INT32 role, WCHAR path[CB_AUDIO_PATH]);
+void CbAudioDefaultChanged(INT32 flow, INT32 role, LPCWSTR id);
 /* the active endpoints of a data flow, 0 render and 1 capture. */
 UINT32 CbAudioEndpoints(INT32 flow, CB_AUDIO_ENDPOINT *endpoints, UINT32 capacity);
 /* starts listening to mmdevapi, which then raises the events of MediaDevice and refreshes the watchers. */

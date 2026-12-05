@@ -110,7 +110,7 @@ static DWORD list_zones(DWORD *zones, DWORD max)
 {
     DWORD count = 0;
     HKEY key;
-    for (int r = 0; r < 2 && !count; r++) {
+    for (int r = 0; r < 2 && count < max; r++) {
         if (RegOpenKeyExW(r ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, INTERNET_SETTINGS L"\\Zones", 0, KEY_READ, &key))
             continue;
         WCHAR name[16];
@@ -123,6 +123,12 @@ static DWORD list_zones(DWORD *zones, DWORD max)
             for (; *c >= L'0' && *c <= L'9'; c++)
                 zone = zone * 10 + (DWORD)(*c - L'0');
             if (*c || c == name)
+                continue;
+            BOOL duplicate = FALSE;
+            for (DWORD j = 0; j < count; j++)
+                if (zones[j] == zone)
+                    duplicate = TRUE;
+            if (duplicate)
                 continue;
             DWORD at = count++;
             while (at && zones[at - 1] > zone) {

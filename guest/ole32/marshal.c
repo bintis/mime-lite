@@ -622,24 +622,28 @@ struct IAgileReference {
     const IAgileReferenceVtbl *lpVtbl;
 };
 
+
 typedef struct AGILE_REF {
     IAgileReference Interface;
     LONG Refs;
     IUnknown *Object;
+    IStream *Stream;
+    APARTMENT *Origin;
 } AGILE_REF;
 
 static HRESULT STDMETHODCALLTYPE agile_qi(IAgileReference *self, REFIID iid, void **out)
 {
     if (!out)
         return E_POINTER;
-    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IAgileReference) ||
-        IsEqualGUID(iid, &IID_IAgileObject)) {
-        *out = self;
-        self->lpVtbl->AddRef(self);
-        return S_OK;
-    }
     *out = nullptr;
-    return E_NOINTERFACE;
+    if (!iid)
+        return E_INVALIDARG;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IAgileReference) &&
+        !IsEqualIID(iid, &IID_IAgileObject))
+        return E_NOINTERFACE;
+    *out = self;
+    self->lpVtbl->AddRef(self);
+    return S_OK;
 }
 
 static ULONG STDMETHODCALLTYPE agile_add_ref(IAgileReference *self)
@@ -649,11 +653,18 @@ static ULONG STDMETHODCALLTYPE agile_add_ref(IAgileReference *self)
 
 static ULONG STDMETHODCALLTYPE agile_release(IAgileReference *self)
 {
-    AGILE_REF *a = (AGILE_REF *)self;
-    ULONG refs = InterlockedDecrement(&a->Refs);
+    AGILE_REF *reference = (AGILE_REF *)self;
+    ULONG refs = InterlockedDecrement(&reference->Refs);
     if (!refs) {
-        a->Object->lpVtbl->Release(a->Object);
-        OleFree(a);
+        if (reference->Object)
+            reference->Object->lpVtbl->Release(reference->Object);
+        if (reference->Stream) {
+            LARGE_INTEGER zero = {};
+            reference->Stream->lpVtbl->Seek(reference->Stream, zero, STREAM_SEEK_SET, nullptr);
+            CoReleaseMarshalData(reference->Stream);
+            reference->Stream->lpVtbl->Release(reference->Stream);
+        }
+        OleFree(reference);
     }
     return refs;
 }
@@ -662,35 +673,97 @@ static HRESULT STDMETHODCALLTYPE agile_resolve(IAgileReference *self, REFIID iid
 {
     if (!out)
         return E_POINTER;
-    AGILE_REF *a = (AGILE_REF *)self;
-    return a->Object->lpVtbl->QueryInterface(a->Object, iid, out);
+    *out = nullptr;
+    if (!iid)
+        return E_INVALIDARG;
+    AGILE_REF *reference = (AGILE_REF *)self;
+    if (reference->Object)
+        return reference->Object->lpVtbl->QueryInterface(reference->Object, iid, out);
+    if (reference->Origin && reference->Origin->Dead)
+        return RPC_E_DISCONNECTED_HR;
+    IStream *clone = nullptr;
+    HRESULT hr = reference->Stream->lpVtbl->Clone(reference->Stream, &clone);
+    if (FAILED(hr))
+        return hr;
+    LARGE_INTEGER zero = {};
+    hr = clone->lpVtbl->Seek(clone, zero, STREAM_SEEK_SET, nullptr);
+    if (SUCCEEDED(hr))
+        hr = CoUnmarshalInterface(clone, iid, out);
+    clone->lpVtbl->Release(clone);
+    return hr;
 }
 
 static const IAgileReferenceVtbl g_agile_vtbl = {agile_qi, agile_add_ref, agile_release, agile_resolve};
+
+static HRESULT marshal_agile_reference(AGILE_REF *reference, REFIID iid, IUnknown *object, IUnknown *held)
+{
+    const DWORD flags = MSHLFLAGS_TABLESTRONG;
+    IStream *stream = reference->Stream;
+    IMarshal *custom = custom_marshal(object);
+    if (custom) {
+        const DWORD destination = MSHCTX_INPROC;
+        CLSID clsid;
+        HRESULT hr = custom->lpVtbl->GetUnmarshalClass(custom, iid, held, destination, nullptr, flags, &clsid);
+        if (FAILED(hr) || !IsEqualGUID(&clsid, &CLSID_StdMarshal)) {
+            DWORD size = 0;
+            if (SUCCEEDED(hr))
+                hr = custom->lpVtbl->GetMarshalSizeMax(custom, iid, held, destination, nullptr, flags, &size);
+            if (SUCCEEDED(hr)) {
+                OBJREF_HEAD head = {OBJREF_SIGNATURE, OBJREF_CUSTOM, *iid};
+                OBJREF_CUSTOM_HEAD payload = {clsid, 0, size};
+                hr = write_all(stream, &head, sizeof(head));
+                if (SUCCEEDED(hr))
+                    hr = write_all(stream, &payload, sizeof(payload));
+                if (SUCCEEDED(hr))
+                    hr = custom->lpVtbl->MarshalInterface(custom, stream, iid, held, destination, nullptr, flags);
+            }
+            custom->lpVtbl->Release(custom);
+            return hr;
+        }
+        custom->lpVtbl->Release(custom);
+    }
+    reference->Origin = OrpcCurrentApartment();
+    return OrpcMarshal(stream, iid, held, MSHCTX_LOCAL, flags);
+}
 
 WINOLEAPI HRESULT WINAPI RoGetAgileReference(DWORD options, REFIID iid, IUnknown *object, IAgileReference **result)
 {
     if (!result)
         return E_POINTER;
     *result = nullptr;
-    if (options > 1 || !object)
+    if (options > 1 || !object || !iid)
         return E_INVALIDARG;
     HRESULT hr = OleCheckApartment();
     if (FAILED(hr))
         return hr;
-    IUnknown *held;
+    IUnknown *held = nullptr;
     hr = object->lpVtbl->QueryInterface(object, iid, (void **)&held);
     if (FAILED(hr))
         return hr;
-    AGILE_REF *a = OleAllocZero(sizeof(*a));
-    if (!a) {
+    AGILE_REF *reference = OleAllocZero(sizeof(*reference));
+    if (!reference) {
         held->lpVtbl->Release(held);
         return E_OUTOFMEMORY;
     }
-    a->Interface.lpVtbl = &g_agile_vtbl;
-    a->Refs = 1;
-    a->Object = held;
-    *result = &a->Interface;
+    reference->Interface.lpVtbl = &g_agile_vtbl;
+    reference->Refs = 1;
+    IUnknown *agile = nullptr;
+    if (SUCCEEDED(object->lpVtbl->QueryInterface(object, &IID_IAgileObject, (void **)&agile))) {
+        agile->lpVtbl->Release(agile);
+        reference->Object = held;
+    } else {
+        hr = CreateStreamOnHGlobal(nullptr, TRUE, &reference->Stream);
+        if (SUCCEEDED(hr))
+            hr = marshal_agile_reference(reference, iid, object, held);
+        held->lpVtbl->Release(held);
+    }
+    if (FAILED(hr)) {
+        if (reference->Stream)
+            reference->Stream->lpVtbl->Release(reference->Stream);
+        OleFree(reference);
+        return hr;
+    }
+    *result = &reference->Interface;
     return S_OK;
 }
 

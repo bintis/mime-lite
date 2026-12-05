@@ -925,6 +925,7 @@ static NTSTATUS new_body(CM_NODE *node, PVOID *out)
     if (NT_SUCCESS(status)) {
         body->Node = node;
         body->Notify = nullptr;
+        body->HandleTags = 0;
         body->RegistryView = 0;
         body->PhysicalView = FALSE;
         *out = body;
@@ -954,7 +955,9 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ExAcquireFastMutex(&CmpLock);
     CM_KEY_BODY *root = object;
     CM_NODE *start = root->Node;
-    ULONG view = root->RegistryView;
+    const ULONG inherited_view = root->RegistryView;
+    const USHORT inherited_tags = root->HandleTags;
+    ULONG view = inherited_view;
     BOOLEAN physical = root->PhysicalView;
     NTSTATUS status = STATUS_SUCCESS;
     /* An empty relative name reopens the root key itself. Keep its physical
@@ -1024,7 +1027,8 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     if (NT_SUCCESS(status)) {
         status = new_body(node, found);
         if (NT_SUCCESS(status)) {
-            ((CM_KEY_BODY *)*found)->RegistryView = (UCHAR)view;
+            ((CM_KEY_BODY *)*found)->RegistryView = inherited_view;
+            ((CM_KEY_BODY *)*found)->HandleTags = inherited_tags;
             ((CM_KEY_BODY *)*found)->PhysicalView = physical;
         }
     }
@@ -1332,7 +1336,7 @@ static NTSTATUS open_key(POBJECT_ATTRIBUTES oa, ACCESS_MASK access, CM_PARSE_CON
         return STATUS_OBJECT_NAME_INVALID;
     ULONG selectors = access & (KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_);
     if (selectors == (KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_))
-        return STATUS_INVALID_PARAMETER;
+        selectors = 0;
     ctx->SelectView = mode == UserMode || selectors;
     ctx->RegistryView = selectors & KEY_WOW64_32KEY_ ? 32 : selectors & KEY_WOW64_64KEY_ ? 64 : 0;
     access &= ~(ACCESS_MASK)(KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_);
@@ -1423,9 +1427,42 @@ NTSTATUS NTAPI NtQueryKey(HANDLE key, ULONG klass, PVOID info, ULONG length, PUL
         return status;
     OUT_BUFFER o;
     ULONG fixed;
-    status = key_info(node, klass, &o, &fixed);
+    if (klass >= 6 && klass <= 8) {
+        fixed = 4;
+        status = out_init(&o, 4) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+        if (NT_SUCCESS(status)) {put32(o.Buffer, klass == 7 ? body->HandleTags : klass == 8 ? 1 : 0);o.Used = 4;}
+    } else status = key_info(node, klass, &o, &fixed);
     unlock_key(body);
     return NT_SUCCESS(status) ? out_finish(&o, fixed, info, length, returned) : status;
+}
+
+NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG length)
+{
+    if (klass > 5)
+        return STATUS_INVALID_INFO_CLASS;
+    if (length != (klass ? 4u : 8u))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    UCHAR data[8];
+    NTSTATUS status = KiCopyFromUser(data, info, length);
+    if (!NT_SUCCESS(status))
+        return status;
+    CM_KEY_BODY *body;
+    CM_NODE *node;
+    status = lock_key(key, klass == 5 ? 0 : KEY_SET_VALUE, &body, &node);
+    if (!NT_SUCCESS(status))
+        return status;
+    if (klass == 5) {
+        ULONG tags;
+        memcpy(&tags, data, 4);
+        body->HandleTags = (USHORT)tags;
+        body->RegistryView = tags & KEY_WOW64_32KEY_ ? 32 : tags & KEY_WOW64_64KEY_ ? 64 : 0;
+    } else if (klass == 0) {
+        memcpy(&node->LastWrite, data, 8);
+    } else if (klass == 1) {
+        status = STATUS_INVALID_PARAMETER;
+    }
+    unlock_key(body);
+    return status;
 }
 
 NTSTATUS NTAPI NtEnumerateKey(HANDLE key, ULONG index, ULONG klass, PVOID info, ULONG length, PULONG returned)

@@ -67,6 +67,24 @@ void mainCRTStartup(void) {
               "allocated setting and byte length");
         if (allocated)
           HeapFree(GetProcessHeap(), 0, allocated);
+        const WCHAR unterminated[] = {L'A', L'B'};
+        check(!RegSetValueExW(k, L"MimeExclusionListForCache", 0, REG_SZ,
+                              (const BYTE *)unterminated, sizeof(unterminated)),
+              "write nonterminated REG_SZ");
+        BYTE guard[8];
+        for (unsigned i = 0; i < sizeof(guard); i++)
+          guard[i] = 0xa5;
+        HRESULT bounded = get(&mime_exclusions, 2, 0, guard, 4, 0, 0);
+        BOOL untouched = TRUE;
+        for (unsigned i = 4; i < sizeof(guard); i++)
+          untouched = untouched && guard[i] == 0xa5;
+        check(bounded == (HRESULT)0x800700ea && untouched,
+              "exact raw size leaves no NUL room: MORE_DATA and contiguous "
+              "guard");
+        WCHAR room[3] = {};
+        check(get(&mime_exclusions, 2, 0, room, sizeof(room), 0, 0) == S_OK &&
+                  room[0] == L'A' && room[1] == L'B' && room[2] == 0,
+              "one extra WCHAR permits required terminator");
         if (!saved)
           RegSetValueExW(k, L"MimeExclusionListForCache", 0, oldt, old, oldn);
         else

@@ -31,6 +31,7 @@ void InputSetForeground(WND *w)
 {
     WND *old = InputForeground;
     InputForeground = w;
+    LayoutForegroundChanged();
     InputKeysChanged();
     if (old != w) {
         InputForegroundChanged();
@@ -413,6 +414,9 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
  * the characters the host sends right after a key press share its fate, and carry its scan code and repeat like the
  * ones TranslateMessage makes on windows.
  */
+#define KEY_INJECTED 64
+#define ALTGR_KEY 128
+#define FUNCTION_KEY 256
 #define CHAR_OF_KEY 16 /* a flag of a character event, kept inside the guest. */
 #define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
 
@@ -543,6 +547,7 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
     switch (ev->type) {
     case MIME_INPUT_KEY_DOWN:
     case MIME_INPUT_KEY_UP:
+        if (injected) copy.flags |= KEY_INJECTED;
         g_key_dropped = low_level_key(ev, injected, extra);
         g_chars_follow_key = ev->type == MIME_INPUT_KEY_DOWN;
         g_key_scancode = ev->scancode;
@@ -691,10 +696,18 @@ static BOOLEAN injected_event(const INPUT *in, MimeInputEvent *ev)
             ev->ch = ki->wScan;
         } else {
             UINT vk = specific_vk(ki);
+            if ((ki->dwFlags & KEYEVENTF_SCANCODE) || !vk) {
+                UINT scan = (ki->wScan & 0xff) | ((ki->dwFlags & KEYEVENTF_EXTENDEDKEY) ? 0xe000 : 0);
+                vk = NtUserMapVirtualKeyEx(scan, MAPVK_VSC_TO_VK_EX, LayoutForegroundHandle(), TRUE);
+            }
             BOOLEAN down = !(ki->dwFlags & KEYEVENTF_KEYUP);
             ev->type = down ? MIME_INPUT_KEY_DOWN : MIME_INPUT_KEY_UP;
             ev->vk = vk;
             ev->scancode = (ki->wScan & 0xFF) | ((ki->dwFlags & KEYEVENTF_EXTENDEDKEY) ? 0x100 : 0);
+            if (!ki->wScan) {
+                UINT scan = NtUserMapVirtualKeyEx(vk, MAPVK_VK_TO_VSC_EX, LayoutForegroundHandle(), TRUE);
+                ev->scancode = (scan & 0xff) | (scan & 0xff00 ? 0x100 : 0);
+            }
             if (down && (InputAsyncKeys[vk & 0xFF] & 0x80))
                 ev->flags = 2;
             if (key_down_after(VK_LSHIFT, vk, down) || key_down_after(VK_RSHIFT, vk, down))
@@ -1242,10 +1255,94 @@ static LPARAM key_lparam(const MimeInputEvent *ev, BOOLEAN alt)
 static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND filter, UINT min, UINT max,
                              BOOLEAN remove, BOOLEAN *consumed)
 {
-    const MimeInputEvent *ev = &qm->Input;
+    MimeInputEvent event = qm->Input;
+    const MimeInputEvent *ev = &event;
     W32THREAD *owner = foreign_focus_thread(t);
     WND *target = WndLookup(owner ? owner->Focus : t->Focus);
     BOOLEAN to_active = FALSE;
+    /*
+     * a thread whose layout has tables reads the keyboard by them: a typing key has the virtual key of the layout,
+     * and the characters the host typed for the press are not its own, TranslateMessage makes them.
+     */
+    /* a key of the keyboard may move a layout to the tables of that keyboard. */
+    if (remove && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED))
+        LayoutKeyboardInput(owner ? owner : t);
+    const LAYOUT_TABLES *tables = LayoutThreadTables(owner ? owner : t);
+    if (tables && ev->type == MIME_INPUT_CHAR && (ev->flags & CHAR_OF_KEY)) {
+        *consumed = remove;
+        return FALSE;
+    }
+    if (tables && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED)) {
+        /* a key the procedures of the layout made already keeps what they made of it. */
+        UINT vk = (ev->flags & FUNCTION_KEY) ? 0 : LayoutKey(tables, ev->scancode & 0xFF, (ev->scancode & 0x100) != 0);
+        if (vk)
+            event.vk = vk;
+        /*
+         * a layout may make another key of the right alt or the right control, the korean ones do: while such a
+         * key is held the host has its modifier on, and the layout has not.
+         */
+        const UCHAR *held = W32InputOwner(owner ? owner : t)->KeyState;
+        UINT right_alt = LayoutKey(tables, 0x38, TRUE), right_control = LayoutKey(tables, 0x1D, TRUE);
+        if (right_alt && right_alt != VK_RMENU && !(held[VK_LMENU] & 0x80) &&
+            ((held[right_alt] & 0x80) || (ev->scancode & 0x1FF) == 0x138))
+            event.modifiers &= ~MIME_MOD_ALT;
+        if (right_control && right_control != VK_RCONTROL && !(held[VK_LCONTROL] & 0x80) &&
+            ((held[right_control] & 0x80) || (ev->scancode & 0x1FF) == 0x11D))
+            event.modifiers &= ~MIME_MOD_CONTROL;
+    }
+    /*
+     * the japanese and korean keyboard files give some keys procedures: a key may come out as another one, or not at
+     * all, and a mode key that ends is let go first. the event is then that release, and the key follows it.
+     */
+    if (tables && tables->FunctionCount && ev->type != MIME_INPUT_CHAR && !(ev->flags & (KEY_INJECTED | FUNCTION_KEY))) {
+        UINT vk = ev->vk, before = 0;
+        BOOLEAN up = ev->type == MIME_INPUT_KEY_UP;
+        UINT modifiers = ((ev->modifiers & MIME_MOD_SHIFT) ? 1 : 0) | ((ev->modifiers & MIME_MOD_CONTROL) ? 2 : 0) |
+                         ((ev->modifiers & MIME_MOD_ALT) ? 4 : 0);
+        if (!LayoutFunctionKey(tables, W32InputOwner(owner ? owner : t)->KeyState, modifiers, &vk, &up, &before,
+                               remove)) {
+            *consumed = remove;
+            return FALSE;
+        }
+        event.vk = vk;
+        event.type = up ? MIME_INPUT_KEY_UP : MIME_INPUT_KEY_DOWN;
+        event.flags |= FUNCTION_KEY;
+        if (remove) {
+            /* kept in the queue as what the procedures made of it, so that they run once. */
+            qm->Input = event;
+            QUEUED_MESSAGE *key = before ? W32Alloc(sizeof(*key)) : nullptr;
+            if (key) {
+                *key = *qm;
+                InsertHeadList(&qm->Links, &key->Links);
+            }
+        }
+        if (before) {
+            event.vk = before;
+            event.type = MIME_INPUT_KEY_UP;
+            if (remove)
+                qm->Input = event;
+        }
+    }
+    /*
+     * under a layout whose right alt is AltGr, KLLF_ALTGR, windows presses the left control key with it: control
+     * goes down before the alt and comes up before it, and stays down between the two. the event of the right alt is
+     * taken twice, first as that control key.
+     */
+    BOOLEAN control_of_altgr = FALSE;
+    if (tables && (tables->LocaleFlags & 1 /* KLLF_ALTGR */) && ev->type != MIME_INPUT_CHAR) {
+        BOOLEAN right_alt = (ev->scancode & 0x1FF) == 0x138;
+        BOOLEAN pressed = ev->type == MIME_INPUT_KEY_DOWN;
+        if (right_alt && !(ev->flags & ALTGR_KEY)) {
+            control_of_altgr = TRUE;
+            event.vk = VK_LCONTROL;
+            event.scancode = 0x1D;
+            event.modifiers = pressed ? (event.modifiers & ~MIME_MOD_ALT) | MIME_MOD_CONTROL
+                                      : (event.modifiers | MIME_MOD_ALT) & ~MIME_MOD_CONTROL;
+        } else if (right_alt ? pressed : (W32InputOwner(owner ? owner : t)->KeyState[VK_RMENU] & 0x80) != 0) {
+            event.modifiers |= MIME_MOD_CONTROL | MIME_MOD_ALT;
+        }
+    }
+
     if (!target) {
         target = WndLookup(t->Active);
         to_active = TRUE;
@@ -1258,8 +1355,7 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
      * the modifiers the host gives are the ones before the key of the event. windows has them once the key is taken:
      * a modifier key counts itself, down when it is pressed, and up when it is let go unless its other side holds.
      */
-    MimeInputEvent event = *ev;
-    ev = &event;
+
     W32THREAD *keys = W32InputOwner(owner ? owner : t);
     BOOLEAN alt_key = FALSE;
     if (ev->type != MIME_INPUT_CHAR) {
@@ -1326,7 +1422,7 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         return FALSE;
     if (remove && down && !owner) {
         struct KEY_CHARS *k = &t->KeyChars[t->KeyCharsNext++ % RTL_NUMBER_OF(t->KeyChars)];
-        *k = (struct KEY_CHARS){.Scan = ev->scancode & 0x1FF, .Time = (ULONG)ev->time_ms, .Used = TRUE};
+        *k = (struct KEY_CHARS){.Scan = ev->scancode & 0x1FF, .Time = (ULONG)ev->time_ms, .Used = TRUE, .Injected = (ev->flags & KEY_INJECTED) != 0};
     }
     if (remove) {
         /* both threads see the keys that go down, the one that gets them and the one that is the queue's. */
@@ -1362,6 +1458,14 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
             } else if (down) {
                 state->AltAlone = FALSE;
             }
+        }
+    }
+    if (control_of_altgr && remove) {
+        QUEUED_MESSAGE *again = W32Alloc(sizeof(*again));
+        if (again) {
+            *again = *qm;
+            again->Input.flags |= ALTGR_KEY;
+            InsertHeadList(&qm->Links, &again->Links);
         }
     }
     UINT vk = ev->vk;
@@ -1597,3 +1701,59 @@ void InputBlockThreadGone(W32THREAD *t)
     if (g_block_input == t)
         g_block_input = nullptr;
 }
+
+/*
+ * xxxIsDragging: with the left button down the window takes the capture and the mouse is followed until it leaves the
+ * drag rectangle around the point, TRUE, or the button comes up, Escape is pressed or the capture goes, FALSE.
+ */
+BOOL NTAPI NtUserDragDetect(HWND hwnd, ULONG64 packed)
+{
+    POINT pt = {(LONG)(ULONG)packed, (LONG)(ULONG)(packed >> 32)};
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    W32THREAD *t = W32GetThread();
+    BOOL dragging = FALSE;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (t && w->Thread == t) {
+        sync_with_async(t);
+        if (W32InputOwner(t)->KeyState[VK_LBUTTON] & 0x80) {
+            UserReference(&w->Header);
+            InputSetCapture(t, w, 0);
+            UINT dpi = W32SystemDpi();
+            LONG cx = MetricsGet(SM_CXDRAG, dpi), cy = MetricsGet(SM_CYDRAG, dpi);
+            RECT around = {pt.x - cx, pt.y - cy, pt.x + cx, pt.y + cy};
+            for (;;) {
+                if (t->Capture != WndHandle(w))
+                    break;
+                MSG m;
+                memset(&m, 0, sizeof(m));
+                if (!MsgPeek(t, &m, nullptr, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE, FALSE) &&
+                    !MsgPeek(t, &m, nullptr, WM_QUEUESYNC, WM_QUEUESYNC, PM_REMOVE, FALSE) &&
+                    !MsgPeek(t, &m, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE, FALSE)) {
+                    if (!MsgPeek(t, &m, nullptr, 0, 0, PM_NOREMOVE, TRUE) || m.message == WM_QUIT)
+                        break;
+                    continue;
+                }
+                if (t->Capture != WndHandle(w) || m.message == WM_LBUTTONUP)
+                    break;
+                if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
+                    break;
+                if (m.message == WM_MOUSEMOVE) {
+                    POINT at = m.pt;
+                    DpiPixelConvert(&at, DPI_PHYSICAL, DpiThreadAwareness(t));
+                    if (!RectContains(&around, at.x, at.y)) {
+                        dragging = TRUE;
+                        break;
+                    }
+                }
+            }
+            if (!w->Header.Destroyed && t->Capture == WndHandle(w))
+                InputSetCapture(t, nullptr, 0);
+            UserDereference(&w->Header);
+        }
+    }
+    UserLeave();
+    return dragging;
+}
+

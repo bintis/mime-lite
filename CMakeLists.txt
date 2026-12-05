@@ -709,10 +709,14 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     mime_dll(gdi32 ${arch} BASE 0x7FF800000000 SOURCES ${sources} guest/kernelbase/features.c OBJECTS ${arch}-chkstk
         OPTIONS -DMIME_BUILD_GDI32 IMPORTS ntdll kernel32 win32u)
 
+    set(user32_seh_import)
+    if(arch STREQUAL "x86")
+        set(user32_seh_import msvcrt)
+    endif()
     mime_sources(sources user32 ${arch})
     mime_dll(user32 ${arch} BASE 0x7FF900000000 SOURCES ${sources}
         OBJECTS ${arch}-chkstk ${arch}-lib-png OPTIONS -DMIME_BUILD_USER32 INCLUDES guest/lib
-        IMPORTS ntdll kernel32 win32u gdi32 FLAGS /subsystem:windows,10.0 ${MIME_USER32_ORDINALS_${arch}})
+        IMPORTS ntdll kernel32 win32u gdi32 ${user32_seh_import} FLAGS /subsystem:windows,10.0 ${MIME_USER32_ORDINALS_${arch}})
 
     # the icons of the system, found by their numbers in the way Windows 11 keeps them.
     mime_dll(imageres ${arch} BASE 0x7FF7D0000000 ENTRY /noentry NOIMPLIB DEF ${CMAKE_SOURCE_DIR}/guest/imageres/imageres.def)
@@ -761,6 +765,23 @@ list(APPEND MIME_EXTRA_DLLS msdelta:0x7FEB3000000 qwave:0x7FEB2000000 wintypes:0
 list(APPEND MIME_EXTRA_DLLS iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000 windows.system.diagnostics:0x7FEA60000000 actxprxy:0x7FEA30000000)
 list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
 
+list(APPEND MIME_EXTRA_DLLS windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000
+    windows.networking.connectivity:0x7FEB40000000 cryptowinrt:0x7FEB30000000)
+function(mime_runtime_sources out name)
+    set(items ${ARGN})
+    if(name STREQUAL "combase")
+        list(FILTER items EXCLUDE REGEX "/guest/combase/(mediadevice|devinfo|netinfo|keycred|audioendpoint)\.c$")
+    elseif(name STREQUAL "windows.media.devices")
+        list(APPEND items guest/combase/mediadevice.c guest/combase/audioendpoint.c)
+    elseif(name STREQUAL "windows.devices.enumeration")
+        list(APPEND items guest/combase/devinfo.c guest/combase/audioendpoint.c)
+    elseif(name STREQUAL "windows.networking.connectivity")
+        list(APPEND items guest/combase/netinfo.c guest/combase/async.c guest/combase/collections.c)
+    elseif(name STREQUAL "cryptowinrt")
+        list(APPEND items guest/combase/keycred.c guest/combase/async.c)
+    endif()
+    set(${out} ${items} PARENT_SCOPE)
+endfunction()
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msdelta ${arch}-lib-msdelta ${arch}-lib-crypto:guest/lib/crypto/hash.c)
     set(includes_msdelta guest/lib)
@@ -900,6 +921,11 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_shlwapi ${MIME_LIB_${arch}}/shcore.lib)
     set(objects_shcore ${arch}-lib-winrt)
     set(includes_shcore guest/lib)
+    foreach(runtime windows.media.devices windows.devices.enumeration windows.networking.connectivity cryptowinrt)
+        set(includes_${runtime} guest/lib)
+        set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
+        set(options_${runtime} -DROAPI=DECLSPEC_IMPORT)
+    endforeach()
     foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli)
         set(objects_${runtime} ${arch}-lib-winrt)
         set(includes_${runtime} guest/lib)
@@ -910,7 +936,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
     list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib ${MIME_LIB_${arch}}/crypt32.lib)
     list(APPEND libs_certenroll ${MIME_LIB_${arch}}/crypt32.lib)
-    list(APPEND libs_vaultcli ${MIME_LIB_${arch}}/advapi32.lib)
+    list(APPEND libs_vaultcli ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/crypt32.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
@@ -958,6 +984,15 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         list(GET entry 0 name)
         list(GET entry 1 base)
         set(file ${name}.dll)
+        if(name STREQUAL "windows.media.devices")
+            set(file Windows.Media.Devices.dll)
+        elseif(name STREQUAL "windows.devices.enumeration")
+            set(file Windows.Devices.Enumeration.dll)
+        elseif(name STREQUAL "windows.networking.connectivity")
+            set(file Windows.Networking.Connectivity.dll)
+        elseif(name STREQUAL "cryptowinrt")
+            set(file CryptoWinRT.dll)
+        endif()
         if(name STREQUAL "winspool")
             set(file winspool.drv)
         elseif(name STREQUAL "bthprops")
@@ -976,9 +1011,10 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
             set(file Windows.Graphics.dll)
         endif()
         mime_glob(sources guest/${name}/*.c guest/${name}/*.cpp guest/${name}/${arch}/*.S)
+        mime_runtime_sources(sources ${name} ${sources})
         mime_dll(${name} ${arch} BASE ${base} FILE ${file} SOURCES ${sources} OBJECTS ${arch}-chkstk ${objects_${name}}
             INCLUDES ${includes_${name}} IMPORTS ntdll kernel32 user32 gdi32 win32u LIBS ${libs_${name}}
-            DEPENDS ${depends_${name}})
+            DEPENDS ${depends_${name}} OPTIONS ${options_${name}})
     endforeach()
 endforeach()
 
@@ -1176,12 +1212,12 @@ endforeach()
 
 if(MIME_GUEST_ARCH STREQUAL "x64")
 
-    mime_objects(x64-wow32 x64 SOURCES guest/xta64/wow32.c guest/xta64/wow32_query.c guest/xta64/wow32_win32k.c
+    mime_objects(x64-wow32 x64 SOURCES guest/xta64/wow32.c guest/xta64/wow32_query.c guest/xta64/wow32_ipc.c guest/xta64/wow32_win32k.c
         guest/xta64/wow32_callback.c
         OPTIONS -fno-math-errno INCLUDES guest/xta64)
     mime_sources(sources wow64 x64)
     mime_dll(wow64 x64 BASE 0x7FF420000000 SOURCES ${sources}
-        OBJECTS x64-chkstk x64-wow32:guest/xta64/wow32.c x64-wow32:guest/xta64/wow32_query.c
+        OBJECTS x64-chkstk x64-wow32:guest/xta64/wow32.c x64-wow32:guest/xta64/wow32_query.c x64-wow32:guest/xta64/wow32_ipc.c
         INCLUDES guest/xta64 IMPORTS ntdll)
     mime_sources(sources wow64win x64)
     mime_dll(wow64win x64 BASE 0x7FF410000000 SOURCES ${sources}
@@ -1313,7 +1349,7 @@ mime_dll(gdi32 x86 BASE 0x73000000 SOURCES ${sources} guest/kernelbase/features.
     IMPORTS ntdll kernel32 win32u)
 mime_sources(sources user32 x86)
 mime_dll(user32 x86 BASE 0x72000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-png
-    OPTIONS -DMIME_BUILD_USER32 INCLUDES guest/lib IMPORTS ntdll kernel32 win32u gdi32 FLAGS ${MIME_USER32_ORDINALS_x86})
+    OPTIONS -DMIME_BUILD_USER32 INCLUDES guest/lib IMPORTS ntdll kernel32 win32u gdi32 msvcrt FLAGS ${MIME_USER32_ORDINALS_x86})
 mime_dll(imageres x86 BASE 0x71a00000 ENTRY /noentry NOIMPLIB DEF ${CMAKE_SOURCE_DIR}/guest/imageres/imageres.def)
 
 set(all_five ntdll kernel32 user32 gdi32 win32u)
@@ -1344,7 +1380,7 @@ set(MIME_X86_DLLS
     onecorecommonproxystub:0x6c180000:proxy_imports onecoreuapcommonproxystub:0x6c100000:proxy_imports
     feclient:0x6c080000:base wkscli:0x6c000000:wkscli_imports zipfldr:0x6bf80000:explorerframe_imports mstask:0x6bf00000:mstask_imports msado15:0x6be80000:msado15_imports vbscript:0x6bd00000:vbscript_imports jscript:0x6bb80000:jscript_imports scrrun:0x6ba80000:scrrun_imports wshom:0x6b980000:wshom_imports avifil32:0x6b880000:avifil32_imports glu32:0x6b800000:base dbghelp:0x6b780000:base odbccp32:0x6b700000:base mscms:0x6b600000:mscms_imports mapi32:0x6b580000:mapi32_imports hlink:0x6b500000:hlink_imports atl:0x6b480000:base authz:0x6b400000:authz_imports wldap32:0x6b380000:base ntdsapi:0x6b300000:base mlang:0x6b280000:mlang_imports query:0x6b200000:all_five fontsub:0x6b180000:base tdh:0x6b100000:base windows.networking:0x6b080000:base dbgeng:0x6b000000:base wmvcore:0x6af80000:base atmlib:0x6af00000:base avicap32:0x6ae80000:all_five rstrtmgr:0x6ae00000:base wlanapi:0x6ad80000:wlanapi_imports snmpapi:0x6ad00000:base ktmw32:0x6ac80000:base httpapi:0x6ac00000:base wbemcore:0x6ab00000:wbem_imports loadperf:0x6aa80000:loadperf_imports xmllite:0x6aa00000:xmllite_imports security:0x6a980000:base sspicli:0x6a900000:base rsaenh:0x6a880000:mscms_imports msvfw32:0x6a800000:msvfw32_imports normaliz:0x6a780000:base cryptsp:0x6a700000:base shfolder:0x6a680000:base msdmo:0x6a600000:mstask_imports dxva2:0x6a580000:dxva2_imports srvcli:0x6a500000:base netutils:0x6a480000:base)
 set(base ntdll kernel32)
-set(mscms_imports ntdll kernel32 advapi32)
+set(mscms_imports ntdll kernel32 advapi32 gdi32 win32u)
 set(wbem_imports ntdll kernel32 advapi32 ole32 oleaut32 crypt32)
 set(loadperf_imports ntdll kernel32 advapi32)
 set(xmllite_imports ntdll kernel32)
@@ -1519,11 +1555,19 @@ set(json_imports ntdll kernel32 user32 gdi32 win32u combase ucrtbase)
 set(http_native_imports ntdll kernel32 user32 gdi32 win32u combase wininet crypt32)
 set(certenroll_native_imports ntdll kernel32 user32 gdi32 win32u combase crypt32)
 list(APPEND MIME_X86_DLLS iertutil:0x1A000000:iertutil_native_imports windows.web:0x1A400000:json_imports windows.web.http:0x1A800000:http_native_imports certenroll:0x1AC00000:certenroll_native_imports windows.system.diagnostics:0x1BC00000:uri_imports actxprxy:0x1B400000:proxy_imports)
-set(vaultcli_imports ${iertutil_native_imports})
+set(vaultcli_imports ${iertutil_native_imports} crypt32)
 list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports)
 foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli)
     set(objects_${runtime} x86-lib-winrt)
     set(includes_${runtime} guest/lib)
+endforeach()
+set(moved_runtime_imports ntdll kernel32 user32 gdi32 win32u combase)
+list(APPEND MIME_X86_DLLS windows.media.devices:0x48000000:moved_runtime_imports
+    windows.devices.enumeration:0x48400000:moved_runtime_imports windows.networking.connectivity:0x48800000:moved_runtime_imports
+    cryptowinrt:0x48C00000:moved_runtime_imports)
+foreach(runtime windows.media.devices windows.devices.enumeration windows.networking.connectivity cryptowinrt)
+    set(includes_${runtime} guest/lib)
+    set(options_${runtime} -DROAPI=DECLSPEC_IMPORT)
 endforeach()
 foreach(entry IN LISTS MIME_X86_DLLS)
     string(REPLACE ":" ";" entry ${entry})
@@ -1531,14 +1575,24 @@ foreach(entry IN LISTS MIME_X86_DLLS)
     list(GET entry 1 address)
     list(GET entry 2 imports)
     mime_sources(sources ${name} x86)
+    mime_runtime_sources(sources ${name} ${sources})
     set(file ${name}.dll)
+    if(name STREQUAL "windows.media.devices")
+        set(file Windows.Media.Devices.dll)
+    elseif(name STREQUAL "windows.devices.enumeration")
+        set(file Windows.Devices.Enumeration.dll)
+    elseif(name STREQUAL "windows.networking.connectivity")
+        set(file Windows.Networking.Connectivity.dll)
+    elseif(name STREQUAL "cryptowinrt")
+        set(file CryptoWinRT.dll)
+    endif()
     if(name STREQUAL "windows_storage")
         set(file windows.storage.dll)
     elseif(name STREQUAL "wshom")
         set(file wshom.ocx)
     endif()
     mime_dll(${name} x86 BASE ${address} FILE ${file} SOURCES ${sources} OBJECTS x86-chkstk ${objects_${name}}
-        INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}})
+        INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} OPTIONS ${options_${name}})
 endforeach()
 
 mime_sources(sources d3d8 x86)
@@ -1562,6 +1616,59 @@ mime_glob(sources guest/winspool/*.c)
 mime_dll(winspool x86 BASE 0x67c80000 FILE winspool.drv SOURCES ${sources}
     OBJECTS x86-chkstk x86-lib-png:guest/lib/png/deflate.c x86-lib-png:guest/lib/png/inflate.c INCLUDES guest/lib
     IMPORTS ntdll kernel32 user32 gdi32)
+
+# the keyboard layout files: tables the window manager reads, with no code but in the two that name the file of the
+# keyboard that is plugged. the 32-bit files hold the same tables, with pointers of 64 bits.
+# every layout is its tables alone, but the files of the japanese and korean keyboards, which have the table of a maker.
+set(keyboard_makers kbd101 kbd106 kbd106n kbdax2 kbdibm02 kbdnec kbdnec95 kbdnecat kbdnecnt kbdlk41a kbd101a kbd101b
+    kbd101c kbd103)
+mime_glob(keyboard_sources guest/kbd/*.c)
+set(keyboard_base 0x5F000000)
+foreach(source IN LISTS keyboard_sources)
+    get_filename_component(name ${source} NAME_WE)
+    set(kind layout)
+    if(name IN_LIST keyboard_makers)
+        set(kind nls)
+    elseif(name STREQUAL "kbdjpn" OR name STREQUAL "kbdkor")
+        set(kind selector)
+    elseif(name STREQUAL "f3ahvoas")
+        set(kind oyayubi)
+    endif()
+    math(EXPR keyboard_base "${keyboard_base} + 0x10000" OUTPUT_FORMAT HEXADECIMAL)
+    math(EXPR keyboard_base_wide "0x7FE900000000 + ${keyboard_base}" OUTPUT_FORMAT HEXADECIMAL)
+    set(sources guest/kbd/${name}.c guest/kbd/common/descriptor.c)
+    set(entry_flag /noentry)
+    set(imports)
+    set(options)
+    if(NOT kind STREQUAL "layout")
+        list(APPEND sources guest/kbd/common/nls.c)
+    endif()
+    if(kind STREQUAL "selector")
+        list(APPEND sources guest/kbd/common/selector.c)
+        set(imports ntdll)
+        set(entry_flag)
+        if(name STREQUAL "kbdkor")
+            set(options -DKBD_SELECTOR_KOREAN)
+        endif()
+    endif()
+    foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
+        set(def ${CMAKE_SOURCE_DIR}/guest/kbd/${kind}.def)
+        set(entry_arg)
+        if(entry_flag)
+            set(entry_arg ENTRY ${entry_flag})
+        endif()
+        if(arch STREQUAL "x86" AND kind STREQUAL "selector")
+            set(def ${CMAKE_SOURCE_DIR}/guest/kbd/x86/selector.def)
+        endif()
+        if(arch STREQUAL "x86")
+            mime_dll(${name} x86 BASE ${keyboard_base} SOURCES ${sources} OPTIONS ${options} INCLUDES guest/kbd
+                DEF ${def} IMPORTS ${imports} ${entry_arg} NOIMPLIB)
+        else()
+            mime_dll(${name} ${arch} BASE ${keyboard_base_wide} SOURCES ${sources} OPTIONS ${options}
+                INCLUDES guest/kbd DEF ${def} IMPORTS ${imports} ${entry_arg} NOIMPLIB)
+        endif()
+    endforeach()
+endforeach()
 
 mime_sources(sources bthprops x86)
 mime_dll(bthprops x86 BASE 0x67c00000 FILE bthprops.cpl SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ${all_five} rpcrt4 ole32)
@@ -1738,6 +1845,21 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         mime_link(${MIME_OUT_${arch}}/conhost.exe ${arch} OBJECTS ${arch}-conhost ${arch}-chkstk LIBS ${conhost_libs}
             FLAGS ${conhost_flags} RESOURCE conhost.exe RESOURCE_SCRIPT ${CMAKE_SOURCE_DIR}/guest/conhost/conhost.rc
             ROM ${MIME_ROM_${arch}}/conhost.exe GROUPS guest)
+    endif()
+endforeach()
+
+# ===================================== harderror =====================================
+
+# harderror.exe, which shows the box of a hard error as the csrss of the session does: a graphical program of System32
+# that the kernel starts, see NtRaiseHardError in guest/ntos/ex/sysinfo.c.
+foreach(arch IN LISTS MIME_USER_ARCHS)
+    if(arch STREQUAL MIME_GUEST_ARCH)
+        mime_objects(${arch}-harderror ${arch} SOURCES guest/harderror/main.c)
+        mime_link(${MIME_OUT_${arch}}/harderror.exe ${arch} OBJECTS ${arch}-harderror ${arch}-chkstk
+            LIBS ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib ${MIME_LIB_${arch}}/user32.lib
+            FLAGS /subsystem:windows,10.0 /entry:entry /base:0x7FF6C8000000 /highentropyva /dynamicbase
+                /stack:0x100000,0x4000
+            ROM ${MIME_ROM_${arch}}/harderror.exe GROUPS guest)
     endif()
 endforeach()
 

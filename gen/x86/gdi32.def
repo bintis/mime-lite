@@ -383,3 +383,4 @@ EXPORTS
     UspAllocTemp=usp10.UspAllocTemp
     UspFreeMem=usp10.UspFreeMem
     CreateScalableFontResourceW=_CreateScalableFontResourceW@16
+    GetColorSpace=_GetColorSpace@4

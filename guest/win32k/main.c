@@ -442,8 +442,10 @@ static NTSTATUS NTAPI thread_callout(PETHREAD thread, BOOLEAN initialize)
     UserEnter();
     t->Destroying = TRUE;
     WndUpdateLockThreadGone(t);
+    WndDeferThreadGone(t);
     WndDestroyThreadWindows(t);
     ClipboardThreadDestroyed(t);
+    LayoutThreadDestroyed(t);
     InputBlockThreadGone(t);
     DndThreadDestroyed(t);
     TimerRemoveThread(t);

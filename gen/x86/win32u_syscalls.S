@@ -2232,3 +2232,283 @@ _NtUserSetProcessDefaultLayout@4:
     movl %esp, %edx
     int $0x2e
     retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserBeginDeferWindowPos@4
+_NtUserBeginDeferWindowPos@4:
+    movl $0x13b2, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserDeferWindowPosAndBand@40
+_NtUserDeferWindowPosAndBand@40:
+    movl $0x13e1, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $40
+
+    .p2align 4, 0x90
+    .globl _NtUserEndDeferWindowPosEx@8
+_NtUserEndDeferWindowPosEx@8:
+    movl $0x1023, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtGdiExtFloodFill@20
+_NtGdiExtFloodFill@20:
+    movl $0x12a4, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $20
+
+    .p2align 4, 0x90
+    .globl _NtGdiGetRasterizerCaps@8
+_NtGdiGetRasterizerCaps@8:
+    movl $0x10d4, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtUserGetKeyboardType@4
+_NtUserGetKeyboardType@4:
+    movl $0x1458, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserMapVirtualKeyEx@16
+_NtUserMapVirtualKeyEx@16:
+    movl $0x1055, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $16
+
+    .p2align 4, 0x90
+    .globl _NtUserToUnicodeEx@28
+_NtUserToUnicodeEx@28:
+    movl $0x1072, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $28
+
+    .p2align 4, 0x90
+    .globl _NtUserVkKeyScanEx@12
+_NtUserVkKeyScanEx@12:
+    movl $0x1024, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserGetKeyNameText@12
+_NtUserGetKeyNameText@12:
+    movl $0x1454, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserActivateKeyboardLayout@8
+_NtUserActivateKeyboardLayout@8:
+    movl $0x1109, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtUserUnloadKeyboardLayout@4
+_NtUserUnloadKeyboardLayout@4:
+    movl $0x15bc, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserGetKeyboardLayout@4
+_NtUserGetKeyboardLayout@4:
+    movl $0x1456, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserGetKeyboardLayoutList@8
+_NtUserGetKeyboardLayoutList@8:
+    movl $0x1053, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtUserLoadKeyboardLayoutEx@32
+_NtUserLoadKeyboardLayoutEx@32:
+    movl $0x14cb, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $32
+
+    .p2align 4, 0x90
+    .globl _NtGdiCreateColorSpace@4
+_NtGdiCreateColorSpace@4:
+    movl $0x1107, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtGdiDeleteColorSpace@4
+_NtGdiDeleteColorSpace@4:
+    movl $0x1108, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtGdiSetColorSpace@8
+_NtGdiSetColorSpace@8:
+    movl $0x1318, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtGdiCreateClientObj@4
+_NtGdiCreateClientObj@4:
+    movl $0x10ac, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtGdiDeleteClientObj@4
+_NtGdiDeleteClientObj@4:
+    movl $0x107f, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtGdiGetDeviceCapsAll@8
+_NtGdiGetDeviceCapsAll@8:
+    movl $0x12c0, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtGdiConvertMetafileRect@8
+_NtGdiConvertMetafileRect@8:
+    movl $0x11a0, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtGdiSetSizeDevice@12
+_NtGdiSetSizeDevice@12:
+    movl $0x1321, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserEnableNonClientDpiScaling@4
+_NtUserEnableNonClientDpiScaling@4:
+    movl $0x140f, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserIsTopLevelWindow@4
+_NtUserIsTopLevelWindow@4:
+    movl $0x14c0, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserSetDialogControlDpiChangeBehavior@12
+_NtUserSetDialogControlDpiChangeBehavior@12:
+    movl $0x1551, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserEnableMouseInPointer@4
+_NtUserEnableMouseInPointer@4:
+    movl $0x140b, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserIsMouseInPointerEnabled@0
+_NtUserIsMouseInPointerEnabled@0:
+    movl $0x14bc, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $0
+
+    .p2align 4, 0x90
+    .globl _NtUserGetCurrentInputMessageSource@4
+_NtUserGetCurrentInputMessageSource@4:
+    movl $0x1434, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $4
+
+    .p2align 4, 0x90
+    .globl _NtUserGetPointerInfoList@32
+_NtUserGetPointerInfoList@32:
+    movl $0x146e, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $32
+
+    .p2align 4, 0x90
+    .globl _NtUserGetPointerInputTransform@12
+_NtUserGetPointerInputTransform@12:
+    movl $0x146f, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserDragDetect@12
+_NtUserDragDetect@12:
+    movl $0x13f8, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $12
+
+    .p2align 4, 0x90
+    .globl _NtUserSetMenuContextHelpId@8
+_NtUserSetMenuContextHelpId@8:
+    movl $0x156d, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtUserConvertMemHandle@8
+_NtUserConvertMemHandle@8:
+    movl $0x10e9, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $8
+
+    .p2align 4, 0x90
+    .globl _NtUserCreateLocalMemHandle@16
+_NtUserCreateLocalMemHandle@16:
+    movl $0x10d8, %eax
+    movl %esp, %edx
+    int $0x2e
+    retl $16

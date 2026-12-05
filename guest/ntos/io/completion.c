@@ -19,6 +19,7 @@ typedef struct IO_COMPLETION {
     volatile LONG Lock;
     LIST_ENTRY Queue;
     LONG Count;
+    PVOID Factory;
 } IO_COMPLETION;
 
 /* what NtSetInformationFile(FileCompletionInformation) attaches to a file object. */
@@ -65,8 +66,11 @@ static NTSTATUS queue_packet(IO_COMPLETION *port, PVOID key, PVOID apc_context, 
     ULONG64 state = KiAcquireRawLock(&port->Lock);
     InsertTailList(&port->Queue, &p->Links);
     port->Count++;
+    PVOID factory = port->Factory ? ExWorkerFactoryPacketQueued(port->Factory) : nullptr;
     KiReleaseRawLock(&port->Lock, state);
     KeReleaseSemaphore(&port->Packets, IO_NO_INCREMENT, 1, FALSE);
+    if (factory)
+        ExWorkerFactoryCheck(factory);
     if (KiTimelineOn) {
         char text[24];
         mime_format(text, sizeof(text), "port%llx", (ULONG64)(ULONG_PTR)port & 0xFFFFFFFFFFFull);
@@ -211,15 +215,12 @@ BOOLEAN IopRemoveCompletionPacket(PVOID object, ULONG64 values[4])
 }
 
 /* waits in the caller's mode for up to count packets, into a kernel buffer. */
-static NTSTATUS remove_packets(HANDLE handle, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,
-                               PLARGE_INTEGER timeout, BOOLEAN alertable)
+static NTSTATUS remove_from(IO_COMPLETION *port, FILE_IO_COMPLETION_INFORMATION *out, ULONG count,
+                            PULONG removed, PLARGE_INTEGER timeout, BOOLEAN alertable)
 {
-    IO_COMPLETION *port;
     KPROCESSOR_MODE mode = KeGetPreviousMode();
+    NTSTATUS status;
     *removed = 0;
-    NTSTATUS status = ObReferenceHandleFor(handle, IO_COMPLETION_MODIFY_STATE, IoCompletionObjectType, mode, &port);
-    if (!NT_SUCCESS(status))
-        return status;
     ULONG n = 0;
     LARGE_INTEGER absolute;
     timeout = KiWaitDeadline(timeout, &absolute);
@@ -244,9 +245,38 @@ static NTSTATUS remove_packets(HANDLE handle, FILE_IO_COMPLETION_INFORMATION *ou
         if (KeWaitForSingleObject(&port->Packets, UserRequest, mode, FALSE, &zero) != STATUS_SUCCESS)
             break;
     }
-    ObDereferenceObject(port);
     *removed = n;
     return n ? STATUS_SUCCESS : status;
+}
+
+static NTSTATUS remove_packets(HANDLE handle, FILE_IO_COMPLETION_INFORMATION *out, ULONG count, PULONG removed,
+                               PLARGE_INTEGER timeout, BOOLEAN alertable)
+{
+    IO_COMPLETION *port;
+    *removed = 0;
+    NTSTATUS status = ObReferenceHandleFor(handle, IO_COMPLETION_MODIFY_STATE, IoCompletionObjectType,
+                                           KeGetPreviousMode(), &port);
+    if (!NT_SUCCESS(status)) return status;
+    status = remove_from(port, out, count, removed, timeout, alertable);
+    ObDereferenceObject(port);
+    return status;
+}
+NTSTATUS IopRemoveCompletionPackets(PVOID port, PVOID out, ULONG count, PULONG removed, PLARGE_INTEGER timeout)
+{
+    return remove_from(port, out, count, removed, timeout, FALSE);
+}
+LONG IopCompletionDepth(PVOID object)
+{
+    IO_COMPLETION *port = object;
+    return __atomic_load_n(&port->Count, __ATOMIC_ACQUIRE);
+}
+void IopBindCompletionFactory(PVOID object, PVOID factory, BOOLEAN bind)
+{
+    IO_COMPLETION *port = object;
+    ULONG64 state = KiAcquireRawLock(&port->Lock);
+    if (bind) port->Factory = factory;
+    else if (port->Factory == factory) port->Factory = nullptr;
+    KiReleaseRawLock(&port->Lock, state);
 }
 
 static NTSTATUS capture_timeout(PLARGE_INTEGER user, PLARGE_INTEGER storage, PLARGE_INTEGER *out)

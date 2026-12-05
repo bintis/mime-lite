@@ -643,8 +643,6 @@ static LRESULT default_dialog(HWND hwnd, DIALOG *d, UINT msg, WPARAM wparam, LPA
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     case WM_CHANGEUISTATE:
     case WM_UPDATEUISTATE:
-        for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
-            SendMessageW(c, WM_UPDATEUISTATE, wparam, lparam);
         /* the dialog keeps the state too, for its own menu bar. */
         return DefWindowProcW(hwnd, WM_UPDATEUISTATE, wparam, lparam);
     case WM_GETDLGCODE:

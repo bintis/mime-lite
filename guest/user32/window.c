@@ -246,6 +246,8 @@ WINUSERAPI int WINAPI GetClassNameA(HWND hwnd, LPSTR buffer, int count)
 
 WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd, int index)
 {
+    if (index == GCLP_WNDPROC)
+        return (ULONG_PTR)NtUserCallHwndParam(hwnd, 0, MIME_HWNDPARAM_GETCLASSPROC);
     return NtUserCallHwndParam(hwnd, (ULONG_PTR)(LONG_PTR)index, MIME_HWNDPARAM_GETCLASSLONG);
 }
 
@@ -258,12 +260,14 @@ WINUSERAPI DWORD WINAPI GetClassLongW(HWND hwnd, int index)
 
 WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrA(HWND hwnd, int index)
 {
+    if (index == GCLP_WNDPROC)
+        return (ULONG_PTR)NtUserCallHwndParam(hwnd, 1, MIME_HWNDPARAM_GETCLASSPROC);
     return GetClassLongPtrW(hwnd, index);
 }
 
 WINUSERAPI DWORD WINAPI GetClassLongA(HWND hwnd, int index)
 {
-    return GetClassLongW(hwnd, index);
+    return index == GCLP_WNDPROC ? (DWORD)GetClassLongPtrA(hwnd, index) : GetClassLongW(hwnd, index);
 }
 
 WINUSERAPI WORD WINAPI GetClassWord(HWND hwnd, int index)
@@ -303,8 +307,10 @@ HWND UserCreateWindowRaw(DWORD ex_style, LPCWSTR class_name, LPCWSTR name, DWORD
         if (!menu && parent != HWND_MESSAGE)
             menu = class_menu = class_menu_load(instance, class_name);
     }
+    USER_CREATE_CONTEXT context;UserBeginCreateContext(&context);
     HWND h = NtUserCreateWindowEx(ex_style, &cls, name ? &title : nullptr, style, x, y, width, height, parent, menu,
                                   instance, param, 0);
+    UserEndCreateContext(&context,h);
     if (!h) {
         if (class_menu)
             DestroyMenu(class_menu);
@@ -334,7 +340,7 @@ WINUSERAPI HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR
 {
     LPWSTR cls = UserAtoW(class_name);
     LPWSTR title = UserAtoW(name);
-    HWND h = CreateWindowExW(ex_style, cls, title, style, x, y, width, height, parent, menu, instance, param);
+    HWND h = CreateWindowExW(ex_style | 0x80000000u, cls, title, style, x, y, width, height, parent, menu, instance, param);
     UserFreeConverted(cls, class_name);
     UserFreeConverted(title, name);
     return h;
@@ -631,11 +637,15 @@ WINUSERAPI BOOL WINAPI ShowOwnedPopups(HWND owner, BOOL show)
 
 WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd, int index)
 {
+    if (index == GWLP_WNDPROC)
+        return (LONG_PTR)NtUserCallHwndParam(hwnd, 0, MIME_HWNDPARAM_GETWINDOWPROC);
     return (LONG_PTR)NtUserCallHwndParam(hwnd, (ULONG_PTR)(LONG_PTR)index, MIME_HWNDPARAM_GETWINDOWLONG);
 }
 
 WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrA(HWND hwnd, int index)
 {
+    if (index == GWLP_WNDPROC)
+        return (LONG_PTR)NtUserCallHwndParam(hwnd, 1, MIME_HWNDPARAM_GETWINDOWPROC);
     return GetWindowLongPtrW(hwnd, index);
 }
 
@@ -646,7 +656,7 @@ WINUSERAPI LONG WINAPI GetWindowLongW(HWND hwnd, int index)
 
 WINUSERAPI LONG WINAPI GetWindowLongA(HWND hwnd, int index)
 {
-    return (LONG)GetWindowLongPtrW(hwnd, index);
+    return (LONG)GetWindowLongPtrA(hwnd, index);
 }
 
 /* a 32-bit pointer is a long, so 32-bit programs write four bytes. */

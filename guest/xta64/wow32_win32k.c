@@ -98,7 +98,7 @@ static BOOLEAN menu_item64(const ULONG *p, MENUITEMINFOW *info)
  */
 static ULONG outline_metrics32(const ULONG *a)
 {
-    const ULONG names = offsetof(OUTLINETEXTMETRICW, otmusMinimumPPEM) + sizeof(UINT), size32 = names + 16;
+    const ULONG names = offsetof(OUTLINETEXTMETRICW, otmsUnderscorePosition) + sizeof(int), size32 = names + 16;
     const ULONG delta = sizeof(OUTLINETEXTMETRICW) - size32;
     ULONG64 v[4] = {a[0], 0, 0, a[3]};
     ULONG need = (ULONG)MxCallService(MIME_SVC_NtGdiGetOutlineTextMetricsInternalW, v);
@@ -913,6 +913,20 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
         }
         return result;
     }
+    case MIME_SVC_NtUserDragDetect:
+        v[0]=a[0];v[1]=(ULONG64)a[1]|((ULONG64)a[2]<<32);return MxCallService(number,v);
+    case MIME_SVC_NtUserGetPointerInfoList: {
+        POINTER_INFO info={};for(int i=0;i<8;i++)v[i]=a[i];
+        if(a[4]!=88 && a[4]!=84)return FALSE;
+        v[4]=sizeof(info);v[7]=a[7]?(ULONG_PTR)&info:0;
+        ULONG result=MxCallService(number,v);
+        if(result&&a[7]) {ULONG*p=ptr32(a[7]);memset(p,0,a[4]);
+            p[0]=info.pointerType;p[1]=info.pointerId;p[2]=info.frameId;p[3]=info.pointerFlags;
+            p[4]=(ULONG)(ULONG_PTR)info.sourceDevice;p[5]=(ULONG)(ULONG_PTR)info.hwndTarget;
+            memcpy(p+6,&info.ptPixelLocation,32);p[14]=info.dwTime;p[15]=info.historyCount;p[16]=info.InputData;p[17]=info.dwKeyStates;
+            memcpy(p+18,&info.PerformanceCount,8);p[20]=info.ButtonChangeType;
+        }return result;
+    }
     case MIME_SVC_NtUserGetCursorInfo: {
         /* the 20-byte x86 CURSORINFO. */
         ULONG *p = ptr32(a[0]);
@@ -930,22 +944,11 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
         return result;
     }
     case MIME_SVC_NtUserSetClipboardData:
+        v[0]=a[0];v[1]=a[1];v[2]=a[2];return (ULONG)MxCallService(number,v);
     case MIME_SVC_NtUserGetClipboardData: {
-        /* the 16-byte x86 MIME_CLIPBOARD_DATA. */
-        BOOLEAN get = number == MIME_SVC_NtUserGetClipboardData;
-        ULONG *p = ptr32(a[get ? 1 : 2]);
-        MIME_CLIPBOARD_DATA data = {};
-        if (p)
-            data = (MIME_CLIPBOARD_DATA){ptr32(p[0]), p[1], p[2], p[3]};
-        v[0] = a[0];
-        v[1] = a[1];
-        v[get ? 1 : 2] = p ? (ULONG_PTR)&data : 0;
-        ULONG result = (ULONG)MxCallService(number, v);
-        if (get && result && p) {
-            p[1] = (ULONG)data.Size;
-            p[2] = data.Sequence;
-            p[3] = data.Gdi;
-        }
+        GETCLIPBDATA data={};v[0]=a[0];v[1]=a[1]?(ULONG_PTR)&data:0;
+        ULONG result=(ULONG)MxCallService(number,v);
+        if(result&&a[1]){ULONG*p=ptr32(a[1]);p[0]=data.uFmtRet;p[1]=data.fGlobalHandle;p[2]=(ULONG)(ULONG_PTR)data.hLocale;}
         return result;
     }
     case MIME_SVC_NtGdiOpenDCW: {
@@ -956,6 +959,26 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
         v[0] = a[0] ? (ULONG_PTR)&device : 0;
         v[2] = a[2] ? (ULONG_PTR)&port : 0;
         return (ULONG)MxCallService(number, v);
+    }
+    case MIME_SVC_NtUserLoadKeyboardLayoutEx: {
+        UNICODE_STRING name = str32(a[5]);
+        for (ULONG i = 0; i < 8; i++) v[i] = a[i];
+        v[5] = (ULONG_PTR)&name;
+        return MxCallService(number, v);
+    }
+    case MIME_SVC_NtUserGetKeyboardLayoutList: {
+        v[0] = 0; v[1] = 0;
+        ULONG available = MxCallService(number, v);
+        if (!a[1] || (LONG)a[0] <= 0) return available;
+        ULONG count = a[0] < available ? a[0] : available;
+        if (count > 0x10000) return 0;
+        HKL *handles = count ? allocate((SIZE_T)count * sizeof(HKL)) : nullptr;
+        if (!handles) return 0;
+        v[0] = count;v[1] = (ULONG_PTR)handles;
+        ULONG n = MxCallService(number, v);
+        ULONG *out = ptr32(a[1]);
+        for (ULONG i = 0; i < n && i < count; i++) out[i] = (ULONG)(ULONG_PTR)handles[i];
+        release(handles);return n;
     }
     case MIME_SVC_NtGdiGetOutlineTextMetricsInternalW:
         return outline_metrics32(a);

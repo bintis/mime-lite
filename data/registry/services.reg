@@ -281,3 +281,11 @@
 "Start"=dword:00000003
 "ErrorControl"=dword:00000001
 "Group"="AudioGroup"
+
+; Source-built Japanese/Korean layer selectors; user overrides remain in the writable hive.
+[HKLM\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters]
+"PollingIterations"=dword:00002ee0
+"PollingIterationsMaximum"=dword:00002ee0
+"ResendIterations"=dword:00000003
+"LayerDriver JPN"="kbd101.dll"
+"LayerDriver KOR"="kbd101a.dll"

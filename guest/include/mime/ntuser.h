@@ -193,6 +193,8 @@ enum {
     MIME_ONEPARAM_SETTHREADDPIHOSTING,  /* 0 default or 1 mixed -> the behavior before, -1 when it is none. */
     MIME_ONEPARAM_GETTHREADDPIHOSTING,
     MIME_ONEPARAM_GETKEYBOARDLAYOUT,    /* a MimeKeyboardLayout pointer -> its generation, 0 for the US layout. */
+    MIME_ONEPARAM_RESOLVECALLPROC = 0x100,
+    MIME_ONEPARAM_GETLAYOUTID,
 };
 
 enum {
@@ -289,6 +291,8 @@ enum {
     MIME_HWNDPARAM_GETTITLEBARINFO,     /* TITLEBARINFO or TITLEBARINFOEX pointer, told apart by cbSize. */
     MIME_HWNDPARAM_DIRECTPROC,          /* MIME_DIRECT_PROC pointer: whether user32 calls the procedure itself. */
     MIME_HWNDPARAM_GETCLASSDWORD,       /* byte offset into the class extra bytes -> a DWORD. */
+    MIME_HWNDPARAM_GETWINDOWPROC = 0x100,
+    MIME_HWNDPARAM_GETCLASSPROC,
 };
 
 /* what MIME_HWNDPARAM_DPICONVERT converts a point between. */
@@ -406,6 +410,8 @@ enum {
     MIME_DCDW_PIXELFORMAT,  /* read only, set with NtGdiSetPixelFormat. */
     MIME_DCDW_PATHSTATE,    /* read only: 0 no path, 1 open, 2 closed. */
     MIME_DCDW_WINDOW,
+    MIME_DCDW_ICM,
+    MIME_DCDW_OBJECTTYPE,
 };
 
 /* NtGdiDoPalette functions on the color table of a dib section, numbered as on windows. */
@@ -525,6 +531,9 @@ W32KAPI int NTAPI NtUserGetClassName(HWND hwnd, BOOL real, PUNICODE_STRING name)
 W32KAPI HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, PUNICODE_STRING class_name, PUNICODE_STRING window_name,
                                         DWORD style, int x, int y, int width, int height, HWND parent, HMENU menu,
                                         HINSTANCE instance, LPVOID param, DWORD flags);
+W32KAPI BOOL NTAPI NtUserEnableNonClientDpiScaling(HWND hwnd);
+W32KAPI BOOL NTAPI NtUserIsTopLevelWindow(HWND hwnd);
+W32KAPI BOOL NTAPI NtUserSetDialogControlDpiChangeBehavior(HWND hwnd,ULONG mask,ULONG values);
 W32KAPI BOOL NTAPI NtUserDestroyWindow(HWND hwnd);
 W32KAPI BOOL NTAPI NtUserShowWindow(HWND hwnd, int cmd);
 W32KAPI BOOL NTAPI NtUserShowWindowAsync(HWND hwnd, int cmd);
@@ -909,11 +918,15 @@ typedef struct MIME_CAPTURE_WINDOW {
 } MIME_CAPTURE_WINDOW;
 W32KAPI LONG NTAPI NtUserMimeCapture(ULONG op, ULONG id, PUCHAR info, PUCHAR data, ULONG size);
 
-W32KAPI BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved);
+W32KAPI BOOL NTAPI NtUserOpenClipboard(HWND owner, BOOL *empty_client);
 W32KAPI BOOL NTAPI NtUserCloseClipboard(void);
 W32KAPI BOOL NTAPI NtUserEmptyClipboard(void);
-W32KAPI HANDLE NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, MIME_CLIPBOARD_DATA *data);
-W32KAPI HANDLE NTAPI NtUserGetClipboardData(UINT format, MIME_CLIPBOARD_DATA *data);
+typedef struct SETCLIPBDATA { BOOL fGlobalHandle, fIncSerialNumber; } SETCLIPBDATA;
+typedef struct GETCLIPBDATA { UINT uFmtRet; BOOL fGlobalHandle; HANDLE hLocale; } GETCLIPBDATA;
+W32KAPI BOOL NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, const SETCLIPBDATA *data);
+W32KAPI HANDLE NTAPI NtUserConvertMemHandle(const void *data, UINT size);
+W32KAPI NTSTATUS NTAPI NtUserCreateLocalMemHandle(HANDLE handle, PVOID data, UINT size, UINT *needed);
+W32KAPI HANDLE NTAPI NtUserGetClipboardData(UINT format, GETCLIPBDATA *data);
 W32KAPI BOOL NTAPI NtUserIsClipboardFormatAvailable(UINT format);
 W32KAPI BOOL NTAPI NtUserGetUpdatedClipboardFormats(UINT *formats, UINT count, UINT *out);
 W32KAPI int NTAPI NtUserCountClipboardFormats(void);
@@ -979,6 +992,11 @@ W32KAPI ULONG_PTR NTAPI NtUserCallNoParam(ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallOneParam(ULONG_PTR param, ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallTwoParam(ULONG_PTR param1, ULONG_PTR param2, ULONG routine);
 W32KAPI ULONG_PTR NTAPI NtUserCallHwnd(HWND hwnd, ULONG routine);
+W32KAPI HANDLE NTAPI NtUserBeginDeferWindowPos(int count);
+W32KAPI HANDLE NTAPI NtUserDeferWindowPosAndBand(HANDLE hdwp, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags, ULONG band, ULONG band_options);
+W32KAPI BOOL NTAPI NtUserEndDeferWindowPosEx(HANDLE hdwp, BOOL async);
+W32KAPI BOOL NTAPI NtGdiExtFloodFill(HDC dc, int x, int y, COLORREF color, UINT kind);
+W32KAPI BOOL NTAPI NtGdiGetRasterizerCaps(PVOID status, ULONG size);
 W32KAPI BOOL NTAPI NtUserLockWindowUpdate(HWND hwnd);
 W32KAPI BOOL NTAPI NtUserValidateTimerCallback(LPARAM proc);
 W32KAPI HWND NTAPI NtUserRealChildWindowFromPoint(HWND hwnd, POINT pt);
@@ -1127,4 +1145,39 @@ W32KAPI DWORD NTAPI NtGdiSetLayout(HDC dc, LONG width, DWORD layout);
 W32KAPI BOOL NTAPI NtUserGetProcessDefaultLayout(DWORD *layout);
 W32KAPI BOOL NTAPI NtUserSetProcessDefaultLayout(DWORD layout);
 
+W32KAPI BOOL NTAPI NtUserEnableMouseInPointer(BOOL enable);
+W32KAPI BOOL NTAPI NtUserIsMouseInPointerEnabled(void);
+W32KAPI BOOL NTAPI NtUserGetCurrentInputMessageSource(INPUT_MESSAGE_SOURCE *source);
+W32KAPI BOOL NTAPI NtUserGetPointerInfoList(ULONG id,UINT type,UINT history,UINT frame,UINT size,ULONG *count,ULONG *points,POINTER_INFO *info);
+W32KAPI BOOL NTAPI NtUserGetPointerInputTransform(ULONG id,ULONG count,INPUT_TRANSFORM *transform);
+W32KAPI BOOL NTAPI NtUserDragDetect(HWND window,ULONG64 point);
+W32KAPI BOOL NTAPI NtUserSetMenuContextHelpId(HMENU menu,DWORD id);
 #endif
+
+typedef struct MIME_CALLPROC_QUERY {
+    ULONG64 Handle;
+    ULONG64 Proc;
+    ULONG Ansi;
+    ULONG Reserved;
+} MIME_CALLPROC_QUERY;
+
+W32KAPI int NTAPI NtUserGetKeyboardType(int kind);
+W32KAPI UINT NTAPI NtUserMapVirtualKeyEx(UINT code, UINT type, HKL layout, BOOL named);
+W32KAPI int NTAPI NtUserToUnicodeEx(UINT vk, UINT scan, const BYTE *state, LPWSTR buffer, int count, UINT flags, HKL layout);
+W32KAPI DWORD NTAPI NtUserVkKeyScanEx(WCHAR ch, HKL layout, BOOL named);
+W32KAPI DWORD NTAPI NtUserGetKeyNameText(LONG param, LPWSTR text, int size);
+W32KAPI HKL NTAPI NtUserActivateKeyboardLayout(HKL layout, ULONG flags);
+W32KAPI BOOL NTAPI NtUserUnloadKeyboardLayout(HKL layout);
+W32KAPI HKL NTAPI NtUserGetKeyboardLayout(DWORD thread);
+W32KAPI UINT NTAPI NtUserGetKeyboardLayoutList(int count, HKL *list);
+W32KAPI HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table, ULONG maker, PVOID tables, HKL replace, PUNICODE_STRING name, HKL layout, ULONG flags);
+
+W32KAPI HANDLE NTAPI NtGdiCreateColorSpace(const void *log);
+W32KAPI BOOL NTAPI NtGdiDeleteColorSpace(HANDLE space);
+W32KAPI BOOL NTAPI NtGdiSetColorSpace(HDC dc, HANDLE space);
+
+W32KAPI HANDLE NTAPI NtGdiCreateClientObj(ULONG type);
+W32KAPI BOOL NTAPI NtGdiDeleteClientObj(HANDLE handle);
+W32KAPI BOOL NTAPI NtGdiGetDeviceCapsAll(HDC dc, ULONG *caps);
+W32KAPI int NTAPI NtGdiConvertMetafileRect(HDC dc, RECT *rect);
+W32KAPI BOOL NTAPI NtGdiSetSizeDevice(HDC dc, int x, int y);

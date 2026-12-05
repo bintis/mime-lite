@@ -32,10 +32,11 @@ WINGDIAPI DWORD WINAPI GetObjectType(HGDIOBJ h)
     if (meta)
         return meta;
     switch (handle_type(h)) {
+    case 0x21:
     case 0x01: {
         /* like windows, a deleted dc has no type. */
         DWORD v;
-        return NtGdiGetDCDword(h, MIME_DCDW_MAPMODE, &v) ? OBJ_DC : 0;
+        return NtGdiGetDCDword(h, MIME_DCDW_OBJECTTYPE, &v) ? v : 0;
     }
     case 0x04:
         return OBJ_REGION;
@@ -43,6 +44,10 @@ WINGDIAPI DWORD WINAPI GetObjectType(HGDIOBJ h)
         return OBJ_BITMAP;
     case 0x08:
         return OBJ_PAL;
+    case 0x09: {
+        LOGCOLORSPACEW space;
+        return NtGdiExtGetObjectW(h, sizeof(space), &space) == sizeof(space) ? OBJ_COLORSPACE : 0;
+    }
     case 0x0A:
         return OBJ_FONT;
     case 0x10:
@@ -1460,7 +1465,7 @@ WINGDIAPI BOOL WINAPI ExtFloodFill(HDC dc, int x, int y, COLORREF color, UINT ty
 {
     if (MfActive(dc))
         return MfExtFloodFill(dc, x, y, color, type);
-    return FloodFillDc(dc, x, y, color, type);
+    return NtGdiExtFloodFill(dc, x, y, color, type);
 }
 
 /* ------------------------------------------------------------------ regions and clipping */

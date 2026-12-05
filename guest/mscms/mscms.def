@@ -39,6 +39,7 @@ EXPORTS
     GetStandardColorSpaceProfileW @55
     InstallColorProfileA @56
     InstallColorProfileW @57
+    InternalGetDeviceConfig @58
     IsColorProfileTagPresent @67
     IsColorProfileValid @68
     OpenColorProfileA @69
@@ -84,3 +85,8 @@ EXPORTS
     ColorProfileGetDisplayDefault @234
     ColorProfileGetDisplayUserScope @235
     ColorProfileGetDeviceCapabilities @236
+    InternalSetDeviceGammaRamp @203
+    InternalGetAppliedGammaRamp @205
+    InternalGetDeviceGammaCapability @206
+    InternalGetAppliedGDIGammaRamp @207
+    InternalSetDeviceGDIGammaRamp @208

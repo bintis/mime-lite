@@ -1,0 +1,1540 @@
+; the MIME database mlang.dll reads: the code pages with their families, fonts and names, the character sets and the
+; language tags, as the windows 11 machine has them. the 32-bit side is made by regc.
+
+[HKCR\MIME\Database\Codepage]
+
+[HKCR\MIME\Database\Codepage\1200]
+"BodyCharset"="unicode"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4608"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:04,02,00,00
+"ProportionalFont"="Arial"
+
+[HKCR\MIME\Database\Codepage\1201]
+"BodyCharset"="unicodeFFFE"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4609"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004b0
+"FixedWidthFont"="Courier New"
+"ProportionalFont"="Arial"
+
+[HKCR\MIME\Database\Codepage\1250]
+"BodyCharset"="iso-8859-2"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4610"
+"Encoding"=hex:02,02,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1250"
+
+[HKCR\MIME\Database\Codepage\1251]
+"BodyCharset"="koi8-r"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4611"
+"Encoding"=hex:02,02,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1251"
+
+[HKCR\MIME\Database\Codepage\1252]
+"BodyCharset"="iso-8859-1"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4612"
+"FixedWidthFont"="Courier New"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Codepage\1253]
+"BodyCharset"="iso-8859-7"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4613"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1253"
+
+[HKCR\MIME\Database\Codepage\1254]
+"BodyCharset"="iso-8859-9"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4614"
+"Encoding"=hex:02,02,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Codepage\1255]
+"BodyCharset"="iso-8859-8-i"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4615"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1255"
+
+[HKCR\MIME\Database\Codepage\1256]
+"BodyCharset"="iso-8859-6"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4616"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1256"
+
+[HKCR\MIME\Database\Codepage\1257]
+"BodyCharset"="iso-8859-4"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4617"
+"Encoding"=hex:02,02,00,00
+"FixedWidthFont"="Courier New"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1257"
+
+[HKCR\MIME\Database\Codepage\1258]
+"BodyCharset"="windows-1258"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4618"
+"FixedWidthFont"="Courier New"
+"Level"=hex:01,01,00,00
+"ProportionalFont"="Arial"
+"WebCharset"="windows-1258"
+
+[HKCR\MIME\Database\Codepage\20866]
+"BodyCharset"="koi8-r"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4623"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e3
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\21866]
+"BodyCharset"="koi8-ru"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4624"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e3
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\28592]
+"BodyCharset"="iso-8859-2"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4625"
+"Family"=dword:000004e2
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\28593]
+"BodyCharset"="iso-8859-3"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4626"
+"Family"=dword:000004e6
+"Level"=hex:01,07,00,00
+
+[HKCR\MIME\Database\Codepage\28594]
+"BodyCharset"="iso-8859-4"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4627"
+"Family"=dword:000004e9
+"Level"=hex:01,03,00,00
+
+[HKCR\MIME\Database\Codepage\28595]
+"BodyCharset"="iso-8859-5"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4628"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e3
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\28596]
+"BodyCharset"="iso-8859-6"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4629"
+"Family"=dword:000004e8
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\28597]
+"BodyCharset"="iso-8859-7"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4630"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e5
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\28598]
+"BodyCharset"="iso-8859-8"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4631"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e7
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\38598]
+"BodyCharset"="iso-8859-8-i"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4651"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000004e7
+"FixedWidthFont"="Miriam Fixed"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="David"
+
+[HKCR\MIME\Database\Codepage\50000]
+"BodyCharset"="x-user-defined"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4632"
+"FixedWidthFont"="Courier New"
+"Level"=hex:03,03,00,00
+"ProportionalFont"="Lucida Sans Unicode"
+
+[HKCR\MIME\Database\Codepage\50001]
+"BodyCharset"="_autodetect_all"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4652"
+"Encoding"=hex:01,01,00,00
+"Level"=hex:07,00,00,00
+
+[HKCR\MIME\Database\Codepage\50220]
+"BodyCharset"="iso-2022-jp"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4633"
+"Family"=dword:000003a4
+"Level"=hex:01,01,00,00
+
+[HKCR\MIME\Database\Codepage\50221]
+"BodyCharset"="_iso-2022-jp$ESC"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4634"
+"Family"=dword:000003a4
+"Level"=hex:01,03,00,00
+"WebCharset"="csISO2022JP"
+
+[HKCR\MIME\Database\Codepage\50222]
+"BodyCharset"="_iso-2022-jp$SIO"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4635"
+"Family"=dword:000003a4
+"Level"=hex:01,01,00,00
+"WebCharset"="iso-2022-jp"
+
+[HKCR\MIME\Database\Codepage\50225]
+"BodyCharset"="iso-2022-kr"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4636"
+"Family"=dword:000003b5
+"Level"=hex:01,01,00,00
+"WebCharset"="iso-2022-kr"
+
+[HKCR\MIME\Database\Codepage\50932]
+"BodyCharset"="_autodetect"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4637"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000003a4
+"Level"=hex:07,00,00,00
+
+[HKCR\MIME\Database\Codepage\50949]
+"BodyCharset"="_autodetect_kr"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4638"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000003b5
+"Level"=hex:01,00,00,00
+
+[HKCR\MIME\Database\Codepage\51932]
+"BodyCharset"="euc-jp"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4639"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000003a4
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\51949]
+"BodyCharset"="euc-kr"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4640"
+"Encoding"=hex:01,01,00,00
+"Family"=dword:000003b5
+
+[HKCR\MIME\Database\Codepage\52936]
+"BodyCharset"="hz-gb-2312"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4641"
+"Family"=dword:000003a8
+"Level"=hex:03,03,00,00
+
+[HKCR\MIME\Database\Codepage\65000]
+"BodyCharset"="utf-7"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4642"
+"Family"=dword:000004b0
+"Level"=hex:01,01,00,00
+
+[HKCR\MIME\Database\Codepage\65001]
+"BodyCharset"="utf-8"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4643"
+"Family"=dword:000004b0
+"Level"=hex:03,03,00,00
+
+[HKCR\MIME\Database\Codepage\708]
+"BodyCharset"="ASMO-708"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4653"
+"Family"=dword:000004e8
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\720]
+"BodyCharset"="DOS-720"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4654"
+"Family"=dword:000004e8
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\852]
+"BodyCharset"="ibm852"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4644"
+"Family"=dword:000004e2
+"Level"=hex:02,02,00,00
+
+[HKCR\MIME\Database\Codepage\862]
+"BodyCharset"="DOS-862"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4655"
+"Family"=dword:000004e7
+"Level"=hex:07,07,00,00
+
+[HKCR\MIME\Database\Codepage\866]
+"BodyCharset"="cp866"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4645"
+"Family"=dword:000004e3
+"Level"=hex:02,02,00,00
+
+[HKCR\MIME\Database\Codepage\874]
+"BodyCharset"="windows-874"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4646"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="Cordia New"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Cordia New"
+"WebCharset"="windows-874"
+
+[HKCR\MIME\Database\Codepage\932]
+"BodyCharset"="iso-2022-jp"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4647"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="MS Gothic"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="MS PGothic"
+"WebCharset"="shift_jis"
+
+[HKCR\MIME\Database\Codepage\936]
+"BodyCharset"="gb2312"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4648"
+"FixedWidthFont"="Simsun"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Simsun"
+
+[HKCR\MIME\Database\Codepage\949]
+"BodyCharset"="euc-kr"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4649"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="GulimChe"
+"HeaderCharset"="euc-kr"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="Gulim"
+"WebCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Codepage\950]
+"BodyCharset"="big5"
+"Description"="@%SystemRoot%\\system32\\mlang.dll,-4650"
+"Encoding"=hex:01,01,00,00
+"FixedWidthFont"="MingLiu"
+"Level"=hex:07,07,00,00
+"ProportionalFont"="New MingLiu"
+
+[HKCR\MIME\Database\Charset]
+
+[HKCR\MIME\Database\Charset\ANSI_X3.4-1968]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\ANSI_X3.4-1986]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\arabic]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\ascii]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\ASMO-708]
+"Codepage"=dword:000004e8
+"InternetEncoding"=dword:000002c4
+
+[HKCR\MIME\Database\Charset\Big5]
+"Codepage"=dword:000003b6
+"InternetEncoding"=dword:000003b6
+
+[HKCR\MIME\Database\Charset\chinese]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\CN-GB]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\cp1256]
+"AliasForCharset"="windows-1256"
+
+[HKCR\MIME\Database\Charset\cp367]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\cp819]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\cp852]
+"AliasForCharset"="ibm852"
+
+[HKCR\MIME\Database\Charset\cp866]
+"AliasForCharset"="ibm866"
+
+[HKCR\MIME\Database\Charset\csASCII]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\csbig5]
+"AliasForCharset"="big5"
+
+[HKCR\MIME\Database\Charset\csEUCKR]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\csEUCPkdFmtJapanese]
+"AliasForCharset"="euc-jp"
+
+[HKCR\MIME\Database\Charset\csGB2312]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\csISO2022JP]
+"AliasForCharset"="_iso-2022-jp$ESC"
+
+[HKCR\MIME\Database\Charset\csISO2022KR]
+"AliasForCharset"="iso-2022-kr"
+
+[HKCR\MIME\Database\Charset\csISO58GB231280]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\csISOLatin1]
+"AliasForCharset"="windows-1252"
+
+[HKCR\MIME\Database\Charset\csISOLatin2]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\csISOLatin4]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\csISOLatin5]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\csISOLatinArabic]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\csISOLatinCyrillic]
+"AliasForCharset"="iso-8859-5"
+
+[HKCR\MIME\Database\Charset\csISOLatinGreek]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\csISOLatinHebrew]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\csKOI8R]
+"AliasForCharset"="koi8-r"
+
+[HKCR\MIME\Database\Charset\csKSC56011987]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\csShiftJIS]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\csUnicode11UTF7]
+"AliasForCharset"="utf-7"
+
+[HKCR\MIME\Database\Charset\csWindows31J]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\cyrillic]
+"AliasForCharset"="iso-8859-5"
+
+[HKCR\MIME\Database\Charset\DOS-720]
+"Codepage"=dword:000004e8
+"InternetEncoding"=dword:000002d0
+
+[HKCR\MIME\Database\Charset\DOS-862]
+"Codepage"=dword:000004e7
+"InternetEncoding"=dword:0000035e
+
+[HKCR\MIME\Database\Charset\DOS-874]
+"Codepage"=dword:0000036a
+"InternetEncoding"=dword:0000036a
+
+[HKCR\MIME\Database\Charset\ECMA-114]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\ECMA-118]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\ELOT_928]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\euc-jp]
+"Codepage"=dword:000003a4
+"InternetEncoding"=dword:0000cadc
+
+[HKCR\MIME\Database\Charset\euc-kr]
+"Codepage"=dword:000003b5
+"InternetEncoding"=dword:000003b5
+
+[HKCR\MIME\Database\Charset\Extended_UNIX_Code_Packed_Format_for_Japanese]
+"AliasForCharset"="euc-jp"
+
+[HKCR\MIME\Database\Charset\GB2312]
+"Codepage"=dword:000003a8
+"InternetEncoding"=dword:000003a8
+
+[HKCR\MIME\Database\Charset\GBK]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\GB_2312-80]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\greek]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\greek8]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\hebrew]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\hz-gb-2312]
+"Codepage"=dword:000003a8
+"InternetEncoding"=dword:0000cec8
+
+[HKCR\MIME\Database\Charset\IBM367]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\ibm819]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\ibm852]
+"Codepage"=dword:00000354
+"InternetEncoding"=dword:00000354
+
+[HKCR\MIME\Database\Charset\ibm866]
+"Codepage"=dword:00000362
+"InternetEncoding"=dword:00000362
+
+[HKCR\MIME\Database\Charset\iso-2022-jp]
+"Codepage"=dword:000003a4
+"InternetEncoding"=dword:0000c42c
+
+[HKCR\MIME\Database\Charset\iso-2022-kr]
+"Codepage"=dword:000003b5
+"InternetEncoding"=dword:0000c431
+
+[HKCR\MIME\Database\Charset\iso-8859-1]
+"Codepage"=dword:000004e4
+"InternetEncoding"=dword:000004e4
+
+[HKCR\MIME\Database\Charset\iso-8859-11]
+"AliasForCharset"="windows-874"
+
+[HKCR\MIME\Database\Charset\iso-8859-2]
+"Codepage"=dword:000004e2
+"InternetEncoding"=dword:00006fb0
+
+[HKCR\MIME\Database\Charset\iso-8859-3]
+"Codepage"=dword:000004e6
+"InternetEncoding"=dword:00006fb1
+
+[HKCR\MIME\Database\Charset\iso-8859-4]
+"Codepage"=dword:000004e9
+"InternetEncoding"=dword:00006fb2
+
+[HKCR\MIME\Database\Charset\iso-8859-5]
+"Codepage"=dword:000004e3
+"InternetEncoding"=dword:00006fb3
+
+[HKCR\MIME\Database\Charset\iso-8859-6]
+"Codepage"=dword:000004e8
+"InternetEncoding"=dword:00006fb4
+
+[HKCR\MIME\Database\Charset\iso-8859-7]
+"Codepage"=dword:000004e5
+"InternetEncoding"=dword:00006fb5
+
+[HKCR\MIME\Database\Charset\iso-8859-8]
+"Codepage"=dword:000004e7
+"InternetEncoding"=dword:00006fb6
+
+[HKCR\MIME\Database\Charset\ISO-8859-8 Visual]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\iso-8859-8-i]
+"Codepage"=dword:000004e7
+"InternetEncoding"=dword:000096c6
+
+[HKCR\MIME\Database\Charset\iso-8859-9]
+"Codepage"=dword:000004e6
+"InternetEncoding"=dword:000004e6
+
+[HKCR\MIME\Database\Charset\iso-ir-100]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso-ir-101]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\iso-ir-110]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\iso-ir-111]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\iso-ir-126]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\iso-ir-127]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\iso-ir-138]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\iso-ir-144]
+"AliasForCharset"="iso-8859-5"
+
+[HKCR\MIME\Database\Charset\iso-ir-148]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\iso-ir-149]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\iso-ir-58]
+"AliasForCharset"="gb2312"
+
+[HKCR\MIME\Database\Charset\iso-ir-6]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\ISO646-US]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso8859-1]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso8859-2]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\ISO_646.irv:1991]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso_8859-1]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso_8859-1:1987]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\iso_8859-2]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\iso_8859-2:1987]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\ISO_8859-4]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\ISO_8859-4:1988]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\ISO_8859-5]
+"AliasForCharset"="iso-8859-5"
+
+[HKCR\MIME\Database\Charset\ISO_8859-5:1988]
+"AliasForCharset"="iso-8859-5"
+
+[HKCR\MIME\Database\Charset\ISO_8859-6]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\ISO_8859-6:1987]
+"AliasForCharset"="iso-8859-6"
+
+[HKCR\MIME\Database\Charset\ISO_8859-7]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\ISO_8859-7:1987]
+"AliasForCharset"="iso-8859-7"
+
+[HKCR\MIME\Database\Charset\ISO_8859-8]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\ISO_8859-8:1988]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\ISO_8859-9]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\ISO_8859-9:1989]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\koi]
+"AliasForCharset"="koi8-r"
+
+[HKCR\MIME\Database\Charset\koi8-r]
+"Codepage"=dword:000004e3
+"InternetEncoding"=dword:00005182
+
+[HKCR\MIME\Database\Charset\koi8-ru]
+"Codepage"=dword:000004e3
+"InternetEncoding"=dword:0000556a
+
+[HKCR\MIME\Database\Charset\korean]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\KSC5601]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\KSC_5601]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\ks_c_5601]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\ks_c_5601-1987]
+"Codepage"=dword:000003b5
+"InternetEncoding"=dword:000003b5
+
+[HKCR\MIME\Database\Charset\ks_c_5601-1989]
+"AliasForCharset"="ks_c_5601-1987"
+
+[HKCR\MIME\Database\Charset\l1]
+"AliasForCharset"="windows-1252"
+
+[HKCR\MIME\Database\Charset\l2]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\l4]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\l5]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\latin1]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\latin2]
+"AliasForCharset"="iso-8859-2"
+
+[HKCR\MIME\Database\Charset\latin4]
+"AliasForCharset"="iso-8859-4"
+
+[HKCR\MIME\Database\Charset\latin5]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\logical]
+"AliasForCharset"="windows-1255"
+
+[HKCR\MIME\Database\Charset\ms_Kanji]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\shift-jis]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\shift_jis]
+"Codepage"=dword:000003a4
+"InternetEncoding"=dword:000003a4
+
+[HKCR\MIME\Database\Charset\unicode]
+"Codepage"=dword:000004b0
+"InternetEncoding"=dword:000004b0
+
+[HKCR\MIME\Database\Charset\unicode-1-1-utf-7]
+"AliasForCharset"="utf-7"
+
+[HKCR\MIME\Database\Charset\unicode-1-1-utf-8]
+"AliasForCharset"="utf-8"
+
+[HKCR\MIME\Database\Charset\unicode-2-0-utf-8]
+"AliasForCharset"="utf-8"
+
+[HKCR\MIME\Database\Charset\unicodeFFFE]
+"Codepage"=dword:000004b0
+"InternetEncoding"=dword:000004b1
+
+[HKCR\MIME\Database\Charset\us]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\us-ascii]
+"AliasForCharset"="iso-8859-1"
+
+[HKCR\MIME\Database\Charset\utf-7]
+"Codepage"=dword:000004b0
+"InternetEncoding"=dword:0000fde8
+
+[HKCR\MIME\Database\Charset\utf-8]
+"Codepage"=dword:000004b0
+"InternetEncoding"=dword:0000fde9
+
+[HKCR\MIME\Database\Charset\visual]
+"AliasForCharset"="iso-8859-8"
+
+[HKCR\MIME\Database\Charset\windows-1250]
+"Codepage"=dword:000004e2
+"InternetEncoding"=dword:000004e2
+
+[HKCR\MIME\Database\Charset\windows-1251]
+"Codepage"=dword:000004e3
+"InternetEncoding"=dword:000004e3
+
+[HKCR\MIME\Database\Charset\windows-1252]
+"Codepage"=dword:000004e4
+"InternetEncoding"=dword:000004e4
+
+[HKCR\MIME\Database\Charset\windows-1253]
+"Codepage"=dword:000004e5
+"InternetEncoding"=dword:000004e5
+
+[HKCR\MIME\Database\Charset\Windows-1254]
+"AliasForCharset"="iso-8859-9"
+
+[HKCR\MIME\Database\Charset\windows-1255]
+"Codepage"=dword:000004e7
+"InternetEncoding"=dword:000004e7
+
+[HKCR\MIME\Database\Charset\windows-1256]
+"Codepage"=dword:000004e8
+"InternetEncoding"=dword:000004e8
+
+[HKCR\MIME\Database\Charset\windows-1257]
+"Codepage"=dword:000004e9
+"InternetEncoding"=dword:000004e9
+
+[HKCR\MIME\Database\Charset\windows-1258]
+"Codepage"=dword:000004ea
+"InternetEncoding"=dword:000004ea
+
+[HKCR\MIME\Database\Charset\windows-874]
+"Codepage"=dword:0000036a
+"InternetEncoding"=dword:0000036a
+
+[HKCR\MIME\Database\Charset\x-ansi]
+"AliasForCharset"="windows-1252"
+
+[HKCR\MIME\Database\Charset\x-cp1250]
+"AliasForCharset"="Windows-1250"
+
+[HKCR\MIME\Database\Charset\x-cp1251]
+"AliasForCharset"="Windows-1251"
+
+[HKCR\MIME\Database\Charset\x-euc]
+"AliasForCharset"="euc-jp"
+
+[HKCR\MIME\Database\Charset\x-euc-jp]
+"AliasForCharset"="euc-jp"
+
+[HKCR\MIME\Database\Charset\x-ms-cp932]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\x-sjis]
+"AliasForCharset"="shift_jis"
+
+[HKCR\MIME\Database\Charset\x-unicode-2-0-utf-7]
+"AliasForCharset"="utf-7"
+
+[HKCR\MIME\Database\Charset\x-unicode-2-0-utf-8]
+"AliasForCharset"="utf-8"
+
+[HKCR\MIME\Database\Charset\x-user-defined]
+"Codepage"=dword:0000c350
+"InternetEncoding"=dword:0000c350
+
+[HKCR\MIME\Database\Charset\x-x-big5]
+"AliasForCharset"="big5"
+
+[HKCR\MIME\Database\Charset\_autodetect]
+"Codepage"=dword:0000c6f4
+"InternetEncoding"=dword:0000c6f4
+
+[HKCR\MIME\Database\Charset\_autodetect_all]
+"Codepage"=dword:0000c351
+"InternetEncoding"=dword:0000c351
+
+[HKCR\MIME\Database\Charset\_autodetect_kr]
+"Codepage"=dword:0000c705
+"InternetEncoding"=dword:0000c705
+
+[HKCR\MIME\Database\Charset\_iso-2022-jp$ESC]
+"Codepage"=dword:000003a4
+"InternetEncoding"=dword:0000c42d
+
+[HKCR\MIME\Database\Charset\_iso-2022-jp$SIO]
+"Codepage"=dword:000003a4
+"InternetEncoding"=dword:0000c42e
+
+[HKCR\MIME\Database\Rfc1766]
+"0001"="ar;@%SystemRoot%\\system32\\mlang.dll,-4354"
+"0004"="zh;@%SystemRoot%\\system32\\mlang.dll,-4375"
+"0009"="en;@%SystemRoot%\\system32\\mlang.dll,-4385"
+"0401"="ar-sa;@%SystemRoot%\\system32\\mlang.dll,-4355"
+"0402"="bg;@%SystemRoot%\\system32\\mlang.dll,-4372"
+"0403"="ca;@%SystemRoot%\\system32\\mlang.dll,-4374"
+"0404"="zh-tw;@%SystemRoot%\\system32\\mlang.dll,-4376"
+"0405"="cs;@%SystemRoot%\\system32\\mlang.dll,-4381"
+"0406"="da;@%SystemRoot%\\system32\\mlang.dll,-4382"
+"0407"="de;@%SystemRoot%\\system32\\mlang.dll,-4406"
+"0408"="el;@%SystemRoot%\\system32\\mlang.dll,-4411"
+"0409"="en-us;@%SystemRoot%\\system32\\mlang.dll,-4386"
+"040A"="es;@%SystemRoot%\\system32\\mlang.dll,-4441"
+"040B"="fi;@%SystemRoot%\\system32\\mlang.dll,-4399"
+"040C"="fr;@%SystemRoot%\\system32\\mlang.dll,-4400"
+"040D"="he;@%SystemRoot%\\system32\\mlang.dll,-4412"
+"040E"="hu;@%SystemRoot%\\system32\\mlang.dll,-4414"
+"040F"="is;@%SystemRoot%\\system32\\mlang.dll,-4415"
+"0410"="it;@%SystemRoot%\\system32\\mlang.dll,-4417"
+"0411"="ja;@%SystemRoot%\\system32\\mlang.dll,-4419"
+"0412"="ko;@%SystemRoot%\\system32\\mlang.dll,-4420"
+"0413"="nl;@%SystemRoot%\\system32\\mlang.dll,-4383"
+"0414"="no;@%SystemRoot%\\system32\\mlang.dll,-4426"
+"0415"="pl;@%SystemRoot%\\system32\\mlang.dll,-4428"
+"0416"="pt-br;@%SystemRoot%\\system32\\mlang.dll,-4429"
+"0417"="rm;@%SystemRoot%\\system32\\mlang.dll,-4431"
+"0418"="ro;@%SystemRoot%\\system32\\mlang.dll,-4432"
+"0419"="ru;@%SystemRoot%\\system32\\mlang.dll,-4434"
+"041A"="hr;@%SystemRoot%\\system32\\mlang.dll,-4380"
+"041B"="sk;@%SystemRoot%\\system32\\mlang.dll,-4438"
+"041C"="sq;@%SystemRoot%\\system32\\mlang.dll,-4353"
+"041D"="sv;@%SystemRoot%\\system32\\mlang.dll,-4462"
+"041E"="th;@%SystemRoot%\\system32\\mlang.dll,-4464"
+"041F"="tr;@%SystemRoot%\\system32\\mlang.dll,-4467"
+"0420"="ur;@%SystemRoot%\\system32\\mlang.dll,-4469"
+"0421"="in;@%SystemRoot%\\system32\\mlang.dll,-4416"
+"0422"="uk;@%SystemRoot%\\system32\\mlang.dll,-4468"
+"0423"="be;@%SystemRoot%\\system32\\mlang.dll,-4373"
+"0424"="sl;@%SystemRoot%\\system32\\mlang.dll,-4439"
+"0425"="et;@%SystemRoot%\\system32\\mlang.dll,-4396"
+"0426"="lv;@%SystemRoot%\\system32\\mlang.dll,-4421"
+"0427"="lt;@%SystemRoot%\\system32\\mlang.dll,-4422"
+"0429"="fa;@%SystemRoot%\\system32\\mlang.dll,-4398"
+"042A"="vi;@%SystemRoot%\\system32\\mlang.dll,-4470"
+"042D"="eu;@%SystemRoot%\\system32\\mlang.dll,-4371"
+"042E"="sb;@%SystemRoot%\\system32\\mlang.dll,-4440"
+"042F"="mk;@%SystemRoot%\\system32\\mlang.dll,-4423"
+"0430"="sx;@%SystemRoot%\\system32\\mlang.dll,-4461"
+"0431"="ts;@%SystemRoot%\\system32\\mlang.dll,-4465"
+"0432"="tn;@%SystemRoot%\\system32\\mlang.dll,-4466"
+"0434"="xh;@%SystemRoot%\\system32\\mlang.dll,-4471"
+"0435"="zu;@%SystemRoot%\\system32\\mlang.dll,-4473"
+"0436"="af;@%SystemRoot%\\system32\\mlang.dll,-4352"
+"0438"="fo;@%SystemRoot%\\system32\\mlang.dll,-4397"
+"0439"="hi;@%SystemRoot%\\system32\\mlang.dll,-4413"
+"043A"="mt;@%SystemRoot%\\system32\\mlang.dll,-4425"
+"043C"="gd;@%SystemRoot%\\system32\\mlang.dll,-4405"
+"043D"="ji;@%SystemRoot%\\system32\\mlang.dll,-4472"
+"043E"="ms;@%SystemRoot%\\system32\\mlang.dll,-4424"
+"0801"="ar-iq;@%SystemRoot%\\system32\\mlang.dll,-4356"
+"0804"="zh-cn;@%SystemRoot%\\system32\\mlang.dll,-4377"
+"0807"="de-ch;@%SystemRoot%\\system32\\mlang.dll,-4407"
+"0809"="en-gb;@%SystemRoot%\\system32\\mlang.dll,-4387"
+"080A"="es-mx;@%SystemRoot%\\system32\\mlang.dll,-4442"
+"080C"="fr-be;@%SystemRoot%\\system32\\mlang.dll,-4401"
+"0810"="it-ch;@%SystemRoot%\\system32\\mlang.dll,-4418"
+"0813"="nl-be;@%SystemRoot%\\system32\\mlang.dll,-4384"
+"0814"="no;@%SystemRoot%\\system32\\mlang.dll,-4427"
+"0816"="pt;@%SystemRoot%\\system32\\mlang.dll,-4430"
+"0818"="ro-mo;@%SystemRoot%\\system32\\mlang.dll,-4433"
+"0819"="ru-mo;@%SystemRoot%\\system32\\mlang.dll,-4435"
+"081A"="sr;@%SystemRoot%\\system32\\mlang.dll,-4437"
+"081D"="sv-fi;@%SystemRoot%\\system32\\mlang.dll,-4463"
+"0C01"="ar-eg;@%SystemRoot%\\system32\\mlang.dll,-4357"
+"0C04"="zh-hk;@%SystemRoot%\\system32\\mlang.dll,-4378"
+"0C07"="de-at;@%SystemRoot%\\system32\\mlang.dll,-4408"
+"0C09"="en-au;@%SystemRoot%\\system32\\mlang.dll,-4388"
+"0C0A"="es;@%SystemRoot%\\system32\\mlang.dll,-4443"
+"0C0C"="fr-ca;@%SystemRoot%\\system32\\mlang.dll,-4402"
+"0C1A"="sr;@%SystemRoot%\\system32\\mlang.dll,-4436"
+"1001"="ar-ly;@%SystemRoot%\\system32\\mlang.dll,-4358"
+"1004"="zh-sg;@%SystemRoot%\\system32\\mlang.dll,-4379"
+"1007"="de-lu;@%SystemRoot%\\system32\\mlang.dll,-4409"
+"1009"="en-ca;@%SystemRoot%\\system32\\mlang.dll,-4389"
+"100A"="es-gt;@%SystemRoot%\\system32\\mlang.dll,-4444"
+"100C"="fr-ch;@%SystemRoot%\\system32\\mlang.dll,-4403"
+"1401"="ar-dz;@%SystemRoot%\\system32\\mlang.dll,-4359"
+"1407"="de-li;@%SystemRoot%\\system32\\mlang.dll,-4410"
+"1409"="en-nz;@%SystemRoot%\\system32\\mlang.dll,-4390"
+"140A"="es-cr;@%SystemRoot%\\system32\\mlang.dll,-4445"
+"140C"="fr-lu;@%SystemRoot%\\system32\\mlang.dll,-4404"
+"1801"="ar-ma;@%SystemRoot%\\system32\\mlang.dll,-4360"
+"1809"="en-ie;@%SystemRoot%\\system32\\mlang.dll,-4391"
+"180A"="es-pa;@%SystemRoot%\\system32\\mlang.dll,-4446"
+"1C01"="ar-tn;@%SystemRoot%\\system32\\mlang.dll,-4361"
+"1C09"="en-za;@%SystemRoot%\\system32\\mlang.dll,-4392"
+"1C0A"="es-do;@%SystemRoot%\\system32\\mlang.dll,-4447"
+"2001"="ar-om;@%SystemRoot%\\system32\\mlang.dll,-4362"
+"2009"="en-jm;@%SystemRoot%\\system32\\mlang.dll,-4393"
+"200A"="es-ve;@%SystemRoot%\\system32\\mlang.dll,-4448"
+"2401"="ar-ye;@%SystemRoot%\\system32\\mlang.dll,-4363"
+"240A"="es-co;@%SystemRoot%\\system32\\mlang.dll,-4449"
+"2801"="ar-sy;@%SystemRoot%\\system32\\mlang.dll,-4364"
+"2809"="en-bz;@%SystemRoot%\\system32\\mlang.dll,-4394"
+"280A"="es-pe;@%SystemRoot%\\system32\\mlang.dll,-4450"
+"2C01"="ar-jo;@%SystemRoot%\\system32\\mlang.dll,-4365"
+"2C09"="en-tt;@%SystemRoot%\\system32\\mlang.dll,-4395"
+"2C0A"="es-ar;@%SystemRoot%\\system32\\mlang.dll,-4451"
+"3001"="ar-lb;@%SystemRoot%\\system32\\mlang.dll,-4366"
+"300A"="es-ec;@%SystemRoot%\\system32\\mlang.dll,-4452"
+"3401"="ar-kw;@%SystemRoot%\\system32\\mlang.dll,-4367"
+"340A"="es-cl;@%SystemRoot%\\system32\\mlang.dll,-4453"
+"3801"="ar-ae;@%SystemRoot%\\system32\\mlang.dll,-4368"
+"380A"="es-uy;@%SystemRoot%\\system32\\mlang.dll,-4454"
+"3C01"="ar-bh;@%SystemRoot%\\system32\\mlang.dll,-4369"
+"3C0A"="es-py;@%SystemRoot%\\system32\\mlang.dll,-4455"
+"4001"="ar-qa;@%SystemRoot%\\system32\\mlang.dll,-4370"
+"400A"="es-bo;@%SystemRoot%\\system32\\mlang.dll,-4456"
+"440A"="es-sv;@%SystemRoot%\\system32\\mlang.dll,-4457"
+"480A"="es-hn;@%SystemRoot%\\system32\\mlang.dll,-4458"
+"4C0A"="es-ni;@%SystemRoot%\\system32\\mlang.dll,-4459"
+"500A"="es-pr;@%SystemRoot%\\system32\\mlang.dll,-4460"
+
+; the content types urlmon and iertutil read, with their extensions, classes and signatures, as windows 11 has them.
+
+[HKCR\MIME\Database\Content Type]
+
+[HKCR\MIME\Database\Content Type\application/atom+xml]
+"CLSID"="{528d46b3-3a4b-4b13-bf74-d9cbd7306e07}"
+
+[HKCR\MIME\Database\Content Type\application/fractals]
+"Extension"=".fif"
+
+[HKCR\MIME\Database\Content Type\application/hta]
+"CLSID"="{3050f4d8-98B5-11CF-BB82-00AA00BDCE0B}"
+"Extension"=".hta"
+
+[HKCR\MIME\Database\Content Type\application/json]
+"Extension"=".json"
+
+[HKCR\MIME\Database\Content Type\application/mac-binhex40]
+"Extension"=".hqx"
+
+[HKCR\MIME\Database\Content Type\application/opensearchdescription+xml]
+"Extension"=".osdx"
+
+[HKCR\MIME\Database\Content Type\application/pdf]
+"Extension"=".pdf"
+
+[HKCR\MIME\Database\Content Type\application/pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-mime]
+"Extension"=".p7c"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\application/pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\application/postscript]
+"Extension"=".ps"
+
+[HKCR\MIME\Database\Content Type\application/rss+xml]
+"CLSID"="{528d46b3-3a4b-4b13-bf74-d9cbd7306e07}"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-wpl]
+"CLSID"="{cd3afa95-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wpl"
+
+[HKCR\MIME\Database\Content Type\application/windows-appcontent+xml]
+"Extension"=".appcontent-ms"
+
+[HKCR\MIME\Database\Content Type\application/x-compress]
+"Extension"=".z"
+
+[HKCR\MIME\Database\Content Type\application/x-compressed]
+"Extension"=".tgz"
+
+[HKCR\MIME\Database\Content Type\application/x-dtcp1]
+"Extension"=".dtcp-ip"
+
+[HKCR\MIME\Database\Content Type\application/x-gzip]
+"Extension"=".gz"
+
+[HKCR\MIME\Database\Content Type\application/x-latex]
+"Extension"=".latex"
+
+[HKCR\MIME\Database\Content Type\application/x-mix-transfer]
+"CLSID"="{10000000-0000-0000-0000-000000000001}"
+"Extension"=".nix"
+
+[HKCR\MIME\Database\Content Type\application/x-mplayer2]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-application]
+"Extension"=".application"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmd]
+"CLSID"="{ee4da6a4-8c52-4a63-bbb8-97c93d7e1b6c}"
+"Extension"=".wmd"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmz]
+"CLSID"="{cd3afa71-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmz"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-xbap]
+"CLSID"="{ADBE6DEC-9B04-4A3D-A09C-4BB38EF1351C}"
+"Extension"=".xbap"
+
+[HKCR\MIME\Database\Content Type\application/x-mswebsite]
+"Extension"=".website"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\application/x-stuffit]
+"Extension"=".sit"
+
+[HKCR\MIME\Database\Content Type\application/x-tar]
+"Extension"=".tar"
+
+[HKCR\MIME\Database\Content Type\application/x-troff-man]
+"Extension"=".man"
+
+[HKCR\MIME\Database\Content Type\application/x-wmplayer]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-x509-ca-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/x-zip-compressed]
+"Extension"=".zip"
+
+[HKCR\MIME\Database\Content Type\application/xaml+xml]
+"CLSID"="{CF1BF3B6-7AD0-4410-996B-C78EAFCD3269}"
+"Extension"=".xaml"
+
+[HKCR\MIME\Database\Content Type\application/xhtml+xml]
+"CLSID"="{30590067-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".xht"
+
+[HKCR\MIME\Database\Content Type\application/xml]
+"CLSID"="{48123BC4-99D9-11D1-A6B3-00C04FD91555}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp]
+"CLSID"="{cd3afa97-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp2]
+"CLSID"="{cd3afa98-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\audio/aiff]
+"CLSID"="{cd3afa72-b84f-48f0-9393-7edc34128127}"
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/basic]
+"CLSID"="{cd3afa73-b84f-48f0-9393-7edc34128127}"
+"Extension"=".au"
+
+[HKCR\MIME\Database\Content Type\audio/ec3]
+"Extension"=".ec3"
+
+[HKCR\MIME\Database\Content Type\audio/l16]
+"Extension"=".lpcm"
+
+[HKCR\MIME\Database\Content Type\audio/mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/midi]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/mp3]
+"AutoplayContentTypeHandler"="MusicFilesContentHandler"
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mp4]
+"CLSID"="{cd3afa7c-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/MP4A-LATM]
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/mpeg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mpegurl]
+"CLSID"="{cd3afa78-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/mpg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/ogg]
+"Extension"=".ogg"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dlna.adts]
+"CLSID"="{cd3afa7d-b84f-48f0-9393-7edc34128127}"
+"Extension"=".adts"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dolby.dd-raw]
+"Extension"=".ac3"
+
+[HKCR\MIME\Database\Content Type\audio/wav]
+"CLSID"="{cd3afa7b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\audio/webm]
+"Extension"=".weba"
+
+[HKCR\MIME\Database\Content Type\audio/x-aiff]
+"CLSID"="{cd3afa72-b84f-48f0-9393-7edc34128127}"
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/x-flac]
+"CLSID"="{cd3afa7f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".flac"
+
+[HKCR\MIME\Database\Content Type\audio/x-matroska]
+"CLSID"="{cd3afa7e-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mka"
+
+[HKCR\MIME\Database\Content Type\audio/x-mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-midi]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-mp3]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpeg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpegurl]
+"CLSID"="{cd3afa78-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wax]
+"CLSID"="{cd3afa83-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wax"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wma]
+"AutoplayContentTypeHandler"="MusicFilesContentHandler"
+"CLSID"="{cd3afa84-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wma"
+
+[HKCR\MIME\Database\Content Type\audio/x-wav]
+"CLSID"="{cd3afa7b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\image/avci]
+"Extension"=".avci"
+
+[HKCR\MIME\Database\Content Type\image/avcs]
+"Extension"=".avcs"
+
+[HKCR\MIME\Database\Content Type\image/avif]
+"Extension"=".avif"
+
+[HKCR\MIME\Database\Content Type\image/avif-sequence]
+"Extension"=".avifs"
+
+[HKCR\MIME\Database\Content Type\image/bmp]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".bmp"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/bmp\Bits]
+"0"=hex:02,00,00,00,ff,ff,42,4d
+
+[HKCR\MIME\Database\Content Type\image/gif]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".gif"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/gif\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,47,49,46,38
+
+[HKCR\MIME\Database\Content Type\image/heic]
+"Extension"=".heic"
+
+[HKCR\MIME\Database\Content Type\image/heic-sequence]
+"Extension"=".heics"
+
+[HKCR\MIME\Database\Content Type\image/heif]
+"Extension"=".heif"
+
+[HKCR\MIME\Database\Content Type\image/heif-sequence]
+"Extension"=".heifs"
+
+[HKCR\MIME\Database\Content Type\image/jpeg]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".jpg"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/jpeg\Bits]
+"0"=hex:02,00,00,00,ff,ff,ff,d8
+
+[HKCR\MIME\Database\Content Type\image/pjpeg]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".jpg"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/pjpeg\Bits]
+"0"=hex:02,00,00,00,ff,ff,ff,d8
+
+[HKCR\MIME\Database\Content Type\image/png]
+"Extension"=".png"
+"Image Filter CLSID"="{A3CCEDF7-2DE2-11D0-86F4-00A0C913F750}"
+
+[HKCR\MIME\Database\Content Type\image/png\Bits]
+"0"=hex:08,00,00,00,ff,ff,ff,ff,ff,ff,ff,ff,89,50,4e,47,0d,0a,1a,0a
+
+[HKCR\MIME\Database\Content Type\image/svg+xml]
+"CLSID"="{30590066-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".svg"
+
+[HKCR\MIME\Database\Content Type\image/tiff]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"Extension"=".tiff"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-dds]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".dds"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-dds\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,44,44,53,20
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-photo]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".wdp"
+
+[HKCR\MIME\Database\Content Type\image/webp]
+"Extension"=".webp"
+
+[HKCR\MIME\Database\Content Type\image/x-emf]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".emf"
+
+[HKCR\MIME\Database\Content Type\image/x-icon]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".ico"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/x-icon\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,00,00,01,00
+
+[HKCR\MIME\Database\Content Type\image/x-jg]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+
+[HKCR\MIME\Database\Content Type\image/x-png]
+"Extension"=".png"
+"Image Filter CLSID"="{A3CCEDF7-2DE2-11D0-86F4-00A0C913F750}"
+
+[HKCR\MIME\Database\Content Type\image/x-png\Bits]
+"0"=hex:08,00,00,00,ff,ff,ff,ff,ff,ff,ff,ff,89,50,4e,47,0d,0a,1a,0a
+
+[HKCR\MIME\Database\Content Type\image/x-wmf]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".wmf"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/x-wmf\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,d7,cd,c6,9a
+
+[HKCR\MIME\Database\Content Type\message/rfc822]
+"CLSID"="{3050F3D9-98B5-11CF-BB82-00AA00BDCE0B}"
+
+[HKCR\MIME\Database\Content Type\midi/mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\pkcs7-mime]
+"Extension"=".p7m"
+
+[HKCR\MIME\Database\Content Type\pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\text/css]
+"Extension"=".css"
+
+[HKCR\MIME\Database\Content Type\text/directory]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/directory;profile=vCard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/html]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".htm"
+
+[HKCR\MIME\Database\Content Type\text/plain]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Encoding"=hex:07,00,00,00
+"Extension"=".txt"
+
+[HKCR\MIME\Database\Content Type\text/scriptlet]
+"CLSID"="{06290BD2-48AA-11D2-8432-006008C3FBFC}"
+"Extension"=".wsc"
+
+[HKCR\MIME\Database\Content Type\text/vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/x-component]
+"CLSID"="{3050f4f8-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".htc"
+
+[HKCR\MIME\Database\Content Type\text/x-ms-contact]
+"Extension"=".contact"
+
+[HKCR\MIME\Database\Content Type\text/x-scriptlet]
+"CLSID"="{AE24FDAE-03C6-11D1-8B76-0080C744F389}"
+
+[HKCR\MIME\Database\Content Type\text/x-vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/xml]
+"CLSID"="{48123BC4-99D9-11D1-A6B3-00C04FD91555}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\video/3gpp]
+"CLSID"="{cd3afa97-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\video/3gpp2]
+"CLSID"="{cd3afa98-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\video/avi]
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/mp4]
+"CLSID"="{cd3afa99-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp4"
+
+[HKCR\MIME\Database\Content Type\video/mpeg]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/mpg]
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/msvideo]
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/ogg]
+"Extension"=".ogv"
+
+[HKCR\MIME\Database\Content Type\video/quicktime]
+"CLSID"="{cd3afa9A-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mov"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dece.mp4]
+"Extension"=".uvu"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dlna.mpeg-tts]
+"CLSID"="{cd3afa9b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".tts"
+
+[HKCR\MIME\Database\Content Type\video/webm]
+"Extension"=".webm"
+
+[HKCR\MIME\Database\Content Type\video/wtv]
+"Extension"=".wtv"
+
+[HKCR\MIME\Database\Content Type\video/x-matroska]
+"CLSID"="{cd3afa9c-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mkv"
+
+[HKCR\MIME\Database\Content Type\video/x-matroska-3d]
+"CLSID"="{cd3afa9d-b84f-48f0-9393-7edc34128127}"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg2a]
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf-plugin]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-dvr]
+"Extension"=".dvr-ms"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wm]
+"CLSID"="{cd3afa92-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wm"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmv]
+"CLSID"="{cd3afa94-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmv"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmx]
+"CLSID"="{cd3afa93-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wvx]
+"CLSID"="{cd3afa95-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wvx"
+
+[HKCR\MIME\Database\Content Type\video/x-msvideo]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\x-x509-ca-cert]
+"Extension"=".cer"

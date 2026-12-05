@@ -1,6 +1,7 @@
 /* system information and time services. */
 #include "../ntos.h"
 #include "../se/se.h"
+#include <mime/harderror.h>
 #ifdef __aarch64__
 #include "acpi_tables.h"
 #else
@@ -1402,56 +1403,185 @@ NTSTATUS NTAPI NtDisplayString(PUNICODE_STRING s)
 }
 
 #define HARDERROR_OVERRIDE_ERRORMODE 0x10000000
-#define MAXIMUM_HARDERROR_PARAMETERS 4
-#define OPTION_CANCEL_TRY_CONTINUE 8
+#define MAXIMUM_HARDERROR_PARAMETERS 5
 #define OPTION_SHUTDOWN_SYSTEM 6
+#define OPTION_OK_NO_WAIT 7
+#define OPTION_CANCEL_TRY_CONTINUE 8
 #define RESPONSE_RETURN_TO_CALLER 0
+#define RESPONSE_NOT_HANDLED 1
+#define RESPONSE_OK 6
+#define RESPONSE_CONTINUE 10
+#define RTL_ERRORMODE_FAILCRITICALERRORS 0x10
+#define STATUS_SERVICE_NOTIFICATION ((NTSTATUS)0x40000018L)
+#define STATUS_VDM_HARD_ERROR ((NTSTATUS)0xC000021DL)
+#define STATUS_UNHANDLED_EXCEPTION ((NTSTATUS)0xC0000144L)
+#define STATUS_SYSTEM_IMAGE_BAD_SIGNATURE ((NTSTATUS)0xC00002D1L)
+
+/* winsrvext's dwResponseDefault: the answer of a box nobody sees, by option. */
+static const UCHAR g_hard_error_default[] = {2, 6, 6, 3, 8, 8, 6, 6, 3};
+
+/* the message the csrss of the session gets, as harderror.exe takes it. strings too long for it are cut. */
+static MIME_HARD_ERROR *hard_error_request(PEPROCESS process, NTSTATUS status, ULONG count, ULONG mask,
+                                           const ULONG_PTR *values, const UNICODE_STRING *strings, ULONG option,
+                                           USHORT *size)
+{
+    WCHAR path[MAX_PATH];
+    ULONG chars = PsGetDeviceImagePath(process, path, sizeof(path)) / sizeof(WCHAR), name = chars;
+    while (name && path[name - 1] != L'\\')
+        name--;
+    ULONG name_bytes = (chars - name) * sizeof(WCHAR), total = sizeof(MIME_HARD_ERROR) + name_bytes;
+    const ULONG limit = 0xFFFC; /* Reserve room for the process parameter terminator. */
+    ULONG lengths[MAXIMUM_HARDERROR_PARAMETERS] = {0};
+    for (ULONG i = 0; i < count; i++) {
+        if (!(mask >> i & 1))
+            continue;
+        lengths[i] = strings[i].Length < limit - total ? strings[i].Length : (limit - total) & ~1u;
+        total += lengths[i];
+    }
+    MIME_HARD_ERROR *r = ExAllocatePool2(POOL_FLAG_PAGED, total, KI_TAG('H', 'e', 'r', 'r'));
+    if (!r)
+        return nullptr;
+    memset(r, 0, sizeof(*r));
+    r->Size = total;
+    r->Status = status;
+    r->Option = option;
+    r->Count = count;
+    r->StringMask = mask;
+    r->ProcessId = (ULONG)(ULONG_PTR)process->UniqueProcessId;
+    r->ThreadId = (ULONG)(ULONG_PTR)PsCurrentThread()->Cid.UniqueThread;
+    PUCHAR at = (PUCHAR)(r + 1);
+    r->ImageName = sizeof(*r);
+    r->ImageNameLength = name_bytes;
+    memcpy(at, path + name, name_bytes);
+    at += name_bytes;
+    for (ULONG i = 0; i < count; i++) {
+        if (!(mask >> i & 1)) {
+            r->Parameters[i] = values[i];
+            continue;
+        }
+        r->Parameters[i] = (ULONG64)(at - (PUCHAR)r);
+        r->StringLength[i] = lengths[i];
+        if (lengths[i])
+            memcpy(at, strings[i].Buffer, lengths[i]);
+        at += lengths[i];
+    }
+    *size = (USHORT)total;
+    return r;
+}
 
 /*
- * no process listens on a hard error port here, so windows' answer for that case is given: the caller gets
- * ResponseReturnToCaller and shows the error itself. the error and its string parameters go to the log.
+ * ExpRaiseHardError, then what winsrvext!UserHardErrorEx makes of the message in the csrss of the session. no process
+ * listens on a hard error port here: harderror.exe stands for the worker thread of csrss, makes the text and shows the
+ * box. the caller is held while the text is made from it, which reads its windows, and with OptionOkNoWait no longer:
+ * csrss answers ok then and the box stays up after the caller is gone.
  */
+static ULONG hard_error(PEPROCESS process, NTSTATUS status, ULONG count, ULONG mask, const ULONG_PTR *values,
+                        const UNICODE_STRING *strings, ULONG option)
+{
+    PKTHREAD thread = KiCurrentThread();
+    BOOLEAN override = (status & HARDERROR_OVERRIDE_ERRORMODE) != 0;
+    status &= ~HARDERROR_OVERRIDE_ERRORMODE;
+    BOOLEAN notification = status == STATUS_SERVICE_NOTIFICATION;
+    BOOLEAN sent = override || (!(process->DefaultHardErrorMode & 1) &&
+                                (notification || ((ULONG)status >> 30) >= 2));
+    ULONG mode = 0;
+    if (sent && thread->Teb && NT_SUCCESS(KiCopyFromUser(&mode, &thread->Teb->HardErrorMode, sizeof(mode))) &&
+        (mode & RTL_ERRORMODE_FAILCRITICALERRORS))
+        sent = FALSE;
+    if (!sent)
+        return RESPONSE_RETURN_TO_CALLER;
+    if (notification && (count < 3 || count > 4 || mask != 3))
+        return RESPONSE_RETURN_TO_CALLER;
+    if (status == STATUS_SERVICE_NOTIFICATION   ? FALSE
+        : status == STATUS_VDM_HARD_ERROR       ? count != 5 || mask != 12
+        : status == STATUS_UNHANDLED_EXCEPTION  ? mask != 0
+        : status == STATUS_SYSTEM_IMAGE_BAD_SIGNATURE && mask != 1)
+        return RESPONSE_NOT_HANDLED;
+    /* the session of the services has no one to show it to. */
+    if (process->SessionId != 1 || (process->DefaultHardErrorMode & 0x4000))
+        return g_hard_error_default[option];
+    USHORT size = 0;
+    MIME_HARD_ERROR *request = hard_error_request(process, status, count, mask, values, strings, option, &size);
+    if (!request)
+        return RESPONSE_RETURN_TO_CALLER;
+    PEPROCESS box;
+    PETHREAD first;
+    NTSTATUS started = PsStartHardErrorBox(request, size, &box, &first);
+    ExFreePool(request);
+    if (!NT_SUCCESS(started)) {
+        KiLogPrintf("hard error box: harderror.exe does not start (%08x)", started);
+        return RESPONSE_RETURN_TO_CALLER;
+    }
+    /* harderror.exe's first thread ends once the text is made. */
+    BOOLEAN no_wait = option == OPTION_OK_NO_WAIT;
+    NTSTATUS waited = KeWaitForSingleObject(no_wait ? (PVOID)first : (PVOID)box, WrLpcReply, UserMode, FALSE, nullptr);
+    ULONG answer = RESPONSE_OK;
+    if (!no_wait)
+        answer = waited == STATUS_WAIT_0 && (ULONG)box->ExitStatus <= RESPONSE_CONTINUE ? (ULONG)box->ExitStatus
+                                                                                         : RESPONSE_RETURN_TO_CALLER;
+    ObDereferenceObject(first);
+    ObDereferenceObject(box);
+    return answer;
+}
+
 NTSTATUS NTAPI NtRaiseHardError(NTSTATUS status, ULONG count, ULONG string_mask, PULONG_PTR parameters, ULONG option,
                                 PULONG response)
 {
-    if (count > MAXIMUM_HARDERROR_PARAMETERS)
+    NTSTATUS underlying = status & ~HARDERROR_OVERRIDE_ERRORMODE;
+    if (count > (underlying == STATUS_VDM_HARD_ERROR ? MAXIMUM_HARDERROR_PARAMETERS : 4))
         return STATUS_INVALID_PARAMETER_2;
     if (option > OPTION_CANCEL_TRY_CONTINUE)
         return STATUS_INVALID_PARAMETER_4;
+    if (!response || !NT_SUCCESS(KiProbeReturnLength(response)))
+        return STATUS_ACCESS_VIOLATION;
     ULONG_PTR values[MAXIMUM_HARDERROR_PARAMETERS] = {0};
     SIZE_T bytes = count * sizeof(*values);
     NTSTATUS copied = KeGetPreviousMode() == UserMode ? MiReadUserMemory(values, parameters, bytes)
                                                      : KiCopyFromUser(values, parameters, bytes);
     if (!NT_SUCCESS(copied))
         return STATUS_ACCESS_VIOLATION;
-    if (option == OPTION_SHUTDOWN_SYSTEM && !SepSinglePrivilegeCheck(19 /* shutdown */, KeGetPreviousMode()))
-        return STATUS_PRIVILEGE_NOT_HELD;
-
-    PEPROCESS process = PsCurrentProcess();
-    char text[512];
-    ULONG used = 0;
-    used += (ULONG)_snprintf(text, sizeof(text), "hard error %08x", (ULONG)status);
-    for (ULONG i = 0; i < count && used < sizeof(text) - 8; i++) {
-        UNICODE_STRING copy;
-        if ((string_mask >> i & 1) && NT_SUCCESS(KiCaptureUnicodeString(&copy, (PCUNICODE_STRING)values[i]))) {
-            ULONG n = 0;
-            text[used++] = ' ';
-            text[used++] = '"';
-            RtlUnicodeToUTF8N(text + used, sizeof(text) - used - 2, &n, copy.Buffer, copy.Length);
-            used += n;
-            text[used++] = '"';
-            KiFreeCapturedString(&copy);
-        } else {
-            used += (ULONG)_snprintf(text + used, sizeof(text) - used, " %llx", (ULONG64)values[i]);
-        }
+    /* the strings themselves are read as csrss reads them: one it cannot is empty. */
+    UNICODE_STRING strings[MAXIMUM_HARDERROR_PARAMETERS] = {0};
+    NTSTATUS result = STATUS_SUCCESS;
+    for (ULONG i = 0; i < count && NT_SUCCESS(result); i++) {
+        UNICODE_STRING s = {};
+        if (!(string_mask >> i & 1))
+            continue;
+        result = KeGetPreviousMode() == UserMode ? MiReadUserMemory(&s, (PVOID)values[i], sizeof(s))
+                                                 : KiCopyFromUser(&s, (PVOID)values[i], sizeof(s));
+        s.Length &= ~1u;
+        if (NT_SUCCESS(result) && !NT_SUCCESS(KiCaptureUnicodeStringValue(&strings[i], s)))
+            strings[i] = (UNICODE_STRING){0};
     }
-    if (used > sizeof(text) - 1)
-        used = sizeof(text) - 1;
-    text[used] = 0;
-    KiLogPrintf("%s from %s, option %u", text, process->ImageFileName, option);
-
-    ULONG answer = RESPONSE_RETURN_TO_CALLER;
-    return KiCopyToUser(response, &answer, sizeof(answer));
+    if (NT_SUCCESS(result) && option == OPTION_SHUTDOWN_SYSTEM &&
+        !SepSinglePrivilegeCheck(19 /* shutdown */, KeGetPreviousMode()))
+        result = STATUS_PRIVILEGE_NOT_HELD;
+    if (NT_SUCCESS(result)) {
+        PEPROCESS process = PsCurrentProcess();
+        char text[512];
+        ULONG used = (ULONG)_snprintf(text, sizeof(text), "hard error %08x", (ULONG)status);
+        for (ULONG i = 0; i < count && used < sizeof(text) - 8; i++) {
+            if (string_mask >> i & 1) {
+                ULONG n = 0;
+                text[used++] = ' ';
+                text[used++] = '"';
+                RtlUnicodeToUTF8N(text + used, sizeof(text) - used - 2, &n, strings[i].Buffer, strings[i].Length);
+                used += n;
+                text[used++] = '"';
+            } else {
+                used += (ULONG)_snprintf(text + used, sizeof(text) - used, " %llx", (ULONG64)values[i]);
+            }
+        }
+        if (used > sizeof(text) - 1)
+            used = sizeof(text) - 1;
+        text[used] = 0;
+        KiLogPrintf("%s from %s, option %u", text, process->ImageFileName, option);
+        ULONG answer = hard_error(process, status, count, string_mask, values, strings, option);
+        result = KiCopyToUser(response, &answer, sizeof(answer));
+    }
+    for (ULONG i = 0; i < count; i++)
+        KiFreeCapturedString(&strings[i]);
+    return result;
 }
 
 NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data)

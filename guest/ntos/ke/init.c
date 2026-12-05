@@ -352,6 +352,8 @@ static void KiPhase1Initialization(PVOID context)
     PspStartReaper();
     MiInitializeLoadedModules();
     IoInitialize();
+    ExInitializeAlpc();
+    ExInitializeWorkerFactory();
     KiBootStamp("io");
     CmInitSystem1();
     KiBootStamp("registry");

@@ -340,3 +340,4 @@ EXPORTS
     UpdateColors@4
     WidenPath@4
     CreateScalableFontResourceW@16
+    GetColorSpace@4

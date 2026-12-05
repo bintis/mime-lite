@@ -1,0 +1,25 @@
+#include <mime/win32/winbase.h>
+#include <mime/win32/wingdi.h>
+#include <mime/win32/winuser.h>
+static unsigned failures;
+static void check(BOOL ok,const char *s){HANDLE o=GetStdHandle(STD_OUTPUT_HANDLE);WriteFile(o,ok?"PASS ":"FAIL ",5,0,0);WriteFile(o,s,lstrlenA(s),0,0);WriteFile(o,"\r\n",2,0,0);failures+=!ok;}
+static void values(const char *s,int a,int b,int c,int d){char t[200];wsprintfA(t,"%s %d %d %d %d\r\n",s,a,b,c,d);WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),t,lstrlenA(t),0,0);}
+static void add(const WCHAR *n){WCHAR p[1024];GetModuleFileNameW(0,p,1024);WCHAR *q=p+lstrlenW(p);while(q>p&&q[-1]!='\\')q--;lstrcpyW(q,n);check(AddFontResourceExW(p,0x10,0)>0,"load independent private font fixture");}
+static HFONT font(HDC dc,const WCHAR *name,int height,int weight,int quality){HFONT f=CreateFontW(height,0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,quality,0,name);SelectObject(dc,f);return f;}
+static OUTLINETEXTMETRICW *otm(HDC dc,BYTE *buf){UINT n=GetOutlineTextMetricsW(dc,0,0);check(n>=sizeof(OUTLINETEXTMETRICW)&&n<2048&&GetOutlineTextMetricsW(dc,n,(void*)buf)==n,"outline metrics exact bounded buffer");return (void*)buf;}
+void mainCRTStartup(void){
+ const WCHAR *files[]={L"9e-metrics.ttf",L"9e-map-regular.ttf",L"9e-map-bold.ttf",L"9e-script.ttf",L"9e-mono.ttf",L"9e-unknown.ttf",L"9e-gray.ttf",L"9e-cff.otf",L"9e-angle.ttf"};for(int i=0;i<9;i++)add(files[i]);
+ HDC dc=CreateCompatibleDC(0);BYTE buf[2048];TEXTMETRICW tm;SIZE size;HGDIOBJ stock=GetCurrentObject(dc,OBJ_FONT);
+ const int heights[]={0,1,2,-1,-2,10,-20};const int wantHeight[]={19,2,2,2,2,10,24},wantAsc[]={15,2,2,2,2,8,19},wantAdvance[]={10,1,1,1,1,5,12};
+ for(int i=0;i<7;i++){HFONT f=font(dc,L"9E Metrics",heights[i],400,NONANTIALIASED_QUALITY);GetTextMetricsW(dc,&tm);GetTextExtentPoint32W(dc,L"A",1,&size);values("metrics height/ascent/advance/request",tm.tmHeight,tm.tmAscent,size.cx,heights[i]);check(tm.tmHeight==wantHeight[i]&&tm.tmAscent==wantAsc[i]&&size.cx==wantAdvance[i],"cell height, minimum ppem and independent fixed advance");SelectObject(dc,stock);DeleteObject(f);}
+ const WCHAR *pn[]={L"9E Script",L"9E Mono",L"9E Unknown"};const BYTE pf[]={FF_SCRIPT,FF_MODERN,FF_DONTCARE};
+ for(int i=0;i<3;i++){HFONT f=font(dc,pn[i],-20,400,0);GetTextMetricsW(dc,&tm);check((tm.tmPitchAndFamily&0xf0)==pf[i]&&(i!=1||!(tm.tmPitchAndFamily&TMPF_FIXED_PITCH)),"PANOSE family and fixed pitch independent fixture");SelectObject(dc,stock);DeleteObject(f);}
+ const int weights[]={400,550,600,650,700,900};const int adv[]={12,16,13,16,16,16};
+ for(int i=0;i<6;i++){HFONT f=font(dc,L"9E Mapper",-20,weights[i],NONANTIALIASED_QUALITY);GetTextMetricsW(dc,&tm);GetTextExtentPoint32W(dc,L"A",1,&size);values("weight selection",weights[i],tm.tmWeight,size.cx,adv[i]);check(size.cx==adv[i]&&tm.tmWeight==(i==0?400:700),"requested weight selects real face or one-pixel simulation");OUTLINETEXTMETRICW *o=otm(dc,buf);check((o->otmfsSelection&0x60)==(i==0?0x40:0x20),"OTM regular/bold selection reflects simulation");SelectObject(dc,stock);DeleteObject(f);}
+ HFONT f=font(dc,L"9E Angle",-20,400,0);OUTLINETEXTMETRICW *o=otm(dc,buf);check(o->otmItalicAngle==-164&&o->otmsCapEmHeight==10&&o->otmsXHeight==5&&o->otmsUnderscoreSize==0,"OTM angle floors and cap/x/decoration metrics follow driver contract");SelectObject(dc,stock);DeleteObject(f);
+ BITMAPINFO bi={.bmiHeader={sizeof(BITMAPINFOHEADER),96,-64,1,32,BI_RGB}};DWORD *bits;HBITMAP bm=CreateDIBSection(dc,&bi,0,(void**)&bits,0,0),old=SelectObject(dc,bm);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(0,0,0));
+ f=font(dc,L"9E CFF",-20,400,NONANTIALIASED_QUALITY);o=otm(dc,buf);check(!lstrcmpW((WCHAR*)(buf+(ULONG_PTR)o->otmpFamilyName),L"9E CFF"),"GDI actually selects CFF face without fallback");PatBlt(dc,0,0,96,64,WHITENESS);GetTextExtentPoint32W(dc,L"A",1,&size);check(size.cx==12&&TextOutW(dc,10,10,L"AB",2),"CFF Type2 rectangles and cubic produce public text");GdiFlush();check(GetPixel(dc,12,15)==RGB(0,0,0)&&GetPixel(dc,10,15)==RGB(255,255,255)&&GetPixel(dc,24,15)==RGB(0,0,0),"CFF hand-specified outline interior and exterior pixels");SelectObject(dc,stock);DeleteObject(f);
+ for(int h=20;h<=160;h*=2){f=font(dc,L"9E Gray",-h,400,NONANTIALIASED_QUALITY);GetTextExtentPoint32W(dc,L"A",1,&size);int normal=size.cx;SelectObject(dc,stock);DeleteObject(f);f=font(dc,L"9E Gray",-h,700,NONANTIALIASED_QUALITY);GetTextExtentPoint32W(dc,L"A",1,&size);check(size.cx==normal+1,"simulated bold advance adds exactly one at every tested size");SelectObject(dc,stock);DeleteObject(f);}
+ f=font(dc,L"9E Gray",-20,400,ANTIALIASED_QUALITY);PatBlt(dc,0,0,96,64,WHITENESS);TextOutW(dc,10,10,L"A",1);GdiFlush();int mid=0;for(int i=0;i<96*64;i++){DWORD c=bits[i]&0xffffff;if(c&&c!=0xffffff){mid++;check((c&255)==((c>>8)&255)&&(c&255)==((c>>16)&255),"gray edge has equal RGB channels");}}check(mid>0&&GetPixel(dc,13,15)==0&&GetPixel(dc,9,15)==0xffffff,"fractional rectangular edge has gray samples and exact interior/exterior");SelectObject(dc,stock);DeleteObject(f);
+ SelectObject(dc,old);DeleteObject(bm);DeleteDC(dc);check(!failures,"BATCH9E FONT METRICS CONTRACT REGRESSION PASS");ExitProcess(failures?1:0);
+}

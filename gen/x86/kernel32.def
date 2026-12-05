@@ -871,6 +871,7 @@ EXPORTS
     IsValidSecurityDescriptor=kernelbase.IsValidSecurityDescriptor
     IsValidSid=kernelbase.IsValidSid
     IsWellKnownSid=kernelbase.IsWellKnownSid
+    IsWow64GuestMachineSupported=kernelbase.IsWow64GuestMachineSupported
     IsWow64Process=_Kernel32Thunk_IsWow64Process@8
     IsWow64Process2=kernelbase.IsWow64Process2
     K32EmptyWorkingSet=_Kernel32Thunk_K32EmptyWorkingSet@4

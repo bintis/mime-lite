@@ -81,6 +81,7 @@ APARTMENT *OrpcCurrentApartment(void);
 APARTMENT *OrpcApartmentOf(ULONG64 oxid);
 /* disconnects the objects of the thread's ending apartment. */
 void OrpcApartmentLeave(OLE_THREAD *t);
+HRESULT OleDelegateFactory(REFIID iid, IPSFactoryBuffer **factory);
 /* runs on the apartment's thread for a single threaded apartment, in place for the multithreaded one. */
 typedef void (*ORPC_RUN)(void *context);
 HRESULT OrpcRunInApartment(APARTMENT *apartment, ORPC_RUN function, void *context);

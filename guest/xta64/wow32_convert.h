@@ -88,4 +88,6 @@ NTSTATUS Mx32SetInformationJobObject(const ULONG *a);
 NTSTATUS Mx32QueryInformationToken(const ULONG *a);
 NTSTATUS Mx32QueryVirtualMemory(const ULONG *a);
 
+NTSTATUS Mx32WorkerFactoryCall(ULONG number, const ULONG *a);
+NTSTATUS Mx32AlpcCall(ULONG number, const ULONG *a);
 #endif

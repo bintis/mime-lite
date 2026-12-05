@@ -41,6 +41,7 @@ typedef struct LEVEL {
     struct LOOP *Loop;
     HMENU Menu;
     HWND Window;
+    void *DropTarget;
     ITEM *Items;
     int Count;
     int Hot;
@@ -67,6 +68,7 @@ typedef struct LOOP {
     ULONG BarSerial;
     int BarSel;
     BOOL Dropped;       /* a popup of the bar has been opened. */
+    BOOL Rtl;
     BOOL Track;         /* TrackPopupMenu, not a bar. */
     UINT Flags;         /* the TPM_ flags of the call. */
     BOOL Notify;
@@ -75,6 +77,9 @@ typedef struct LOOP {
     BOOL Keyboard;
     BOOL Cues;
     BOOL ButtonDown;
+    BOOL Dragging;
+    POINT Press;
+    int PressLevel,PressItem;
     BOOL DownSeen;      /* a button went down in the loop, as opposed to the one that opened the menu. */
     DWORD StartTick;
     DWORD Tid;
@@ -293,12 +298,10 @@ static BOOL level_measure(LOOP *l, LEVEL *lv)
     HGDIOBJ old = SelectObject(dc, l->Font);
     TEXTMETRICW tm = {};
     GetTextMetricsW(dc, &tm);
-    int item_height = tm.tmHeight + scale(10, l->Dpi);
-    if (item_height < scale(24, l->Dpi))
-        item_height = scale(24, l->Dpi);
+    int item_height = tm.tmHeight + scale(7, l->Dpi);
     int label_width[MAX_COLUMNS] = {}, accel_width[MAX_COLUMNS] = {}, column_height[MAX_COLUMNS] = {};
     int bitmap_width = 0, column = 0;
-    int pad = scale(4, l->Dpi);
+    int pad = GetSystemMetricsForDpi(SM_CXFIXEDFRAME,l->Dpi);
     int y = pad;
     for (int i = 0; i < lv->Count; i++) {
         ITEM *it = &lv->Items[i];
@@ -349,16 +352,15 @@ static BOOL level_measure(LOOP *l, LEVEL *lv)
     column_height[column] = y + pad;
     SelectObject(dc, old);
     ReleaseDC(nullptr, dc);
-    lv->Gutter = scale(36, l->Dpi);
+    lv->Gutter = scale(35, l->Dpi);
     if (bitmap_width && bitmap_width + scale(16, l->Dpi) > lv->Gutter)
         lv->Gutter = bitmap_width + scale(16, l->Dpi);
     int left[MAX_COLUMNS] = {}, width[MAX_COLUMNS] = {};
-    int total = 0, tallest = 0;
+    int total = pad, tallest = 0;
     for (int c = 0; c <= column; c++) {
-        width[c] = lv->Gutter + label_width[c] + (accel_width[c] ? scale(32, l->Dpi) + accel_width[c] : 0) +
-                   scale(32, l->Dpi);
-        if (width[c] < scale(120, l->Dpi))
-            width[c] = scale(120, l->Dpi);
+        width[c] = label_width[c] + accel_width[c] + scale(92,l->Dpi) + (lv->Gutter-scale(35,l->Dpi));
+
+        if(c)total+=scale(4,l->Dpi);
         left[c] = total;
         total += width[c];
         if (column_height[c] > tallest)
@@ -370,7 +372,7 @@ static BOOL level_measure(LOOP *l, LEVEL *lv)
         it->Left = left[c];
         it->Cx = width[c];
     }
-    lv->Width = total;
+    lv->Width = total+pad;
     lv->Height = tallest;
     lv->Content = lv->Height;
     lv->Columns = column + 1;
@@ -683,6 +685,8 @@ LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         EndPaint(hwnd, &p);
         return 0;
     }
+    case WM_NCCALCSIZE:
+        return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEACTIVATE:
@@ -885,13 +889,14 @@ static BOOL level_create(LOOP *l, HMENU menu, BOOL system, int parent_item, int 
     place_popup(l, lv, &x, &y, exclude, flags, from_bar);
     lv->Left = x;
     lv->Top = y;
-    lv->Window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"#32768", nullptr, WS_POPUP, x, y,
+    lv->Window = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | (l->Rtl?WS_EX_LAYOUTRTL:0), L"#32768", nullptr, WS_POPUP | WS_BORDER, x, y,
                                  lv->Width, lv->Height, l->Owner, nullptr, User32Instance, nullptr);
     if (!lv->Window) {
         level_free_items(lv);
         return FALSE;
     }
     SetWindowLongPtrW(lv->Window, GWLP_USERDATA, (LONG_PTR)lv);
+    lv->DropTarget=UserRegisterMenuDrop(lv->Window,l->Owner,menu);
     l->Depth++;
     ShowWindow(lv->Window, SW_SHOWNA);
     UpdateWindow(lv->Window);
@@ -903,7 +908,9 @@ static void level_close(LOOP *l)
     if (l->Depth <= 0)
         return;
     LEVEL *lv = &l->Levels[--l->Depth];
+    if(in_range(lv->Hot,lv->Count))HiliteMenuItem(l->Owner,lv->Menu,lv->Hot,MF_BYPOSITION|MF_UNHILITE);
     if (lv->Window) {
+        UserRevokeMenuDrop(lv->DropTarget);lv->DropTarget=nullptr;
         SetWindowLongPtrW(lv->Window, GWLP_USERDATA, 0);
         DestroyWindow(lv->Window);
         lv->Window = nullptr;
@@ -911,6 +918,8 @@ static void level_close(LOOP *l)
     level_free_items(lv);
     if (l->Notify)
         SendMessageW(l->Owner, WM_UNINITMENUPOPUP, (WPARAM)lv->Menu, MAKELPARAM(0, lv->System ? MF_SYSMENU : 0));
+    if(l->Notify&&!l->Done&&l->Depth>0){LEVEL*p=&l->Levels[l->Depth-1];if(in_range(p->Hot,p->Count))send_select(l,p->Menu,p->Hot,&p->Items[p->Hot],p->System);}
+
 }
 
 static void close_to_depth(LOOP *l, int depth)
@@ -1053,6 +1062,8 @@ static void select_level_item(LOOP *l, int level, int item, BOOL mouse)
     if (l->Timer && (l->TimerLevel != level || l->TimerItem != item))
         kill_open_timer(l);
     close_to_depth(l, level + 1);
+    if(in_range(lv->Hot,lv->Count))HiliteMenuItem(l->Owner,lv->Menu,lv->Hot,MF_BYPOSITION|MF_UNHILITE);
+    if(in_range(item,lv->Count))HiliteMenuItem(l->Owner,lv->Menu,item,MF_BYPOSITION|MF_HILITE);
     lv->Hot = item;
     if (!mouse)
         show_item(lv, item);
@@ -1129,10 +1140,10 @@ static void open_submenu(LOOP *l, int level, int item, BOOL select_first)
         return;
     /* the first item of the submenu is level with its item. */
     int row = item_top(parent, it);
-    int x = parent->Left + it->Left + it->Cx - scale(3, l->Dpi), y = parent->Top + row - scale(4, l->Dpi);
+    int x = l->Rtl ? parent->Left+scale(3,l->Dpi) : parent->Left+it->Left+it->Cx-scale(3,l->Dpi), y=parent->Top+row-GetSystemMetricsForDpi(SM_CYFIXEDFRAME,l->Dpi);
     RECT around = {parent->Left + it->Left, parent->Top + row, parent->Left + it->Left + it->Cx,
                    parent->Top + row + it->Height};
-    if (!level_create(l, sub, parent->System, item, x, y, &around, 0, FALSE))
+    if (!level_create(l, sub, parent->System, item, x, y, &around, l->Rtl?TPM_RIGHTALIGN:0, FALSE))
         return;
     if (select_first) {
         LEVEL *lv = &l->Levels[l->Depth - 1];
@@ -1169,6 +1180,7 @@ static BOOL screen_point_in_level(const LEVEL *lv, POINT pt, int *item)
         return TRUE;
     }
     int x = pt.x - lv->Left;
+    if(lv->Loop->Rtl)x=lv->Width-1-x;
     for (int i = 0; i < lv->Count; i++) {
         int top = item_top(lv, &lv->Items[i]);
         if (y >= top && y < top + lv->Items[i].Height && x >= lv->Items[i].Left && x < lv->Items[i].Left + lv->Items[i].Cx) {
@@ -1332,7 +1344,7 @@ static void handle_char(LOOP *l, WCHAR ch)
         }
         return;
     }
-    LRESULT r = l->Notify ? SendMessageW(l->Owner, WM_MENUCHAR, MAKEWPARAM(upper, (l->Depth > 0 ? MF_POPUP : 0) |
+    LRESULT r = l->Notify ? SendMessageW(l->Owner, WM_MENUCHAR, MAKEWPARAM(ch, (l->Depth > 0 ? MF_POPUP : 0) |
                                                                                     (system ? MF_SYSMENU : 0)),
                                          (LPARAM)menu)
                           : 0;
@@ -1380,8 +1392,9 @@ static void show_cues(LOOP *l)
 
 static void key_down(LOOP *l, UINT vk)
 {
-    l->Keyboard = TRUE;
+    l->Keyboard = TRUE;l->ByMouse=FALSE;
     show_cues(l);
+    if(l->Rtl && (vk==VK_LEFT || vk==VK_RIGHT))vk=vk==VK_LEFT?VK_RIGHT:VK_LEFT;
     switch (vk) {
     case VK_ESCAPE:
         if (l->Depth > 0) {
@@ -1412,16 +1425,6 @@ static void key_down(LOOP *l, UINT vk)
         }
         break;
     }
-    case VK_HOME:
-    case VK_END:
-        if (l->Depth > 0) {
-            LEVEL *lv = &l->Levels[l->Depth - 1];
-            int pick = vk == VK_HOME ? first_valid(lv->Items, lv->Count, 0, 1)
-                                     : first_valid(lv->Items, lv->Count, lv->Count - 1, -1);
-            if (pick != NO_ITEM)
-                select_level_item(l, l->Depth - 1, pick, FALSE);
-        }
-        break;
     case VK_LEFT:
         if (l->Depth > 1) {
             close_to_depth(l, l->Depth - 1);
@@ -1516,6 +1519,18 @@ static void mouse_message(LOOP *l, const MSG *msg)
         if (pt.x == l->LastMouse.x && pt.y == l->LastMouse.y)
             return;
         l->LastMouse = pt;
+        if(l->ButtonDown && !l->Dragging && l->PressItem>=0 && l->PressLevel<l->Depth &&
+           (absi(pt.x-l->Press.x)>GetSystemMetrics(SM_CXDRAG) || absi(pt.y-l->Press.y)>GetSystemMetrics(SM_CYDRAG))) {
+            LEVEL *pressed=&l->Levels[l->PressLevel];
+            if(pressed->DropTarget) {
+                int chosen=l->PressItem;l->PressItem=NO_ITEM;l->Dragging=TRUE;
+                LRESULT result=SendMessageW(l->Owner,WM_MENUDRAG,chosen,(LPARAM)pressed->Menu);
+                l->Dragging=FALSE;
+                if(result==1 || !IsWindow(l->Owner)){end_loop(l);return;}
+                if(!(GetAsyncKeyState(VK_LBUTTON)&0x8000))l->ButtonDown=FALSE;
+                if(IsWindow(l->Capture))SetCapture(l->Capture);
+            }
+        }
         if (hit == HIT_LEVEL) {
             LEVEL *lv = &l->Levels[level];
             int pick = in_range(item, lv->Count) && selectable(&lv->Items[item]) ? item : NO_ITEM;
@@ -1544,6 +1559,7 @@ static void mouse_message(LOOP *l, const MSG *msg)
     case WM_NCRBUTTONDOWN:
         l->ButtonDown = TRUE;
         l->DownSeen = TRUE;
+        l->Press=pt;l->PressLevel=level;l->PressItem=hit==HIT_LEVEL?item:NO_ITEM;
         if (hit == HIT_NONE) {
             end_loop(l);
         } else if (hit == HIT_LEVEL) {
@@ -1582,6 +1598,7 @@ static void mouse_message(LOOP *l, const MSG *msg)
         }
         BOOL was_down = l->ButtonDown;
         l->ButtonDown = FALSE;
+        l->PressItem=NO_ITEM;
         if (!was_down)
             break;
         if (right && !(l->Flags & TPM_RIGHTBUTTON))
@@ -1702,7 +1719,9 @@ static void run(LOOP *l)
                 SendMessageW(l->Owner, WM_ENTERIDLE, MSGF_MENU, (LPARAM)l->Owner);
             continue;
         }
-        if (!GetMessageW(&msg, nullptr, 0, 0)) {
+        BOOL received=GetMessageW(&msg, nullptr, 0, 0);
+        if(received<0)break;
+        if (!received) {
             /* WM_QUIT ends the menu and stays in the queue for the caller. */
             PostQuitMessage((int)msg.wParam);
             break;
@@ -1779,7 +1798,9 @@ static BOOL start_common(LOOP *l, HWND owner)
 {
     memset(l, 0, sizeof(*l));
     l->Owner = owner;
+    l->Rtl=(GetWindowLongW(owner,GWL_EXSTYLE)&WS_EX_LAYOUTRTL)!=0;
     l->BarSel = NO_ITEM;
+    l->PressItem=NO_ITEM;
     l->Dpi = UserWindowDpi(owner);
     l->Font = UserGetMessageFont(l->Dpi);
     LOGFONTW lf = {};
@@ -1828,7 +1849,7 @@ static void post_command(LOOP *l)
         return;
     }
     MENUINFO mi = {sizeof(mi), MIM_STYLE};
-    if (GetMenuInfo(l->ResultMenu, &mi) && (mi.dwStyle & MNS_NOTIFYBYPOS))
+    if (GetMenuInfo(l->BarMenu?l->BarMenu:l->Levels[0].Menu, &mi) && (mi.dwStyle & MNS_NOTIFYBYPOS))
         PostMessageW(l->Owner, WM_MENUCOMMAND, (WPARAM)l->ResultIndex, (LPARAM)l->ResultMenu);
     else
         PostMessageW(l->Owner, WM_COMMAND, MAKEWPARAM(l->ResultId, 0), 0);
@@ -1888,6 +1909,7 @@ WINUSERAPI BOOL WINAPI TrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HW
     start_common(&loop, hwnd);
     loop.Track = TRUE;
     loop.Flags = flags;
+    loop.Rtl=(flags&TPM_LAYOUTRTL)!=0;
     loop.Notify = !(flags & TPM_NONOTIFY);
     HWND system_window = (HWND)NtUserMimeCallMenu(menu, 0, MIME_MENU_SYSTEMWINDOW);
     BOOL system = system_window != nullptr;
@@ -2132,8 +2154,10 @@ WINUSERAPI BOOL WINAPI GetMenuBarInfo(HWND hwnd, LONG object, LONG item, PMENUBA
                 info->rcBar = (RECT){lv->Left, lv->Top, lv->Left + lv->Width, lv->Top + lv->Height};
             } else {
                 ITEM *it = &lv->Items[item - 1];
-                info->rcBar = (RECT){lv->Left + it->Left, lv->Top + item_top(lv, it), lv->Left + it->Left + it->Cx,
-                                 lv->Top + item_top(lv, it) + it->Height};
+                LONG left=l->Rtl?lv->Width-it->Left-it->Cx:it->Left;
+                LONG top=it->Top+lv->Arrow; /* 5ac: public item rectangles precede list scrolling. */
+                info->rcBar = (RECT){lv->Left + left, lv->Top + top, lv->Left + left + it->Cx,
+                                 lv->Top + top + it->Height};
             }
             info->fBarFocused = d == l->Depth - 1;
             info->fFocused = item == 0 || lv->Hot == item - 1;
@@ -2157,8 +2181,8 @@ WINUSERAPI BOOL WINAPI GetMenuItemRect(HWND window, HMENU menu, UINT item, LPREC
         LEVEL *lv = &l->Levels[d];
         if (lv->Menu == menu && item < (UINT)lv->Count) {
             ITEM *it = &lv->Items[item];
-            *rect = (RECT){lv->Left + it->Left, lv->Top + item_top(lv, it), lv->Left + it->Left + it->Cx,
-                           lv->Top + item_top(lv, it) + it->Height};
+            int left=l->Rtl?lv->Width-it->Left-it->Cx:it->Left;
+            *rect=(RECT){lv->Left+left,lv->Top+it->Top+lv->Arrow,lv->Left+left+it->Cx,lv->Top+it->Top+lv->Arrow+it->Height};
             return TRUE;
         }
     }
@@ -2221,12 +2245,12 @@ BOOL UserDefMenu(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *res
     BOOL keys = msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_SYSCHAR ||
                 ((msg == WM_KEYUP) && (wparam == VK_MENU || wparam == VK_F10)) ||
                 (msg == WM_SYSCOMMAND && ((wparam & 0xFFF0) == SC_KEYMENU));
-    if (keys && (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD)) {
-        HWND parent = GetParent(hwnd);
-        if (parent) {
-            *result = SendMessageW(parent, msg, wparam, lparam);
-            return TRUE;
-        }
+    if (keys && (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD)) {
+        *result=0;
+        if(msg==WM_SYSCOMMAND){HWND root=GetAncestor(hwnd,GA_ROOT);return root&&root!=hwnd?UserDefMenuCommand(root,wparam,lparam):FALSE;}
+        if(msg==WM_SYSCHAR){if(wparam<0x20&&wparam!=' ')return FALSE;SendMessageW(hwnd,WM_SYSCOMMAND,SC_KEYMENU,(WCHAR)wparam);return TRUE;}
+        if(msg==WM_SYSKEYDOWN&&wparam!=VK_MENU&&wparam!=VK_F10)return FALSE;
+        HWND parent=GetParent(hwnd);if(parent){*result=SendMessageW(parent,msg,wparam,lparam);return TRUE;}
     }
     switch (msg) {
     case WM_NCLBUTTONDOWN:

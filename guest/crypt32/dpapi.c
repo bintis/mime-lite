@@ -9,11 +9,13 @@
  * mime users have no password, so their master keys are protected as windows protects a blank password account:
  * the pre-key is HMAC-SHA1 of the user's sid, keyed with SHA-1 of the empty UTF-16 password. it is stable as long
  * as the sid is, survives restarts and copies of drive_c, and protects nothing from whoever holds the profile.
- * machine keys use SHA-1 of the installation's MachineGuid in place of DPAPI_SYSTEM, binding local machine data
- * to this installation.
+ * machine keys use SHA-1 of the installation's MachineGuid. the security authority's system keys use a random
+ * DPAPI_SYSTEM file in the same directory as Windows keeps the LSA secret, protected by a DACL that only SYSTEM
+ * may open.
  */
 #include "crypt32_private.h"
 #include <crypto/crypto.h>
+#include <mime/ntrtlsec.h>
 
 #ifndef TOKEN_QUERY
 #define TOKEN_QUERY 0x0008
@@ -105,6 +107,38 @@ static BOOL user_sid(WCHAR *out, DWORD capacity)
     return n > 0 && (DWORD)n < capacity;
 }
 
+static const BYTE g_system_sid[] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
+
+/*
+ * DPAPI_SYSTEM is the security authority's scope.  Windows reaches it through
+ * lsass.  This self-contained implementation runs the same work in crypt32,
+ * so it names the lsass image and the effective SYSTEM token as the authority
+ * instead of accepting every SYSTEM service.
+ */
+static BOOL caller_is_system(void)
+{
+    WCHAR image[MAX_PATH];
+    DWORD length = RTL_NUMBER_OF(image);
+    if (!QueryFullProcessImageNameW(NtCurrentProcess(), 0, image, &length))
+        return FALSE;
+    const WCHAR *name = image;
+    for (const WCHAR *p = image; *p; p++)
+        if (*p == L'\\' || *p == L'/')
+            name = p + 1;
+    if (_wcsicmp(name, L"lsass.exe"))
+        return FALSE;
+    HANDLE token = nullptr;
+    if (!NT_SUCCESS(NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &token)) &&
+        !NT_SUCCESS(NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &token)))
+        return FALSE;
+    BYTE buffer[256];
+    ULONG size;
+    NTSTATUS status = NtQueryInformationToken(token, TOKEN_USER_CLASS, buffer, sizeof(buffer), &size);
+    NtClose(token);
+    return NT_SUCCESS(status) && size >= sizeof(void *) + sizeof(g_system_sid) &&
+           !memcmp(*(const BYTE **)buffer, g_system_sid, sizeof(g_system_sid));
+}
+
 static BOOL machine_guid(WCHAR *out, DWORD capacity)
 {
     HKEY key;
@@ -130,36 +164,179 @@ typedef struct {
 typedef struct CACHED_KEY {
     struct CACHED_KEY *next;
     BOOL machine;
+    BOOL system;
     MASTER_KEY key;
 } CACHED_KEY;
 
 static CACHED_KEY *g_keys;
 static SRWLOCK g_keys_lock = SRWLOCK_INIT;
 
+static void system_only_acl(HANDLE handle)
+{
+    BYTE buffer[sizeof(SECURITY_DESCRIPTOR_RELATIVE) + sizeof(ACL) + 4 + 4 + sizeof(g_system_sid)] = {};
+    PISECURITY_DESCRIPTOR_RELATIVE descriptor = (PISECURITY_DESCRIPTOR_RELATIVE)buffer;
+    descriptor->Revision = SECURITY_DESCRIPTOR_REVISION;
+    descriptor->Control = SE_SELF_RELATIVE | SE_DACL_PRESENT | SE_DACL_PROTECTED;
+    descriptor->Dacl = sizeof(*descriptor);
+    PACL acl = (PACL)(buffer + sizeof(*descriptor));
+    acl->AclRevision = ACL_REVISION;
+    acl->AclSize = sizeof(*acl) + 4 + 4 + sizeof(g_system_sid);
+    acl->AceCount = 1;
+    PACCESS_ALLOWED_ACE ace = (PACCESS_ALLOWED_ACE)((BYTE *)acl + sizeof(*acl));
+    ace->Header.AceType = ACCESS_ALLOWED_ACE_TYPE;
+    ace->Header.AceSize = 4 + 4 + sizeof(g_system_sid);
+    ace->Mask = FILE_ALL_ACCESS;
+    memcpy(&ace->SidStart, g_system_sid, sizeof(g_system_sid));
+    NtSetSecurityObject(handle, DACL_SECURITY_INFORMATION, buffer);
+}
+
+static BOOL machine_key_acl(const WCHAR *path)
+{
+    static const BYTE everyone_sid[] = {1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+    static const BYTE system_sid[] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
+    static const BYTE administrators_sid[] = {1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0};
+    static const BYTE all_app_packages_sid[] = {1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0};
+    const BYTE *sids[] = {everyone_sid, system_sid, administrators_sid, all_app_packages_sid};
+    DWORD lengths[] = {sizeof(everyone_sid), sizeof(system_sid), sizeof(administrators_sid),
+                       sizeof(all_app_packages_sid)};
+    DWORD acl_size = sizeof(ACL);
+    for (DWORD i = 0; i < 4; i++)
+        acl_size += 8 + lengths[i];
+    BYTE buffer[sizeof(SECURITY_DESCRIPTOR_RELATIVE) + sizeof(ACL) + 4 * (8 + 20)];
+    if (sizeof(buffer) < sizeof(SECURITY_DESCRIPTOR_RELATIVE) + acl_size)
+        return FALSE;
+    memset(buffer, 0, sizeof(buffer));
+    PISECURITY_DESCRIPTOR_RELATIVE descriptor = (PISECURITY_DESCRIPTOR_RELATIVE)buffer;
+    descriptor->Revision = SECURITY_DESCRIPTOR_REVISION;
+    descriptor->Control = SE_SELF_RELATIVE | SE_DACL_PRESENT;
+    descriptor->Dacl = sizeof(*descriptor);
+    PACL acl = (PACL)(buffer + sizeof(*descriptor));
+    acl->AclRevision = ACL_REVISION;
+    acl->AclSize = (USHORT)acl_size;
+    acl->AceCount = 4;
+    BYTE *p = (BYTE *)acl + sizeof(*acl);
+    for (DWORD i = 0; i < 4; i++) {
+        PACCESS_ALLOWED_ACE ace = (PACCESS_ALLOWED_ACE)p;
+        ace->Header.AceType = ACCESS_ALLOWED_ACE_TYPE;
+        ace->Header.AceFlags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        ace->Header.AceSize = (USHORT)(8 + lengths[i]);
+        ace->Mask = FILE_ALL_ACCESS;
+        memcpy(&ace->SidStart, sids[i], lengths[i]);
+        p += 8 + lengths[i];
+    }
+    HANDLE folder = CreateFileW(path, WRITE_DAC | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (folder == INVALID_HANDLE_VALUE) {
+        char text[96];
+        _snprintf(text, sizeof(text), "dpapi: machine acl open failed %lu\n", GetLastError());
+        OutputDebugStringA(text);
+        return FALSE;
+    }
+    NTSTATUS status = NtSetSecurityObject(folder, DACL_SECURITY_INFORMATION, buffer);
+    CloseHandle(folder);
+    if (!NT_SUCCESS(status)) {
+        char text[96];
+        _snprintf(text, sizeof(text), "dpapi: machine acl set failed %08lx\n", (unsigned long)status);
+        OutputDebugStringA(text);
+    }
+    return NT_SUCCESS(status);
+}
+
+static BOOL create_directories(const WCHAR *path);
+
+static BOOL system_secret(BYTE secret[64], BOOL create)
+{
+    WCHAR directory[MAX_PATH * 2], path[MAX_PATH * 2];
+    UINT n = GetSystemDirectoryW(directory, RTL_NUMBER_OF(directory));
+    if (!n || n >= RTL_NUMBER_OF(directory) ||
+        _snwprintf(directory + n, RTL_NUMBER_OF(directory) - n, L"\\Microsoft\\Protect\\S-1-5-18\\System") < 0)
+        return FALSE;
+    directory[RTL_NUMBER_OF(directory) - 1] = 0;
+    if (!create_directories(directory))
+        return FALSE;
+    HANDLE folder = CreateFileW(directory, WRITE_DAC | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (folder != INVALID_HANDLE_VALUE) {
+        system_only_acl(folder);
+        CloseHandle(folder);
+    }
+    _snwprintf(path, RTL_NUMBER_OF(path), L"%ls\\DPAPI_SYSTEM", directory);
+    path[RTL_NUMBER_OF(path) - 1] = 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ | WRITE_DAC | (create ? GENERIC_WRITE : 0), FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, nullptr);
+    if (file == INVALID_HANDLE_VALUE && create) {
+        file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | WRITE_DAC, 0, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            BYTE fresh[64];
+            DWORD written = 0;
+            BOOL ok = mime_crypto_random(fresh, sizeof(fresh)) &&
+                      WriteFile(file, fresh, sizeof(fresh), &written, nullptr) && written == sizeof(fresh) &&
+                      FlushFileBuffers(file);
+            SecureZeroMemory(fresh, sizeof(fresh));
+            if (!ok) {
+                CloseHandle(file);
+                DeleteFileW(path);
+                return FALSE;
+            }
+        } else if (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS) {
+            file = CreateFileW(path, GENERIC_READ | WRITE_DAC, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM, nullptr);
+        }
+    }
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    system_only_acl(file);
+    SetFilePointer(file, 0, nullptr, FILE_BEGIN);
+    DWORD used = 0;
+    BOOL ok = ReadFile(file, secret, 64, &used, nullptr) && used == 64;
+    CloseHandle(file);
+    return ok;
+}
+
 /* the directory of the keys and the pre-key their files are encrypted with. */
-static BOOL key_store(BOOL machine, WCHAR *dir, DWORD capacity, BYTE prekey[20])
+static BOOL key_store(BOOL machine, BOOL system, WCHAR *dir, DWORD capacity, BYTE prekey[20])
 {
     WCHAR sid[128];
     BYTE password[20];
     if (machine) {
         WCHAR guid[64];
-        if (!machine_guid(guid, RTL_NUMBER_OF(guid)))
-            return FALSE;
-        mime_hash(&mime_sha1, guid, wcslen(guid) * sizeof(WCHAR), password);
-        wcscpy(sid, L"S-1-5-18");
-#ifdef _WIN64
-        UINT n = GetSystemDirectoryW(dir, capacity);
-#else
-        /* the keys are the system's, which the lsass of Windows holds for programs of either width, so a 32-bit program
-           names the real System32 and not the folder it is sent to. */
-        UINT n = GetWindowsDirectoryW(dir, capacity);
-        if (n && n + 10 < capacity) {
-            wcscpy(dir + n, L"\\Sysnative");
-            n += 10;
+        if (system) {
+            BYTE secret[64];
+            if (!system_secret(secret, TRUE))
+                return FALSE;
+            memcpy(password, secret, sizeof(password));
+            SecureZeroMemory(secret, sizeof(secret));
+        } else {
+            if (!machine_guid(guid, RTL_NUMBER_OF(guid)))
+                return FALSE;
+            mime_hash(&mime_sha1, guid, wcslen(guid) * sizeof(WCHAR), password);
         }
+        wcscpy(sid, L"S-1-5-18");
+        if (system) {
+#ifdef _WIN64
+            UINT n = GetSystemDirectoryW(dir, capacity);
+#else
+            /* the keys are the system's, which the lsass of Windows holds for programs of either width, so a 32-bit
+               program names the real System32 and not the folder it is sent to. */
+            UINT n = GetWindowsDirectoryW(dir, capacity);
+            if (n && n + 10 < capacity) {
+                wcscpy(dir + n, L"\\Sysnative");
+                n += 10;
+            }
 #endif
-        if (!n || n >= capacity || _snwprintf(dir + n, capacity - n, L"\\Microsoft\\Protect\\S-1-5-18\\User") < 0)
-            return FALSE;
+            if (!n || n >= capacity ||
+                _snwprintf(dir + n, capacity - n, L"\\Microsoft\\Protect\\S-1-5-18\\System") < 0)
+                return FALSE;
+        } else {
+            WCHAR root[MAX_PATH];
+            DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", root, RTL_NUMBER_OF(root));
+            if (!n || n >= RTL_NUMBER_OF(root))
+                n = GetEnvironmentVariableW(L"APPDATA", root, RTL_NUMBER_OF(root));
+            if (!n || n >= RTL_NUMBER_OF(root) ||
+                _snwprintf(dir, capacity, L"%ls\\Microsoft\\Protect\\S-1-5-18\\User", root) < 0)
+                return FALSE;
+        }
     } else {
         if (!user_sid(sid, RTL_NUMBER_OF(sid)))
             return FALSE;
@@ -180,6 +357,12 @@ static BOOL key_store(BOOL machine, WCHAR *dir, DWORD capacity, BYTE prekey[20])
     /* the sid with its terminator, as windows mixes it in. */
     mime_hmac(&mime_sha1, password, sizeof(password), sid, (wcslen(sid) + 1) * sizeof(WCHAR), prekey);
     SecureZeroMemory(password, sizeof(password));
+    if (machine) {
+        if (!create_directories(dir))
+            OutputDebugStringA("dpapi: machine key directory failed\n");
+        else if (!machine_key_acl(dir))
+            OutputDebugStringA("dpapi: machine key acl failed\n");
+    }
     return TRUE;
 }
 
@@ -344,12 +527,12 @@ static BOOL create_master_key(const WCHAR *dir, const BYTE prekey[20], MASTER_KE
     return create_directories(dir) && write_file(path, file, sizeof(file), CREATE_NEW);
 }
 
-static BOOL cached_key(BOOL machine, const GUID *guid, MASTER_KEY *out)
+static BOOL cached_key(BOOL machine, BOOL system, const GUID *guid, MASTER_KEY *out)
 {
     BOOL found = FALSE;
     AcquireSRWLockShared(&g_keys_lock);
     for (CACHED_KEY *k = g_keys; k && !found; k = k->next)
-        if (k->machine == machine && !memcmp(&k->key.guid, guid, sizeof(GUID))) {
+        if (k->machine == machine && k->system == system && !memcmp(&k->key.guid, guid, sizeof(GUID))) {
             *out = k->key;
             found = TRUE;
         }
@@ -357,12 +540,13 @@ static BOOL cached_key(BOOL machine, const GUID *guid, MASTER_KEY *out)
     return found;
 }
 
-static void cache_key(BOOL machine, const MASTER_KEY *key)
+static void cache_key(BOOL machine, BOOL system, const MASTER_KEY *key)
 {
     CACHED_KEY *k = CrAlloc(sizeof(*k));
     if (!k)
         return;
     k->machine = machine;
+    k->system = system;
     k->key = *key;
     AcquireSRWLockExclusive(&g_keys_lock);
     k->next = g_keys;
@@ -370,28 +554,30 @@ static void cache_key(BOOL machine, const MASTER_KEY *key)
     ReleaseSRWLockExclusive(&g_keys_lock);
 }
 
-static BOOL find_master_key(BOOL machine, const GUID *guid, MASTER_KEY *out)
+static BOOL find_master_key(BOOL machine, BOOL system, const GUID *guid, MASTER_KEY *out)
 {
-    if (cached_key(machine, guid, out))
+    if (cached_key(machine, system, guid, out))
         return TRUE;
     WCHAR dir[MAX_PATH * 2];
     BYTE prekey[20];
-    if (!key_store(machine, dir, RTL_NUMBER_OF(dir), prekey))
+    if (!key_store(machine, system, dir, RTL_NUMBER_OF(dir), prekey))
         return FALSE;
     BOOL ok = load_master_key(dir, prekey, guid, out);
     SecureZeroMemory(prekey, sizeof(prekey));
     if (ok)
-        cache_key(machine, out);
+        cache_key(machine, system, out);
     return ok;
 }
 
 /* the key the Preferred file names while it has not expired, else a new key it then names. */
-static BOOL preferred_master_key(BOOL machine, MASTER_KEY *out)
+static BOOL preferred_master_key(BOOL machine, BOOL system, MASTER_KEY *out)
 {
     WCHAR dir[MAX_PATH * 2], path[MAX_PATH * 2];
     BYTE prekey[20];
-    if (!key_store(machine, dir, RTL_NUMBER_OF(dir), prekey))
+    if (!key_store(machine, system, dir, RTL_NUMBER_OF(dir), prekey)) {
+        OutputDebugStringA("dpapi: key_store failed\n");
         return FALSE;
+    }
     _snwprintf(path, RTL_NUMBER_OF(path), L"%ls\\Preferred", dir);
     path[RTL_NUMBER_OF(path) - 1] = 0;
     /* processes creating the first key at once must agree on one. */
@@ -409,7 +595,7 @@ static BOOL preferred_master_key(BOOL machine, MASTER_KEY *out)
         if (expires > time) {
             GUID guid;
             memcpy(&guid, preferred, sizeof(guid));
-            ok = cached_key(machine, &guid, out) || load_master_key(dir, prekey, &guid, out);
+            ok = cached_key(machine, system, &guid, out) || load_master_key(dir, prekey, &guid, out);
         }
     }
     if (!ok && create_master_key(dir, prekey, out)) {
@@ -418,8 +604,10 @@ static BOOL preferred_master_key(BOOL machine, MASTER_KEY *out)
         memcpy(preferred + 16, &expires, 8);
         ok = write_file(path, preferred, sizeof(preferred), CREATE_ALWAYS);
     }
-    if (ok && !cached_key(machine, &out->guid, &(MASTER_KEY){}))
-        cache_key(machine, out);
+    if (!ok)
+        OutputDebugStringA("dpapi: preferred master key failed\n");
+    if (ok && !cached_key(machine, system, &out->guid, &(MASTER_KEY){}))
+        cache_key(machine, system, out);
     if (mutex) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
@@ -529,14 +717,17 @@ BOOL WINAPI CryptProtectData(DATA_BLOB *pDataIn, LPCWSTR szDataDescr, DATA_BLOB 
     if ((prompt & (CRYPTPROTECT_PROMPT_ON_PROTECT | CRYPTPROTECT_PROMPT_ON_UNPROTECT)) &&
         (dwFlags & CRYPTPROTECT_UI_FORBIDDEN))
         return CrFail(ERROR_PASSWORD_RESTRICTION);
-    if (!szDataDescr)
-        szDataDescr = L"";
-    BOOL machine = (dwFlags & CRYPTPROTECT_LOCAL_MACHINE) != 0;
+    BOOL system = (dwFlags & CRYPTPROTECT_SYSTEM) != 0;
+    if (system && !caller_is_system())
+        return CrFail(ERROR_ACCESS_DENIED);
+    BOOL machine = system || (dwFlags & CRYPTPROTECT_LOCAL_MACHINE) != 0;
     MASTER_KEY key;
-    if (!preferred_master_key(machine, &key))
+    if (!preferred_master_key(machine, system, &key))
         return CrFail(NTE_BAD_KEY_STATE);
     const MimeHashAlg *hash = &mime_sha512;
-    DWORD description = (DWORD)(wcslen(szDataDescr) + 1) * sizeof(WCHAR);
+    if (pDataIn->cbData > 0x40000000)
+        return CrFail(ERROR_FILE_TOO_LARGE);
+    DWORD description = szDataDescr ? (DWORD)(wcslen(szDataDescr) + 1) * sizeof(WCHAR) : 0;
     DWORD padded = (pDataIn->cbData / 16 + 1) * 16;
     DWORD size = 4 + 16 + 4 + 16 + 4 + 4 + description + 4 + 4 + 4 + BLOB_SALT + 4 + 4 + 4 + 4 + BLOB_HMAC_KEY + 4 +
                  padded + 4 + hash->digest_size;
@@ -558,7 +749,8 @@ BOOL WINAPI CryptProtectData(DATA_BLOB *pDataIn, LPCWSTR szDataDescr, DATA_BLOB 
     put(&p, &key.guid, sizeof(GUID));
     put32(&p, (dwFlags & (CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_SYSTEM)) | prompt);
     put32(&p, description);
-    put(&p, szDataDescr, description);
+    if (description)
+        put(&p, szDataDescr, description);
     put32(&p, CALG_AES_256_);
     put32(&p, 256);
     put32(&p, sizeof(salt));
@@ -654,8 +846,9 @@ BOOL WINAPI CryptUnprotectData(DATA_BLOB *pDataIn, LPWSTR *ppszDataDescr, DATA_B
     DWORD sign_size = take32(&r);
     const BYTE *sign = take(&r, sign_size);
     if (r.bad || version != 1 || key_version != 1 || memcmp(&provider, &g_provider, sizeof(GUID)) ||
-        description_size < sizeof(WCHAR) || description_size % sizeof(WCHAR) ||
-        description[description_size / sizeof(WCHAR) - 1])
+        (description_size &&
+         (description_size % sizeof(WCHAR) || !description ||
+          description[description_size / sizeof(WCHAR) - 1])))
         return CrFail(ERROR_INVALID_DATA);
     DWORD prompt = flags & (CRYPTPROTECT_PROMPT_ON_UNPROTECT | CRYPTPROTECT_PROMPT_ON_PROTECT |
                             CRYPTPROTECT_PROMPT_STRONG | CRYPTPROTECT_PROMPT_REQUIRE_STRONG);
@@ -667,11 +860,15 @@ BOOL WINAPI CryptUnprotectData(DATA_BLOB *pDataIn, LPWSTR *ppszDataDescr, DATA_B
     }
     const MimeHashAlg *hash = blob_hash(hash_alg);
     DWORD block = crypt_alg == CALG_3DES_ ? 8 : 16;
-    if (!hash || !blob_key_size(crypt_alg) || !data_size || data_size % block || sign_size != hash->digest_size)
+    if (!hash || !blob_key_size(crypt_alg) || !data_size || data_size > 0x40000000 || data_size % block ||
+        sign_size != hash->digest_size)
         return CrFail(ERROR_INVALID_DATA);
-    BOOL machine = (flags & CRYPTPROTECT_LOCAL_MACHINE) != 0;
+    BOOL system = (flags & CRYPTPROTECT_SYSTEM) != 0;
+    if (system && !caller_is_system())
+        return CrFail(ERROR_ACCESS_DENIED);
+    BOOL machine = system || (flags & CRYPTPROTECT_LOCAL_MACHINE) != 0;
     MASTER_KEY key;
-    if (!find_master_key(machine, &guid, &key))
+    if (!find_master_key(machine, system, &guid, &key))
         return CrFail(NTE_BAD_KEY_STATE);
     BYTE session[MIME_HASH_MAX_DIGEST], check[MIME_HASH_MAX_DIGEST];
     blob_key(hash, &key, hmac2, hmac2_size, pOptionalEntropy, session);
@@ -711,7 +908,7 @@ BOOL WINAPI CryptUnprotectData(DATA_BLOB *pDataIn, LPWSTR *ppszDataDescr, DATA_B
     if (dwFlags & CRYPTPROTECT_VERIFY_PROTECTION) {
         /* data under a key that is no longer the preferred one asks to be protected again. */
         MASTER_KEY current;
-        if (preferred_master_key(machine, &current) && memcmp(&current.guid, &key.guid, sizeof(GUID)))
+        if (preferred_master_key(machine, system, &current) && memcmp(&current.guid, &key.guid, sizeof(GUID)))
             error = CRYPT_I_NEW_PROTECTION_REQUIRED;
         SecureZeroMemory(&current, sizeof(current));
     }

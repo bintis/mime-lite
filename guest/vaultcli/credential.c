@@ -105,23 +105,40 @@ static HRESULT STDMETHODCALLTYPE put_password(void *This, HSTRING value)
     return S_OK;
 }
 
-/*
- * the password of a named credential comes from the web password items of the default vault. mime keeps no vault,
- * PasswordVault is not served, so no item is ever found: windows answers ERROR_NOT_FOUND from VaultGetItem then.
- */
+/* the password of a named credential comes from the local PasswordVault. */
 static HRESULT STDMETHODCALLTYPE retrieve_password(void *This)
 {
     CREDENTIAL *c = credential_of(This);
+    HSTRING resource = nullptr, user = nullptr;
     AcquireSRWLockShared(&c->Lock);
     BOOL have = c->Password || c->PasswordLoaded, named = c->Resource && c->UserName;
+    if (!have && named) {
+        WindowsDuplicateString(c->Resource, &resource);
+        WindowsDuplicateString(c->UserName, &user);
+        named = resource && user;
+    }
     ReleaseSRWLockShared(&c->Lock);
     if (have)
         return S_OK;
     if (!named) {
+        WindowsDeleteString(resource);
+        WindowsDeleteString(user);
         VaultOriginate(E_INVALIDARG, VAULT_INVALID_ARGUMENT);
         return E_INVALIDARG;
     }
-    HRESULT hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    HSTRING password = nullptr;
+    HRESULT hr = PasswordVaultPassword(resource, user, &password);
+    WindowsDeleteString(resource);
+    WindowsDeleteString(user);
+    if (SUCCEEDED(hr)) {
+        AcquireSRWLockExclusive(&c->Lock);
+        HSTRING old = c->Password;
+        c->Password = password;
+        c->PasswordLoaded = TRUE;
+        ReleaseSRWLockExclusive(&c->Lock);
+        WindowsDeleteString(old);
+        return S_OK;
+    }
     VaultOriginate(hr, VAULT_GET_FAILED);
     return hr;
 }
@@ -137,7 +154,7 @@ static HRESULT STDMETHODCALLTYPE get_properties(void *This, void **out)
     AcquireSRWLockExclusive(&c->Lock);
     HRESULT hr = S_OK;
     if (!c->Properties) {
-        hr = StoreCreateSet(nullptr, FALSE, &c->Properties);
+        hr = StoreCreateSet(nullptr, nullptr, FALSE, &c->Properties);
         if (FAILED(hr))
             VaultOriginate(hr, VAULT_CREATE_SET);
     }
@@ -206,16 +223,68 @@ static HRESULT credential_initialize(CREDENTIAL *c, HSTRING resource, HSTRING us
         return hr;
     BOOL privileged = FALSE;
     DWORD error = VaultPrivilege(FALSE, &privileged);
+    /* a token query that the host cannot answer leaves the credential without the browser's application id,
+       which is the unprivileged shape and still lets an app container create and store its own credential. */
     if (error)
-        return HRESULT_FROM_WIN32(error);
+        privileged = FALSE;
     static const GUID ie_app_id = {0x4E3CB6D5, 0x2556, 0x4CD8, {0xA4, 0x8D, 0xC7, 0x55, 0xC7, 0x37, 0xCB, 0xA6}};
-    hr = StoreCreateSet(privileged ? &ie_app_id : nullptr, FALSE, &c->Properties);
+    hr = StoreCreateSet(nullptr, privileged ? &ie_app_id : nullptr, FALSE, &c->Properties);
     if (FAILED(hr)) {
         VaultOriginate(hr, VAULT_CREATE_SET);
         return hr;
     }
     c->PasswordLoaded = TRUE;
     return S_OK;
+}
+
+/* The vault creates a credential from the fields it keeps, with the same
+ * public object shape as CredentialFactory::Create. */
+HRESULT CredentialCreate(HSTRING resource, HSTRING user, HSTRING password, const WCHAR *application,
+                         const GUID *application_id, BOOLEAN hidden, void **out)
+{
+    *out = nullptr;
+    CREDENTIAL *c;
+    HRESULT hr = credential_new(&c);
+    if (FAILED(hr))
+        return hr;
+    hr = credential_initialize(c, resource, user, password);
+    if (SUCCEEDED(hr)) {
+        IInspectable *properties = nullptr;
+        hr = StoreCreateSet(application, application_id, hidden, &properties);
+        if (SUCCEEDED(hr)) {
+            if (c->Properties)
+                c->Properties->lpVtbl->Release(c->Properties);
+            c->Properties = properties;
+        }
+    }
+    if (FAILED(hr))
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&c->Object));
+    else
+        *out = WrtAgileIface(&c->Object);
+    return hr;
+}
+
+/* The fields of a credential this library created.  PasswordVault uses this
+ * to keep the same object model without exposing CREDENTIAL to the store. */
+HRESULT CredentialFields(void *credential, HSTRING *resource, HSTRING *user, HSTRING *password, IInspectable **store)
+{
+    *resource = *user = *password = nullptr;
+    *store = nullptr;
+    if (!credential || *(const void *const **)credential != g_credential_vtbl)
+        return E_INVALIDARG;
+    CREDENTIAL *c = credential_of(credential);
+    AcquireSRWLockShared(&c->Lock);
+    HRESULT hr = WindowsDuplicateString(c->Resource, resource);
+    if (SUCCEEDED(hr))
+        hr = WindowsDuplicateString(c->UserName, user);
+    if (SUCCEEDED(hr))
+        hr = WindowsDuplicateString(c->Password, password);
+    if (SUCCEEDED(hr) && c->Properties) {
+        *store = c->Properties;
+        (*store)->lpVtbl->AddRef(*store);
+    }
+    ReleaseSRWLockShared(&c->Lock);
+    return hr;
 }
 
 /* ------------------------------------------------------------------ the factory */

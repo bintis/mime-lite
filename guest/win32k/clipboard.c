@@ -8,18 +8,50 @@
  */
 #include "win32k.h"
 
+/* Immutable native data objects are owned by the clipboard after the first set.
+ * Unclaimed conversions belong to their creating thread and are reclaimed on exit. */
+typedef struct CLIP_DATA {
+    USER_OBJECT Header;
+    LIST_ENTRY Links;
+    W32THREAD *Creator;
+    UINT Size;
+    BYTE Bytes[];
+} CLIP_DATA;
+static LIST_ENTRY g_clip_objects={&g_clip_objects,&g_clip_objects};
+static CLIP_DATA *clip_object(HANDLE h){return (CLIP_DATA*)UserLookup(h,USER_TYPE_CLIPDATA);}
+static void drop_object(CLIP_DATA *d){if(d->Header.RefCount==1){RemoveEntryList(&d->Links);d->Header.Destroyed=TRUE;}UserDereference(&d->Header);}
+static CLIP_DATA *new_object(const void *bytes,UINT size,BOOL user){
+    if(size>256u*1024*1024)return nullptr;
+    CLIP_DATA*d=W32Alloc(sizeof(*d)+(size?size:1));if(!d)return nullptr;
+    memset(d,0,sizeof(*d));d->Size=size;d->Creator=W32GetThread();
+    if(size){if(user){if(!NT_SUCCESS(MimeCopyFromUser(d->Bytes,bytes,size))){W32Free(d);return nullptr;}}else memcpy(d->Bytes,bytes,size);}
+    if(!UserCreateHandle(&d->Header,USER_TYPE_CLIPDATA)){W32Free(d);return nullptr;}
+    InsertTailList(&g_clip_objects,&d->Links);return d;
+}
+HANDLE NTAPI NtUserConvertMemHandle(const void *data,UINT size){UserEnter();CLIP_DATA*d=new_object(data,size,TRUE);HANDLE h=d?d->Header.Handle:nullptr;UserLeave();return h;}
+NTSTATUS NTAPI NtUserCreateLocalMemHandle(HANDLE h,PVOID data,UINT size,UINT *needed){
+    UserEnter();CLIP_DATA*d=clip_object(h);NTSTATUS status=STATUS_SUCCESS;
+    if(!d)status=STATUS_INVALID_HANDLE;
+    else if(needed&&!NT_SUCCESS(MimeCopyToUser(needed,&d->Size,sizeof(UINT))))status=STATUS_ACCESS_VIOLATION;
+    else if(!data||size<d->Size)status=STATUS_BUFFER_TOO_SMALL;
+    else if(d->Size&&!NT_SUCCESS(MimeCopyToUser(data,d->Bytes,d->Size)))status=STATUS_ACCESS_VIOLATION;
+    UserLeave();return status;
+}
+
 typedef struct CLIP_FORMAT {
     UINT Format;
     BOOLEAN Gdi;
+    BOOLEAN Private;
     BOOLEAN Delayed;  /* the owner renders it on WM_RENDERFORMAT. */
     BOOLEAN Synthesized;
     ULONG HostKind;   /* MIME_CLIP_* kind fetched from the host on demand, 0 for the session's own. */
     HANDLE Handle;    /* gdi formats. */
     PUCHAR Data;
     SIZE_T Size;
+    CLIP_DATA *Object;
 } CLIP_FORMAT;
 
-#define MAX_CLIP_FORMATS 64
+#define MAX_CLIP_FORMATS 128
 #define MAX_LISTENERS 32
 
 static CLIP_FORMAT g_formats[MAX_CLIP_FORMATS];
@@ -57,7 +89,8 @@ static CLIP_FORMAT *find_format(UINT format)
 
 static void free_format(CLIP_FORMAT *f)
 {
-    W32Free(f->Data);
+    if(f->Object)drop_object(f->Object);else W32Free(f->Data);
+    f->Object=nullptr;
     f->Data = nullptr;
     f->Size = 0;
     if (f->Gdi && f->Handle) {
@@ -120,7 +153,7 @@ static void synthesize_formats(void)
             f->Format = CF_LOCALE;
             f->Data = W32Alloc(sizeof(DWORD));
             if (f->Data) {
-                *(DWORD *)f->Data = 0x0409; /* en-US, the session locale. */
+                *(DWORD *)f->Data = LOWORD(LayoutCurrentId());
                 f->Size = sizeof(DWORD);
             }
         }
@@ -128,6 +161,7 @@ static void synthesize_formats(void)
         add_synthesized(CF_OEMTEXT);
         add_synthesized(CF_UNICODETEXT);
     }
+    if(find_format(CF_ENHMETAFILE)||find_format(CF_METAFILEPICT)){add_synthesized(CF_ENHMETAFILE);add_synthesized(CF_METAFILEPICT);}
     if (find_format(CF_BITMAP) || find_format(CF_DIB) || find_format(CF_DIBV5)) {
         add_synthesized(CF_BITMAP);
         add_synthesized(CF_DIB);
@@ -617,6 +651,9 @@ void ClipboardWindowDestroyed(WND *w)
 
 void ClipboardThreadDestroyed(W32THREAD *t)
 {
+    LIST_ENTRY *e=g_clip_objects.Flink;
+    while(e!=&g_clip_objects){CLIP_DATA*d=CONTAINING_RECORD(e,CLIP_DATA,Links);e=e->Flink;if(d->Creator==t)drop_object(d);}
+
     if (g_open_thread == t) {
         g_open_thread = nullptr;
         g_open_window = nullptr;
@@ -631,7 +668,7 @@ void ClipboardThreadDestroyed(W32THREAD *t)
 
 /* ------------------------------------------------------------------ services */
 
-BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved)
+BOOL NTAPI NtUserOpenClipboard(HWND owner, BOOL *empty_client)
 {
     UserEnter();
     W32THREAD *t = W32GetThread();
@@ -640,9 +677,16 @@ BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved)
     ULONG error = 0;
     if (owner && !w)
         error = ERROR_INVALID_WINDOW_HANDLE;
-    else if (g_open_thread && g_open_thread != t)
+    else if (g_open_thread && (g_open_thread != t || g_open_window != owner))
         error = ERROR_ACCESS_DENIED;
-    else if (t) {
+    else if (t && g_open_thread==t) {
+        BOOL empty=FALSE;
+        ok=!empty_client||NT_SUCCESS(MimeCopyToUser(empty_client,&empty,sizeof(empty)));
+        if(!ok)error=ERROR_NOACCESS;
+    } else if (t) {
+        BOOL empty=t->Process->ClipboardSequence!=g_sequence;
+        if(empty_client&&!NT_SUCCESS(MimeCopyToUser(empty_client,&empty,sizeof(empty)))){UserLeave();W32SetLastError(ERROR_NOACCESS);return FALSE;}
+        t->Process->ClipboardSequence=g_sequence;
         g_open_thread = t;
         g_open_window = owner;
         g_changed = FALSE;
@@ -651,7 +695,6 @@ BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved)
     UserLeave();
     if (error)
         W32SetLastError(error);
-    (void)reserved;
     return ok;
 }
 
@@ -677,6 +720,7 @@ BOOL NTAPI NtUserCloseClipboard(void)
             g_host_pending = FALSE;
             pull_from_host();
         }
+        t->Process->ClipboardSequence=g_sequence;
     }
     UserLeave();
     if (!ok)
@@ -710,75 +754,33 @@ BOOL NTAPI NtUserEmptyClipboard(void)
     return ok;
 }
 
-HANDLE NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, MIME_CLIPBOARD_DATA *user_data)
+BOOL NTAPI NtUserSetClipboardData(UINT format,HANDLE handle,const SETCLIPBDATA *user_data)
 {
-    if (W32UiLimited(W32_UILIMIT_WRITECLIPBOARD)) {
-        W32SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
+    if(W32UiLimited(W32_UILIMIT_WRITECLIPBOARD)){W32SetLastError(ERROR_ACCESS_DENIED);return FALSE;}
+    SETCLIPBDATA data={FALSE,TRUE};
+    if(!user_data||!NT_SUCCESS(MimeCopyFromUser(&data,user_data,sizeof(data)))){W32SetLastError(ERROR_NOACCESS);return FALSE;}
+    if(!format||((ULONG_PTR)handle>=1&&(ULONG_PTR)handle<=4)){W32SetLastError(ERROR_INVALID_PARAMETER);return FALSE;}
+    UserEnter();W32THREAD*t=W32GetThread();BOOL ok=FALSE;
+    BOOL allowed=g_open_thread!=nullptr||g_rendering;
+    CLIP_DATA*cd=handle&&data.fGlobalHandle?clip_object(handle):nullptr;
+    if(!allowed)W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
+    else if(handle&&data.fGlobalHandle&&!cd)W32SetLastError(ERROR_INVALID_HANDLE);
+    else {
+        CLIP_FORMAT*f=find_format(format);
+        if(!f&&g_format_count<MAX_CLIP_FORMATS){f=&g_formats[g_format_count++];memset(f,0,sizeof(*f));f->Format=format;}
+        if(f){
+            if(cd)UserReference(&cd->Header);
+            free_format(f);f->Synthesized=FALSE;f->HostKind=0;
+            f->Gdi=is_gdi_format(format)&&!data.fGlobalHandle;f->Private=!data.fGlobalHandle&&format==CF_OWNERDISPLAY;f->Delayed=!handle;
+            f->Handle=(f->Gdi||f->Private)?handle:nullptr;f->Object=cd;f->Data=cd?cd->Bytes:nullptr;f->Size=cd?cd->Size:0;
+            if(cd&&cd->Creator){cd->Creator=nullptr;drop_object(cd);}
+            if(f->Gdi&&handle){GDI_OBJECT*o=GdiLookup(handle,0);if(o)o->OwnerPid=0;}
+            if(data.fIncSerialNumber){g_changed=TRUE;if(!g_rendering)g_sequence++;}
+            if(t)t->Process->ClipboardSequence=g_sequence;
+            ok=TRUE;
+        }else W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     }
-    MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
-    if (user_data && !NT_SUCCESS(MimeCopyFromUser(&d, user_data, sizeof(d)))) {
-        W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
-    if (!format || (d.Data && d.Size > 256 * 1024 * 1024)) {
-        W32SetLastError(ERROR_INVALID_PARAMETER);
-        return nullptr;
-    }
-    PUCHAR copy = nullptr;
-    if (d.Data) {
-        copy = W32Alloc(d.Size);
-        if (!copy) {
-            W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return nullptr;
-        }
-        if (d.Size && !NT_SUCCESS(MimeCopyFromUser(copy, d.Data, d.Size))) {
-            W32Free(copy);
-            W32SetLastError(ERROR_NOACCESS);
-            return nullptr;
-        }
-    }
-    UserEnter();
-    W32THREAD *t = W32GetThread();
-    HANDLE result = nullptr;
-    /* the owner may render a delayed format without opening the clipboard. */
-    BOOLEAN allowed = caller_has_open(t) || (g_rendering && g_owner_thread == t);
-    if (allowed) {
-        CLIP_FORMAT *f = find_format(format);
-        if (!f && g_format_count < MAX_CLIP_FORMATS) {
-            f = &g_formats[g_format_count++];
-            memset(f, 0, sizeof(*f));
-            f->Format = format;
-        }
-        if (f) {
-            free_format(f);
-            f->Synthesized = FALSE;
-            f->HostKind = 0;
-            f->Gdi = is_gdi_format(format) && !d.Data;
-            f->Delayed = !d.Data && !handle;
-            f->Handle = f->Gdi ? handle : nullptr;
-            f->Data = copy;
-            f->Size = d.Data ? d.Size : 0;
-            copy = nullptr;
-            if (f->Gdi && handle) {
-                /* the clipboard now owns the gdi object, beyond the life of the process. */
-                GDI_OBJECT *o = GdiLookup(handle, 0);
-                if (o)
-                    o->OwnerPid = 0;
-            }
-            g_changed = TRUE;
-            if (!g_rendering)
-                g_sequence++;
-            result = handle ? handle : (HANDLE)(ULONG_PTR)(d.Data ? 1 : 0);
-        }
-    }
-    UserLeave();
-    W32Free(copy);
-    if (!allowed)
-        W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
-    else if (!result && (d.Data || handle))
-        W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return result;
+    UserLeave();return ok;
 }
 
 /* returns with the lock held. */
@@ -796,68 +798,34 @@ static void render_format(CLIP_FORMAT *f)
     g_rendering = FALSE;
 }
 
-HANDLE NTAPI NtUserGetClipboardData(UINT format, MIME_CLIPBOARD_DATA *user_data)
+static HANDLE format_object(CLIP_FORMAT *f){
+    if(f->Gdi||f->Private)return f->Handle;
+    if(!f->Object){CLIP_DATA*d=new_object(f->Data,(UINT)f->Size,FALSE);if(!d)return nullptr;d->Creator=nullptr;W32Free(f->Data);f->Object=d;f->Data=d->Bytes;}
+    return f->Object->Header.Handle;
+}
+HANDLE NTAPI NtUserGetClipboardData(UINT format,GETCLIPBDATA *user_data)
 {
-    if (W32UiLimited(W32_UILIMIT_READCLIPBOARD)) {
-        W32SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
-    }
-    MIME_CLIPBOARD_DATA d;
-    if (!user_data || !NT_SUCCESS(MimeCopyFromUser(&d, user_data, sizeof(d)))) {
-        W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
-    UserEnter();
-    W32THREAD *t = W32GetThread();
-    HANDLE result = nullptr;
-    PUCHAR copy = nullptr;
-    SIZE_T size = 0;
-    ULONG error = 0;
-    if (!caller_has_open(t)) {
-        error = ERROR_CLIPBOARD_NOT_OPEN;
-    } else {
-        CLIP_FORMAT *f = find_format(format);
-        if (f && f->Delayed) {
-            render_format(f);
-            f = find_format(format);
+    W32SetLastError(0);
+    if(W32UiLimited(W32_UILIMIT_READCLIPBOARD)){W32SetLastError(ERROR_ACCESS_DENIED);return nullptr;}
+    UserEnter();HANDLE h=nullptr;GETCLIPBDATA data={format,FALSE,nullptr};
+    if(!caller_has_open(W32GetThread()))W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
+    else {
+        CLIP_FORMAT*f=find_format(format);
+        if(f&&f->Delayed){render_format(f);f=find_format(format);}
+        if(f&&f->Synthesized){
+            const UINT text[]={CF_UNICODETEXT,CF_TEXT,CF_OEMTEXT};
+            const UINT image[]={CF_DIBV5,CF_DIB,CF_BITMAP};
+            const UINT meta[]={CF_ENHMETAFILE,CF_METAFILEPICT};
+            const UINT*list=nullptr;int n=0;
+            if(format==CF_TEXT||format==CF_OEMTEXT||format==CF_UNICODETEXT){list=text;n=3;}
+            else if(format==CF_DIB||format==CF_DIBV5||format==CF_BITMAP){list=image;n=3;}
+            else if(format==CF_ENHMETAFILE||format==CF_METAFILEPICT){list=meta;n=2;}
+            f=nullptr;for(int i=0;i<n;i++){CLIP_FORMAT*q=find_format(list[i]);if(q&&!q->Synthesized){if(q->Delayed){render_format(q);q=find_format(list[i]);}if(q&&!q->Delayed){f=q;data.uFmtRet=q->Format;break;}}}
         }
-        if (!f || f->Delayed || f->Synthesized) {
-            /* missing. user32 converts synthesized formats from a stored text format. */
-        } else if (f->Gdi) {
-            result = f->Handle;
-            d.Gdi = TRUE;
-            d.Size = 0;
-        } else {
-            size = f->Size;
-            SIZE_T n = d.Data ? (d.Size < size ? d.Size : size) : 0;
-            if (n) {
-                copy = W32Alloc(n);
-                if (copy)
-                    memcpy(copy, f->Data, n);
-            }
-            d.Gdi = FALSE;
-            d.Size = size;
-            result = (HANDLE)1;
-            if (n && !copy) {
-                result = nullptr;
-                error = ERROR_NOT_ENOUGH_MEMORY;
-            }
-        }
-        d.Sequence = g_sequence;
+        if(f&&!f->Delayed&&!f->Synthesized){h=format_object(f);data.fGlobalHandle=!f->Gdi&&!f->Private;CLIP_FORMAT*locale=find_format(CF_LOCALE);if(locale&&!locale->Delayed)data.hLocale=format_object(locale);}
     }
-    UserLeave();
-    if (result && copy && !NT_SUCCESS(MimeCopyToUser(d.Data, copy, d.Size < size ? d.Size : size))) {
-        result = nullptr;
-        error = ERROR_NOACCESS;
-    }
-    W32Free(copy);
-    if (result && !NT_SUCCESS(MimeCopyToUser(user_data, &d, sizeof(d)))) {
-        result = nullptr;
-        error = ERROR_NOACCESS;
-    }
-    if (error)
-        W32SetLastError(error);
-    return result;
+    if(h&&(!user_data||!NT_SUCCESS(MimeCopyToUser(user_data,&data,sizeof(data))))){W32SetLastError(ERROR_NOACCESS);h=nullptr;}
+    UserLeave();return h;
 }
 
 BOOL NTAPI NtUserIsClipboardFormatAvailable(UINT format)

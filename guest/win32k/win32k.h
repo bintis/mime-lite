@@ -116,6 +116,7 @@ enum {
     GDI_TYPE_REGION = 0x04,
     GDI_TYPE_BITMAP = 0x05,
     GDI_TYPE_PALETTE = 0x08,
+    GDI_TYPE_COLORSPACE = 0x09,
     GDI_TYPE_FONT = 0x0A,
     GDI_TYPE_BRUSH = 0x10,
     GDI_TYPE_PEN = 0x30,
@@ -252,6 +253,8 @@ typedef struct DC_STATE {
     BRUSH *Brush;
     PEN *Pen;
     FONT *Font;
+    GDI_OBJECT *ColorSpace;
+    ULONG IcmMode;
     REGION ClipRgn; /* application clip in device coordinates relative to the DC origin. */
     BOOLEAN HasClip;
     BOOLEAN HasXform; /* World is not the identity. */
@@ -322,6 +325,7 @@ typedef struct DC {
     ULONG Monitor;
     SIZE VirtualPixels; /* SetVirtualResolution, zero when unset. */
     SIZE VirtualMm;
+    SIZE VirtualUm;
     LONG MirrorWidth; /* of the area of a window dc, which LAYOUT_RTL mirrors. */
     LONG LayoutWidth; /* SetLayoutWidth: the width plus one that the dc is mirrored across, 0 for its own. */
 } DC;
@@ -386,6 +390,7 @@ static inline COLORREF PixelToColor(ULONG p)
 void DrawFillRect(SURFACE *s, const REGION *clip, const RECT *rect, ULONG pixel);
 void DrawFillRectRop(SURFACE *s, const REGION *clip, const RECT *rect, ULONG pixel, int rop2);
 void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop);
+void DrawShapeBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop);
 ULONG SurfaceGetPixel(SURFACE *s, LONG x, LONG y);
 void SurfacePutPixel(SURFACE *s, LONG x, LONG y, ULONG pixel);
 void DrawCoverage(SURFACE *s, const REGION *clip, LONG x, LONG y, const UCHAR *coverage, LONG width, LONG height,
@@ -409,6 +414,7 @@ typedef struct GLYPH {
     SHORT Top;       /* bitmap offset from the baseline, negative is above. */
     USHORT Width;
     USHORT Height;
+    UCHAR Gray;
     UCHAR Ready;     /* rendered. */
     UCHAR CoverageReady;
     struct FONT_INSTANCE *Owner;
@@ -434,6 +440,10 @@ enum {
 typedef struct FONT_INSTANCE {
     LIST_ENTRY Links;
     struct FONT_FACE *Face;
+    struct MimeTtfHinter *WidthHinter;
+    BOOLEAN WidthHinterTried;
+    LONG GlyphPixels; /* actual outline size after bold compensation */
+    int BoldX, BoldY;
     LONG EmPixels;   /* requested character height. */
     LONG Width;      /* lfWidth, 0 for the natural width. */
     LONG Weight;
@@ -445,6 +455,7 @@ typedef struct FONT_INSTANCE {
     UCHAR Smooth; /* FONT_SMOOTH_*. */
     float ScaleX;
     float ScaleY;
+    LONG CellScale,Scale16,CellAscent,CellDescent;
     TEXTMETRICW Metrics;
     LONG UnderlinePos;
     LONG UnderlineSize;
@@ -503,6 +514,8 @@ enum {
     USER_TYPE_MENU = 2,
     USER_TYPE_CURSOR = 3,
     USER_TYPE_HOOK = 5,
+    USER_TYPE_SETWINDOWPOS = 6,
+    USER_TYPE_CLIPDATA = 7,
     USER_TYPE_MONITOR = 12,
 };
 
@@ -523,6 +536,8 @@ void UserDereference(USER_OBJECT *object);
 /* threads, processes, queues. */
 
 typedef struct W32PROCESS {
+    UCHAR MouseInPointer;
+    DWORD ClipboardSequence;
     PEPROCESS Process;
     HANDLE Pid;
     LIST_ENTRY Classes;
@@ -593,6 +608,76 @@ typedef struct SENT_MESSAGE {
     KEVENT Done;
 } SENT_MESSAGE;
 
+typedef struct LAYOUT_CHARS {
+    UCHAR Vk;
+    UCHAR Attributes;
+    UCHAR Count;
+    WCHAR Chars[10];
+} LAYOUT_CHARS;
+
+typedef struct LAYOUT_NAME {
+    USHORT Scan;
+    WCHAR Text[32];
+} LAYOUT_NAME;
+
+typedef struct LAYOUT_LIGATURE {
+    UCHAR Vk;
+    USHORT Modification;
+    WCHAR Chars[5];
+} LAYOUT_LIGATURE;
+
+typedef struct LAYOUT_SCAN {
+    UCHAR Vsc;
+    USHORT Vk;
+} LAYOUT_SCAN;
+
+typedef struct LAYOUT_DEAD {
+    ULONG Both; /* the character in the low word and the accent in the high one. */
+    WCHAR Composed;
+    USHORT Flags;
+} LAYOUT_DEAD;
+
+/* a key the table of a maker gives procedures, VK_F: one by the modifiers that are down, and a second set. */
+typedef struct LAYOUT_FUNCTION {
+    UCHAR Vk;
+    UCHAR Type;    /* 0 leaves the key, 1 has the one set, 2 switches between the two. */
+    UCHAR Current; /* the set in use, 1 or 2. */
+    UCHAR Switch;  /* the modifiers after which the second set serves, a bit each. */
+    struct {
+        UCHAR Index;
+        ULONG Parameter;
+    } Procedures[8], Alternate[8];
+} LAYOUT_FUNCTION;
+
+typedef struct LAYOUT_TABLES {
+    ULONG Type, Subtype, LocaleFlags;
+    BOOLEAN Maker; /* the file has the table of a maker, KBDNLSTABLES. */
+    USHORT MakerId, MakerInformation;
+    LAYOUT_FUNCTION *Functions;
+    ULONG FunctionCount;
+    struct {
+        UCHAR Vk;
+        UCHAR ModBits;
+    } Bits[16];
+    ULONG BitCount;
+    USHORT MaxBits;
+    UCHAR ModNumber[64];
+    LAYOUT_CHARS *Chars;
+    ULONG CharCount;
+    LAYOUT_DEAD *Dead;
+    ULONG DeadCount;
+    LAYOUT_LIGATURE *Ligatures;
+    ULONG LigatureCount, LigatureMax; /* how many ligatures, and how many characters one may have. */
+    LAYOUT_NAME *Names, *Extended, *DeadNames; /* a dead name is filed under its accent. */
+    ULONG NameCount, ExtendedCount, DeadNameCount;
+    USHORT ScanToVk[256];
+    ULONG ScanCount;
+    LAYOUT_SCAN E0[128], E1[16];
+    ULONG E0Count, E1Count;
+} LAYOUT_TABLES;
+
+typedef struct KEYBOARD_LAYOUT KEYBOARD_LAYOUT;
+
 typedef struct W32THREAD {
     PETHREAD Thread;
     HANDLE Tid;
@@ -618,6 +703,8 @@ typedef struct W32THREAD {
     ULONG_PTR ExtraInfo;
     /* IMDT_* and IMO_* of the input message the thread retrieved last, for GetCurrentInputMessageSource. */
     UCHAR InputDevice, InputOrigin;
+    POINTER_INFO MousePointer;
+    BOOLEAN MousePointerValid;
     HWND Focus;
     HWND Active;
     BOOLEAN AppActive;       /* WM_ACTIVATEAPP told the thread's windows that the thread is the active one. */
@@ -649,7 +736,7 @@ typedef struct W32THREAD {
     struct KEY_CHARS {
         ULONG Scan;
         ULONG Time;
-        BOOLEAN Used, Translated;
+        BOOLEAN Used, Translated, Injected;
         UCHAR Count;
         struct {
             USHORT Message;
@@ -658,6 +745,8 @@ typedef struct W32THREAD {
     } KeyChars[8];
     ULONG KeyCharsNext;
     ULONG DpiOverride;     /* the awareness set for the thread plus one, 0 to follow the process. */
+    KEYBOARD_LAYOUT *Layout;
+    WCHAR DeadChar;
     ULONG DpiHosting;      /* the DPI hosting behavior of the thread, 0 default and 1 mixed. */
 } W32THREAD;
 
@@ -742,6 +831,8 @@ typedef struct WND_CLASS {
     LONG Windows;
     PUCHAR Extra;
 } WND_CLASS;
+BOOLEAN CallProcResolve(ULONG_PTR value, WNDPROC *proc, BOOLEAN *ansi);
+ULONG_PTR CallProcShown(WND_CLASS *cls, WNDPROC proc, BOOLEAN proc_ansi, BOOLEAN caller_ansi);
 
 #define WNDF_DESTROYING 0x0001
 #define WNDF_NEEDS_ERASE 0x0002
@@ -799,6 +890,8 @@ typedef struct WND {
     DWORD Style;
     DWORD ExStyle;
     ULONG Flags;
+    BOOLEAN SyncPaint;
+    BOOLEAN SyncSubtree;
     BOOLEAN ShownInactive; /* shown without activation: the focus the host gives it next is not the program's. */
     RECT WindowRect;  /* screen coordinates of the window's DPI awareness. */
     RECT ClientRect;  /* screen coordinates of the window's DPI awareness. */
@@ -812,6 +905,7 @@ typedef struct WND {
     ULONG FullscreenRestoreFlags;
     WNDPROC Proc;
     BOOLEAN Ansi;
+    BOOLEAN AnsiCreator;
     HINSTANCE Instance;
     UINT_PTR Id;      /* control id or menu. */
     LONG_PTR UserData;
@@ -838,6 +932,7 @@ typedef struct WND {
     UCHAR CaptionHot;
     UCHAR CaptionPressed;
     UCHAR CaptionTracking; /* button pressed at mouse-down. */
+    struct MENU *HeldMenu;
     DWORD ContextHelpId;
     HMENU SystemMenu;
     struct MENUBAR *MenuBar; /* layout of the menu bar, menubar.c. */
@@ -914,6 +1009,7 @@ BOOLEAN WndLayerRects(WND *w, const POINT *pos, const SIZE *size);
 extern BOOLEAN WndUpdateLockActive;
 void WndClipUpdateLocked(DC *dc, REGION *out);
 void WndUpdateLockThreadGone(W32THREAD *thread);
+void WndDeferThreadGone(W32THREAD *thread);
 void WndComputeVisRgn(WND *w, BOOLEAN client, ULONG dcx_flags, REGION *out);
 extern ULONG WndVisSerial;
 void WndBumpVisSerial(void);
@@ -1149,6 +1245,7 @@ void InputSetCapture(W32THREAD *t, WND *w, ULONG nc_hit);
 extern BOOLEAN InputCursorHidden; /* the host shows no cursor. */
 /* rawinput.c. */
 POINT InputClampCursor(POINT pt);
+void InputMousePointer(W32THREAD *t,const MSG *m);
 void InputUpdatePointer(void);
 void InputCursorMoved(void);
 void InputCursorShown(void);
@@ -1170,6 +1267,7 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags);
 HDC PaintGetMonitorDC(ULONG index);
 void PaintReleaseDC(DC *dc);
 void PaintRefreshDC(DC *dc);
+void PaintSync(WND *w);
 HDC PaintBegin(WND *w, PAINTSTRUCT *ps);
 void PaintEnd(WND *w, const PAINTSTRUCT *ps);
 void PaintSendNcPaint(WND *w);
@@ -1366,3 +1464,31 @@ NTSTATUS W32CaptureString(PUNICODE_STRING user, PWSTR *out, SIZE_T *chars);
 #define W32Probe(...) ((void)0)
 
 #endif
+
+const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void);
+/* the handle of the layout of the host. the lock is held. */
+HKL KeyboardHostLayout(void);
+/* the handle of the layout of the calling thread. */
+HKL KeyboardCurrentLayout(void);
+ULONG LayoutCurrentId(void);
+HKL LayoutDefaultHandle(void);
+const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t);
+const LAYOUT_TABLES *LayoutForegroundTables(BOOLEAN primary);
+void LayoutKeyboardInput(W32THREAD *t);
+HKL LayoutForegroundHandle(void);
+BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES **tables);
+UINT LayoutKey(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended);
+UINT LayoutMapVirtualKey(const LAYOUT_TABLES *tables, UINT code, UINT type);
+SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch);
+const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended, WCHAR *single);
+int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WCHAR *pending, WCHAR *out, int room,
+                    BOOLEAN keep);
+int LayoutFunctionKey(const LAYOUT_TABLES *tables, UCHAR *state, UINT modifiers, UINT *vk, BOOLEAN *up, UINT *before,
+                      BOOLEAN commit);
+void LayoutForegroundChanged(void);
+void LayoutThreadDestroyed(W32THREAD *t);
+/* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */
+WCHAR KeyboardChar(UINT vk, const BYTE *state);
+
+GDI_OBJECT *ColorSpaceStock(void);
+const LOGCOLORSPACEW *ColorSpaceLog(GDI_OBJECT *o);

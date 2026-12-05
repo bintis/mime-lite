@@ -841,6 +841,7 @@ static void paint_classic_edges(WND *w, SURFACE *s, const REGION *clip, RECT r)
  */
 static void frame_draw(WND *w, SURFACE *s, const REGION *clip, POINT origin, DC *print)
 {
+    if((w->Class && w->Class->Fnid==MIME_FNID_MENU))return;
     UINT dpi = WndFrameDpi(w);
     RECT window = {origin.x, origin.y, origin.x + (w->WindowRect.right - w->WindowRect.left),
                    origin.y + (w->WindowRect.bottom - w->WindowRect.top)};

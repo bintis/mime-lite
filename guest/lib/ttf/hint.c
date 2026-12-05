@@ -2437,13 +2437,14 @@ MimeTtfHinter *mime_ttf_hinter_new(const MimeTtfFont *font, const MimeAllocator 
             h->instruct_control = ex.gs.instruct_control;
         }
     }
-    h->usable = ok && font->fpgm.size + font->prep.size > 0;
+    /* A face may carry only glyph instructions. fpgm and prep are optional. */
+    h->usable = ok;
     h->glyph_hinting = h->usable && !(h->instruct_control & 1);
     h->scan_control = h->defaults.scan_control;
     h->scan_type = h->defaults.scan_type;
     /* the compatible widths take the advance of the glyph fitted without cleartype. */
     if ((flags & MIME_TTF_HINT_CLEARTYPE) && (flags & MIME_TTF_HINT_COMPAT_WIDTHS) && h->glyph_hinting)
-        h->plain = mime_ttf_hinter_new(font, alloc, ppem_x, ppem_y, 0);
+        h->plain = mime_ttf_hinter_new(font, alloc, ppem_x, ppem_y, flags & MIME_TTF_HINT_KEEP_CVT);
     return h;
 }
 
@@ -2575,6 +2576,12 @@ static void run_glyph_program(const MimeTtfHinter *hc, HGlyph *g, Code program, 
     bool ok = run_program(&ex, program, PROGRAM_GLYPH);
     if (ok && ex.links && !ex.phase_done)
         phase_run(&ex);
+    /*
+     * measured on windows 11: the truetype driver runs the glyph programs on the control values of the size, so what
+     * one writes the next reads. Symbol sets the bearing of a glyph from a value another glyph left there.
+     */
+    if (h->flags & MIME_TTF_HINT_KEEP_CVT)
+        memcpy(h->cvt, cvt, cvt_bytes);
     mime_free(&h->alloc, scratch);
     g->hinted_ok = ok;
     /* a program that fails leaves the glyph as scaled, not half fitted. */
@@ -3002,6 +3009,11 @@ static int32_t phase_ratio(const MimeTtfHinter *h, uint16_t glyph)
     int32_t fitted;
     if (adv_fu == 0 || !mime_ttf_hint_advance(h->plain, glyph, &fitted) || fitted == 0)
         return 0x10000;
+    /* fs__Contour: a simulated bold is fitted a pixel wider, against an advance a fiftieth of the em wider. */
+    if (h->flags & MIME_TTF_HINT_BOLD) {
+        fitted += 64;
+        adv_fu += (2 * (int)h->font->units_per_em - 1) / 100;
+    }
     int32_t scaled = scale_apply(&h->sx, adv_fu);
     if (scaled == 0)
         return 0x10000;
@@ -3024,11 +3036,20 @@ bool mime_ttf_hint_advance(const MimeTtfHinter *h, uint16_t glyph, int32_t *adva
     return true;
 }
 
-bool mime_ttf_hint_walk(const MimeTtfHinter *h, uint16_t glyph, const MimeTtfSink *sink)
+bool mime_ttf_hint_walk(const MimeTtfHinter *h, uint16_t glyph, int bold_x, int bold_y, const MimeTtfSink *sink)
 {
     HGlyph g;
     if (!h || !sink || !load_hglyph(h, glyph, 0, phase_ratio(h, glyph), true, &g))
         return false;
+    if ((bold_x > 0 || bold_y > 0) && g.contours) {
+        uint8_t *flags = mime_alloc(&h->alloc, g.contours);
+        if (!flags) {
+            hglyph_free(h, &g);
+            return false;
+        }
+        mime_ttf_embolden(&g.pts[0].x, g.ends, g.contours, bold_x, bold_y, true, flags);
+        mime_free(&h->alloc, flags);
+    }
     int32_t shift = g.pts[g.n].x;
     uint32_t first = 0;
     for (uint32_t c = 0; c < g.contours; c++) {
