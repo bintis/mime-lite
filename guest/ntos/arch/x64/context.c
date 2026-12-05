@@ -9,6 +9,7 @@ void KiSystemCall64(void);
 void KiSystemCall32(void);
 extern UCHAR KiIsrBase[];
 extern UCHAR KiFlushIpi[];
+extern UCHAR KiGenericIpi[];
 
 ULONG KiXsaveSize;
 ULONG64 KiXsaveMask;
@@ -428,6 +429,7 @@ static void initialize_idt(void)
         set_gate(v, KiIsrBase + v * 16, dpl, v == 8 || v == 2 || v == 18 ? 1 : 0);
     }
     set_gate(KI_VECTOR_FLUSH, KiFlushIpi, 0, 0);
+    set_gate(KI_VECTOR_GENERIC, KiGenericIpi, 0, 0);
     set_gate(1, KiDebugTrap, 0, 2);
 }
 
@@ -837,6 +839,13 @@ void KiInitializeProcessorArch(void)
     pcr->GdtBase = gdt;
     pcr->TssBase = pcr->Tss;
     pcr->IdtBase = g_idt;
+    /* what windows puts in its own region, which drivers read through gs. */
+    pcr->UsedSelf = pcr;
+    pcr->LockArray = pcr->Prcb.LockQueue;
+    KiInitializeLockQueue(pcr->Prcb.LockQueue);
+    pcr->MajorVersion = pcr->MinorVersion = 1;
+    pcr->Prcb.LegacyNumber = (UCHAR)number;
+    pcr->Prcb.MajorVersion = pcr->Prcb.MinorVersion = 1;
 
     struct __attribute__((packed)) {
         USHORT limit;
@@ -894,7 +903,11 @@ void KiInitializeSwitchFrame(PKTHREAD thread, PKSTART_ROUTINE routine, PVOID con
         thread->XSaveArea = top;
         thread->InitialStack = top;
     }
-    PUCHAR trap = (PUCHAR)((ULONG_PTR)(top - KTRAP_FRAME_SIZE) & ~(ULONG_PTR)15);
+    /* Reserve a 0x190-byte Windows _KTRAP_FRAME shadow at InitialStack - 0x190 (KPRCB.RspBase - 0x190)
+     * so drivers inspecting/clearing the base trap frame via gs:0x1a8 do not overlap Mime's KTRAP_FRAME. */
+    PUCHAR win_trap = (PUCHAR)((ULONG_PTR)(top - 0x190) & ~(ULONG_PTR)15);
+    memset(win_trap, 0, 0x190);
+    PUCHAR trap = (PUCHAR)((ULONG_PTR)(win_trap - KTRAP_FRAME_SIZE) & ~(ULONG_PTR)15);
     ULONG64 *frame = (ULONG64 *)(trap - KSWITCH_FRAME_SIZE - 8);
     memset(frame, 0, KSWITCH_FRAME_SIZE + 8);
     frame[0] = (ULONG64)routine;                       /* rbx */
@@ -1309,17 +1322,57 @@ BOOLEAN KiSetupUserCallback(PKTRAP_FRAME frame, const KTRAP_FRAME *trap, PVOID d
 
 void KiDumpTrapFrame(const char *what, const KTRAP_FRAME *frame)
 {
-    KiLogPrintf("%s: rip %p rsp %p cr2 %p vector %llx error %llx rflags %llx cs %llx", what, (PVOID)frame->Rip,
-                (PVOID)frame->Rsp, (PVOID)frame->Cr2, frame->Vector, frame->ErrorCode, frame->Rflags, frame->Cs);
+    char mod[96];
+    MiDescribeCodeAddress(frame->Rip, mod, sizeof(mod));
+    PEPROCESS proc = PsCurrentProcess();
+    KiLogPrintf("%s: rip %p (%s) rsp %p cr2 %p vector %llx error %llx rflags %llx cs %llx proc %u (%s)", what,
+                (PVOID)frame->Rip, mod, (PVOID)frame->Rsp, (PVOID)frame->Cr2, frame->Vector, frame->ErrorCode,
+                frame->Rflags, frame->Cs, proc ? (ULONG)(ULONG_PTR)proc->UniqueProcessId : 0,
+                proc ? proc->ImageFileName : "?");
     KiLogPrintf("  rax %016llx rbx %016llx rcx %016llx rdx %016llx", frame->Rax, frame->Rbx, frame->Rcx, frame->Rdx);
     KiLogPrintf("  rsi %016llx rdi %016llx rbp %016llx r8  %016llx", frame->Rsi, frame->Rdi, frame->Rbp, frame->R8);
     KiLogPrintf("  r9  %016llx r10 %016llx r11 %016llx r12 %016llx", frame->R9, frame->R10, frame->R11, frame->R12);
     KiLogPrintf("  r13 %016llx r14 %016llx r15 %016llx", frame->R13, frame->R14, frame->R15);
+    /* dump decrypted runtime instructions around rip when mapped. */
+    if (frame->Rip >= 16 && MmIsAddressValid((PVOID)(frame->Rip - 16)) && MmIsAddressValid((PVOID)(frame->Rip + 31))) {
+        const UCHAR *c = (const UCHAR *)(frame->Rip - 16);
+        char hex[160];
+        ULONG pos = 0;
+        for (int i = 0; i < 48 && pos + 4 < sizeof(hex); i++) {
+            static const char xd[] = "0123456789abcdef";
+            if (i == 16)
+                hex[pos++] = '[';
+            hex[pos++] = xd[c[i] >> 4];
+            hex[pos++] = xd[c[i] & 15];
+            if (i == 16)
+                hex[pos++] = ']';
+            hex[pos++] = ' ';
+        }
+        hex[pos] = 0;
+        KiLogPrintf("  code(-16..+32): %s", hex);
+    }
     /* a call through a bad pointer left its return address at the stack top. */
     ULONG64 sp = frame->Rsp;
     if (sp && !(sp & 7) && MmIsAddressValid((PVOID)sp) && MmIsAddressValid((PVOID)(sp + 24))) {
         ULONG64 *top = (ULONG64 *)sp;
         KiLogPrintf("  stack %016llx %016llx %016llx %016llx", top[0], top[1], top[2], top[3]);
+    }
+    /* scan kernel stack for return addresses into loaded modules (works even without rbp frames). */
+    if (sp && !(sp & 7)) {
+        int shown = 0;
+        for (ULONG off = 0; off < 0x4000 && shown < 40; off += 8) {
+            if (!MmIsAddressValid((PVOID)(sp + off)))
+                break;
+            ULONG64 w = *(ULONG64 *)(sp + off);
+            if (w >= 0xFFFFF80000000000ull) {
+                char s[96];
+                MiDescribeCodeAddress(w, s, sizeof(s));
+                if (strchr(s, '+')) {
+                    KiLogPrintf("  sp+0x%04x: %p (%s)", off, (PVOID)w, s);
+                    shown++;
+                }
+            }
+        }
     }
     /* the frame pointer chain, when the code keeps one. */
     ULONG64 fp = frame->Rbp;

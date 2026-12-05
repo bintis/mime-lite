@@ -370,10 +370,21 @@ static void kernel_exception(PKTRAP_FRAME frame)
     if (frame->Vector == 14 && frame->Cr2 > MIME_USER_ADDRESS_LIMIT && !(frame->ErrorCode & 1) &&
         MiSystemImageFault(frame->Cr2))
         return;
-    /* a fault on kernel memory, or a trap that is not a page fault, is rare enough to keep a line of. */
-    if (frame->Vector != 14 || frame->Cr2 > MIME_USER_ADDRESS_LIMIT)
-        KiLogPrintf("kernel exception %u at rip %p rsp %p cr2 %p err %x", frame->Vector, (PVOID)frame->Rip,
-                    (PVOID)frame->Rsp, (PVOID)frame->Cr2, frame->ErrorCode);
+    /*
+     * int 20 is KiSwInterrupt on windows, which delivers the software interrupts the processor owes and returns. the
+     * kernel lock delivers them here as it is let go, so the trap returns at once.
+     */
+    if (frame->Vector == 0x20)
+        return;
+    /* the services a kernel without a debugger takes for itself, as for user code: the prompt stays a breakpoint. */
+    if (frame->Vector == 0x2D && (frame->Rax == 1 || (frame->Rax >= 3 && frame->Rax <= 5))) {
+        frame->Rip++;
+        return;
+    }
+    if (frame->Vector == 0x29) {
+        KiDumpTrapFrame("kernel fast fail", frame);
+        KeBugCheckEx(0x00000139, frame->Rcx, (ULONG_PTR)frame, 0, 0); /* KERNEL_SECURITY_CHECK_FAILURE */
+    }
     if (frame->Vector == 14) {
         ULONG_PTR address = frame->Cr2;
         BOOLEAN write = (frame->ErrorCode & 0x2) != 0;

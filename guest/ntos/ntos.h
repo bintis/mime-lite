@@ -12,6 +12,19 @@
 
 #define KI_TAG(a, b, c, d) ((ULONG)(a) | (ULONG)(b) << 8 | (ULONG)(c) << 16 | (ULONG)(d) << 24)
 
+/*
+ * the sections windows keeps data of its kernel in, where the kernel is linked to its layout: ALMOSTRO is what only
+ * the start of the system writes, PAGEDATA what may be paged out. the image tool refuses an export in another section
+ * than the one of windows, and moves the routines itself.
+ */
+#ifdef MIME_KERNEL_LAYOUT
+#define KI_ALMOSTRO [[gnu::section("ALMOSTRO")]]
+#define KI_PAGEDATA [[gnu::section("PAGEDATA")]]
+#else
+#define KI_ALMOSTRO
+#define KI_PAGEDATA
+#endif
+
 #ifdef __x86_64__
 #include "arch/x64/arch.h"
 #else
@@ -65,6 +78,7 @@ void HalSendIpi(ULONG processor);
 void HalSendIpiMask(ULONG64 mask);
 #ifdef __x86_64__
 void HalSendFlushIpi(ULONG64 mask);
+void HalSendGenericIpi(ULONG64 mask);
 #endif
 void HalDisarmTimer(void);
 ULONG64 HalCounterToHns(ULONG64 counter_delta);
@@ -91,14 +105,22 @@ typedef enum _KTHREAD_STATE {
 
 typedef struct _KWAIT_BLOCK {
     LIST_ENTRY WaitListEntry;
-    struct _KTHREAD *Thread;
-    PVOID Object;
-    struct _KWAIT_BLOCK *NextWaitBlock;
-    USHORT WaitKey;
     UCHAR WaitType;
     UCHAR BlockState;
-    ULONG Pad;
+    USHORT WaitKey;
+    LONG SpareLong; /* never written: the thread keeps its own fields there, see KTHREAD. */
+    struct _KTHREAD *Thread;
+    PVOID Object;
+    PVOID SparePtr; /* never written either. */
 } KWAIT_BLOCK, *PKWAIT_BLOCK;
+MIME_STATIC_ASSERT(sizeof(KWAIT_BLOCK) == 0x30, "KWAIT_BLOCK");
+
+/* KWAIT_BLOCK.BlockState of windows, for the blocks of dpcs that wait, see ExQueueDpcEventWait. */
+#define KI_WAIT_BLOCK_ACTIVE 4
+#define KI_WAIT_BLOCK_INACTIVE 5
+/* the dispatcher types of the timers of KeInitializeTimer2 and ExAllocateTimer, see ex/hrtimer.c. */
+#define KI_TIMER2_NOTIFICATION_OBJECT 24
+#define KI_TIMER2_SYNCHRONIZATION_OBJECT 25
 
 #define THREAD_WAIT_OBJECTS 3
 #define MAXIMUM_WAIT_OBJECTS 64
@@ -108,60 +130,104 @@ typedef struct _KWAIT_BLOCK {
 #define HIGH_PRIORITY 31
 #define MAXIMUM_PRIORITY 32
 
+/*
+ * the thread as windows 11 lays it out, so drivers of other makers that read its fields find them: the fields at
+ * windows' offsets mean what they mean there, the bytes between are left zero, and mime's own follow the region of
+ * the executive's ETHREAD, which overlays this one.
+ */
 typedef struct _KTHREAD {
     DISPATCHER_HEADER Header;
-    ULONG64 KernelSp;
+    UCHAR Reserved018[0x10];
     PVOID InitialStack;
     PVOID StackLimit;
+    PVOID StackBase; /* the top of the stack, which windows keeps beside InitialStack. */
+    UCHAR Reserved040[0x18];
+    ULONG64 KernelSp; /* windows' KernelStack. */
+    PVOID XSaveArea; /* x64: the extended state saved when switched out, NULL for system threads. */
+    UCHAR Reserved068[0xa];
+    BOOLEAN Alerted[2];
+    UCHAR Reserved074[0xc];
+    /* the service the thread entered last and its first argument, which ThreadLastSystemCall tells of a waiting one. */
+    ULONG SystemCallNumber;
+    UCHAR Reserved084[0x4];
+    ULONG_PTR FirstArgument;
+    PKTRAP_FRAME TrapFrame;
+    LIST_ENTRY ApcListHead[2]; /* kernel, user: the ApcState of windows. */
+    struct _KPROCESS *ApcStateProcess; /* the attached process, or Process. */
+    UCHAR Reserved0C0[0x1];
+    volatile BOOLEAN KernelApcPending;
+    UCHAR Reserved0C2[0x1];
+    SCHAR Priority;
+    UCHAR Reserved0C4[0x4];
+    LONG_PTR WaitStatus;
+    PKWAIT_BLOCK WaitBlockList; /* WaitBlockCount of them, then the timer's when WaitTimed. */
+    LIST_ENTRY ReadyListEntry; /* windows' WaitListEntry. */
+    UCHAR Reserved0E8[0x8];
+    PTEB Teb;
+    UCHAR Reserved0F8[0x8];
+    KTIMER Timer;
+    union {
+        KWAIT_BLOCK WaitBlock[THREAD_WAIT_OBJECTS + 1];
+        /* windows keeps these in the spare words of the wait blocks, which a wait never writes. */
+        struct {
+            UCHAR WaitBlockSpare0[0x14];
+            ULONG ContextSwitches;
+            UCHAR WaitBlockSpare1[0x184 - 0x158];
+            volatile UCHAR State;
+            UCHAR Spare13;
+            UCHAR WaitIrql;
+            KPROCESSOR_MODE WaitMode;
+            UCHAR WaitBlockSpare2[0x1b4 - 0x188];
+            ULONG WaitTime; /* the low tick count when the thread began its last wait. */
+            UCHAR WaitBlockSpare3[0x1c8 - 0x1b8];
+            PVOID Win32Thread;
+            UCHAR WaitBlockSpare4[0x1e4 - 0x1d0];
+            SHORT KernelApcDisable;
+            SHORT SpecialApcDisable;
+            UCHAR WaitBlockSpare5[0x200 - 0x1e8];
+        };
+    };
+    UCHAR Reserved200[0x20];
+    struct _KPROCESS *Process;
+    UCHAR Reserved228[0xa];
+    KPROCESSOR_MODE PreviousMode;
+    SCHAR BasePriority;
+    UCHAR Reserved234[0x17];
+    UCHAR WaitBlockCount;
+    ULONG IdealProcessor; /* recorded, nothing honours it. */
+    UCHAR Reserved250[0x33];
+    UCHAR WaitReason;
+    UCHAR Reserved284[0x1];
+    SCHAR Saturation; /* sign of a base priority set as a limit: -1 idle, 1 time critical. */
+    UCHAR Reserved286[0x5a];
+    KEVENT SuspendEvent;
+    LIST_ENTRY ThreadListEntry;
+    LIST_ENTRY MutantListHead;
+    UCHAR Reserved318[0x1a8];
+    UCHAR EthreadRegion[0x798 - 0x4c0]; /* the windows fields of ETHREAD. */
+    /* ------------------------------------------------------------------ mime's own, past windows' ETHREAD */
     PVOID StackAllocation;
     SIZE_T StackAllocationSize;
-    PKTRAP_FRAME TrapFrame;
-    struct _KPROCESS *Process;
-    struct _KPROCESS *ApcStateProcess; /* the attached process, or Process. */
-    PTEB Teb;
     PVOID Teb32; /* the 32-bit teb of a wow64 thread, its fs base. */
-    LIST_ENTRY ThreadListEntry;
-    LIST_ENTRY ReadyListEntry;
-    volatile UCHAR State;
-    KPROCESSOR_MODE PreviousMode;
-    KPROCESSOR_MODE WaitMode;
     BOOLEAN Alertable;
-    BOOLEAN Alerted[2];
     volatile BOOLEAN UserApcPending;
     volatile BOOLEAN Terminating;
-    SCHAR Priority;
-    SCHAR BasePriority;
-    SCHAR Saturation;      /* sign of a base priority set as a limit: -1 idle, 1 time critical. */
     BOOLEAN DisableBoost;  /* recorded, nothing boosts. */
-    UCHAR IdealProcessor;  /* recorded, nothing honours it. */
     BOOLEAN KernelLocked;  /* x64: switched away from with the kernel lock held, and goes on with it, see KiSwapThread. */
-    ULONG64 Affinity;      /* the processors it may run on. */
-    UCHAR WaitReason;
     BOOLEAN WaitIrqlRaised;
     UCHAR Processor; /* the processor it runs or last ran on. */
     BOOLEAN IdleThread;
+    BOOLEAN WaitTimed; /* the wait has a timeout, the timer's block follows the objects'. */
+    ULONG64 Affinity;      /* the processors it may run on. */
+    ULONG64 UserAffinity;  /* what the thread goes back to when KeSetSystemAffinityThread is reverted. */
+    BOOLEAN SystemAffinityActive;
     LONG Quantum;
-    ULONG WaitTime; /* the low tick count when the thread began its last wait. */
-    /* the service the thread entered last and its first argument, which ThreadLastSystemCall tells of a waiting one. */
-    USHORT SystemCallNumber;
-    ULONG_PTR FirstArgument;
-    LONG_PTR WaitStatus;
-    PKWAIT_BLOCK WaitBlockList;
-    KWAIT_BLOCK WaitBlock[THREAD_WAIT_OBJECTS + 1];
-    KTIMER Timer;
-    LIST_ENTRY MutantListHead;
-    LIST_ENTRY ApcListHead[2]; /* kernel, user. */
-    volatile BOOLEAN KernelApcPending;
-    SHORT KernelApcDisable;
-    SHORT SpecialApcDisable;
     ULONG64 CallbackSp;
     ULONG CallbackDepth;
     ULONG CallbackResultLength;
     PVOID CallbackResult;
-    PVOID Win32Thread;
     KJUMP_BUFFER *FaultRecovery;
     NTSTATUS FaultStatus; /* the status of an unresolved fault that is not an access violation, see KiApplyFaultStatus. */
-    ULONG64 ContextSwitches;
     BOOLEAN ForeignKept;  /* x64: a foreign driver's code without the lock left it held at dispatch level. */
     BOOLEAN ForeignUnlocked; /* x64: a foreign driver's system thread, whose code runs without the lock. */
     UCHAR ForeignCount;      /* x64: its frames that hold the lock for it, the first eight in ForeignFrames. */
@@ -184,11 +250,9 @@ typedef struct _KTHREAD {
     BOOLEAN ServiceExit;
     /* x64: in a system service that came without the kernel lock, see KiFastSystemService. */
     BOOLEAN FastService;
-    KEVENT SuspendEvent;
     KSEMAPHORE SuspendSemaphore;
     KAPC SuspendApc;
     KEVENT AlertByIdEvent; /* NtAlertThreadByThreadId, sticky until the next NtWaitForAlertByThreadId. */
-    PVOID XSaveArea; /* x64: the extended state saved when switched out, NULL for system threads. */
     /* x64: the hardware breakpoints a context set, loaded while the thread runs, see KiSetThreadDebug. */
     ULONG64 UserDr[4];
     ULONG64 UserDr6, UserDr7;
@@ -196,30 +260,172 @@ typedef struct _KTHREAD {
     ULONG64 ExceptionContext; /* the user context of the exception being dispatched. */
     /* x64: the breakpoints were loaded into the processor since they were set, see KiGetThreadDebug. */
     BOOLEAN UserDrLoaded;
+    /* KeSetKernelStackSwapEnable: what the thread asked for, as kernel stacks are never swapped out here. */
+    BOOLEAN StackSwapDisabled;
     /* x64: what r8 to r11 and xmm0 to xmm5 of the frame last held that a system service does not save. */
     ULONG64 ServiceStale[4];
     M128A ServiceStaleXmm[6];
 } KTHREAD;
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Header) == 0x0, "Header");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, InitialStack) == 0x28, "InitialStack");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, StackLimit) == 0x30, "StackLimit");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, StackBase) == 0x38, "StackBase");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, KernelSp) == 0x58, "KernelSp");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, XSaveArea) == 0x60, "XSaveArea");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Alerted) == 0x72, "Alerted");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, FirstArgument) == 0x88, "FirstArgument");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, TrapFrame) == 0x90, "TrapFrame");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ApcListHead) == 0x98, "ApcListHead");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ApcStateProcess) == 0xb8, "ApcStateProcess");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, KernelApcPending) == 0xc1, "KernelApcPending");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Priority) == 0xc3, "Priority");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitStatus) == 0xc8, "WaitStatus");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitBlockList) == 0xd0, "WaitBlockList");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ReadyListEntry) == 0xd8, "ReadyListEntry");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Teb) == 0xf0, "Teb");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Timer) == 0x100, "Timer");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Process) == 0x220, "Process");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, PreviousMode) == 0x232, "PreviousMode");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, BasePriority) == 0x233, "BasePriority");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitBlockCount) == 0x24b, "WaitBlockCount");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, IdealProcessor) == 0x24c, "IdealProcessor");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitReason) == 0x283, "WaitReason");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Saturation) == 0x285, "Saturation");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, SuspendEvent) == 0x2e0, "SuspendEvent");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ThreadListEntry) == 0x2f8, "ThreadListEntry");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, MutantListHead) == 0x308, "MutantListHead");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ContextSwitches) == 0x154, "ContextSwitches");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, State) == 0x184, "State");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitIrql) == 0x186, "WaitIrql");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitMode) == 0x187, "WaitMode");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, WaitTime) == 0x1b4, "WaitTime");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, Win32Thread) == 0x1c8, "Win32Thread");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, KernelApcDisable) == 0x1e4, "KernelApcDisable");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, SpecialApcDisable) == 0x1e6, "SpecialApcDisable");
+MIME_STATIC_ASSERT(offsetof(KTHREAD, StackAllocation) == 0x798, "KTHREAD private");
 
+/* the process as windows lays it out, the same way as KTHREAD: mime's own fields follow windows' EPROCESS. */
 typedef struct _KPROCESS {
     DISPATCHER_HEADER Header;
+    UCHAR Reserved018[0x10];
     ULONG64 DirectoryTableBase; /* the root table's physical address, with the asid in bits 63:48 on arm64. */
+    LIST_ENTRY ThreadListHead;
+    UCHAR Reserved040[0x50];
+    SCHAR BasePriority;
+    UCHAR Reserved091[0x137];
+    UCHAR EprocessRegion[0x840 - 0x1c8]; /* the windows fields of EPROCESS. */
+    /* ------------------------------------------------------------------ mime's own */
     ULONG64 *PageDirectory; /* physmap address of the root table. */
     USHORT Asid;
-    SCHAR BasePriority;
-    UCHAR Pad;
     ULONG64 Affinity;
-    LIST_ENTRY ThreadListHead;
     volatile LONG ActiveThreads;
 } KPROCESS;
+MIME_STATIC_ASSERT(offsetof(KPROCESS, Header) == 0x0, "Header");
+MIME_STATIC_ASSERT(offsetof(KPROCESS, DirectoryTableBase) == 0x28, "DirectoryTableBase");
+MIME_STATIC_ASSERT(offsetof(KPROCESS, ThreadListHead) == 0x30, "ThreadListHead");
+MIME_STATIC_ASSERT(offsetof(KPROCESS, BasePriority) == 0x90, "BasePriority");
 
 #define MAXIMUM_PROCESSORS 64
+
+/* PROCESSOR_NUMBER: one group of processors, as windows has under 64. */
+typedef struct _PROCESSOR_NUMBER {
+    USHORT Group;
+    UCHAR Number;
+    UCHAR Reserved;
+} PROCESSOR_NUMBER, *PPROCESSOR_NUMBER;
+
+/* a set of processors by group: Size words of the bitmap are there, Count of them are in use. */
+typedef struct _KAFFINITY_EX {
+    USHORT Count;
+    USHORT Size;
+    ULONG Reserved;
+    KAFFINITY Bitmap[];
+} KAFFINITY_EX, *PKAFFINITY_EX;
+
+typedef struct _KSPIN_LOCK_QUEUE {
+    struct _KSPIN_LOCK_QUEUE *volatile Next;
+    PKSPIN_LOCK volatile Lock;
+} KSPIN_LOCK_QUEUE, *PKSPIN_LOCK_QUEUE;
+
+typedef struct _KLOCK_QUEUE_HANDLE {
+    KSPIN_LOCK_QUEUE LockQueue;
+    KIRQL OldIrql;
+} KLOCK_QUEUE_HANDLE, *PKLOCK_QUEUE_HANDLE;
+
+typedef enum _KSPIN_LOCK_QUEUE_NUMBER {
+    LockQueueVacbLock = 4,
+    LockQueueMasterLock = 5,
+    LockQueueNonPagedPoolLock = 6,
+    LockQueueIoCancelLock = 7,
+    LockQueueIoVpbLock = 9,
+    LockQueueIoDatabaseLock = 10,
+    LockQueueIoCompletionLock = 11,
+    LockQueueNtfsStructLock = 12,
+    LockQueueAfdWorkQueueLock = 13,
+    LockQueueBcbLock = 14,
+    LockQueueMaximumLock = 17,
+} KSPIN_LOCK_QUEUE_NUMBER;
+
+void KiInitializeLockQueue(PKSPIN_LOCK_QUEUE queue);
+KIRQL FASTCALL KeAcquireQueuedSpinLock(ULONG number);
+void FASTCALL KeReleaseQueuedSpinLock(ULONG number, KIRQL irql);
 
 /* an idle processor runs a thread or leaves, spins on its flags, or is halted. */
 #define KI_IDLE_RUNNING 0
 #define KI_IDLE_POLLING 1
 #define KI_IDLE_HALTED 2
 
+#ifdef __x86_64__
+/* the processor block as windows lays it out on x64, mime's own fields after its region. */
+typedef struct _KPRCB {
+    UCHAR Reserved000[0x4];
+    UCHAR LegacyNumber;
+    UCHAR Reserved005[0x3];
+    struct _KTHREAD *CurrentThread;
+    struct _KTHREAD *NextThread;
+    struct _KTHREAD *IdleThread;
+    UCHAR Reserved020[0x4];
+    ULONG Number;
+    ULONG64 RspBase;
+    UCHAR Reserved030[0x58];
+    USHORT MinorVersion;
+    USHORT MajorVersion;
+    UCHAR Reserved08C[0x664];
+    KSPIN_LOCK_QUEUE LockQueue[LockQueueMaximumLock];
+    UCHAR Reserved800[0xc700];
+    /* ------------------------------------------------------------------ mime's own */
+    ULONG64 TickTime; /* interrupt time of the last clock tick charged on this processor. */
+    volatile BOOLEAN DispatchPending;
+    volatile BOOLEAN DpcPending;
+    volatile UCHAR IdleState; /* KI_IDLE_*: whether an idle processor looks for work itself or must be interrupted. */
+    BOOLEAN InDpc;
+    BOOLEAN IdleWaiting; /* x64: inside KiIdleWait, where an interrupt leaves dpcs and the switch to the idle loop. */
+    SINGLE_LIST_ENTRY DpcHead;
+    PSINGLE_LIST_ENTRY *DpcTail;
+    ULONG64 InterruptCount;
+    ULONG64 ContextSwitches;
+    ULONG64 DpcCount;
+    ULONG64 IdleTicks;
+    ULONG64 KernelTime, UserTime; /* charged with the threads' at each clock tick, in 100ns. */
+    ULONG64 InterruptTime, DpcTime; /* time in interrupt handlers and dpcs, part of KernelTime. */
+    ULONG64 PendingSince; /* interrupt time an idle processor was asked to dispatch, 0 when not. */
+    ULONG64 TimerArmed;   /* counter value the timer is set to, 0 when unset. on x64 it fires once. */
+    ULONG64 DeferredIpis; /* processors to interrupt once this one lets go of the kernel lock, see KiSendIpi. */
+    ULONG64 IdlePoll;     /* counter ticks an idle processor watches its flags before it halts, see KiIdleWait. */
+    ULONG64 HaltedSince;  /* counter value at the start of the idle wait that halted, 0 once an interrupt ended it. */
+    ULONG DispatcherDepth;        /* times this processor took the dispatcher lock and has not let go. */
+    UCHAR UnlockWork;             /* KI_UNLOCK_*: exits to the host put off until the dispatcher lock is let go. */
+} KPRCB, *PKPRCB;
+MIME_STATIC_ASSERT(offsetof(KPRCB, LegacyNumber) == 0x4, "LegacyNumber");
+MIME_STATIC_ASSERT(offsetof(KPRCB, CurrentThread) == 0x8, "CurrentThread");
+MIME_STATIC_ASSERT(offsetof(KPRCB, NextThread) == 0x10, "NextThread");
+MIME_STATIC_ASSERT(offsetof(KPRCB, IdleThread) == 0x18, "IdleThread");
+MIME_STATIC_ASSERT(offsetof(KPRCB, Number) == 0x24, "Number");
+MIME_STATIC_ASSERT(offsetof(KPRCB, MinorVersion) == 0x88, "MinorVersion");
+MIME_STATIC_ASSERT(offsetof(KPRCB, MajorVersion) == 0x8a, "MajorVersion");
+MIME_STATIC_ASSERT(offsetof(KPRCB, LockQueue) == 0x6f0, "LockQueue");
+MIME_STATIC_ASSERT(offsetof(KPRCB, TickTime) == 0xcf00, "KPRCB private");
+#else
 typedef struct _KPRCB {
     ULONG Number;
     ULONG Pad;
@@ -248,38 +454,70 @@ typedef struct _KPRCB {
     ULONG DispatcherDepth;        /* times this processor took the dispatcher lock and has not let go. */
     UCHAR UnlockWork;             /* KI_UNLOCK_*: exits to the host put off until the dispatcher lock is let go. */
 } KPRCB, *PKPRCB;
+#endif
 
 #define KI_UNLOCK_TIMER 1 /* the timer is to be set to TimerArmed. */
 #define KI_UNLOCK_IPI 2   /* DeferredIpis are to be sent, when the kernel lock is not held too. */
 
 #ifdef __x86_64__
-/* descriptor tables and the system call stack switch first, then the kernel's fields. */
+/* the processor region as windows lays it out on x64, its descriptor tables after the processor block. */
 typedef struct _KPCR {
     ULONG64 *GdtBase;
     PUCHAR TssBase;
     ULONG64 UserRsp; /* scratch for the system call entry. */
     struct _KPCR *Self;
     PKPRCB CurrentPrcb;
-    ULONG64 KernelRsp; /* top of the trap frame of the thread in user mode. */
+    PKSPIN_LOCK_QUEUE LockArray;
+    struct _KPCR *UsedSelf;
     PVOID IdtBase;
-    ULONG64 Pad0[3];
+    UCHAR Reserved040[0x10];
     volatile KIRQL Irql;
+    UCHAR Reserved051[0xf];
+    USHORT MajorVersion;
+    USHORT MinorVersion;
+    UCHAR Reserved064[0x1c];
+    /* mime's own in the words windows reserves for its kernel: the system call entry reads them through gs. */
+    ULONG64 KernelRsp; /* top of the trap frame of the thread in user mode. */
     volatile UCHAR UserMode; /* set while the processor runs user mode, see entry.S. */
     volatile UCHAR IdleSleeping; /* in the idle wait without the kernel lock, see KiIdleWait. */
     volatile UCHAR FlushPending; /* KPCR_FLUSH_* the processor owes before using translations again. */
+    volatile UCHAR FlushAck;
     ULONG ApicId;
     ULONG64 SavedInterruptState; /* interrupt flag before irql rose above DISPATCH_LEVEL. */
+    volatile UCHAR GenericPending; /* a KeIpiGenericCall this processor has not joined yet, see KiJoinGenericCall. */
+    UCHAR Reserved099[0x7];
+    PVOID GenericXSave; /* the extended state of what a generic call interrupted. */
+    UCHAR Reserved0A8[0xd8];
+    KPRCB Prcb;
     ULONG64 Gdt[12];
     UCHAR Tss[0x68];
-    UCHAR Pad1[0x180 - 0x60 - 12 * 8 - 0x68];
-    KPRCB Prcb;
 } KPCR, *PKPCR;
-MIME_STATIC_ASSERT(offsetof(KPCR, Self) == KPCR_SELF, "pcr self");
-MIME_STATIC_ASSERT(offsetof(KPCR, KernelRsp) == KPCR_KERNEL_RSP, "pcr kernel rsp");
-MIME_STATIC_ASSERT(offsetof(KPCR, Irql) == KPCR_IRQL, "pcr irql");
-MIME_STATIC_ASSERT(offsetof(KPCR, FlushPending) == KPCR_FLUSH_PENDING, "pcr flush");
+MIME_STATIC_ASSERT(offsetof(KPCR, GdtBase) == 0x0, "GdtBase");
+MIME_STATIC_ASSERT(offsetof(KPCR, TssBase) == 0x8, "TssBase");
+MIME_STATIC_ASSERT(offsetof(KPCR, UserRsp) == 0x10, "UserRsp");
+MIME_STATIC_ASSERT(offsetof(KPCR, Self) == 0x18, "Self");
+MIME_STATIC_ASSERT(offsetof(KPCR, CurrentPrcb) == 0x20, "CurrentPrcb");
+MIME_STATIC_ASSERT(offsetof(KPCR, LockArray) == 0x28, "LockArray");
+MIME_STATIC_ASSERT(offsetof(KPCR, UsedSelf) == 0x30, "UsedSelf");
+MIME_STATIC_ASSERT(offsetof(KPCR, IdtBase) == 0x38, "IdtBase");
+MIME_STATIC_ASSERT(offsetof(KPCR, Irql) == 0x50, "Irql");
+MIME_STATIC_ASSERT(offsetof(KPCR, MajorVersion) == 0x60, "MajorVersion");
+MIME_STATIC_ASSERT(offsetof(KPCR, MinorVersion) == 0x62, "MinorVersion");
 MIME_STATIC_ASSERT(offsetof(KPCR, Prcb) == KPCR_PRCB, "pcr prcb");
-MIME_STATIC_ASSERT(offsetof(KPCR, Prcb.CurrentThread) == KPCR_CURRENT_THREAD, "pcr thread");
+MIME_STATIC_ASSERT(offsetof(KPCR, Self) == KPCR_SELF, "KPCR_SELF");
+MIME_STATIC_ASSERT(offsetof(KPCR, KernelRsp) == KPCR_KERNEL_RSP, "KPCR_KERNEL_RSP");
+MIME_STATIC_ASSERT(offsetof(KPCR, Irql) == KPCR_IRQL, "KPCR_IRQL");
+MIME_STATIC_ASSERT(offsetof(KPCR, UserMode) == KPCR_USER_MODE, "KPCR_USER_MODE");
+MIME_STATIC_ASSERT(offsetof(KPCR, IdleSleeping) == KPCR_IDLE_SLEEPING, "KPCR_IDLE_SLEEPING");
+MIME_STATIC_ASSERT(offsetof(KPCR, FlushPending) == KPCR_FLUSH_PENDING, "KPCR_FLUSH_PENDING");
+MIME_STATIC_ASSERT(offsetof(KPCR, FlushAck) == KPCR_FLUSH_ACK, "KPCR_FLUSH_ACK");
+MIME_STATIC_ASSERT(offsetof(KPCR, GenericPending) == KPCR_GENERIC_PENDING, "KPCR_GENERIC_PENDING");
+MIME_STATIC_ASSERT(offsetof(KPCR, TssBase) == KPCR_TSS, "KPCR_TSS");
+MIME_STATIC_ASSERT(offsetof(KPCR, UserRsp) == KPCR_USER_RSP, "KPCR_USER_RSP");
+MIME_STATIC_ASSERT(offsetof(KPCR, Prcb.Number) == KPCR_NUMBER, "KPCR_NUMBER");
+MIME_STATIC_ASSERT(offsetof(KPCR, Prcb.CurrentThread) == KPCR_CURRENT_THREAD, "KPCR_CURRENT_THREAD");
+MIME_STATIC_ASSERT(offsetof(KPCR, Prcb.RspBase) == 0x1A8, "KPRCB.RspBase");
+MIME_STATIC_ASSERT(offsetof(KPCR, Prcb.DeferredIpis) == KPCR_DEFERRED_IPIS, "KPCR_DEFERRED_IPIS");
 #else
 typedef struct _KPCR {
     struct _KPCR *Self;
@@ -357,6 +595,8 @@ void KiReleaseKernelLock(void);
 
 /* arch/x64/foreign.c: the drivers mime did not build. */
 void KiForeignRun(PKSTART_ROUTINE routine, PVOID context);
+ULONG64 KiForeignEnter(ULONG64 *to, const ULONG64 *from);
+void KiForeignLeave(ULONG64 took);
 BOOLEAN KiIsForeignCaller(ULONG_PTR return_address);
 void KiForeignTrapTaken(PKTRAP_FRAME frame);
 void KiForeignRestore(PCONTEXT context);
@@ -395,6 +635,9 @@ extern volatile ULONG KiDispatcherLock;
 void KiDispatcherLockContended(void);
 void KiDispatcherUnlockWork(PKPRCB prcb);
 void KiSettleTlbFlush(void);
+void KiJoinGenericCall(void);
+/* arch/x64/entry.S: KiJoinGenericCall with every register and the extended state kept. */
+void KiGenericJoin(void);
 
 FORCEINLINE ULONG64 KiAcquireDispatcherLock(void)
 {
@@ -599,6 +842,38 @@ DECLSPEC_NORETURN void PsShutdownSystem(ULONG action);
 /* arch/<processor>/cpu.c: boot processor identification. */
 void KiReadProcessorIds(void);
 BOOLEAN KiQueryHypervisorLeaves(ULONG leaves[][4], ULONG count);
+
+typedef enum _KBUGCHECK_CALLBACK_REASON {
+    KbCallbackInvalid,
+    KbCallbackReserved1,
+    KbCallbackSecondaryDumpData,
+    KbCallbackDumpIo,
+    KbCallbackAddPages,
+} KBUGCHECK_CALLBACK_REASON;
+
+/* KBUGCHECK_REASON_CALLBACK_RECORD as the wdk lays it out, the driver's own memory. */
+typedef struct _KBUGCHECK_REASON_CALLBACK_RECORD {
+    LIST_ENTRY Entry;
+    PVOID CallbackRoutine;
+    PUCHAR Component;
+    ULONG_PTR Checksum;
+    KBUGCHECK_CALLBACK_REASON Reason;
+    UCHAR State;
+} KBUGCHECK_REASON_CALLBACK_RECORD, *PKBUGCHECK_REASON_CALLBACK_RECORD;
+
+BOOLEAN NTAPI KeRegisterBugCheckReasonCallback(PKBUGCHECK_REASON_CALLBACK_RECORD record, PVOID routine,
+                                               KBUGCHECK_CALLBACK_REASON reason, PUCHAR component);
+PVOID NTAPI KeRegisterNmiCallback(PVOID routine, PVOID context);
+NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle);
+NTSTATUS NTAPI RtlQueryFeatureConfiguration(ULONG id, ULONG type, PULONG64 change_stamp, PVOID configuration);
+/* arch/x64/crashdump.S and ke/hvcrash.c: the areas are two page counts, then two physical addresses. */
+NTSTATUS HvlpInitializeHvCrashdump(PVOID areas);
+NTSTATUS HvlpRegisterCrashdump(void);
+/* arch/x64/hvl.S and ke/hvl.c: releases a processor's hypervisor assist and cached hypercall pages. */
+void HvlDeleteProcessor(PKPRCB prcb);
+ULONG64 HvlpGetRegister64(ULONG name, PULONG64 value);
+ULONG64 HvlpSetRegister64(ULONG name, ULONG64 value);
+void HvlpFreeOverlayPages(PVOID base);
 void KiIdentifyToHypervisor(void);
 void KiPrepareHypervisor(void);
 void KiSetProcessorFeatures(BOOLEAN *features);
@@ -665,13 +940,25 @@ typedef enum _KI_CLOCK {
 #define MM_PFN_DISCARDED 0x20 /* free block head already handed back to the host. */
 
 typedef struct _MMPFN {
-    LIST_ENTRY ListEntry;
-    ULONG Flags;
-    UCHAR Order;
-    UCHAR Pad[3];
-    volatile LONG RefCount;
-    ULONG ShareCount;
+    union {
+        LIST_ENTRY ListEntry; /* while MM_PFN_FREE: free-list links at +0x00 and +0x08. */
+        struct {
+            ULONG64 WsIndex;
+            ULONG64 PteAddress; /* +0x08: self-map PTE address, matching Windows 26300 _MMPFN.PteAddress. */
+        };
+    };
+    ULONG Flags;              /* +0x10 */
+    UCHAR Order;              /* +0x14 */
+    UCHAR Pad[3];             /* +0x15 */
+    ULONG ShareCount;         /* +0x18 */
+    ULONG Pad2;               /* +0x1C */
+    volatile LONG RefCount;   /* +0x20 */
+    ULONG Pad3;               /* +0x24 */
+    ULONG64 PteFrame;         /* +0x28: containing page-table PFN, matching Windows 26300 _MMPFN.u4.PteFrame. */
 } MMPFN, *PMMPFN;
+MIME_STATIC_ASSERT(sizeof(MMPFN) == 0x30, "MMPFN size matches Windows 26300");
+MIME_STATIC_ASSERT(offsetof(MMPFN, PteAddress) == 0x08, "MMPFN.PteAddress offset");
+MIME_STATIC_ASSERT(offsetof(MMPFN, PteFrame) == 0x28, "MMPFN.PteFrame offset");
 
 typedef enum _MI_VAD_TYPE {
     MiVadPrivate,
@@ -951,6 +1238,13 @@ ULONG64 MiDirectoryTableBase(PMMADDRESS_SPACE as);
 PVOID MmAllocateSystemVa(SIZE_T pages);
 void MmFreeSystemVa(PVOID va, SIZE_T pages);
 PVOID MmMapPagesInSystem(const ULONG64 *pages, SIZE_T count, ULONG64 attrs);
+/* pages of their own outside the pools, as MmAllocateIndependentPages gives them; the node is not looked at. */
+PVOID MmAllocateIndependentPages(SIZE_T bytes, ULONG node);
+void MmFreeIndependentPages(PVOID va, SIZE_T bytes);
+NTSTATUS NTAPI MmSetBankedSection(HANDLE process, PVOID address, ULONG bank_length, BOOLEAN read_write,
+                                  PVOID bank_routine, PVOID context);
+PVOID NTAPI MmMapIoSpaceEx(ULONG64 address, SIZE_T size, ULONG protect);
+PVOID NTAPI MmAllocateMappingAddress(SIZE_T bytes, ULONG tag);
 /*
  * the room of a kernel stack is reserved at once and mapped from the top as it is used: size bytes now, the rest as nested
  * user mode callbacks need it. limit is the lowest mapped address, top the stack's top.
@@ -969,6 +1263,7 @@ BOOLEAN MiIsCodeAddress(ULONG_PTR address);
 void MiDescribeCodeAddress(ULONG_PTR address, char *out, SIZE_T size);
 
 NTSTATUS MmCreateAddressSpace(PMMADDRESS_SPACE as);
+NTSTATUS MiMapSharedPages(PMMADDRESS_SPACE as);
 void MmDeleteAddressSpace(PMMADDRESS_SPACE as);
 void MmFreeAddressSpaceRoot(PMMADDRESS_SPACE as);
 PMMVAD MiFindVad(PMMADDRESS_SPACE as, ULONG_PTR va);
@@ -1074,6 +1369,11 @@ PKLDR_DATA_TABLE_ENTRY MiKernelModule(void);
 PKLDR_DATA_TABLE_ENTRY MiLookupModule(ULONG_PTR address);
 NTSTATUS MmLoadSystemImage(PCUNICODE_STRING path, PKLDR_DATA_TABLE_ENTRY *out);
 NTSTATUS MmLoadExportDriver(const char *name);
+void MiBindKernelImports(void);
+PKLDR_DATA_TABLE_ENTRY MiFindLoadedImage(const char *name);
+void ExpInitializeLibraries(void);
+void ExpCompleteLibraries(void);
+void MiFreeKernelInitialization(void);
 NTSTATUS IopCreateDriverObject(PCUNICODE_STRING name, PCUNICODE_STRING registry, PCUNICODE_STRING service,
                                PKLDR_DATA_TABLE_ENTRY module, PDRIVER_OBJECT *out);
 void IopDeleteDriverObject(PVOID object);
@@ -1368,18 +1668,33 @@ void ObMakeTemporaryObject(PVOID object);
 /* ------------------------------------------------------------------ ps */
 
 typedef struct _ETHREAD {
-    KTHREAD Tcb;
+    union {
+        KTHREAD Tcb;
+        struct {
+            UCHAR TcbRegion[0x4c0];
+            ULONG64 CreateTime;
+            ULONG64 ExitTime;
+            UCHAR Reserved4D0[0x10];
+            PVOID StartAddress;
+            UCHAR Reserved4E8[0x20];
+            CLIENT_ID Cid;
+            UCHAR Reserved518[0x38];
+            PVOID TopLevelIrp; /* IoSetTopLevelIrp's, for file systems and filters. */
+            UCHAR Reserved558[0x8];
+            PVOID Win32StartAddress;
+            UCHAR Reserved568[0x10];
+            LIST_ENTRY ThreadListEntry; /* in EPROCESS. */
+            UCHAR Reserved588[0x50];
+            NTSTATUS ExitStatus;
+            UCHAR Reserved5DC[0x1bc];
+        };
+    };
+    /* ------------------------------------------------------------------ mime's own, past the thread's */
     PVOID SharedSlot; /* the slot of the process's shared page this thread asked for. */
-    CLIENT_ID Cid;
-    PVOID StartAddress;
-    PVOID Win32StartAddress;
-    PVOID TopLevelIrp;          /* IoSetTopLevelIrp's, for file systems and filters. */
-    NTSTATUS ExitStatus;
     BOOLEAN SystemThread;
     BOOLEAN HasTerminated;
     BOOLEAN Initialized;
     BOOLEAN DeadThread;
-    LIST_ENTRY ThreadListEntry; /* in EPROCESS. */
     ULONG64 ListSequence;       /* the order of the list. */
     LIST_ENTRY DeadLinks;       /* in the list of the reaper once it ended. */
     PVOID UserStackAllocation;
@@ -1390,8 +1705,6 @@ typedef struct _ETHREAD {
     ULONG_PTR FirstEntryContext;
     ULONG_PTR FirstEntryStack;
     SIZE_T NativeStackSize;
-    ULONG64 CreateTime;
-    ULONG64 ExitTime;
     LONG_PTR SameThreadApcFlags;
     struct _TOKEN *ImpersonationToken; /* referenced, NULL when the thread acts as its process. */
     UCHAR ImpersonationLevel;
@@ -1410,7 +1723,25 @@ typedef struct _ETHREAD {
     BOOLEAN WorkerReady;        /* it said it was ready. */
     BOOLEAN WorkerWaited;       /* it waited for work once. */
     UCHAR IoCountKind;          /* the kind of the file service running whose answer counts its bytes, plus one. */
+    struct EJOB *AttachedSilo;  /* PsAttachSiloToCurrentThread's, never followed: mime runs no server silo. */
+    PDEVICE_OBJECT DeviceToVerify; /* IoSetHardErrorOrVerifyDevice's, for the file system above. */
+    BOOLEAN HardErrorsAreDisabled; /* IoSetThreadHardErrorMode. */
+    UCHAR IoPriority;              /* an IO_PRIORITY_HINT, nothing schedules by it yet. */
+    UCHAR PagePriority;            /* the memory priority of the pages it touches, 5 normal. */
+    BOOLEAN Prefetching;           /* PsSetCurrentThreadPrefetching's. */
+    PVOID Properties;              /* PsSetThreadProperty's, ps/psmore.c. */
+    PVOID TlsSlots;                /* PsTlsSetValue's, ps/psmore.c. */
+    const GUID *ActivityId;        /* IoSetActivityIdThread's, the caller's memory. */
 } ETHREAD;
+MIME_STATIC_ASSERT(offsetof(ETHREAD, CreateTime) == 0x4c0, "CreateTime");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, ExitTime) == 0x4c8, "ExitTime");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, StartAddress) == 0x4e0, "StartAddress");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, Cid) == 0x508, "Cid");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, TopLevelIrp) == 0x550, "TopLevelIrp");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, Win32StartAddress) == 0x560, "Win32StartAddress");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, ThreadListEntry) == 0x578, "ThreadListEntry");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, ExitStatus) == 0x5d8, "ExitStatus");
+MIME_STATIC_ASSERT(offsetof(ETHREAD, SharedSlot) == sizeof(KTHREAD), "ETHREAD private");
 
 #define MIME_IMAGE_NAME_CHARS 260
 
@@ -1429,31 +1760,77 @@ typedef struct _PSP_SYSTEM_DLL {
 } PSP_SYSTEM_DLL, *PPSP_SYSTEM_DLL;
 
 typedef struct _EPROCESS {
-    KPROCESS Pcb;
+    union {
+        KPROCESS Pcb;
+        struct {
+            UCHAR PcbRegion0[0x168];
+            PVOID InstrumentationCallback; /* ProcessInstrumentationCallback, where returns to user mode go first. */
+            UCHAR PcbRegion1[0x1c8 - 0x170];
+            UCHAR Reserved1C8[0x8];
+            HANDLE UniqueProcessId;
+            LIST_ENTRY ActiveProcessLinks;
+            ULONG_PTR RundownProtect; /* EX_RUNDOWN_REF at +0x1e8, matching Windows 26300 _EPROCESS.RundownProtect. */
+            UCHAR Reserved1F0[0x8];
+            ULONG64 CreateTime;
+            UCHAR Reserved200[0x48];
+            struct _TOKEN *Token; /* the primary token, referenced: an EX_FAST_REF with no cached references. */
+            UCHAR Reserved250[0x48];
+            PVOID Win32Process;
+            struct EJOB *Job; /* ps/job.c. */
+            PSECTION ImageSection; /* windows' SectionObject. */
+            PVOID SectionBaseAddress;
+            UCHAR Reserved2B8[0x10];
+            HANDLE Win32WindowStation; /* the handle win32k last made the process's window station. */
+            HANDLE InheritedFromUniqueProcessId;
+            UCHAR Reserved2D8[0x8];
+            PPEB Peb;
+            UCHAR Reserved2E8[0x18];
+            PVOID ObjectTable; /* the handle table below, whose layout is mime's. */
+            /* dbgk/debug.c: the debug object that debugs it, referenced. */
+            PVOID DebugPort;
+            UCHAR Reserved310[0x28];
+            CHAR ImageFileName[15]; /* at most 14 characters and a nul, as windows cuts the name. */
+            UCHAR PriorityClass;   /* PROCESS_PRIORITY_CLASS_*, ps/priority.c. */
+            PVOID SecurityPort; /* the local security authority's, never set: mime's lsass takes no such port. */
+            UCHAR Reserved350[0x8];
+            LIST_ENTRY JobLinks;
+            UCHAR Reserved368[0x8];
+            LIST_ENTRY ThreadListHead;
+            volatile LONG ThreadCount; /* windows' ActiveThreads. */
+            UCHAR Reserved384[0x4];
+            ULONG DefaultHardErrorMode; /* SetErrorMode, with the bits a job forces. */
+            UCHAR Reserved38C[0x14];
+            /* the read, write and other file operations, then the bytes of each, as GetProcessIoCounters tells them. */
+            volatile LONG64 IoCounts[6];
+            UCHAR Reserved3D0[0x184];
+            NTSTATUS ExitStatus;
+            UCHAR Reserved558[0x68];
+            ULONG64 ExitTime;
+            UCHAR Reserved5C8[0x30];
+            UCHAR SignatureLevel;
+            UCHAR SectionSignatureLevel;
+            UCHAR Protection; /* PS_PROTECTION: the type in the low three bits, the signer in the high four. */
+            UCHAR Reserved5FB[0x7d];
+            ULONG64 SequenceNumber; /* how many processes were made before this one, plus one. */
+            UCHAR Reserved680[0x60];
+            PVOID DxgProcess; /* what the graphics kernel keeps of the process. */
+            UCHAR Reserved6E8[0x4];
+            USHORT Machine;             /* of the program image. */
+            UCHAR Reserved6EE[0x152];
+        };
+    };
+    /* ------------------------------------------------------------------ mime's own, past the process's */
     /* the page thread information class 57 hands out in slots of 64 bytes, and how many it gave. */
     PVOID ThreadSharedPage;
     ULONG ThreadSharedSlots;
-    ULONG64 SequenceNumber; /* how many processes were made before this one, plus one. */
-    HANDLE UniqueProcessId;
-    HANDLE InheritedFromUniqueProcessId;
-    LIST_ENTRY ActiveProcessLinks;
-    LIST_ENTRY ThreadListHead;
-    volatile LONG ThreadCount;
     ULONG64 GoneKernelTime, GoneUserTime; /* of the threads whose objects went, in whole ticks. */
-    /* the read, write and other file operations, then the bytes of each, as GetProcessIoCounters tells them. */
-    volatile LONG64 IoCounts[6];
     HANDLE_TABLE HandleTable;
     MMADDRESS_SPACE AddressSpace;
     /* the page ranges NtLockVirtualMemory locked, start and end pairs: MmLockedRanges of them. */
     ULONG_PTR *MmLockedRanges;
     ULONG MmLockedCount, MmLockedCapacity;
-    PPEB Peb;
-    PVOID SectionBaseAddress;
-    PSECTION ImageSection;
-    PVOID InstrumentationCallback; /* ProcessInstrumentationCallback, where returns to user mode go first. */
     PVOID NtdllBase;            /* base of the system dll. */
     PPSP_SYSTEM_DLL SystemDll;
-    USHORT Machine;             /* of the program image. */
     USHORT Subsystem;           /* of the program image, kept after the image section is let go at exit. */
     PVOID Wow64Peb;             /* the 32-bit peb of a wow64 process. */
     /* what the manifest of the image says of the systems it knows, which CreateProcess asks csrss for. */
@@ -1462,17 +1839,14 @@ typedef struct _EPROCESS {
     ULONG SxsRunLevel, SxsUiAccess; /* requestedExecutionLevel of the manifest, 0 without one. */
     /* the features on demand the process asked for, and the ones a thread of it is asking for now: see ex/feature.c. */
     UCHAR FeaturesAsked, FeaturesAsking;
-    CHAR ImageFileName[16];
     WCHAR ImagePathBuffer[MIME_IMAGE_NAME_CHARS];
     UNICODE_STRING ImagePath;
-    NTSTATUS ExitStatus;
     BOOLEAN Terminating;
     BOOLEAN Exited;
     /* the exit status is known once the last thread ends, before the handles close. */
     BOOLEAN ExitStatusReady;
     BOOLEAN SystemProcess;
     BOOLEAN ParametersInitialized;
-    PVOID Win32Process;
     PVOID KernelCallbackTable;
     ULONG64 MimeRequestId; /* the host run request that created the process. */
     ULONG64 MimeDebugRequest; /* the one whose terminal gets its debug output: its own, or that of its ancestors. */
@@ -1483,16 +1857,9 @@ typedef struct _EPROCESS {
     struct _MIME_CONSOLE *ConsoleHint; /* the terminal of the run the process descends from, which AllocConsole may take. */
     BOOLEAN ConsoleShared;             /* the console is its creator's, so kernelbase connects through a reference. */
     ULONG TimerResolution; /* what NtSetTimerResolution asked for, 0 when nothing, ex/sysinfo.c. */
-    UCHAR PriorityClass;   /* PROCESS_PRIORITY_CLASS_*, ps/priority.c. */
     BOOLEAN Foreground;
     BOOLEAN DisableBoost;
-    ULONG DefaultHardErrorMode; /* SetErrorMode, with the bits a job forces. */
-    ULONG64 CreateTime;
-    ULONG64 ExitTime;
     KEVENT ExitEvent;
-    struct EJOB *Job; /* ps/job.c. */
-    LIST_ENTRY JobLinks;
-    struct _TOKEN *Token; /* the primary token, referenced. */
     BOOLEAN TokenFrozen;  /* the first thread has run, so the token can no longer change. */
     /* ps/mitigation.c. */
     ULONG64 MitigationMap[3];                     /* the creation options, in the kernel's layout. */
@@ -1508,16 +1875,38 @@ typedef struct _EPROCESS {
     BOOLEAN ServiceController; /* services.exe, which shutdown gives the services' time. */
     ULONG SessionId;           /* from the creation token, 0 for the services and the system. */
     BOOLEAN CsrConnected;      /* it holds its connection to the api port, and a second one is refused. */
-    /* dbgk/debug.c: the debug object that debugs it, referenced, whether its children escape it, whether its creation
-     * was told. */
-    PVOID DebugPort;
+    /* dbgk/debug.c: whether its children escape the debugger, whether its creation was told. */
     BOOLEAN NoDebugInherit;
     BOOLEAN DebugCreateReported;
 } EPROCESS;
+MIME_STATIC_ASSERT(offsetof(EPROCESS, UniqueProcessId) == 0x1d0, "UniqueProcessId");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ActiveProcessLinks) == 0x1d8, "ActiveProcessLinks");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, CreateTime) == 0x1f8, "CreateTime");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Token) == 0x248, "Token");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Win32Process) == 0x298, "Win32Process");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Job) == 0x2a0, "Job");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ImageSection) == 0x2a8, "ImageSection");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, SectionBaseAddress) == 0x2b0, "SectionBaseAddress");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, InheritedFromUniqueProcessId) == 0x2d0, "InheritedFromUniqueProcessId");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Protection) == 0x5fa, "Protection");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Peb) == 0x2e0, "Peb");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ObjectTable) == 0x300, "ObjectTable");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ImageFileName) == 0x338, "ImageFileName");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, PriorityClass) == 0x347, "PriorityClass");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, JobLinks) == 0x358, "JobLinks");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ThreadListHead) == 0x370, "ThreadListHead");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ThreadCount) == 0x380, "ThreadCount");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, DefaultHardErrorMode) == 0x388, "DefaultHardErrorMode");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ExitStatus) == 0x554, "ExitStatus");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ExitTime) == 0x5c0, "ExitTime");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, SequenceNumber) == 0x678, "SequenceNumber");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, Machine) == 0x6ec, "Machine");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, InstrumentationCallback) == 0x168, "InstrumentationCallback");
+MIME_STATIC_ASSERT(offsetof(EPROCESS, ThreadSharedPage) == sizeof(KPROCESS), "EPROCESS private");
 
 extern LIST_ENTRY PsActiveProcessHead;
 void ExReleaseTimerResolution(PEPROCESS process);
-NTSTATUS ExSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current);
+NTSTATUS ExpSetTimerResolution(ULONG desired, BOOLEAN set, PULONG current);
 /* ps/job.c: what a process's jobs impose on it. */
 ULONG PspJobForcedErrorMode(PEPROCESS process);
 PVOID *PspJobAtomTableSlot(PEPROCESS process);
@@ -1536,7 +1925,8 @@ FORCEINLINE BOOLEAN PspIsWow64Process(PEPROCESS process)
 
 FORCEINLINE PEPROCESS PsCurrentProcess(void)
 {
-    return (PEPROCESS)KiCurrentThread()->Process;
+    PKTHREAD thread = KiCurrentThread();
+    return (PEPROCESS)(thread->ApcStateProcess ? thread->ApcStateProcess : thread->Process);
 }
 
 FORCEINLINE PETHREAD PsCurrentThread(void)
@@ -1585,6 +1975,10 @@ BOOLEAN PsDynamicCodeBlocked(PEPROCESS target);
 void PspInitializeJobs(void);
 NTSTATUS PspInheritJob(PEPROCESS process, PEPROCESS parent, ULONG flags);
 NTSTATUS PspReferenceJobForCreation(const HANDLE *list, ULONG count, struct EJOB **job);
+NTSTATUS PspSetProperty(PVOID *set, ULONG_PTR key, PVOID value);
+PVOID PspGetProperty(PVOID *set, ULONG_PTR key);
+void PspDeleteProperties(PVOID *set);
+void PspTlsRundown(PETHREAD thread);
 NTSTATUS PspAssignNewProcessToJob(struct EJOB *job, PEPROCESS process);
 void PspJobProcessExit(PEPROCESS process);
 void PsDumpThreads(void);
@@ -1593,6 +1987,8 @@ PVOID KiSatisfiedWaitObject(PKTHREAD thread);
 extern POBJECT_TYPE IoCompletionObjectType;
 PEPROCESS PspLookupProcess(HANDLE pid);
 PETHREAD PspLookupThread(HANDLE tid);
+PETHREAD PsGetNextProcessThread(PEPROCESS process, PETHREAD previous);
+NTSTATUS PsEnumProcessThreads(PEPROCESS process, NTSTATUS (*callback)(PEPROCESS, PETHREAD, PVOID), PVOID context);
 NTSTATUS IopQueueCompletion(PVOID port, PVOID key, PVOID apc_context, NTSTATUS status, ULONG_PTR information);
 BOOLEAN IopRemoveCompletionPacket(PVOID port, ULONG64 values[4]);
 NTSTATUS PspAllocateId(PVOID object, PHANDLE id);
@@ -1695,6 +2091,15 @@ NTSTATUS IopCreateFileEx(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES 
 NTSTATUS IopCreateFileChecked(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb,
                               ULONG share, ULONG disposition, ULONG options);
 NTSTATUS IopOpenFileObject(PCUNICODE_STRING path, ACCESS_MASK access, ULONG options, PFILE_OBJECT *out);
+/* io/pnp.c and io/pnpapi.c: the device interfaces drivers see. */
+void IopPnpInterfaceChanged(const GUID *klass, PCWSTR path, BOOLEAN arrival);
+NTSTATUS IopPnpReportVolumeEvent(PDEVICE_OBJECT volume, PVOID notification, BOOLEAN wait);
+ULONG IopPnpInterfaceList(const GUID *klass, PWSTR out, ULONG capacity);
+void IopPnpEachInterface(const GUID *klass, NTSTATUS(NTAPI *visit)(PVOID context, PCWSTR path), PVOID context);
+BOOLEAN IopPnpInterfaceExists(PCUNICODE_STRING link);
+void PoRunDownDeviceObject(PDEVICE_OBJECT device);
+void ExpRaiseInformationalHardError(NTSTATUS status, PCUNICODE_STRING string);
+void IopCompleteThreadedIrp(PIRP irp, CCHAR boost);
 NTSTATUS IopSynchronousRequest(PFILE_OBJECT file, UCHAR major, UCHAR minor, PVOID buffer, ULONG length,
                                PIO_STACK_LOCATION params, PIO_STATUS_BLOCK iosb);
 NTSTATUS IoRenameFileObject(PFILE_OBJECT file, PCWSTR new_name, BOOLEAN replace);
@@ -1804,6 +2209,7 @@ void ExWorkerFactoryCheck(PVOID factory);
 void ExInitializeWorkerFactory(void);
 void IopInitializeWaitPackets(void);
 void IopInitializeNull(void);
+void IopInitializeTpm(void);
 void IopInitializeNamedPipes(void);
 void IopQueueCompletionApc(PETHREAD thread, PVOID routine, PVOID context, PIO_STATUS_BLOCK iosb);
 /* wow64 flags a 32-bit status block with bit 0 of the apc routine. internally bit 0 of the block's address carries it. */
@@ -1931,7 +2337,7 @@ BOOLEAN IopIsLoadedDriverDevice(PFILE_OBJECT file);
 NTSTATUS IopDriverReadWrite(PFILE_OBJECT file, BOOLEAN write, PVOID buffer, ULONG length, LONGLONG offset, ULONG key,
                             KPROCESSOR_MODE mode, PIO_STATUS_BLOCK iosb);
 NTSTATUS IopDriverControl(PFILE_OBJECT file, UCHAR major, ULONG code, PVOID input, ULONG in_len, PVOID output,
-                          ULONG out_len, KPROCESSOR_MODE mode, PIO_STATUS_BLOCK iosb);
+                          ULONG out_len, KPROCESSOR_MODE mode, ACCESS_MASK rights, PIO_STATUS_BLOCK iosb);
 NTSTATUS MimeFsDirectoryVolume(PFILE_OBJECT file, PULONG volume, PULONG64 host_handle);
 /* \Device\HarddiskVolumeN of a host volume, its length in characters. */
 ULONG MimeFsVolumeDeviceName(ULONG host_volume, PWCHAR out, ULONG capacity);
@@ -1948,6 +2354,10 @@ void IopPnpHostChanged(void);
 void IopPnpEachDevice(void (*visit)(PCWSTR instance, PCWSTR klass));
 /* devlinks.c: the interfaces and dos names of the devices, made once the drivers have theirs. */
 void IopPublishDeviceLinks(void);
+/* io/driver.c: the boot and system start drivers programs installed, before the first session. */
+void IopInitializeSystemDrivers(void);
+BOOLEAN IopCallBootDriverReinitializationRoutines(void);
+BOOLEAN IopCallDriverReinitializationRoutines(BOOLEAN system_start);
 
 /* a function of the pci bus as pci.sys reports it, with what the inbox inf of its class installs. */
 typedef struct IOP_PCI_DEVICE {
@@ -2034,8 +2444,14 @@ extern POBJECT_TYPE ExTimerType;
 extern POBJECT_TYPE MmSectionType;
 extern KUSER_SHARED_DATA *SharedUserData;
 extern ULONG64 KeBootFiletime;
+extern ULONG64 KiWaitNever, KiWaitAlways;
+/* ke/debugger.c: the debugger data block, encoded as windows keeps it when it boots without a debugger. */
+void KdInitializeDataBlock(void);
+void MiRememberUnloadedDriver(PCUNICODE_STRING name, PVOID base, ULONG size);
+void KdCopyDataBlock(PVOID buffer);
 /* ex/timezone.c: the clock offset follows the zone's daylight time rules. */
 void ExInitializeTimeZone(void);
+void ExInitializeBootSharedData(void);
 NTSTATUS ExQueryTimeZoneInformation(BOOLEAN dynamic, PVOID info, ULONG length, PULONG returned);
 ULONG PsGetDeviceImagePath(PEPROCESS process, PWCHAR out, ULONG capacity);
 void MmGetSectionImageInformation(PSECTION s, SECTION_IMAGE_INFORMATION *image);
@@ -2048,6 +2464,8 @@ void CmRefreshTimeZoneRules(ULONG year);
 void ExInitialize(void);
 void ExpInitializeAtoms(void);
 void ExpInitializeWnf(void);
+/* ex/exobtypes.c: the exported pointer of a type windows exports, set as the type is made. */
+void ExpNoteObjectType(POBJECT_TYPE type);
 void ExpInitializeEtw(void);
 void ExpStartEtw(void);
 /* dbgk/debug.c: user mode debugging. */
@@ -2070,10 +2488,27 @@ NTSTATUS ExpSetErrorPort(PVOID info, ULONG length);
 /* the report of an exception no handler of the program took, to the error port of windows error reporting. */
 void DbgkReportError(PEXCEPTION_RECORD record);
 void EtwWriteProviderEvent(const GUID *provider);
+/* ex/etw.c for ex/etwkm.c: the registrations of kernel providers and the events they write. */
+PVOID EtwpRegisterKernelProvider(const GUID *provider, PVOID kernel);
+void EtwpUnregisterKernelProvider(PVOID registration);
+void EtwpLogKernelEvent(const UCHAR *record);
+void EtwpWakeLogger(void);
+/* ex/etwkm.c for ex/etw.c: the enables of kernel providers, queued under its lock and delivered once it is released. */
+void EtwpQueueKernelEnable(PVOID kernel, const GUID *source, ULONG control, USHORT logger, UCHAR level, ULONG property,
+                           ULONG64 any, ULONG64 all);
+void EtwpDeliverKernelEnables(void);
+void EtwpDrainKernelEvents(void);
 /* ex/firmware.c: the variable store of the firmware, and the firmware type system information reports. */
 void ExpInitializeFirmware(void);
 /* ex/power.c: the PowerRequest objects of NtPowerInformation. */
 void ExpInitializePower(void);
+/* the PowerRequest objects of drivers, for po/request.c. */
+NTSTATUS PopCreatePowerRequest(PVOID *request);
+NTSTATUS PopChangePowerRequest(PVOID request, ULONG kind, BOOLEAN set);
+void PopClosePowerRequest(PVOID request);
+void ExpInitializeCallbacks(void);
+void ExpCreateCallbacks(void);
+void IoNotifyShutdown(BOOLEAN last_chance);
 extern ULONG ExpFirmwareType;
 void ExUpdateSystemTime(void);
 NTSTATUS ExWaitHandles(ULONG count, const HANDLE *handles, WAIT_TYPE type, BOOLEAN alertable,

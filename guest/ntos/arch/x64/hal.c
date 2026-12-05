@@ -133,6 +133,12 @@ void HalSendFlushIpi(ULONG64 mask)
     send_mask(mask, KI_VECTOR_FLUSH);
 }
 
+/* see KiGenericIpi. */
+void HalSendGenericIpi(ULONG64 mask)
+{
+    send_mask(mask, KI_VECTOR_GENERIC);
+}
+
 /* exported to drivers. the kernel's own interrupts are ended in KiTrapCommon. */
 void HalEndOfInterrupt(ULONG vector)
 {

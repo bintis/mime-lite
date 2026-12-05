@@ -29,9 +29,62 @@ ULONG64 MiCreateSystemRoot(void)
     return g_kernel_root_phys;
 }
 
+/* slot 493 (0x1ED): recursive self-map PML4 entry, PTE_BASE = 0xFFFFF68000000000. */
+#define MI_SELF_MAP_INDEX 493
+#define MI_PTE_BASE 0xFFFFF68000000000ull
+/* slot 501 (0x1F5): Windows MmPfnDatabase base (0xFFFFFA8000000000). */
+#define MI_PFN_DATABASE_BASE 0xFFFFFA8000000000ull
+
+static inline ULONG64 mi_pte_va(ULONG_PTR va)
+{
+    return MI_PTE_BASE + (((va & 0xFFFFFFFFFFFFull) >> 9) & ~7ull);
+}
+
+static inline ULONG64 mi_level_entry_va(ULONG_PTR va, int level)
+{
+    ULONG64 a = mi_pte_va(va);
+    for (int i = 3; i > level; i--)
+        a = mi_pte_va(a);
+    return a;
+}
+
+void MiMapPfnDatabase(ULONG64 db_phys, ULONG64 ram_base, ULONG64 db_bytes)
+{
+    ULONG64 start_va = MI_PFN_DATABASE_BASE + (ram_base >> PAGE_SHIFT) * sizeof(MMPFN);
+    ULONG64 off = 0;
+    while (off < db_bytes) {
+        if (((start_va + off) & 0x1FFFFFull) == 0 && ((db_phys + off) & 0x1FFFFFull) == 0 &&
+            db_bytes - off >= 0x200000ull) {
+            ULONG64 *pde = MiWalk(g_kernel_root, start_va + off, TRUE, 2);
+            if (pde)
+                *pde = (db_phys + off) | MM_PTE_VALID | MM_PTE_RW | MM_PTE_ACCESSED | MM_PTE_DIRTY | MM_PTE_LARGE |
+                       MM_PTE_GLOBAL | MM_PTE_NX;
+            off += 0x200000ull;
+        } else {
+            MiMapPage(g_kernel_root, start_va + off, db_phys + off, MM_KERNEL_RW);
+            off += PAGE_SIZE;
+        }
+    }
+    /* record PteAddress/PteFrame for the kernel PML4 itself and boot-allocated page tables. */
+    PMMPFN root_pfn = MiGetPfn(g_kernel_root_phys);
+    if (root_pfn) {
+        root_pfn->Flags |= MM_PFN_PAGE_TABLE;
+        root_pfn->PteAddress = mi_level_entry_va(MI_PTE_BASE, 0);
+        root_pfn->PteFrame = g_kernel_root_phys >> PAGE_SHIFT;
+    }
+}
+
 void MiInitializeProcessRoot(ULONG64 *root)
 {
     memcpy(root + MI_USER_ROOT_ENTRIES, g_kernel_root + MI_USER_ROOT_ENTRIES, MI_USER_ROOT_ENTRIES * sizeof(ULONG64));
+    ULONG64 root_pa = HalPhysicalOf(root);
+    root[MI_SELF_MAP_INDEX] = root_pa | MM_PTE_VALID | MM_PTE_RW | MM_PTE_ACCESSED | MM_PTE_DIRTY | MM_PTE_NX;
+    PMMPFN pfn = MiGetPfn(root_pa);
+    if (pfn) {
+        pfn->Flags |= MM_PFN_PAGE_TABLE;
+        pfn->PteAddress = mi_level_entry_va(MI_PTE_BASE, 0);
+        pfn->PteFrame = root_pa >> PAGE_SHIFT;
+    }
 }
 
 ULONG64 MiDirectoryTableBase(PMMADDRESS_SPACE as)
@@ -47,6 +100,7 @@ static inline ULONG table_index(ULONG_PTR va, int level)
 ULONG64 *MiWalk(ULONG64 *root, ULONG_PTR va, BOOLEAN create, int level)
 {
     ULONG64 *table = root;
+    ULONG64 table_pa = HalPhysicalOf(root);
     BOOLEAN user = va < 0x0000800000000000ull;
     for (int l = 0; l < level; l++) {
         ULONG64 *entry = &table[table_index(va, l)];
@@ -58,13 +112,17 @@ ULONG64 *MiWalk(ULONG64 *root, ULONG_PTR va, BOOLEAN create, int level)
             if (!pa)
                 return nullptr;
             PMMPFN pfn = MiGetPfn(pa);
-            if (pfn)
+            if (pfn) {
                 pfn->Flags |= MM_PFN_PAGE_TABLE;
+                pfn->PteAddress = mi_level_entry_va(va, l);
+                pfn->PteFrame = table_pa >> PAGE_SHIFT;
+            }
             *entry = pa | MM_PTE_VALID | MM_PTE_RW | MM_PTE_ACCESSED | (user ? MM_PTE_USER : 0);
         } else if (!MI_PTE_IS_TABLE(*entry, l)) {
             return nullptr; /* large page, cannot descend */
         }
-        table = (ULONG64 *)HalPhysmap(*entry & MM_PTE_ADDR_MASK);
+        table_pa = *entry & MM_PTE_ADDR_MASK;
+        table = (ULONG64 *)HalPhysmap(table_pa);
     }
     return &table[table_index(va, level)];
 }
@@ -181,6 +239,11 @@ BOOLEAN MiMapPage(ULONG64 *root, ULONG_PTR va, ULONG64 pa, ULONG64 attrs)
         return FALSE;
     ULONG64 old = *pte;
     *pte = (pa & MM_PTE_ADDR_MASK) | attrs | MM_PTE_VALID;
+    PMMPFN pfn = MiGetPfn(pa & MM_PTE_ADDR_MASK);
+    if (pfn) {
+        pfn->PteAddress = mi_pte_va(va);
+        pfn->PteFrame = HalPhysicalOf(pte) >> PAGE_SHIFT;
+    }
     if (old & MM_PTE_VALID)
         MiFlushTlbPage(va, 0, va >= 0xFFFF800000000000ull);
     return TRUE;

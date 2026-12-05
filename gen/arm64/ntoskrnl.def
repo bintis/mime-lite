@@ -5,18 +5,33 @@ EXPORTS
     CmUnRegisterCallback
     DbgPrint
     DbgPrintEx
+    DbgPrompt
+    EtwEnableTrace
     ExAcquireFastMutex
     ExAcquireFastMutexUnsafe
+    ExAcquirePushLockExclusiveEx
+    ExAcquirePushLockSharedEx
     ExAcquireResourceExclusiveLite
     ExAcquireResourceSharedLite
+    ExAcquireRundownProtection
+    ExAcquireRundownProtectionCacheAware
+    ExAcquireRundownProtectionCacheAwareEx
+    ExAcquireRundownProtectionEx
+    ExAcquireSpinLockExclusive
+    ExAcquireSpinLockExclusiveAtDpcLevel
+    ExAcquireSpinLockShared
+    ExAcquireSpinLockSharedAtDpcLevel
+    ExAllocateCacheAwareRundownProtection
     ExAllocatePool
     ExAllocatePool2
     ExAllocatePoolWithTag
     ExAllocatePoolZero
+    ExCreateCallback
     ExDeleteResourceLite
     ExEnumHandleTable
     ExEventObjectType=ExEventType DATA
     ExEventType DATA
+    ExFreeCacheAwareRundownProtection
     ExFreePool
     ExFreePoolWithTag
     ExGetPreviousMode
@@ -27,21 +42,54 @@ EXPORTS
     ExInitializePool
     ExInitializePushLock
     ExInitializeResourceLite
+    ExInitializeRundownProtection
+    ExInitializeRundownProtectionCacheAware
     ExInitializeTimeZone
+    ExLocalTimeToSystemTime
     ExMutantType DATA
+    ExNotifyCallback
     ExQueryPoolUsage
+    ExQueueWorkItem
+    ExReInitializeRundownProtection
+    ExReInitializeRundownProtectionCacheAware
+    ExRegisterCallback
     ExReleaseFastMutex
     ExReleaseFastMutexUnsafe
+    ExReleasePushLockEx
+    ExReleasePushLockExclusiveEx
+    ExReleasePushLockSharedEx
     ExReleaseResourceLite
+    ExReleaseRundownProtection
+    ExReleaseRundownProtectionCacheAware
+    ExReleaseRundownProtectionCacheAwareEx
+    ExReleaseRundownProtectionEx
+    ExReleaseSpinLockExclusive
+    ExReleaseSpinLockExclusiveFromDpcLevel
+    ExReleaseSpinLockShared
+    ExReleaseSpinLockSharedFromDpcLevel
+    ExRundownCompleted
+    ExRundownCompletedCacheAware
     ExSetFirmwareEnvironmentVariable
     ExReleaseTimerResolution
     ExSemaphoreObjectType=ExSemaphoreType DATA
     ExSemaphoreType DATA
+    ExSizeOfRundownProtectionCacheAware
+    ExSystemTimeToLocalTime
     ExTimerType DATA
+    ExTryAcquirePushLockExclusiveEx
+    ExTryAcquirePushLockSharedEx
+    ExTryAcquireSpinLockExclusiveAtDpcLevel
+    ExTryAcquireSpinLockSharedAtDpcLevel
+    ExTryConvertSharedSpinLockExclusive
+    ExTryToAcquireFastMutex
+    ExUnregisterCallback
+    ExWaitForRundownProtectionRelease
+    ExWaitForRundownProtectionReleaseCacheAware
     ExWaitHandles
     ExWaitHandlesAndObject
     ExfAcquirePushLockExclusive
     ExfAcquirePushLockShared
+    ExfReleasePushLock
     ExfReleasePushLockExclusive
     ExfReleasePushLockShared
     ExfUnblockPushLock
@@ -68,6 +116,8 @@ EXPORTS
     FsNotifyInitialize
     FsNotifyRename
     FsNotifyReport
+    FsRtlQueryKernelEaFile
+    FsRtlSetKernelEaFile
     FsWbAnyMapped
     FsWbClose
     FsWbFlushAll
@@ -86,6 +136,7 @@ EXPORTS
     HalBootInfo DATA
     HalCounterToHns
     HalDisarmTimer
+    HalDispatchTable DATA
     HalEndOfInterrupt
     HalHnsToCounter
     HalHypercall
@@ -103,64 +154,130 @@ EXPORTS
     HalPanic
     HalPhysicalOf
     HalPhysmap
+    HalPrivateDispatchTable DATA
     HalReadCounter
     HalRomEntry
     HalRomFind
     HalRomPhysical
     HalSendIpi
     HalSendIpiMask
+    IoAcquireCancelSpinLock
+    IoAcquireVpbSpinLock
     IoAllocateIrp
     IoAllocateMdl
+    IoAllocateWorkItem
     IoAttachDeviceToDeviceStack
+    IoAttachDeviceToDeviceStackSafe
     IoBuildDeviceIoControlRequest
     IoBuildSynchronousFsdRequest
+    IoCallDriver=IofCallDriver
+    IoCompleteRequest=IofCompleteRequest
     IoCompletionObjectType DATA
     IoCreateDevice
     IoCreateDriver
     IoCreateFile
+    IoCreateFileEx
+    IoCreateNotificationEvent
     IoCreateSymbolicLink
+    IoCreateSynchronizationEvent
     IoDeleteDevice
     IoDeleteSymbolicLink
     IoDetachDevice
     IoDeviceObjectType DATA
     IoDriverObjectType DATA
+    IoEnumerateDeviceObjectList
     IoFileObjectType=IoFileObjectTypeObject DATA
     IoFileObjectTypeObject DATA
     IoFreeIrp
     IoFreeMdl
+    IoFreeWorkItem
     IoGetAttachedDevice
+    IoGetAttachedDeviceReference
     IoGetCurrentProcess
+    IoGetDeviceAttachmentBaseRef
     IoGetDeviceObjectPointer
+    IoGetDeviceProperty
     IoGetFileWindow
     IoGetFileWindowEx
+    IoGetInitialStack
+    IoGetLowerDeviceObject
     IoGetRelatedDeviceObject
+    IoGetRequestorProcess
+    IoGetRequestorProcessId
+    IoGetRequestorSessionId
     IoGetRomFile
+    IoGetStackLimits
     IoGetTopLevelIrp
     IoInitialize
+    IoInitializeWorkItem
+    IoIs32bitProcess
+    IoIsSystemThread
+    IoIsWdmVersionAvailable
     IoQueryFileDosDeviceName
+    IoQueryFileInformation
     IoQueryFileSize
+    IoQueueWorkItem
+    IoQueueWorkItemEx
     IoReadFileObject
+    IoRegisterLastChanceShutdownNotification
+    IoRegisterShutdownNotification
+    IoReleaseCancelSpinLock
     IoReleaseFileWindow
+    IoReleaseVpbSpinLock
     IoRenameFileObject
     IoSetTopLevelIrp
+    IoSizeofWorkItem
     IoThreadToProcess
+    IoTryQueueWorkItem
+    IoUninitializeWorkItem
+    IoUnregisterShutdownNotification
+    IoWithinStackLimits
     IofCallDriver
     IofCompleteRequest
+    KdChangeOption
+    KdDebuggerEnabled DATA
+    KdDebuggerNotPresent DATA
+    KdDisableDebugger
+    KdEnableDebugger
+    KdEnteredDebugger DATA
+    KdPollBreakIn
+    KdRefreshDebuggerNotPresent
     KeAcquireGuardedMutex
+    KeAcquireInStackQueuedSpinLock
+    KeAcquireInStackQueuedSpinLockAtDpcLevel
+    KeAcquireInStackQueuedSpinLockForDpc
+    KeAcquireInStackQueuedSpinLockRaiseToSynch
+    KeAcquireQueuedSpinLock
+    KeAcquireQueuedSpinLockRaiseToSynch
     KeAcquireSpinLockAtDpcLevel
+    KeAcquireSpinLockForDpc
     KeAcquireSpinLockRaiseToDpc
+    KeAcquireSpinLockRaiseToSynch
     KeAddSystemServiceTable
+    KeAlertThread
+    KeAreAllApcsDisabled
+    KeAreApcsDisabled
     KeBugCheck
     KeBugCheckEx
     KeCancelTimer
+    KeCapturePersistentThreadState
     KeClearEvent
     KeDelayExecutionThread
+    KeDeregisterBugCheckReasonCallback
     KeEnterCriticalRegion
     KeEnterGuardedRegion
+    KeExpandKernelStackAndCallout
+    KeExpandKernelStackAndCalloutEx
+    KeFlushQueuedDpcs
+    KeGenericCallDpc
     KeGetCurrentIrql
+    KeGetCurrentNodeNumber
     KeGetCurrentProcessorNumber
+    KeGetCurrentProcessorNumberEx
     KeGetCurrentThread
     KeGetPreviousMode
+    KeGetProcessorIndexFromNumber
+    KeGetProcessorNumberFromIndex
     KeInitializeApc
     KeInitializeDpc
     KeInitializeEvent
@@ -168,38 +285,93 @@ EXPORTS
     KeInitializeMutant
     KeInitializeMutex
     KeInitializeSemaphore
+    KeInitializeThreadedDpc
     KeInitializeTimer
     KeInitializeTimerEx
     KeInsertQueueApc
     KeInsertQueueDpc
+    KeIpiGenericCall
+    KeIsAttachedProcess
+    KeIsExecutingDpc
     KeLeaveCriticalRegion
     KeLeaveGuardedRegion
     KeLowerIrql
+    KeNumberProcessors DATA
     KePulseEvent
+    KeQueryActiveGroupCount
+    KeQueryActiveProcessorCount
+    KeQueryActiveProcessorCountEx
+    KeQueryActiveProcessors
+    KeQueryGroupAffinity
+    KeQueryHighestNodeNumber
     KeQueryInterruptTime
+    KeQueryInterruptTimePrecise
+    KeQueryMaximumGroupCount
+    KeQueryMaximumProcessorCount
+    KeQueryMaximumProcessorCountEx
+    KeQueryNodeActiveAffinity
     KeQueryPerformanceCounter
+    KeQueryPriorityThread
     KeQuerySystemTime
+    KeQuerySystemTimePrecise
     KeQueryTickCount
     KeQueryTimeIncrement
+    KeQueryUnbiasedInterruptTime
+    KeQueryUnbiasedInterruptTimePrecise
     KeRaiseIrqlToDpcLevel
     KeReadStateEvent
+    KeReadStateMutant
+    KeReadStateMutex=KeReadStateMutant
+    KeReadStateSemaphore
     KeReadStateTimer
+    KeRegisterBugCheckReasonCallback
     KeRegisterSystemServices
     KeReleaseGuardedMutex
+    KeReleaseInStackQueuedSpinLock
+    KeReleaseInStackQueuedSpinLockForDpc
+    KeReleaseInStackQueuedSpinLockFromDpcLevel
     KeReleaseMutant
     KeReleaseMutex
+    KeReleaseQueuedSpinLock
     KeReleaseSemaphore
     KeReleaseSpinLock
+    KeReleaseSpinLockForDpc
     KeReleaseSpinLockFromDpcLevel
     KeRemoveQueueDpc
     KeResetEvent
+    KeRestoreFloatingPointState
+    KeRevertToUserAffinityThread
+    KeRevertToUserAffinityThreadEx
+    KeRevertToUserGroupAffinityThread
+    KeSaveFloatingPointState
+    KeSetActualBasePriorityThread
+    KeSetAffinityThread
+    KeSetBasePriorityThread
     KeSetEvent
+    KeSetIdealProcessorThread
+    KeSetImportanceDpc
+    KeSetPriorityThread
+    KeSetSystemAffinityThread
+    KeSetSystemAffinityThreadEx
+    KeSetSystemGroupAffinityThread
+    KeSetTargetProcessorDpc
+    KeSetTargetProcessorDpcEx
     KeSetTimer
     KeSetTimerEx
+    KeSignalCallDpcDone
+    KeSignalCallDpcSynchronize
     KeStackAttachProcess
+    KeStallExecutionProcessor
+    KeTestAlertThread
+    KeTestSpinLock
+    KeTryToAcquireGuardedMutex
+    KeTryToAcquireQueuedSpinLock
+    KeTryToAcquireQueuedSpinLockRaiseToSynch
+    KeTryToAcquireSpinLockAtDpcLevel
     KeUnstackDetachProcess
     KeUserModeCallback
     KeWaitForMultipleObjects
+    KeWaitForMutexObject=KeWaitForSingleObject
     KeWaitForSingleObject
     KfRaiseIrql
     MimeCameraEvent @6 NONAME
@@ -218,6 +390,12 @@ EXPORTS
     MimeFsRomSecurity @17 NONAME
     MimeFsSecurityChanged @18 NONAME
     MimeFsStoreSecurity @19 NONAME
+    MimeRandomBytes @43 NONAME
+    MmAllocateContiguousMemorySpecifyCache
+    MmAllocateMappingAddress
+    MmAllocateMappingAddressEx
+    MmAllocatePagesForMdl
+    MmAllocatePagesForMdlEx
     MmCopyMemory
     MmCreatePhysicalSection @20 NONAME
     MimePadEvent @21 NONAME
@@ -253,16 +431,20 @@ EXPORTS
     MmCopyToProcessFast
     MmCopyVirtualMemory
     MmCreateAddressSpace
+    MmCreateSection
     MmCreateSharedSection
     MmDeleteAddressSpace
     MmDiscardIdle
     MmFastFault
     MmFreeContiguous
     MmFreeContiguousMemory
+    MmFreeContiguousMemorySpecifyCache
     MmFreeContiguousPages
     MmFreeKernelStack
+    MmFreeMappingAddress
     MmFreePage
     MmFreePages
+    MmFreePagesFromMdl
     MmFreePagesQuiet
     MmFreeSystemVa
     MmFreeZeroedPagesQuiet
@@ -271,24 +453,73 @@ EXPORTS
     MmGetFreePages
     MmGetPeakCommittedPages
     MmGetPhysicalAddress
+    MmGetPhysicalMemoryRanges
+    MmGetPhysicalMemoryRangesEx
+    MmGetPhysicalMemoryRangesEx2
     MmGetSystemRoutineAddress
     MmGetTotalPages
+    MmGetVirtualForPhysical
     MmInitialize
     MmIsAddressValid
+    MmIsNonPagedSystemAddressValid
     MmLoadSystemImage
     MmMapIoSpace
     MmMapIoSpaceEx
+    MmMapLockedPagesWithReservedMapping
+    MmMapMemoryDumpMdl
+    MmMapMemoryDumpMdlEx
     MmMapPagesInSystem
+    MmMapViewOfSection
     MmMapWritableSection
     MmMapSharedSectionUser
     MmMapReadOnlySection
     MmCreateReservedSection
     ExRegisterCsrServerDll
+    MmUnmapReservedMapping
+    ObDereferenceObject=ObfDereferenceObject
+    ObDereferenceObjectDeferDeleteWithTag=ObDereferenceObjectDeferDelete
+    ObFindHandleForObject
+    ObIsKernelHandle
+    ObReferenceObjectByHandleWithTag
+    ObReferenceObjectByPointerWithTag=ObReferenceObjectByPointer
+    ObfDereferenceObjectWithTag=ObfDereferenceObject
+    ObfReferenceObjectWithTag=ObfReferenceObject
+    PoCallDriver=IofCallDriver
+    PoStartNextPowerIrp
+    PsDereferencePrimaryToken
+    PsGetCurrentProcessSessionId
+    PsGetCurrentProcessWin32Process
+    PsGetCurrentProcessWow64Process
+    PsGetCurrentThreadPreviousMode
+    PsGetCurrentThreadProcess
+    PsGetCurrentThreadProcessId
+    PsGetCurrentThreadStackBase
+    PsGetCurrentThreadStackLimit
+    PsGetProcessActiveThreadCount
+    PsGetProcessCreateTimeQuadPart
+    PsGetProcessDebugPort
+    PsGetProcessExitProcessCalled
+    PsGetProcessJob
+    PsGetProcessPriorityClass
+    PsGetProcessProtection
+    PsGetProcessSectionBaseAddress
+    PsGetProcessSequenceNumber
+    PsGetProcessSignatureLevel
+    PsGetThreadCreateTime
+    PsGetThreadExitStatus
+    PsGetVersion
+    PsIsProcessBeingDebugged
+    PsIsProtectedProcess
+    PsIsProtectedProcessLight
+    PsIsSystemProcess
+    PsIsSystemThread
+    PsIsThreadImpersonating
+    PsLookupProcessThreadByCid
     PsQueryNtUserPfn
     PsQuerySubsystemIds
     MmMapViewInSystemSpace
     MmQueryVmCounters
-    MmSectionObjectType DATA
+    MmSectionObjectType=MmSectionType DATA
     MmSectionType DATA
     MmSetProcessCallbackTable
     MmUnmapIoSpace
@@ -568,12 +799,15 @@ EXPORTS
     PsLookupThreadByThreadId
     PsProcessType=PsProcessTypeObject DATA
     PsProcessTypeObject DATA
+    PsReferencePrimaryToken
+    PsReferenceProcessFilePointer
     PsReferenceProcessHandle
     PsReferenceThreadHandle
     PsReleaseProcessExitSynchronization
     PsRemoveCreateThreadNotifyRoutine
     PsRemoveLoadImageNotifyRoutine
     PsResumeProcess
+    PsSetContextThread
     PsSetCreateProcessNotifyRoutine
     PsSetCreateProcessNotifyRoutineEx
     PsSetCreateThreadNotifyRoutine
@@ -592,6 +826,7 @@ EXPORTS
     PsWin32ShutdownProcess
     PsWin32ThreadCallout
     PsWin32TimeChange
+    PsWow64GetProcessMachine
     RtlAbsoluteToSelfRelativeSD
     RtlAddAccessAllowedAce
     RtlAddAccessAllowedAceEx
@@ -616,6 +851,11 @@ EXPORTS
     RtlAppendUnicodeToString
     RtlAreAllAccessesGranted
     RtlAreAnyAccessesGranted
+    RtlAreBitsClear
+    RtlAreBitsSet
+    RtlClearAllBits
+    RtlClearBits
+    RtlCompareMemory
     RtlCompareUnicodeString
     RtlCompareUnicodeStrings
     RtlConvertToAutoInheritSecurityObject
@@ -630,10 +870,14 @@ EXPORTS
     RtlDeleteAce
     RtlDeleteSecurityObject
     RtlDowncaseUnicodeChar
+    RtlDuplicateUnicodeString
+    RtlEnumerateGenericTableWithoutSplaying
     RtlEqualPrefixSid
     RtlEqualSid
     RtlEqualUnicodeString
     RtlFindAceByType
+    RtlFindClearBits
+    RtlFindClearBitsAndSet
     RtlFirstFreeAce
     RtlFreeAnsiString
     RtlFreeSid
@@ -651,11 +895,13 @@ EXPORTS
     RtlGetVersion
     RtlHashUnicodeString
     RtlIdentifierAuthoritySid
+    RtlImageDirectoryEntryToData
     RtlImageNtHeader
     RtlInitAnsiString
     RtlInitString
     RtlInitUnicodeString
     RtlInitUnicodeStringEx
+    RtlInitializeBitMap
     RtlInitializeSid
     RtlInitializeSidEx
     RtlIntegerToUnicodeString
@@ -670,7 +916,9 @@ EXPORTS
     RtlMapSecurityErrorToNtStatus
     RtlMultiByteToUnicodeN
     RtlNormalizeSecurityDescriptor
+    RtlNumberOfSetBits
     RtlOwnerAcesPresent
+    RtlPcToFileHeader
     RtlPrefixUnicodeString
     RtlQueryInformationAcl
     RtlQuerySecurityObject
@@ -678,7 +926,9 @@ EXPORTS
     RtlReplaceSidInSd
     RtlSelfRelativeToAbsoluteSD
     RtlSelfRelativeToAbsoluteSD2
+    RtlSetAllBits
     RtlSetAttributesSecurityDescriptor
+    RtlSetBits
     RtlSetControlSecurityDescriptor
     RtlSetDaclSecurityDescriptor
     RtlSetGroupSecurityDescriptor
@@ -694,9 +944,12 @@ EXPORTS
     RtlSidHashInitialize
     RtlSidHashLookup
     RtlSidIsHigherLevel
+    RtlStringFromGUID
     RtlSubAuthorityCountSid
     RtlSubAuthoritySid
+    RtlTestBit
     RtlTestProtectedAccess
+    RtlTimeToTimeFields
     RtlUTF8ToUnicodeN
     RtlUnicodeStringToAnsiSize
     RtlUnicodeStringToAnsiString
@@ -712,6 +965,8 @@ EXPORTS
     RtlWalkFrameChain
     SeAccessCheckRequired
     SeCheckAccess
+    SeLocateProcessImageName
+    SeRegisterImageVerificationCallback
     SeSdAddInheritedLabel
     SeSdAllocate
     SeSdAppendAllowAce
@@ -738,6 +993,7 @@ EXPORTS
     SeThreadHasPrivilege
     SeThreadIntegrityRid
     SeTokenObjectType DATA
+    SeUnregisterImageVerificationCallback
     SharedUserData DATA
     ZwAllocateVirtualMemory
     ZwClose
@@ -750,6 +1006,7 @@ EXPORTS
     ZwDeviceIoControlFile
     ZwEnumerateKey
     ZwEnumerateValueKey
+    ZwFlushBuffersFile
     ZwFlushKey
     ZwFreeVirtualMemory
     ZwMapViewOfSection
@@ -778,37 +1035,47 @@ EXPORTS
     ZwWriteFile
     __chkstk
     _snprintf
+    _snprintf_s
     _snwprintf
     _stricmp
     _strnicmp
     _vsnprintf
+    _vsnprintf_s
     _vsnwprintf
     _wcsicmp
     _wcslwr
     _wcsnicmp
+    bsearch
     memcmp
     memcpy
     memmove
     memset
+    qsort
     strcat
     strchr
     strcmp
     strcpy
+    strcpy_s
     strlen
     strncmp
     strncpy
+    strncpy_s
     strnlen
     strrchr
     strstr
+    swprintf_s
     tolower
     toupper
     towlower
     towupper
     vDbgPrintEx
+    vswprintf_s
     wcscat
+    wcscat_s
     wcschr
     wcscmp
     wcscpy
+    wcscpy_s
     wcslen
     wcsncat
     wcsncmp

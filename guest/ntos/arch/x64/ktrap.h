@@ -53,17 +53,19 @@
 /* KPCR fields, see ntos.h. */
 #define KPCR_USER_RSP 0x10
 #define KPCR_SELF 0x18
-#define KPCR_KERNEL_RSP 0x28
 #define KPCR_TSS 0x08
 #define KPCR_IRQL 0x50
-#define KPCR_USER_MODE 0x51
-#define KPCR_IDLE_SLEEPING 0x52
-#define KPCR_FLUSH_PENDING 0x53
-#define KPCR_FLUSH_ACK 0x54
+#define KPCR_KERNEL_RSP 0x80
+#define KPCR_USER_MODE 0x88
+#define KPCR_IDLE_SLEEPING 0x89
+#define KPCR_FLUSH_PENDING 0x8A
+#define KPCR_FLUSH_ACK 0x8B
+#define KPCR_GENERIC_PENDING 0x98
 #define KPCR_PRCB 0x180
-#define KPCR_NUMBER (KPCR_PRCB + 0x00)
+#define KPCR_NUMBER (KPCR_PRCB + 0x24)
 #define KPCR_CURRENT_THREAD (KPCR_PRCB + 0x08)
-#define KPCR_DEFERRED_IPIS (KPCR_PRCB + 0x90)
+#define KPCR_DEFERRED_IPIS (KPCR_PRCB + 0xCF00 + 0x70)
+#define KTHREAD_FOREIGN_KEPT 0x7FC
 
 /*
  * words of KiKernelLock. the lock word and its sleepers have a cache line to themselves: the waiters read it while
@@ -93,6 +95,7 @@
 #define KI_VECTOR_CLOCK 0xD1   /* the local apic timer */
 #define KI_VECTOR_IPI 0xE1     /* reschedule and leave user mode */
 #define KI_VECTOR_FLUSH 0xE2   /* flush user translations, without the kernel lock */
+#define KI_VECTOR_GENERIC 0xE3 /* join a KeIpiGenericCall, without the kernel lock */
 #define KI_VECTOR_SPURIOUS 0xFF
 
 /* the hypercall port: rax = number, rdi, rsi, rdx, r10, r8, r9 = arguments. */

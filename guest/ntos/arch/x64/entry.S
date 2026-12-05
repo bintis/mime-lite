@@ -8,9 +8,11 @@
  */
 #include "ktrap.h"
 
-    .text
-
-/* KiSystemStartup(MimeBootInfo *boot): rcx = boot information, on the boot stack, interrupts off. */
+/*
+ * KiSystemStartup(MimeBootInfo *boot): rcx = boot information, on the boot stack, interrupts off. windows has the
+ * entry of its kernel in PAGELK.
+ */
+    .section PAGELK,"xr"
     .globl  KiSystemStartup
     .p2align 4
 KiSystemStartup:
@@ -28,6 +30,8 @@ KiSystemStartup:
     call    KiInitializeKernel
 1:  hlt
     jmp     1b
+
+    .text
 
 /* KiSecondaryStartup(PKPCR pcr): rcx = pcr, started by the host with the stack set and interrupts off. */
     .globl  KiSecondaryStartup
@@ -73,12 +77,17 @@ KiAcquireKernelLock:
     je      4f
 2:  movl    $LOCK_SPINS, %r10d
 3:  pause
+    cmpb    $0, %gs:KPCR_GENERIC_PENDING
+    jne     7f
     movl    (%r8), %eax
     testb   $1, %al
     jz      6f
     decl    %r10d
     jnz     3b
     jmp     2b                  /* pure spin: the word wait hypercall is suspect under contention */
+    /* the holder waits for this processor in a KeIpiGenericCall. */
+7:  call    KiGenericJoin
+    jmp     2b
     lock incl LOCK_SLEEPERS(%r8)
     movl    (%r8), %eax
     testb   $1, %al
@@ -175,6 +184,82 @@ KiFlushIpi:
     popq    %rcx
     popq    %rax
     iretq
+
+/*
+ * a processor joins a KeIpiGenericCall here, from its interrupt or from a spin with interrupts off, see
+ * KiJoinGenericCall. the routine is a driver's, which may use any register, so everything the caller of a spin may
+ * hold is kept: the volatile registers and the extended state, in the processor's own area.
+ */
+#define KPCR_GENERIC_XSAVE 0xA0
+
+    .globl  KiGenericJoin
+    .p2align 4
+KiGenericJoin:
+    pushq   %rax
+    pushq   %rcx
+    pushq   %rdx
+    pushq   %r8
+    pushq   %r9
+    pushq   %r10
+    pushq   %r11
+    movq    %gs:KPCR_GENERIC_XSAVE, %r8
+    testq   %r8, %r8
+    jz      1f
+    movl    KiXsaveMask(%rip), %eax
+    movl    KiXsaveMask+4(%rip), %edx
+    xsave64 (%r8)
+    /* the callers come with any alignment. */
+1:  pushq   %rbx
+    movq    %rsp, %rbx
+    andq    $-16, %rsp
+    subq    $32, %rsp
+    call    KiJoinGenericCall
+    movq    %rbx, %rsp
+    popq    %rbx
+    movq    %gs:KPCR_GENERIC_XSAVE, %r8
+    testq   %r8, %r8
+    jz      2f
+    movl    KiXsaveMask(%rip), %eax
+    movl    KiXsaveMask+4(%rip), %edx
+    xrstor64 (%r8)
+2:  popq    %r11
+    popq    %r10
+    popq    %r9
+    popq    %r8
+    popq    %rdx
+    popq    %rcx
+    popq    %rax
+    ret
+
+/* the interrupt of a KeIpiGenericCall, taken without the kernel lock the caller holds. */
+    .globl  KiGenericIpi
+    .p2align 4
+KiGenericIpi:
+    testb   $RPL_USER, 8(%rsp)          /* the interrupted code segment, above rip */
+    jz      1f
+    swapgs
+1:  subq    $8, %rsp
+    call    KiGenericJoin
+    pushq   %rax
+    pushq   %rcx
+    pushq   %rdx
+    cmpb    $0, HalApicMemory(%rip)
+    jne     3f
+    xorl    %eax, %eax
+    xorl    %edx, %edx
+    movl    $0x80B, %ecx                /* the end of the interrupt, MSR_X2APIC_EOI */
+    wrmsr
+    jmp     4f
+3:  movabsq $KTRAP_APIC_EOI, %rax
+    movl    $0, (%rax)
+4:  popq    %rdx
+    popq    %rcx
+    popq    %rax
+    addq    $8, %rsp
+    testb   $RPL_USER, 8(%rsp)
+    jz      2f
+    swapgs
+2:  iretq
 
 .macro SAVE_GPRS
     movq    %rax, KTRAP_RAX(%rsp)
@@ -381,6 +466,37 @@ KiFastUserFailed:
     xorl    %eax, %eax
     ret
 
+/*
+ * KiSystemServiceRepeat: windows' service table lookup sequence in .text, referencing KeServiceDescriptorTable,
+ * KeServiceDescriptorTableShadow and KeServiceDescriptorTableFilter.
+ */
+    .globl  KiSystemServiceRepeat
+    .p2align 4
+KiSystemServiceRepeat:
+    movl.s  %eax, %edi
+    shrl    $7, %edi
+    andl    $0x20, %edi
+    andl    $0xfff, %eax
+    leaq    KeServiceDescriptorTable(%rip), %r10
+    leaq    KeServiceDescriptorTableShadow(%rip), %r11
+    testl   $0x80, 0x78(%rbx)
+    je      1f
+    testl   $0x200000, 0x78(%rbx)
+    je      2f
+    leaq    KeServiceDescriptorTableFilter(%rip), %r11
+2:  movq.s  %r11, %r10
+1:  cmpl    0x10(%r10,%rdi), %eax
+    jae     3f
+    movq    (%r10,%rdi), %r10
+    movslq  (%r10,%rax,4), %r11
+    movq.s  %r11, %rax
+    sarq    $4, %r11
+    .byte   0x4d, 0x03, 0xd3
+    movq.s  %r10, %rax
+    ret
+3:  xorl    %eax, %eax
+    ret
+
 /* there is no 32-bit system call: it ends the process like an illegal instruction. */
     .globl  KiSystemCall32
     .p2align 4
@@ -566,7 +682,10 @@ KiTrapCommon:
     movq    %rcx, KTRAP_RIP(%rbx)
     movq    %rbx, %rsp
     jmp     KiExceptionExit
-6:  cmpb    $0, %gs:KPCR_IDLE_SLEEPING
+    /* a routine of KeIpiGenericCall runs at IPI_LEVEL while its caller holds the kernel lock, so traps in it must not wait for the lock. */
+6:  cmpb    $2, %gs:KPCR_IRQL           /* DISPATCH_LEVEL */
+    ja      3f
+    cmpb    $0, %gs:KPCR_IDLE_SLEEPING
     je      10f
     movq    KTRAP_VECTOR(%rbx), %rax
     cmpq    $KI_VECTOR_CLOCK, %rax

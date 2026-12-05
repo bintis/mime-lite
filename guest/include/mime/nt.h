@@ -611,6 +611,7 @@ typedef enum _FILE_INFORMATION_CLASS {
     FileIoCompletionNotificationInformation = 41,
     FileHardLinkInformation = 46,
     FileStandardLinkInformation = 54,
+    FileVolumeNameInformation = 58,
     FileIdInformation = 59,
     FileDispositionInformationEx = 64,
     FileRenameInformationEx = 65,
@@ -1126,6 +1127,7 @@ typedef enum _MODE {
 #define IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA 0x0020
 #define IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE 0x0040
 #define IMAGE_DLLCHARACTERISTICS_NX_COMPAT 0x0100
+#define IMAGE_DLLCHARACTERISTICS_GUARD_CF 0x4000
 
 #define IMAGE_SCN_CNT_CODE 0x00000020
 #define IMAGE_SCN_CNT_INITIALIZED_DATA 0x00000040
@@ -1746,6 +1748,19 @@ typedef struct _RTL_BALANCED_NODE {
     struct _RTL_BALANCED_NODE *Children[2];
     ULONG_PTR ParentValue;
 } RTL_BALANCED_NODE, *PRTL_BALANCED_NODE;
+
+/* the low bit of Min tells the tree encodes its links, each one xored with the address that holds it. */
+typedef struct _RTL_RB_TREE {
+    PRTL_BALANCED_NODE Root;
+    union {
+        UCHAR Encoded : 1;
+        PRTL_BALANCED_NODE Min;
+    };
+} RTL_RB_TREE, *PRTL_RB_TREE;
+
+typedef struct _RTL_AVL_TREE {
+    PRTL_BALANCED_NODE Root;
+} RTL_AVL_TREE, *PRTL_AVL_TREE;
 
 #define LDRP_IMAGE_DLL 0x00000004
 #define LDRP_ENTRY_PROCESSED 0x00004000

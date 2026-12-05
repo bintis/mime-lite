@@ -1,4 +1,7 @@
 #include "../../ntos.h"
+#include "ktrap.h"
+
+MIME_STATIC_ASSERT(offsetof(KTHREAD, ForeignKept) == KTHREAD_FOREIGN_KEPT, "KTHREAD_FOREIGN_KEPT");
 
 /*
  * drivers mime did not build, those of other makers: their imports of mime's code go through a stub per export.
@@ -170,6 +173,11 @@ ULONG64 KiForeignEnter(ULONG64 *to, const ULONG64 *from)
     ULONG64 s = KiDisableInterrupts();
     PKPCR pcr = KeGetPcr();
     ULONG64 took = 0;
+    /* a routine of a generic call runs above dispatch level on every processor while its caller holds the lock. */
+    if (pcr->Irql > DISPATCH_LEVEL && KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number) {
+        KiRestoreInterrupts(s);
+        return 0;
+    }
     if (KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number) {
         pcr->UserMode = 0;
         KiAcquireKernelLock();
@@ -252,13 +260,16 @@ void KiForeignRestore(PCONTEXT context)
     while (thread->ForeignCount && thread->ForeignCount <= RTL_NUMBER_OF(thread->ForeignFrames) &&
            thread->ForeignFrames[thread->ForeignCount - 1] < context->Rsp)
         thread->ForeignCount--;
-    if (!thread->ForeignCount && KiIsForeignCode(context->Rip) && KiKernelLock[KI_LOCK_OWNER] == pcr->Prcb.Number &&
-        pcr->Irql < DISPATCH_LEVEL && (context->EFlags & 0x200)) {
-        thread->ForeignKept = FALSE;
-        if (pcr->FlushPending)
-            KiSettleTlbFlush();
-        __atomic_store_n(&pcr->UserMode, 1, __ATOMIC_SEQ_CST);
-        KiReleaseKernelLock();
+    if (!thread->ForeignCount && KiIsForeignCode(context->Rip) && KiKernelLock[KI_LOCK_OWNER] == pcr->Prcb.Number) {
+        if (pcr->Irql < DISPATCH_LEVEL && (context->EFlags & 0x200)) {
+            thread->ForeignKept = FALSE;
+            if (pcr->FlushPending)
+                KiSettleTlbFlush();
+            __atomic_store_n(&pcr->UserMode, 1, __ATOMIC_SEQ_CST);
+            KiReleaseKernelLock();
+        } else {
+            thread->ForeignKept = TRUE;
+        }
     }
     KiRestoreInterrupts(s);
 }

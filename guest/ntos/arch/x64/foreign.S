@@ -17,6 +17,9 @@ KiForeignCall:
     movl    %gs:KPCR_NUMBER, %r10d
     cmpl    %r10d, KiKernelLock+LOCK_OWNER(%rip)
     jne     KiForeignCallLocked
+    movq    %gs:KPCR_CURRENT_THREAD, %r10
+    cmpb    $0, KTHREAD_FOREIGN_KEPT(%r10)
+    jne     KiForeignCallLocked
 1:  jmpq    *(%r11)
 
 /*
