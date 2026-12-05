@@ -11,21 +11,58 @@ NTKERNELAPI extern MimeBootInfo *HalBootInfo;
 #define KEY_QUERY_VALUE 0x0001
 #endif
 
+#define KMTQAITYPE_UMDRIVERPRIVATE 0
 #define KMTQAITYPE_UMDRIVERNAME 1
 #define KMTQAITYPE_GETSEGMENTSIZE 3
+#define KMTQAITYPE_ADAPTERGUID 4
+#define KMTQAITYPE_FLIPQUEUEINFO 5
 #define KMTQAITYPE_ADAPTERADDRESS 6
 #define KMTQAITYPE_ADAPTERREGISTRYINFO 8
+#define KMTQAITYPE_CURRENTDISPLAYMODE 9
 #define KMTQAITYPE_CHECKDRIVERUPDATESTATUS 11
+#define KMTQAITYPE_VIRTUALADDRESSINFO 12
 #define KMTQAITYPE_DRIVERVERSION 13
 #define KMTQAITYPE_ADAPTERTYPE 15
+#define KMTQAITYPE_OUTPUTDUPLCONTEXTSCOUNT 16
+#define KMTQAITYPE_WDDM_1_2_CAPS 17
 #define KMTQAITYPE_UMD_DRIVER_VERSION 18
+#define KMTQAITYPE_DIRECTFLIP_SUPPORT 19
+#define KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT 20
+#define KMTQAITYPE_WDDM_1_3_CAPS 22
+#define KMTQAITYPE_MULTIPLANEOVERLAY_HUD_SUPPORT 23
+#define KMTQAITYPE_WDDM_2_0_CAPS 24
 #define KMTQAITYPE_NODEMETADATA 25
+#define KMTQAITYPE_XBOX 27
+#define KMTQAITYPE_INDEPENDENTFLIP_SUPPORT 28
 #define KMTQAITYPE_PHYSICALADAPTERCOUNT 30
 #define KMTQAITYPE_PHYSICALADAPTERDEVICEIDS 31
+#define KMTQAITYPE_DRIVERCAPS_EXT 32
+#define KMTQAITYPE_QUERY_GPUMMU_CAPS 34
+#define KMTQAITYPE_MULTIPLANEOVERLAY_SECONDARY_SUPPORT 38
+#define KMTQAITYPE_INDEPENDENTFLIP_SECONDARY_SUPPORT 39
+#define KMTQAITYPE_PANELFITTER_SUPPORT 40
+#define KMTQAITYPE_GETSEGMENTGROUPSIZE 42
+#define KMTQAITYPE_MPO3DDI_SUPPORT 43
+#define KMTQAITYPE_HWDRM_SUPPORT 44
+#define KMTQAITYPE_MPOKERNELCAPS_SUPPORT 45
+#define KMTQAITYPE_MULTIPLANEOVERLAY_STRETCH_SUPPORT 46
+#define KMTQAITYPE_KMD_DRIVER_VERSION 49
+#define KMTQAITYPE_ADAPTERGUID_RENDER 52
+#define KMTQAITYPE_ADAPTERADDRESS_RENDER 53
+#define KMTQAITYPE_CHECKDRIVERUPDATESTATUS_RENDER 55
 #define KMTQAITYPE_DRIVERVERSION_RENDER 56
+#define KMTQAITYPE_ADAPTERTYPE_RENDER 57
+#define KMTQAITYPE_WDDM_2_7_CAPS 58
+#define KMTQAITYPE_HYBRID_DLIST_DLL_SUPPORT 60
 #define KMTQAITYPE_NODEPERFDATA 61
 #define KMTQAITYPE_ADAPTERPERFDATA 62
+#define KMTQAITYPE_WDDM_2_9_CAPS 65
 #define KMTQAITYPE_DRIVER_DESCRIPTION 66
+#define KMTQAITYPE_CROSSADAPTERRESOURCE_SUPPORT 67
+#define KMTQAITYPE_WDDM_3_0_CAPS 68
+#define KMTQAITYPE_WDDM_3_1_CAPS 71
+#define KMTQAITYPE_WDDM_3_2_CAPS 74
+#define KMTQAITYPE_ADAPTER_UNIQUE_GUID 75
 
 /* D3DKMT_ADAPTERTYPE. */
 #define ADAPTER_RENDER 0x1
@@ -175,6 +212,51 @@ static BOOLEAN lookup(UINT handle, KMT_ADAPTER *out)
         return FALSE;
     *out = list[index];
     return TRUE;
+}
+
+BOOLEAN KmtLookupAdapter(UINT handle, LUID *luid, ULONG *type, ULONG64 *dedicated)
+{
+    KMT_ADAPTER a;
+    if (!lookup(handle, &a))
+        return FALSE;
+    if (luid)
+        *luid = (LUID){a.Luid, 0};
+    if (type)
+        *type = a.Type;
+    if (dedicated)
+        *dedicated = a.Dedicated;
+    return TRUE;
+}
+
+UINT KmtDefaultAdapterHandle(void)
+{
+    return handle_of(0);
+}
+
+BOOLEAN KmtAdapterInfoByLuid(ULONG luid, ULONG ids[6], WCHAR name[128], BOOLEAN *software)
+{
+    KMT_ADAPTER list[KMT_ADAPTERS];
+    ULONG count = adapters(list);
+    for (ULONG i = 0; i < count; i++) {
+        if (list[i].Luid == luid) {
+            if (ids) {
+                ids[0] = list[i].Bus;
+                ids[1] = list[i].Vendor;
+                ids[2] = list[i].Device;
+                ids[3] = list[i].SubVendor;
+                ids[4] = list[i].SubSystem;
+                ids[5] = list[i].Revision;
+            }
+            if (name) {
+                memcpy(name, list[i].Name, sizeof(list[i].Name));
+                name[127] = 0;
+            }
+            if (software)
+                *software = (list[i].Type & ADAPTER_SOFTWARE) != 0;
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 #define KMT_SESSION_ADAPTERS 34 /* GetMaximumAdapterCountInSession of dxgkrnl on windows 11. */
@@ -478,6 +560,14 @@ NTSTATUS NTAPI NtDxgkIsFeatureEnabled(UINT *user)
     return NT_SUCCESS(MimeCopyToUser(&user[2], &result, sizeof(result))) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
+static NTSTATUS answer_q(UINT type, PVOID data, UINT size, const void *value, UINT length)
+{
+    (void)type;
+    if (size != length)
+        return STATUS_INVALID_PARAMETER;
+    return NT_SUCCESS(MimeCopyToUser(data, value, length)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+}
+
 static NTSTATUS answer(PVOID data, UINT size, const void *value, UINT length)
 {
     if (size != length)
@@ -549,6 +639,8 @@ static NTSTATUS registry_info(const KMT_ADAPTER *a, WCHAR *info)
 
 static NTSTATUS engine_query(const KMT_ADAPTER *a, ULONG type, PVOID data, UINT size);
 
+static NTSTATUS query_adapter_info_impl(const KMT_QUERYADAPTERINFO *q_in, const KMT_ADAPTER *a_in);
+
 NTSTATUS NTAPI NtGdiDdDDIQueryAdapterInfo(const KMT_QUERYADAPTERINFO *user)
 {
     KMT_QUERYADAPTERINFO q;
@@ -557,10 +649,157 @@ NTSTATUS NTAPI NtGdiDdDDIQueryAdapterInfo(const KMT_QUERYADAPTERINFO *user)
         return STATUS_ACCESS_VIOLATION;
     if (!lookup(q.Adapter, &a))
         return STATUS_INVALID_PARAMETER;
+    return query_adapter_info_impl(&q, &a);
+}
+
+static NTSTATUS query_adapter_info_impl(const KMT_QUERYADAPTERINFO *q_in, const KMT_ADAPTER *a_in)
+{
+    KMT_QUERYADAPTERINFO q = *q_in;
+    KMT_ADAPTER a = *a_in;
     switch (q.Type) {
+    case KMTQAITYPE_UMDRIVERPRIVATE: {
+        if (!q.Data || !q.Size)
+            return STATUS_INVALID_PARAMETER;
+        UCHAR *zero = ExAllocatePool2(POOL_FLAG_PAGED, q.Size, 'tmkM');
+        if (!zero)
+            return STATUS_NO_MEMORY;
+        memset(zero, 0, q.Size);
+        NTSTATUS st = NT_SUCCESS(MimeCopyToUser(q.Data, zero, q.Size)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+        ExFreePool(zero);
+        return st;
+    }
+    case KMTQAITYPE_ADAPTERGUID:
+    case KMTQAITYPE_ADAPTERGUID_RENDER:
+    case KMTQAITYPE_ADAPTER_UNIQUE_GUID: {
+        ULONG guid[4] = {0x4D494D45u, a.Luid, a.Vendor, a.Device};
+        return answer(q.Data, q.Size, guid, sizeof(guid));
+    }
+    case KMTQAITYPE_FLIPQUEUEINFO: {
+        ULONG fq[3] = {3, 0, 0};
+        return answer(q.Data, q.Size, fq, sizeof(fq));
+    }
+    case KMTQAITYPE_CURRENTDISPLAYMODE: {
+        struct {
+            UINT VidPnSourceId;
+            UINT Width, Height, Format, IntegerRefreshRate, RefreshNum, RefreshDen;
+            UINT ScanLineOrdering, Orientation, FixedOutput, Flags, Flags2;
+        } dm = {};
+        if (q.Size != sizeof(dm) || !NT_SUCCESS(MimeCopyFromUser(&dm.VidPnSourceId, q.Data, sizeof(UINT))))
+            return STATUS_INVALID_PARAMETER;
+        SURFACE *disp = GdiDisplayBitmap();
+        dm.Width = disp && disp->Width > 0 ? (UINT)disp->Width : 1920u;
+        dm.Height = disp && disp->Height > 0 ? (UINT)disp->Height : 1080u;
+        dm.Format = 21; /* D3DDDIFMT_A8R8G8B8 */
+        dm.IntegerRefreshRate = 60;
+        dm.RefreshNum = 60;
+        dm.RefreshDen = 1;
+        dm.ScanLineOrdering = 1;
+        dm.Orientation = 1;
+        dm.Flags = 1;
+        return answer_q(q.Type, q.Data, q.Size, &dm, sizeof(dm));
+    }
+    case KMTQAITYPE_VIRTUALADDRESSINFO: {
+        ULONG va = 1; /* VirtualAddressSupported = 1 */
+        return answer(q.Data, q.Size, &va, sizeof(va));
+    }
+    case KMTQAITYPE_WDDM_1_2_CAPS: {
+        ULONG caps[3] = {0, 0, 0}; /* PreemptionCaps (8) + Flags (4) = 12 bytes */
+        return answer_q(q.Type, q.Data, q.Size, caps, sizeof(caps));
+    }
+    case KMTQAITYPE_WDDM_1_3_CAPS: {
+        ULONG caps = 0;
+        return answer(q.Data, q.Size, &caps, sizeof(caps));
+    }
+    case KMTQAITYPE_WDDM_2_0_CAPS: {
+        /* Support64BitAtomics(0x1) | GpuMmuSupported(0x2) | SupportContextlessPresent(0x10) | SupportSurfaceless(0x20) */
+        ULONG caps = 0x33u;
+        return answer(q.Data, q.Size, &caps, sizeof(caps));
+    }
+    case KMTQAITYPE_WDDM_2_7_CAPS:
+    case KMTQAITYPE_WDDM_2_9_CAPS:
+    case KMTQAITYPE_WDDM_3_1_CAPS:
+    case KMTQAITYPE_WDDM_3_2_CAPS:
+    case 76:
+    case 77:
+    case KMTQAITYPE_DRIVERCAPS_EXT:
+    case KMTQAITYPE_OUTPUTDUPLCONTEXTSCOUNT:
+    case KMTQAITYPE_DIRECTFLIP_SUPPORT:
+    case KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT:
+    case KMTQAITYPE_XBOX:
+    case KMTQAITYPE_INDEPENDENTFLIP_SUPPORT:
+    case KMTQAITYPE_MULTIPLANEOVERLAY_SECONDARY_SUPPORT:
+    case KMTQAITYPE_INDEPENDENTFLIP_SECONDARY_SUPPORT:
+    case KMTQAITYPE_PANELFITTER_SUPPORT:
+    case KMTQAITYPE_MPO3DDI_SUPPORT:
+    case KMTQAITYPE_HWDRM_SUPPORT:
+    case KMTQAITYPE_MPOKERNELCAPS_SUPPORT:
+    case KMTQAITYPE_MULTIPLANEOVERLAY_STRETCH_SUPPORT: {
+        ULONG zero = 0;
+        return answer_q(q.Type, q.Data, q.Size, &zero, sizeof(zero));
+    }
+    case KMTQAITYPE_WDDM_3_0_CAPS: {
+        if (q.Size == 1) {
+            UCHAR z = 0;
+            return answer_q(q.Type, q.Data, q.Size, &z, 1);
+        }
+        ULONG zero = 0;
+        return answer_q(q.Type, q.Data, q.Size, &zero, sizeof(zero));
+    }
+    case KMTQAITYPE_HYBRID_DLIST_DLL_SUPPORT: {
+        if (q.Size == 80) {
+            UCHAR z[80] = {};
+            return answer_q(q.Type, q.Data, q.Size, z, sizeof(z));
+        }
+        ULONG zero = 0;
+        return answer_q(q.Type, q.Data, q.Size, &zero, sizeof(zero));
+    }
+    case KMTQAITYPE_MULTIPLANEOVERLAY_HUD_SUPPORT: {
+        ULONG hud[3] = {0, 0, 0};
+        return answer(q.Data, q.Size, hud, sizeof(hud));
+    }
+    case KMTQAITYPE_CROSSADAPTERRESOURCE_SUPPORT: {
+        ULONG tier[2] = {2, 0}; /* D3DKMT_CROSSADAPTERRESOURCE_SUPPORT_TIER_TEXTURE */
+        return answer_q(q.Type, q.Data, q.Size, tier, sizeof(tier));
+    }
+    case KMTQAITYPE_KMD_DRIVER_VERSION:
+        return answer(q.Data, q.Size, &a.UmdVersion, sizeof(a.UmdVersion));
+    case KMTQAITYPE_QUERY_GPUMMU_CAPS: {
+        struct {
+            UINT PhysicalAdapterIndex;
+            UINT Flags;
+            UINT VirtualAddressBitCount;
+        } mmu = {};
+        if (q.Size != sizeof(mmu) || !NT_SUCCESS(MimeCopyFromUser(&mmu.PhysicalAdapterIndex, q.Data, sizeof(UINT))))
+            return STATUS_INVALID_PARAMETER;
+        mmu.Flags = 0x7u; /* ReadOnlyMemorySupported | NoExecuteMemorySupported | CacheCoherentMemorySupported */
+        mmu.VirtualAddressBitCount = 40;
+        return answer(q.Data, q.Size, &mmu, sizeof(mmu));
+    }
+    case KMTQAITYPE_GETSEGMENTGROUPSIZE: {
+        struct {
+            UINT PhysicalAdapterIndex;
+            UINT _pad;
+            ULONG64 LegacyDedicatedVideo;
+            ULONG64 LegacyDedicatedSystem;
+            ULONG64 LegacySharedSystem;
+            ULONG64 LocalMemory;
+            ULONG64 NonLocalMemory;
+            ULONG64 NonBudgetMemory;
+        } sg = {};
+        if (q.Size != sizeof(sg) || !NT_SUCCESS(MimeCopyFromUser(&sg.PhysicalAdapterIndex, q.Data, sizeof(UINT))))
+            return STATUS_INVALID_PARAMETER;
+        ULONG64 shared = HalBootInfo->ram_size / 2;
+        sg.LegacyDedicatedVideo = a.Dedicated;
+        sg.LegacySharedSystem = shared;
+        sg.LocalMemory = a.Dedicated ? a.Dedicated : shared;
+        sg.NonLocalMemory = shared;
+        return answer(q.Data, q.Size, &sg, sizeof(sg));
+    }
     case KMTQAITYPE_ADAPTERTYPE:
+    case KMTQAITYPE_ADAPTERTYPE_RENDER:
         return answer(q.Data, q.Size, &a.Type, sizeof(ULONG));
     case KMTQAITYPE_ADAPTERADDRESS:
+    case KMTQAITYPE_ADAPTERADDRESS_RENDER:
         return answer(q.Data, q.Size, a.Place, sizeof(a.Place));
     case KMTQAITYPE_ADAPTERREGISTRYINFO: {
         if (q.Size != REGISTRY_INFO_BYTES || !q.Data)
@@ -607,7 +846,8 @@ NTSTATUS NTAPI NtGdiDdDDIQueryAdapterInfo(const KMT_QUERYADAPTERINFO *user)
         ULONG version = q.Type == KMTQAITYPE_DRIVERVERSION_RENDER ? WDDM_3_2 : a.Wddm;
         return answer(q.Data, q.Size, &version, sizeof(version));
     }
-    case KMTQAITYPE_CHECKDRIVERUPDATESTATUS: {
+    case KMTQAITYPE_CHECKDRIVERUPDATESTATUS:
+    case KMTQAITYPE_CHECKDRIVERUPDATESTATUS_RENDER: {
         ULONG none = 0;
         return answer(q.Data, q.Size, &none, sizeof(none));
     }

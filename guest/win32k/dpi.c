@@ -402,7 +402,14 @@ void DpiProcessAwarenessChanged(W32PROCESS *p, ULONG old)
             QueuePost(w->Thread, WndHandle(w), WM_DISPLAYCHANGE, W32Display.Bits,
                       MAKELPARAM((WORD)DpiScale(W32Display.Width, W32SystemDpi(), DpiScaleOf(now)),
                                  (WORD)DpiScale(W32Display.Height, W32SystemDpi(), DpiScaleOf(now))));
-        WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        /*
+         * measured on windows 11: the call returns at once even when a window belongs to a thread that does not pump,
+         * so only the caller's own windows take the frame change here, the others just draw again.
+         */
+        if (w->Thread == W32GetThread())
+            WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        else
+            WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN);
     }
 }
 

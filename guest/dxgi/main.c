@@ -10,7 +10,15 @@ int _fltused = 0x9875;
 static DxgiVulkan g_vulkan;
 static INIT_ONCE g_vulkan_once = INIT_ONCE_STATIC_INIT;
 
-BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *reserved) { return TRUE; }
+void mvk_process_detach(void);
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name);
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void *reserved)
+{
+    if (reason == DLL_PROCESS_DETACH)
+        mvk_process_detach();
+    return TRUE;
+}
 
 /*
  * the user mode driver version as windows numbers it, read by programs through CheckInterfaceSupport. on x64 the
@@ -101,20 +109,7 @@ static int rank(const DxgiGpu *gpu)
 
 static void find_gpus(DxgiVulkan *vk)
 {
-    /*
-     * load mime's vulkan-1.dll from the system directory by full path. programs that ship their own loader, like
-     * Chromium's embedded browsers with an empty driver list, would have it found first by name, leaving no adapters.
-     */
-    WCHAR path[MAX_PATH + 16];
-    UINT length = GetSystemDirectoryW(path, MAX_PATH);
-    HMODULE module = nullptr;
-    if (length && length < MAX_PATH) {
-        lstrcpyW(path + length, L"\\vulkan-1.dll");
-        module = LoadLibraryW(path);
-    }
-    if (!module)
-        return;
-    vk->get_instance_proc = (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(module, "vkGetInstanceProcAddr");
+    vk->get_instance_proc = vkGetInstanceProcAddr;
     if (!vk->get_instance_proc)
         return;
     PFN_vkEnumerateInstanceVersion enumerate_version =

@@ -808,6 +808,10 @@ void DcContentUnref(DcContent *content)
         content->source->lpVtbl->RemoveListener(content->source, device);
         content->source->lpVtbl->Release(content->source);
     }
+    if (content->swapchain)
+        content->swapchain->lpVtbl->Release(content->swapchain);
+    if (content->copy)
+        content->copy->lpVtbl->Release(content->copy);
     if (content->object)
         DcObjectRelease(content->object);
     if (content->view)
@@ -828,6 +832,7 @@ HRESULT DcContentForObject(DcDevice *device, IUnknown *object, DcContent **out)
     DcObject *own = DcObjectFrom(object);
     DcContentKind kind;
     IMimeDXGICompositionSource *source = nullptr;
+    IDXGISwapChain1 *swapchain = nullptr;
     void *identity;
     if (own) {
         DcKind k = own->cls->kind;
@@ -847,11 +852,14 @@ HRESULT DcContentForObject(DcDevice *device, IUnknown *object, DcContent **out)
         if (FAILED(object->lpVtbl->QueryInterface(object, &IID_IDXGISwapChain1, (void **)&chain)))
             return E_INVALIDARG;
         HRESULT hr = chain->lpVtbl->QueryInterface(chain, &IID_IMimeDXGICompositionSource, (void **)&source);
-        chain->lpVtbl->Release(chain);
-        if (FAILED(hr))
-            return S_FALSE;
+        if (SUCCEEDED(hr)) {
+            chain->lpVtbl->Release(chain);
+            identity = source;
+        } else {
+            swapchain = chain;
+            identity = chain;
+        }
         kind = DCC_SWAPCHAIN;
-        identity = source;
     }
     for (DcContent *c = device->contents; c; c = c->next)
         if (c->identity == identity) {
@@ -859,6 +867,8 @@ HRESULT DcContentForObject(DcDevice *device, IUnknown *object, DcContent **out)
                 DcObjectRelease(own);
             if (source)
                 source->lpVtbl->Release(source);
+            if (swapchain)
+                swapchain->lpVtbl->Release(swapchain);
             *out = DcContentRef(c);
             return S_OK;
         }
@@ -868,6 +878,8 @@ HRESULT DcContentForObject(DcDevice *device, IUnknown *object, DcContent **out)
             DcObjectRelease(own);
         if (source)
             source->lpVtbl->Release(source);
+        if (swapchain)
+            swapchain->lpVtbl->Release(swapchain);
         return E_OUTOFMEMORY;
     }
     c->refs = 1;
@@ -875,6 +887,7 @@ HRESULT DcContentForObject(DcDevice *device, IUnknown *object, DcContent **out)
     c->kind = kind;
     c->identity = identity;
     c->source = source;
+    c->swapchain = swapchain;
     c->object = own;
     c->next = device->contents;
     device->contents = c;
@@ -913,18 +926,63 @@ BOOL DcContentFrame(DcContent *c, ID3D11Device *d3d, DcFrame *f)
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     switch (c->kind) {
     case DCC_SWAPCHAIN: {
-        MIME_COMPOSITION_FRAME frame;
-        if (c->source->lpVtbl->GetFrame(c->source, &frame) != S_OK)
+        if (c->source) {
+            MIME_COMPOSITION_FRAME frame;
+            if (c->source->lpVtbl->GetFrame(c->source, &frame) != S_OK)
+                return FALSE;
+            texture = (ID3D11Texture2D *)frame.Texture;
+            format = frame.ViewFormat;
+            f->width = frame.Width;
+            f->height = frame.Height;
+            f->source = frame.Source;
+            f->alpha = frame.AlphaMode;
+            memcpy(f->matrix, &frame.Matrix, sizeof(f->matrix));
+            f->has_matrix = frame.Matrix._11 != 1.0f || frame.Matrix._22 != 1.0f || frame.Matrix._31 != 0.0f ||
+                            frame.Matrix._32 != 0.0f;
+            break;
+        }
+        if (!c->swapchain)
             return FALSE;
-        texture = (ID3D11Texture2D *)frame.Texture;
-        format = frame.ViewFormat;
-        f->width = frame.Width;
-        f->height = frame.Height;
-        f->source = frame.Source;
-        f->alpha = frame.AlphaMode;
-        memcpy(f->matrix, &frame.Matrix, sizeof(f->matrix));
-        f->has_matrix = frame.Matrix._11 != 1.0f || frame.Matrix._22 != 1.0f || frame.Matrix._31 != 0.0f ||
-                        frame.Matrix._32 != 0.0f;
+        if (FAILED(c->swapchain->lpVtbl->GetBuffer(c->swapchain, 0, &IID_ID3D11Texture2D_, (void **)&texture)) ||
+            !texture)
+            return FALSE;
+        D3D11_TEXTURE2D_DESC td;
+        texture->lpVtbl->GetDesc(texture, &td);
+        DXGI_SWAP_CHAIN_DESC1 sd = {};
+        c->swapchain->lpVtbl->GetDesc1(c->swapchain, &sd);
+        format = plain_format(td.Format);
+        f->width = td.Width;
+        f->height = td.Height;
+        f->source = (RECT){0, 0, (LONG)td.Width, (LONG)td.Height};
+        f->alpha = sd.AlphaMode ? sd.AlphaMode : DXGI_ALPHA_MODE_IGNORE;
+        if (!(td.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
+            D3D11_TEXTURE2D_DESC cd = {};
+            if (c->copy)
+                c->copy->lpVtbl->GetDesc(c->copy, &cd);
+            if (!c->copy || cd.Width != td.Width || cd.Height != td.Height || cd.Format != td.Format) {
+                if (c->copy) {
+                    c->copy->lpVtbl->Release(c->copy);
+                    c->copy = nullptr;
+                }
+                D3D11_TEXTURE2D_DESC nd = td;
+                nd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                nd.MiscFlags = 0;
+                nd.Usage = D3D11_USAGE_DEFAULT;
+                nd.CPUAccessFlags = 0;
+                d3d->lpVtbl->CreateTexture2D(d3d, &nd, nullptr, &c->copy);
+            }
+            if (c->copy) {
+                ID3D11DeviceContext *imm = nullptr;
+                d3d->lpVtbl->GetImmediateContext(d3d, &imm);
+                if (imm) {
+                    imm->lpVtbl->CopyResource(imm, (ID3D11Resource *)c->copy, (ID3D11Resource *)texture);
+                    imm->lpVtbl->Release(imm);
+                }
+                texture->lpVtbl->Release(texture);
+                texture = c->copy;
+                texture->lpVtbl->AddRef(texture);
+            }
+        }
         break;
     }
     case DCC_SURFACE: {

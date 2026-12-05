@@ -1105,6 +1105,16 @@ NTSTATUS NTAPI NtUserDisplayConfigGetDeviceInfo(PVOID user_packet)
         {DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION, 24},
         {DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, 32},
         {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, 24},
+        {(ULONG)-14, 40},
+        {(ULONG)-34, 776},
+        {(ULONG)-2, 2056},
+        {(ULONG)-11, 2056},
+        {(ULONG)-21, 2056},
+        {(ULONG)-30, 2056},
+        {(ULONG)-39, 36},
+        {(ULONG)-20, 56},
+        {12, 24}, /* DISPLAYCONFIG_DEVICE_INFO_GET_MONITOR_SPECIALIZATION */
+        {15, 36}, /* DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 */
     };
     ULONG want = 0;
     for (ULONG i = 0; i < RTL_NUMBER_OF(sizes); i++)
@@ -1112,6 +1122,109 @@ NTSTATUS NTAPI NtUserDisplayConfigGetDeviceInfo(PVOID user_packet)
             want = sizes[i].Size;
     if (!want || h.Size != want)
         return STATUS_INVALID_PARAMETER;
+    /* Adapter-independent DisplayConfig queries. */
+    if (h.Type == (ULONG)-14) {
+        UCHAR p40[40] = {};
+        if (!NT_SUCCESS(MimeCopyFromUser(p40, user_packet, sizeof(p40))))
+            return STATUS_UNSUCCESSFUL;
+        *(PULONG)(p40 + 24) = 16;     /* HashBitCount */
+        *(PULONG)(p40 + 28) = 0;      /* HashBitShift */
+        *(PULONG)(p40 + 32) = 0xFFFF; /* HashBitMask */
+        ULONG flags = *(PULONG)(p40 + 36);
+        if (!(flags & 2)) {
+            if (flags & 1) {
+                *(PULONG)(p40 + 8) = QDC_ADAPTER_LUID;
+                *(PLONG)(p40 + 12) = 0;
+                *(PULONG)(p40 + 16) = *(PULONG)(p40 + 20);
+            } else {
+                *(PULONG)(p40 + 20) = *(PULONG)(p40 + 16);
+            }
+        }
+        return NT_SUCCESS(MimeCopyToUser(user_packet, p40, sizeof(p40))) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    }
+    if (h.Type == (ULONG)-34) {
+        UCHAR *p776 = ExAllocatePool2(POOL_FLAG_PAGED, 776, 'cDqM');
+        if (!p776)
+            return STATUS_NO_MEMORY;
+        memset(p776, 0, 776);
+        memcpy(p776, &h, sizeof(h));
+        NTSTATUS st = NT_SUCCESS(MimeCopyToUser(user_packet, p776, 776)) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        ExFreePool(p776);
+        return st;
+    }
+    if (h.Type == (ULONG)-39) {
+        UCHAR p36[36] = {};
+        memcpy(p36, &h, sizeof(h));
+        *(PULONG)(p36 + 20) = 0x18u; /* IsWddmConnectedSession | IsConsoleConnection */
+        return NT_SUCCESS(MimeCopyToUser(user_packet, p36, sizeof(p36))) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    }
+    if (h.Type == (ULONG)-20) {
+        UCHAR p56[56] = {};
+        memcpy(p56, &h, sizeof(h));
+        *(PULONG)(p56 + 32) = 1; /* IsWddmConnectedSession */
+        *(PULONG)(p56 + 36) = 1; /* IsConsoleConnection */
+        return NT_SUCCESS(MimeCopyToUser(user_packet, p56, sizeof(p56))) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    }
+    if (h.Type == (ULONG)-2 || h.Type == (ULONG)-11 || h.Type == (ULONG)-21 || h.Type == (ULONG)-30) {
+        BOOLEAN KmtAdapterInfoByLuid(ULONG luid, ULONG ids[6], WCHAR name[128], BOOLEAN *software);
+        ULONG ids[6] = {};
+        WCHAR ad_name[128] = {};
+        BOOLEAN is_sw = FALSE;
+        if (h.AdapterHigh || !KmtAdapterInfoByLuid(h.AdapterLow, ids, ad_name, &is_sw))
+            return STATUS_INVALID_PARAMETER;
+        UCHAR *p = ExAllocatePool2(POOL_FLAG_PAGED, 2056, 'cDqM');
+        if (!p)
+            return STATUS_NO_MEMORY;
+        memset(p, 0, 2056);
+        memcpy(p, &h, sizeof(h));
+        /* Display + Render adapter PCI IDs and descriptions (DxgkGetAdapterDeviceDesc). */
+        memcpy(p + 20, ids, sizeof(ids));
+        memcpy(p + 48, ad_name, sizeof(ad_name));
+        *(PULONG)(p + 824) = is_sw ? 1u : 0u;
+        memcpy(p + 832, ids, sizeof(ids));
+        memcpy(p + 860, ad_name, sizeof(ad_name));
+        *(PULONG)(p + 1636) = is_sw ? 1u : 0u;
+        video_read();
+        UserEnter();
+        ULONG count = config_paths();
+        DISPLAY_MODE native = {};
+        MIME_MONITOR_INFO info = {};
+        BOOLEAN has_disp = (!is_sw && h.Id != ~0u && h.Id < count && display_current(h.Id, TRUE, &native) &&
+                            MonitorGet(h.Id, &info));
+        UserLeave();
+        if (has_disp) {
+            *(PLONG)(p + 1644) = info.Rect.left;
+            *(PLONG)(p + 1648) = info.Rect.top;
+            *(PLONG)(p + 1652) = info.Rect.right;
+            *(PLONG)(p + 1656) = info.Rect.bottom;
+            info.Device[31] = 0;
+            memcpy(p + 1660, info.Device, (wcslen(info.Device) + 1) * sizeof(WCHAR));
+            *(PULONG)(p + 1916) = h.Id;
+            *(PULONG)(p + 1920) = h.Id;
+            *(PULONG)(p + 1924) = native.width;
+            *(PULONG)(p + 1928) = native.height;
+            *(PULONG)(p + 1932) = 4; /* DISPLAYCONFIG_PIXELFORMAT_32BPP */
+            *(PULONG)(p + 1936) = (native.hz ? native.hz : 60) * 1000u;
+            *(PULONG)(p + 1940) = 1000u;
+            *(PULONG)(p + 1944) = 1; /* IDENTITY */
+            *(PULONG)(p + 1948) = 1; /* PROGRESSIVE */
+            *(PLONG)(p + 1952) = info.Rect.left;
+            *(PLONG)(p + 1956) = info.Rect.top;
+            *(PLONG)(p + 1960) = info.Rect.right;
+            *(PLONG)(p + 1964) = info.Rect.bottom;
+            *(PULONG)(p + 1976) = 8;
+            *(PULONG)(p + 1980) = 0;
+            *(PULONG)(p + 2052) = (info.Rect.left == 0 && info.Rect.top == 0) ? 6u : 4u;
+        } else {
+            *(PULONG)(p + 1916) = ~0u;
+            *(PULONG)(p + 1932) = 5;
+            *(PULONG)(p + 1940) = 1;
+            *(PULONG)(p + 1944) = 1;
+        }
+        NTSTATUS st = NT_SUCCESS(MimeCopyToUser(user_packet, p, 2056)) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        ExFreePool(p);
+        return st;
+    }
     BOOLEAN ours = h.AdapterLow == QDC_ADAPTER_LUID && !h.AdapterHigh;
     video_read();
     UserEnter();

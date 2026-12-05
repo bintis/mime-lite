@@ -279,6 +279,7 @@ typedef struct DcOutput {
     ID3D11Device *device;
     IDXGISwapChain1 *swapchain;
     ID3D11Texture2D *back;
+    ID3D11Texture2D *staging;
     ID3D11RenderTargetView *rtv;
     /* what the cpu composes into when the tree's device has no gpu, put on the window by gdi. */
     HDC dc;
@@ -322,6 +323,8 @@ struct DcContent {
     void *identity;
     DcObject *object;
     IMimeDXGICompositionSource *source;
+    IDXGISwapChain1 *swapchain;
+    ID3D11Texture2D *copy;
     /* the last view used and the texture it was made for. */
     IUnknown *texture;
     ID3D11ShaderResourceView *view;

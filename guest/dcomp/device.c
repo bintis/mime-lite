@@ -190,6 +190,9 @@ HRESULT DcDeviceCommit(DcDevice *d)
 {
     DcDeviceLock(d);
     BOOL changed = d->dirty != nullptr || d->content_changed;
+    for (DcContent *c = d->contents; !changed && c; c = c->next)
+        if (c->swapchain)
+            changed = TRUE;
     d->content_changed = FALSE;
     while (d->dirty) {
         DcObject *object = d->dirty;

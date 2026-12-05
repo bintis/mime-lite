@@ -722,7 +722,7 @@ HBITMAP NTAPI NtGdiCreateDIBSection(HDC hdc, HANDLE section, DWORD offset, const
         PVOID object = nullptr;
         ACCESS_MASK access = 0;
         status = offset & 3 ? STATUS_INVALID_PARAMETER :
-            ObReferenceHandle(section, *MmSectionObjectType, KeGetPreviousMode(), &object, &access);
+            ObReferenceHandle(section, MmSectionObjectType, KeGetPreviousMode(), &object, &access);
         if (NT_SUCCESS(status)) {
             if ((access & (SECTION_MAP_READ | SECTION_MAP_WRITE)) != (SECTION_MAP_READ | SECTION_MAP_WRITE)) {
                 status = STATUS_ACCESS_DENIED;

@@ -183,6 +183,7 @@ static DcGpu *gpu_for(DcDevice *device, ID3D11Device *d3d)
 void DcOutputRelease(DcOutput *output)
 {
     release((IUnknown *)output->rtv);
+    release((IUnknown *)output->staging);
     release((IUnknown *)output->back);
     release((IUnknown *)output->swapchain);
     release((IUnknown *)output->device);
@@ -222,13 +223,15 @@ static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL
 {
     DcOutput *o = &t->output;
     DXGI_FORMAT format = wide ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
-    if (o->swapchain && (o->width != width || o->height != height || o->wide != wide)) {
+    if ((o->swapchain || o->staging) && (o->width != width || o->height != height || o->wide != wide)) {
         release((IUnknown *)o->rtv);
+        release((IUnknown *)o->staging);
         release((IUnknown *)o->back);
         o->rtv = nullptr;
+        o->staging = nullptr;
         o->back = nullptr;
-        if (FAILED(o->swapchain->lpVtbl->ResizeBuffers((IDXGISwapChain1 *)o->swapchain, 0, width, height, format,
-                                                       0))) {
+        if (o->swapchain &&
+            FAILED(o->swapchain->lpVtbl->ResizeBuffers((IDXGISwapChain1 *)o->swapchain, 0, width, height, format, 0))) {
             release((IUnknown *)o->swapchain);
             o->swapchain = nullptr;
         }
@@ -236,7 +239,7 @@ static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL
         o->height = height;
     }
     o->wide = wide;
-    if (!o->swapchain) {
+    if (!o->swapchain && !o->staging) {
         DXGI_SWAP_CHAIN_DESC1 desc = {};
         desc.Width = width;
         desc.Height = height;
@@ -249,14 +252,35 @@ static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL
         /* the tree has per-pixel alpha and the window shows what is behind it, so the host must too. */
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         if (FAILED(gpu->factory->lpVtbl->CreateSwapChainForHwnd(gpu->factory, (IUnknown *)gpu->device, t->hwnd, &desc,
-                                                                nullptr, nullptr, &o->swapchain)))
-            return FALSE;
+                                                                nullptr, nullptr, &o->swapchain))) {
+            D3D11_TEXTURE2D_DESC td = {};
+            td.Width = width;
+            td.Height = height;
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_RENDER_TARGET;
+            if (FAILED(gpu->device->lpVtbl->CreateTexture2D(gpu->device, &td, nullptr, &o->back)))
+                return FALSE;
+            td.Usage = D3D11_USAGE_STAGING;
+            td.BindFlags = 0;
+            td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(gpu->device->lpVtbl->CreateTexture2D(gpu->device, &td, nullptr, &o->staging))) {
+                release((IUnknown *)o->back);
+                o->back = nullptr;
+                return FALSE;
+            }
+        }
         o->width = width;
         o->height = height;
     }
-    if (!o->back) {
+    if (!o->back && o->swapchain) {
         if (FAILED(o->swapchain->lpVtbl->GetBuffer(o->swapchain, 0, &IID_ID3D11Texture2D_, (void **)&o->back)))
             return FALSE;
+    }
+    if (!o->rtv && o->back) {
         if (FAILED(gpu->device->lpVtbl->CreateRenderTargetView(gpu->device, (ID3D11Resource *)o->back, nullptr,
                                                                &o->rtv)))
             return FALSE;
@@ -934,8 +958,34 @@ HRESULT DcCompose(DcTarget *t)
     if (SUCCEEDED(hr)) {
         gpu->immediate->lpVtbl->ExecuteCommandList(gpu->immediate, list, TRUE);
         list->lpVtbl->Release(list);
-        /* present without waiting for the display. */
-        t->output.swapchain->lpVtbl->Present(t->output.swapchain, 0, 0);
+        if (t->output.swapchain) {
+            /* present without waiting for the display. */
+            t->output.swapchain->lpVtbl->Present(t->output.swapchain, 0, 0);
+        } else if (t->output.staging && t->output.back) {
+            gpu->immediate->lpVtbl->CopyResource(gpu->immediate, (ID3D11Resource *)t->output.staging,
+                                                 (ID3D11Resource *)t->output.back);
+            D3D11_MAPPED_SUBRESOURCE mapped;
+            if (SUCCEEDED(gpu->immediate->lpVtbl->Map(gpu->immediate, (ID3D11Resource *)t->output.staging, 0,
+                                                      D3D11_MAP_READ, 0, &mapped))) {
+                HWND root = GetAncestor(t->hwnd, GA_ROOT);
+                if (root && !GetPropW(root, MAKEINTATOM(MIME_PROP_COMPOSITION)))
+                    SetPropW(root, MAKEINTATOM(MIME_PROP_COMPOSITION), (HANDLE)1);
+                HDC hdc = GetDC(t->hwnd);
+                if (hdc) {
+                    BITMAPINFO bmi = {};
+                    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    bmi.bmiHeader.biWidth = (LONG)(mapped.RowPitch / 4);
+                    bmi.bmiHeader.biHeight = -(LONG)t->output.height;
+                    bmi.bmiHeader.biPlanes = 1;
+                    bmi.bmiHeader.biBitCount = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
+                    SetDIBitsToDevice(hdc, 0, 0, t->output.width, t->output.height, 0, 0, 0, t->output.height,
+                                      mapped.pData, &bmi, DIB_RGB_COLORS);
+                    ReleaseDC(t->hwnd, hdc);
+                }
+                gpu->immediate->lpVtbl->Unmap(gpu->immediate, (ID3D11Resource *)t->output.staging, 0);
+            }
+        }
         t->output.composed = TRUE;
     }
     if (gpu->multithread)

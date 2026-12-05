@@ -13,7 +13,9 @@ NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkFree(PVOID base);
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkKick(void);
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkWait(ULONG64 serial, ULONG timeout_ms);
 
+#ifndef MVK_EMBEDDED
 int _fltused = 0x9875;
+#endif
 
 static uint8_t *g_base;
 static MvkHeader *g_header;
@@ -389,12 +391,20 @@ uint64_t mvk_get_handle(MvkDecoder *d, int dispatchable)
     return mvk_get_u64(d);
 }
 
+void mvk_process_detach(void)
+{
+    if (g_header)
+        release_deferred(TRUE);
+}
+
+#ifndef MVK_EMBEDDED
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    if (reason == DLL_PROCESS_DETACH && g_header)
-        release_deferred(TRUE);
+    if (reason == DLL_PROCESS_DETACH)
+        mvk_process_detach();
     return TRUE;
 }
+#endif
 
 volatile uint64_t *mvk_mirrors(void) { return g_header ? g_header->mirror : nullptr; }
 

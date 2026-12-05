@@ -559,6 +559,8 @@ HDESK NTAPI NtUserOpenInputDesktop(DWORD flags, BOOL inherit, ACCESS_MASK access
     return (HDESK)insert_open(g_default, access, inherit ? OBJ_INHERIT : 0);
 }
 
+NTKERNELAPI void NTAPI PsSetProcessWindowStation(PEPROCESS process, HANDLE station);
+
 HWINSTA NTAPI NtUserGetProcessWindowStation(void)
 {
     types();
@@ -587,6 +589,7 @@ BOOL NTAPI NtUserSetProcessWindowStation(HWINSTA handle)
         ObDereferenceObject(p->WinSta);
     p->WinSta = w;
     p->WinStaHandle = handle;
+    PsSetProcessWindowStation(PsGetCurrentProcess(), handle);
     UserLeave();
     return TRUE;
 }

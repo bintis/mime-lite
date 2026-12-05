@@ -1324,13 +1324,16 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_REC
         tm->tmBreakChar = brk;
     }
     tm->tmItalic = f->Italic ? 255 : 0;
-    tm->tmPitchAndFamily = (f->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR | TMPF_TRUETYPE | f->PitchFamily;
+    tm->tmPitchAndFamily =
+        (f->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR | (f->Postscript ? TMPF_DEVICE : TMPF_TRUETYPE) | f->PitchFamily;
     tm->tmCharSet = cs->Charset;
     tm->ntmFlags = (f->Weight >= FW_SEMIBOLD ? NTM_BOLD : 0) | (f->Italic ? NTM_ITALIC : 0);
     if (!tm->ntmFlags)
         tm->ntmFlags = NTM_REGULAR;
-    /* a signed face is taken for an OpenType one with TrueType outlines. */
-    if (f->Signed)
+    /* a signed face is taken for an OpenType one with TrueType outlines, a CFF one is OpenType anyway. */
+    if (f->Postscript)
+        tm->ntmFlags |= 0x20000 /* NTM_PS_OPENTYPE */ | (f->Signed ? 0x200000 /* NTM_DSIG */ : 0);
+    else if (f->Signed)
         tm->ntmFlags |= 0x200000 /* NTM_DSIG */ | 0x40000 /* NTM_TT_OPENTYPE */;
     tm->ntmSizeEM = (UINT)em;
     tm->ntmCellHeight = (UINT)(f->WinAscent + f->WinDescent);
@@ -1350,7 +1353,7 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_REC
     wcscpy(r->Font.elfFullName, f->FullName);
     wcscpy(r->Font.elfStyle, f->Style);
     wcscpy(r->Font.elfScript, cs->Script);
-    r->Type = TRUETYPE_FONTTYPE;
+    r->Type = f->Postscript ? DEVICE_FONTTYPE : TRUETYPE_FONTTYPE;
 }
 
 /* how far a face is from the regular style, to pick one face per family. */

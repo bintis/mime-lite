@@ -594,8 +594,11 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
             return (HDC)dc->Header.Handle;
         }
     }
+    /* the pixels of a window UpdateLayeredWindow fills come from it alone: what is drawn in a DC of it is not shown. */
+    if (s && (top->LayerFlags & MIME_LAYER_UPDATE))
+        s = nullptr;
     if (!s) {
-        /* hidden windows and the desktop get a DC that measures without drawing. */
+        /* hidden windows, the desktop and updated layered windows get a DC that measures without drawing. */
         dc->DefaultBitmap = SurfaceCreate(1, 1, 32, 0);
         if (!dc->DefaultBitmap) {
             DcFree(dc);

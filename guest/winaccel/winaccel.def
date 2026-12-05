@@ -1,0 +1,13 @@
+LIBRARY winaccel.sys
+EXPORTS
+    AccelAcquireResourcesAsync
+    AccelAcquireResourcesSync
+    AccelCloseResource
+    AccelDestroyOffloadWorkspace
+    AccelEnumAccelerators
+    AccelInitializeOffloadWorkspace
+    AccelQueryResourceInformation
+    AccelShareAddressSpaceWithResource
+    AccelStopSharingAddressSpaceWithResource
+    DllInitialize PRIVATE
+    DllUnload PRIVATE

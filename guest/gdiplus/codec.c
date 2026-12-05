@@ -11,13 +11,23 @@ typedef struct WicSession {
     IWICImagingFactory *factory;
 } WicSession;
 
+typedef HRESULT(WINAPI *WicCreateFactory)(UINT version, IWICImagingFactory **factory);
+
+/*
+ * the factory comes straight from windowscodecs and not through com: gdi+ leaves the apartment of the caller's thread
+ * alone, so a program can still make it single threaded after loading an image.
+ */
 static GpStatus wic_open(WicSession *s)
 {
+    static WicCreateFactory create;
     s->factory = nullptr;
-    /* joins com if the thread has not, a thread already in another mode is left alone. */
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
-                                  (void **)&s->factory);
+    if (!create) {
+        HMODULE wic = LoadLibraryW(L"windowscodecs.dll");
+        create = wic ? (WicCreateFactory)GetProcAddress(wic, "WICCreateImagingFactory_Proxy") : nullptr;
+        if (!create)
+            return GenericError;
+    }
+    HRESULT hr = create(WINCODEC_SDK_VERSION2, &s->factory);
     if (FAILED(hr))
         return hr == E_OUTOFMEMORY ? OutOfMemory : GenericError;
     return Ok;

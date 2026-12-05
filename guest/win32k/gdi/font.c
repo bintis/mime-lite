@@ -279,7 +279,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         return;
     TABLE_REF name = {0, 0}, os2 = {0, 0}, head = {0, 0}, hhea = {0, 0}, cmap = {0, 0}, post = {0, 0}, vdmx = {0, 0};
     TABLE_REF fvar = {0, 0};
-    BOOLEAN glyf = FALSE, dsig = FALSE;
+    BOOLEAN glyf = FALSE, cff = FALSE, dsig = FALSE;
     for (USHORT i = 0; i < tables; i++) {
         const UCHAR *t = dir + i * 16;
         ULONG tag = be32(t);
@@ -306,6 +306,9 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         case 0x676C7966: /* glyf */
             glyf = TRUE;
             break;
+        case 0x43464620: /* CFF */
+            cff = TRUE;
+            break;
         case 0x56444D58: /* VDMX */
             vdmx = ref;
             break;
@@ -317,7 +320,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             break;
         }
     }
-    if (!name.Offset || !name.Length || name.Length > 512 * 1024 || !glyf || g_face_count >= MAX_FACES)
+    if (!name.Offset || !name.Length || name.Length > 512 * 1024 || (!glyf && !cff) || g_face_count >= MAX_FACES)
         return;
     UCHAR *names = ExAllocatePool2(POOL_FLAG_NON_PAGED, name.Length, FONT_TAG);
     if (!names)
@@ -347,6 +350,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             face->XMax = (SHORT)be16(h + 40);
         }
         face->Signed = dsig;
+        face->Postscript = !glyf;
         face->EnumAscent = face->EnumDescent = -1;
         if (vdmx.Length && vdmx.Length <= 64 * 1024) {
             UCHAR *v = ExAllocatePool2(POOL_FLAG_NON_PAGED, vdmx.Length, FONT_TAG);
@@ -391,8 +395,11 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             family_known = TRUE;
             if (o[32] == 3)
                 face->PitchFamily = FF_SCRIPT;
-            else if (o[32] == 4)
+            else if (o[32] == 4 || (!glyf && o[32] == 5))
                 face->PitchFamily = FF_DECORATIVE;
+            else if (!glyf && (face->Fixed || o[33] < 2 || o[33] > 15))
+                /* SetupOTFMetrics of the CFF driver: modern where the truetype one has none, as ajPanoseFamily. */
+                face->PitchFamily = FF_MODERN;
             else if (face->Fixed)
                 face->PitchFamily = FF_MODERN;
             else if (o[33] >= 2 && o[33] <= 10)
@@ -1388,8 +1395,8 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmUnderlined = fi->Underline ? 255 : 0;
     tm->tmStruckOut = fi->StrikeOut ? 255 : 0;
     /* TMPF_FIXED_PITCH is inverted: it is set for variable pitch fonts. */
-    tm->tmPitchAndFamily = (face->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR | TMPF_TRUETYPE |
-                           face->PitchFamily;
+    tm->tmPitchAndFamily = (face->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR |
+                           (face->Postscript ? TMPF_DEVICE : TMPF_TRUETYPE) | face->PitchFamily;
     tm->tmCharSet = fi->CharSet;
     fi->UnderlinePos = -FontFixMul(fi->Scale16, m->underline_position);
     fi->UnderlineSize = W32Max(1, FontFixMul(fi->Scale16, m->underline_thickness));

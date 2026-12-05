@@ -48,6 +48,121 @@ void NtGdiDdDDICloseAdapter(void);
 void NtGdiDdDDIQueryAdapterInfo(void);
 void NtGdiDdDDIQueryStatistics(void);
 void NtGdiDdDDIDestroyDCFromMemory(void);
+void NtGdiDdDDICreateDevice(void);
+void NtGdiDdDDIDestroyDevice(void);
+void NtGdiDdDDICreateContext(void);
+void NtGdiDdDDICreateContextVirtual(void);
+void NtGdiDdDDIDestroyContext(void);
+void NtGdiDdDDICreatePagingQueue(void);
+void NtGdiDdDDIDestroyPagingQueue(void);
+void NtGdiDdDDICreateAllocation(void);
+void NtGdiDdDDIDestroyAllocation(void);
+void NtGdiDdDDIDestroyAllocation2(void);
+void NtGdiDdDDILock(void);
+void NtGdiDdDDILock2(void);
+void NtGdiDdDDIUnlock(void);
+void NtGdiDdDDIUnlock2(void);
+void NtGdiDdDDIMakeResident(void);
+void NtGdiDdDDIEvict(void);
+void NtGdiDdDDIMapGpuVirtualAddress(void);
+void NtGdiDdDDIReserveGpuVirtualAddress(void);
+void NtGdiDdDDIFreeGpuVirtualAddress(void);
+void NtGdiDdDDIUpdateGpuVirtualAddress(void);
+void NtGdiDdDDICreateSynchronizationObject(void);
+void NtGdiDdDDIDestroySynchronizationObject(void);
+void NtGdiDdDDISignalSynchronizationObjectFromCpu(void);
+void NtGdiDdDDIWaitForSynchronizationObjectFromCpu(void);
+void NtGdiDdDDISignalSynchronizationObjectFromGpu(void);
+void NtGdiDdDDISignalSynchronizationObjectFromGpu2(void);
+void NtGdiDdDDIWaitForSynchronizationObjectFromGpu(void);
+void NtGdiDdDDISignalSynchronizationObject(void);
+void NtGdiDdDDIWaitForSynchronizationObject(void);
+void NtGdiDdDDIRender(void);
+void NtGdiDdDDISubmitCommand(void);
+void NtGdiDdDDIPresent(void);
+void NtGdiDdDDIPresentMultiPlaneOverlay(void);
+void NtGdiDdDDIPresentMultiPlaneOverlay2(void);
+void NtGdiDdDDIPresentMultiPlaneOverlay3(void);
+void NtGdiDdDDIPresentRedirected(void);
+void NtGdiDdDDIShareObjects(void);
+void NtGdiDdDDIQueryResourceInfo(void);
+void NtGdiDdDDIQueryResourceInfoFromNtHandle(void);
+void NtGdiDdDDIOpenResource(void);
+void NtGdiDdDDIOpenResourceFromNtHandle(void);
+void NtGdiDdDDIOpenSynchronizationObject(void);
+void NtGdiDdDDIOpenSyncObjectFromNtHandle2(void);
+void NtGdiDdDDIOpenSyncObjectFromNtHandle(void);
+void NtGdiDdDDIGetSharedResourceAdapterLuid(void);
+void NtGdiDdDDICreateKeyedMutex(void);
+void NtGdiDdDDICreateKeyedMutex2(void);
+void NtGdiDdDDIDestroyKeyedMutex(void);
+void NtGdiDdDDIAcquireKeyedMutex(void);
+void NtGdiDdDDIAcquireKeyedMutex2(void);
+void NtGdiDdDDIReleaseKeyedMutex(void);
+void NtGdiDdDDIReleaseKeyedMutex2(void);
+void NtGdiDdDDIOpenAdapterFromHdc(void);
+void NtGdiDdDDIQueryVideoMemoryInfo(void);
+void NtGdiDdDDIGetDisplayModeList(void);
+void NtGdiDdDDIGetDeviceState(void);
+void NtGdiDdDDIGetMultisampleMethodList(void);
+void NtGdiDdDDIEscape(void);
+void NtGdiDdDDIWaitForVerticalBlankEvent(void);
+void NtGdiDdDDIWaitForVerticalBlankEvent2(void);
+void NtGdiDdDDIGetScanLine(void);
+void NtGdiDdDDIQueryAllocationResidency(void);
+void NtGdiDdDDISetAllocationPriority(void);
+void NtGdiDdDDIGetAllocationPriority(void);
+void NtGdiDdDDIOfferAllocations(void);
+void NtGdiDdDDIReclaimAllocations(void);
+void NtGdiDdDDIReclaimAllocations2(void);
+void NtGdiDdDDIFlushHeapTransitions(void);
+void NtGdiDdDDIChangeVideoMemoryReservation(void);
+void NtGdiDdDDISetContextSchedulingPriority(void);
+void NtGdiDdDDIGetContextSchedulingPriority(void);
+void NtGdiDdDDISetContextInProcessSchedulingPriority(void);
+void NtGdiDdDDIGetContextInProcessSchedulingPriority(void);
+void NtGdiDdDDISetQueuedLimit(void);
+void NtGdiDdDDISetDisplayMode(void);
+void NtGdiDdDDISetGammaRamp(void);
+void NtGdiDdDDISetVidPnSourceOwner(void);
+void NtGdiDdDDICheckVidPnExclusiveOwnership(void);
+void NtGdiDdDDIQueryVidPnExclusiveOwnership(void);
+void NtGdiDdDDICheckOcclusion(void);
+void NtGdiDdDDICheckExclusiveOwnership(void);
+void NtGdiDdDDICheckMonitorPowerState(void);
+void NtGdiDdDDISetProcessDeviceRemovalSupport(void);
+void NtGdiDdDDIGetProcessDeviceRemovalSupport(void);
+void NtGdiDdDDIMarkDeviceAsError(void);
+void NtGdiDdDDIWaitForIdle(void);
+void NtGdiDdDDISetStablePowerState(void);
+void NtGdiDdDDISetStereoEnabled(void);
+void NtGdiDdDDIInvalidateCache(void);
+void NtGdiDdDDIUpdateAllocationProperty(void);
+void NtGdiDdDDIGetRuntimeData(void);
+void NtGdiDdDDIGetSharedPrimaryHandle(void);
+void NtGdiDdDDIGetResourcePresentPrivateDriverData(void);
+void NtGdiDdDDICheckMultiPlaneOverlaySupport(void);
+void NtGdiDdDDICheckMultiPlaneOverlaySupport2(void);
+void NtGdiDdDDICheckMultiPlaneOverlaySupport3(void);
+void NtGdiDdDDIGetMultiPlaneOverlayCaps(void);
+void NtGdiDdDDIGetPostCompositionCaps(void);
+void NtGdiDdDDIQueryClockCalibration(void);
+void NtGdiDdDDIGetCachedHybridQueryValue(void);
+void NtGdiDdDDICacheHybridQueryValue(void);
+void NtGdiDdDDISetProcessSchedulingPriorityClass(void);
+void NtGdiDdDDIGetProcessSchedulingPriorityClass(void);
+void NtGdiDdDDIGetDWMVerticalBlankEvent(void);
+void NtGdiDdDDISetSyncRefreshCountWaitTarget(void);
+void NtGdiDdDDIGetProcessSchedulingPriorityBand(void);
+void NtGdiDdDDISetProcessSchedulingPriorityBand(void);
+void NtGdiDdDDIAdjustFullscreenGamma(void);
+void NtGdiDdDDIConfigureSharedResource(void);
+void NtGdiDdDDICheckSharedResourceAccess(void);
+void NtGdiDdDDIReleaseProcessVidPnSourceOwners(void);
+void NtDxgkGetProperties(void);
+void NtDxgkSetProperties(void);
+void NtBindCompositionSurface(void);
+void NtUnBindCompositionSurface(void);
 void NtGdiDeleteObjectApp(void);
 void NtGdiDoPalette(void);
 void NtGdiGetTextExtent(void);
@@ -3188,5 +3303,580 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserSetProcessMousewheelRoutingMode & 0xFFF] = (SERVICE){(void *)NtUserSetProcessMousewheelRoutingMode, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtUserSetProcessMousewheelRoutingMode has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateDevice
+    table[MIME_SVC_NtGdiDdDDICreateDevice & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateDevice, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateDevice has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyDevice
+    table[MIME_SVC_NtGdiDdDDIDestroyDevice & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyDevice, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyDevice has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateContext
+    table[MIME_SVC_NtGdiDdDDICreateContext & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateContext, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateContext has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateContextVirtual
+    table[MIME_SVC_NtGdiDdDDICreateContextVirtual & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateContextVirtual, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateContextVirtual has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyContext
+    table[MIME_SVC_NtGdiDdDDIDestroyContext & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyContext, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyContext has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreatePagingQueue
+    table[MIME_SVC_NtGdiDdDDICreatePagingQueue & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreatePagingQueue, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreatePagingQueue has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyPagingQueue
+    table[MIME_SVC_NtGdiDdDDIDestroyPagingQueue & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyPagingQueue, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyPagingQueue has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateAllocation
+    table[MIME_SVC_NtGdiDdDDICreateAllocation & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateAllocation, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateAllocation has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyAllocation
+    table[MIME_SVC_NtGdiDdDDIDestroyAllocation & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyAllocation, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyAllocation has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyAllocation2
+    table[MIME_SVC_NtGdiDdDDIDestroyAllocation2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyAllocation2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyAllocation2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDILock
+    table[MIME_SVC_NtGdiDdDDILock & 0xFFF] = (SERVICE){(void *)NtGdiDdDDILock, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDILock has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDILock2
+    table[MIME_SVC_NtGdiDdDDILock2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDILock2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDILock2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIUnlock
+    table[MIME_SVC_NtGdiDdDDIUnlock & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIUnlock, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIUnlock has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIUnlock2
+    table[MIME_SVC_NtGdiDdDDIUnlock2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIUnlock2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIUnlock2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIMakeResident
+    table[MIME_SVC_NtGdiDdDDIMakeResident & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIMakeResident, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIMakeResident has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIEvict
+    table[MIME_SVC_NtGdiDdDDIEvict & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIEvict, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIEvict has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIMapGpuVirtualAddress
+    table[MIME_SVC_NtGdiDdDDIMapGpuVirtualAddress & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIMapGpuVirtualAddress, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIMapGpuVirtualAddress has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReserveGpuVirtualAddress
+    table[MIME_SVC_NtGdiDdDDIReserveGpuVirtualAddress & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReserveGpuVirtualAddress, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReserveGpuVirtualAddress has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIFreeGpuVirtualAddress
+    table[MIME_SVC_NtGdiDdDDIFreeGpuVirtualAddress & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIFreeGpuVirtualAddress, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIFreeGpuVirtualAddress has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIUpdateGpuVirtualAddress
+    table[MIME_SVC_NtGdiDdDDIUpdateGpuVirtualAddress & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIUpdateGpuVirtualAddress, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIUpdateGpuVirtualAddress has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateSynchronizationObject
+    table[MIME_SVC_NtGdiDdDDICreateSynchronizationObject & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateSynchronizationObject, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateSynchronizationObject has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroySynchronizationObject
+    table[MIME_SVC_NtGdiDdDDIDestroySynchronizationObject & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroySynchronizationObject, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroySynchronizationObject has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromCpu
+    table[MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromCpu & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISignalSynchronizationObjectFromCpu, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISignalSynchronizationObjectFromCpu has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForSynchronizationObjectFromCpu
+    table[MIME_SVC_NtGdiDdDDIWaitForSynchronizationObjectFromCpu & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForSynchronizationObjectFromCpu, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForSynchronizationObjectFromCpu has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromGpu
+    table[MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromGpu & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISignalSynchronizationObjectFromGpu, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISignalSynchronizationObjectFromGpu has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromGpu2
+    table[MIME_SVC_NtGdiDdDDISignalSynchronizationObjectFromGpu2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISignalSynchronizationObjectFromGpu2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISignalSynchronizationObjectFromGpu2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForSynchronizationObjectFromGpu
+    table[MIME_SVC_NtGdiDdDDIWaitForSynchronizationObjectFromGpu & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForSynchronizationObjectFromGpu, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForSynchronizationObjectFromGpu has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISignalSynchronizationObject
+    table[MIME_SVC_NtGdiDdDDISignalSynchronizationObject & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISignalSynchronizationObject, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISignalSynchronizationObject has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForSynchronizationObject
+    table[MIME_SVC_NtGdiDdDDIWaitForSynchronizationObject & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForSynchronizationObject, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForSynchronizationObject has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIRender
+    table[MIME_SVC_NtGdiDdDDIRender & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIRender, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIRender has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISubmitCommand
+    table[MIME_SVC_NtGdiDdDDISubmitCommand & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISubmitCommand, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISubmitCommand has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIPresent
+    table[MIME_SVC_NtGdiDdDDIPresent & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIPresent, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIPresent has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay
+    table[MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIPresentMultiPlaneOverlay, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIPresentMultiPlaneOverlay has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay2
+    table[MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIPresentMultiPlaneOverlay2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIPresentMultiPlaneOverlay2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay3
+    table[MIME_SVC_NtGdiDdDDIPresentMultiPlaneOverlay3 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIPresentMultiPlaneOverlay3, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIPresentMultiPlaneOverlay3 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIPresentRedirected
+    table[MIME_SVC_NtGdiDdDDIPresentRedirected & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIPresentRedirected, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIPresentRedirected has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIShareObjects
+    table[MIME_SVC_NtGdiDdDDIShareObjects & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIShareObjects, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtGdiDdDDIShareObjects has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryResourceInfo
+    table[MIME_SVC_NtGdiDdDDIQueryResourceInfo & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryResourceInfo, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryResourceInfo has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryResourceInfoFromNtHandle
+    table[MIME_SVC_NtGdiDdDDIQueryResourceInfoFromNtHandle & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryResourceInfoFromNtHandle, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryResourceInfoFromNtHandle has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenResource
+    table[MIME_SVC_NtGdiDdDDIOpenResource & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenResource, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenResource has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenResourceFromNtHandle
+    table[MIME_SVC_NtGdiDdDDIOpenResourceFromNtHandle & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenResourceFromNtHandle, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenResourceFromNtHandle has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenSynchronizationObject
+    table[MIME_SVC_NtGdiDdDDIOpenSynchronizationObject & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenSynchronizationObject, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenSynchronizationObject has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenSyncObjectFromNtHandle2
+    table[MIME_SVC_NtGdiDdDDIOpenSyncObjectFromNtHandle2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenSyncObjectFromNtHandle2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenSyncObjectFromNtHandle2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenSyncObjectFromNtHandle
+    table[MIME_SVC_NtGdiDdDDIOpenSyncObjectFromNtHandle & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenSyncObjectFromNtHandle, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenSyncObjectFromNtHandle has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetSharedResourceAdapterLuid
+    table[MIME_SVC_NtGdiDdDDIGetSharedResourceAdapterLuid & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetSharedResourceAdapterLuid, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetSharedResourceAdapterLuid has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateKeyedMutex
+    table[MIME_SVC_NtGdiDdDDICreateKeyedMutex & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateKeyedMutex, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateKeyedMutex has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICreateKeyedMutex2
+    table[MIME_SVC_NtGdiDdDDICreateKeyedMutex2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICreateKeyedMutex2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICreateKeyedMutex2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIDestroyKeyedMutex
+    table[MIME_SVC_NtGdiDdDDIDestroyKeyedMutex & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIDestroyKeyedMutex, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIDestroyKeyedMutex has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIAcquireKeyedMutex
+    table[MIME_SVC_NtGdiDdDDIAcquireKeyedMutex & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIAcquireKeyedMutex, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIAcquireKeyedMutex has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIAcquireKeyedMutex2
+    table[MIME_SVC_NtGdiDdDDIAcquireKeyedMutex2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIAcquireKeyedMutex2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIAcquireKeyedMutex2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReleaseKeyedMutex
+    table[MIME_SVC_NtGdiDdDDIReleaseKeyedMutex & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReleaseKeyedMutex, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReleaseKeyedMutex has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReleaseKeyedMutex2
+    table[MIME_SVC_NtGdiDdDDIReleaseKeyedMutex2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReleaseKeyedMutex2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReleaseKeyedMutex2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOpenAdapterFromHdc
+    table[MIME_SVC_NtGdiDdDDIOpenAdapterFromHdc & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOpenAdapterFromHdc, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOpenAdapterFromHdc has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryVideoMemoryInfo
+    table[MIME_SVC_NtGdiDdDDIQueryVideoMemoryInfo & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryVideoMemoryInfo, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryVideoMemoryInfo has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetDisplayModeList
+    table[MIME_SVC_NtGdiDdDDIGetDisplayModeList & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetDisplayModeList, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetDisplayModeList has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetDeviceState
+    table[MIME_SVC_NtGdiDdDDIGetDeviceState & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetDeviceState, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetDeviceState has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetMultisampleMethodList
+    table[MIME_SVC_NtGdiDdDDIGetMultisampleMethodList & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetMultisampleMethodList, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetMultisampleMethodList has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIEscape
+    table[MIME_SVC_NtGdiDdDDIEscape & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIEscape, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIEscape has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForVerticalBlankEvent
+    table[MIME_SVC_NtGdiDdDDIWaitForVerticalBlankEvent & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForVerticalBlankEvent, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForVerticalBlankEvent has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForVerticalBlankEvent2
+    table[MIME_SVC_NtGdiDdDDIWaitForVerticalBlankEvent2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForVerticalBlankEvent2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForVerticalBlankEvent2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetScanLine
+    table[MIME_SVC_NtGdiDdDDIGetScanLine & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetScanLine, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetScanLine has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryAllocationResidency
+    table[MIME_SVC_NtGdiDdDDIQueryAllocationResidency & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryAllocationResidency, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryAllocationResidency has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetAllocationPriority
+    table[MIME_SVC_NtGdiDdDDISetAllocationPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetAllocationPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetAllocationPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetAllocationPriority
+    table[MIME_SVC_NtGdiDdDDIGetAllocationPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetAllocationPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetAllocationPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIOfferAllocations
+    table[MIME_SVC_NtGdiDdDDIOfferAllocations & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIOfferAllocations, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIOfferAllocations has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReclaimAllocations
+    table[MIME_SVC_NtGdiDdDDIReclaimAllocations & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReclaimAllocations, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReclaimAllocations has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReclaimAllocations2
+    table[MIME_SVC_NtGdiDdDDIReclaimAllocations2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReclaimAllocations2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReclaimAllocations2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIFlushHeapTransitions
+    table[MIME_SVC_NtGdiDdDDIFlushHeapTransitions & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIFlushHeapTransitions, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIFlushHeapTransitions has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIChangeVideoMemoryReservation
+    table[MIME_SVC_NtGdiDdDDIChangeVideoMemoryReservation & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIChangeVideoMemoryReservation, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIChangeVideoMemoryReservation has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetContextSchedulingPriority
+    table[MIME_SVC_NtGdiDdDDISetContextSchedulingPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetContextSchedulingPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetContextSchedulingPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetContextSchedulingPriority
+    table[MIME_SVC_NtGdiDdDDIGetContextSchedulingPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetContextSchedulingPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetContextSchedulingPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetContextInProcessSchedulingPriority
+    table[MIME_SVC_NtGdiDdDDISetContextInProcessSchedulingPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetContextInProcessSchedulingPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetContextInProcessSchedulingPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetContextInProcessSchedulingPriority
+    table[MIME_SVC_NtGdiDdDDIGetContextInProcessSchedulingPriority & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetContextInProcessSchedulingPriority, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetContextInProcessSchedulingPriority has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetQueuedLimit
+    table[MIME_SVC_NtGdiDdDDISetQueuedLimit & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetQueuedLimit, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetQueuedLimit has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetDisplayMode
+    table[MIME_SVC_NtGdiDdDDISetDisplayMode & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetDisplayMode, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetDisplayMode has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetGammaRamp
+    table[MIME_SVC_NtGdiDdDDISetGammaRamp & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetGammaRamp, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetGammaRamp has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetVidPnSourceOwner
+    table[MIME_SVC_NtGdiDdDDISetVidPnSourceOwner & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetVidPnSourceOwner, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetVidPnSourceOwner has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckVidPnExclusiveOwnership
+    table[MIME_SVC_NtGdiDdDDICheckVidPnExclusiveOwnership & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckVidPnExclusiveOwnership, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckVidPnExclusiveOwnership has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryVidPnExclusiveOwnership
+    table[MIME_SVC_NtGdiDdDDIQueryVidPnExclusiveOwnership & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryVidPnExclusiveOwnership, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryVidPnExclusiveOwnership has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckOcclusion
+    table[MIME_SVC_NtGdiDdDDICheckOcclusion & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckOcclusion, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckOcclusion has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckExclusiveOwnership
+    table[MIME_SVC_NtGdiDdDDICheckExclusiveOwnership & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckExclusiveOwnership, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckExclusiveOwnership has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckMonitorPowerState
+    table[MIME_SVC_NtGdiDdDDICheckMonitorPowerState & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckMonitorPowerState, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckMonitorPowerState has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetProcessDeviceRemovalSupport
+    table[MIME_SVC_NtGdiDdDDISetProcessDeviceRemovalSupport & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetProcessDeviceRemovalSupport, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetProcessDeviceRemovalSupport has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetProcessDeviceRemovalSupport
+    table[MIME_SVC_NtGdiDdDDIGetProcessDeviceRemovalSupport & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetProcessDeviceRemovalSupport, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetProcessDeviceRemovalSupport has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIMarkDeviceAsError
+    table[MIME_SVC_NtGdiDdDDIMarkDeviceAsError & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIMarkDeviceAsError, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIMarkDeviceAsError has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIWaitForIdle
+    table[MIME_SVC_NtGdiDdDDIWaitForIdle & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIWaitForIdle, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIWaitForIdle has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetStablePowerState
+    table[MIME_SVC_NtGdiDdDDISetStablePowerState & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetStablePowerState, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetStablePowerState has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetStereoEnabled
+    table[MIME_SVC_NtGdiDdDDISetStereoEnabled & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetStereoEnabled, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetStereoEnabled has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIInvalidateCache
+    table[MIME_SVC_NtGdiDdDDIInvalidateCache & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIInvalidateCache, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIInvalidateCache has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIUpdateAllocationProperty
+    table[MIME_SVC_NtGdiDdDDIUpdateAllocationProperty & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIUpdateAllocationProperty, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIUpdateAllocationProperty has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetRuntimeData
+    table[MIME_SVC_NtGdiDdDDIGetRuntimeData & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetRuntimeData, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetRuntimeData has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetSharedPrimaryHandle
+    table[MIME_SVC_NtGdiDdDDIGetSharedPrimaryHandle & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetSharedPrimaryHandle, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetSharedPrimaryHandle has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetResourcePresentPrivateDriverData
+    table[MIME_SVC_NtGdiDdDDIGetResourcePresentPrivateDriverData & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetResourcePresentPrivateDriverData, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetResourcePresentPrivateDriverData has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport
+    table[MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckMultiPlaneOverlaySupport, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckMultiPlaneOverlaySupport has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport2
+    table[MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport2 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckMultiPlaneOverlaySupport2, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckMultiPlaneOverlaySupport2 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport3
+    table[MIME_SVC_NtGdiDdDDICheckMultiPlaneOverlaySupport3 & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckMultiPlaneOverlaySupport3, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckMultiPlaneOverlaySupport3 has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetMultiPlaneOverlayCaps
+    table[MIME_SVC_NtGdiDdDDIGetMultiPlaneOverlayCaps & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetMultiPlaneOverlayCaps, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetMultiPlaneOverlayCaps has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetPostCompositionCaps
+    table[MIME_SVC_NtGdiDdDDIGetPostCompositionCaps & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetPostCompositionCaps, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetPostCompositionCaps has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIQueryClockCalibration
+    table[MIME_SVC_NtGdiDdDDIQueryClockCalibration & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIQueryClockCalibration, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIQueryClockCalibration has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetCachedHybridQueryValue
+    table[MIME_SVC_NtGdiDdDDIGetCachedHybridQueryValue & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetCachedHybridQueryValue, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetCachedHybridQueryValue has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICacheHybridQueryValue
+    table[MIME_SVC_NtGdiDdDDICacheHybridQueryValue & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICacheHybridQueryValue, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICacheHybridQueryValue has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetProcessSchedulingPriorityClass
+    table[MIME_SVC_NtGdiDdDDISetProcessSchedulingPriorityClass & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetProcessSchedulingPriorityClass, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiDdDDISetProcessSchedulingPriorityClass has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetProcessSchedulingPriorityClass
+    table[MIME_SVC_NtGdiDdDDIGetProcessSchedulingPriorityClass & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetProcessSchedulingPriorityClass, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiDdDDIGetProcessSchedulingPriorityClass has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetDWMVerticalBlankEvent
+    table[MIME_SVC_NtGdiDdDDIGetDWMVerticalBlankEvent & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetDWMVerticalBlankEvent, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetDWMVerticalBlankEvent has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetSyncRefreshCountWaitTarget
+    table[MIME_SVC_NtGdiDdDDISetSyncRefreshCountWaitTarget & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetSyncRefreshCountWaitTarget, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetSyncRefreshCountWaitTarget has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIGetProcessSchedulingPriorityBand
+    table[MIME_SVC_NtGdiDdDDIGetProcessSchedulingPriorityBand & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIGetProcessSchedulingPriorityBand, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIGetProcessSchedulingPriorityBand has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDISetProcessSchedulingPriorityBand
+    table[MIME_SVC_NtGdiDdDDISetProcessSchedulingPriorityBand & 0xFFF] = (SERVICE){(void *)NtGdiDdDDISetProcessSchedulingPriorityBand, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDISetProcessSchedulingPriorityBand has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIAdjustFullscreenGamma
+    table[MIME_SVC_NtGdiDdDDIAdjustFullscreenGamma & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIAdjustFullscreenGamma, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIAdjustFullscreenGamma has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIConfigureSharedResource
+    table[MIME_SVC_NtGdiDdDDIConfigureSharedResource & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIConfigureSharedResource, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIConfigureSharedResource has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDICheckSharedResourceAccess
+    table[MIME_SVC_NtGdiDdDDICheckSharedResourceAccess & 0xFFF] = (SERVICE){(void *)NtGdiDdDDICheckSharedResourceAccess, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDICheckSharedResourceAccess has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDdDDIReleaseProcessVidPnSourceOwners
+    table[MIME_SVC_NtGdiDdDDIReleaseProcessVidPnSourceOwners & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIReleaseProcessVidPnSourceOwners, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDdDDIReleaseProcessVidPnSourceOwners has no syscall number"
+#endif
+#ifdef MIME_SVC_NtDxgkGetProperties
+    table[MIME_SVC_NtDxgkGetProperties & 0xFFF] = (SERVICE){(void *)NtDxgkGetProperties, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtDxgkGetProperties has no syscall number"
+#endif
+#ifdef MIME_SVC_NtDxgkSetProperties
+    table[MIME_SVC_NtDxgkSetProperties & 0xFFF] = (SERVICE){(void *)NtDxgkSetProperties, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtDxgkSetProperties has no syscall number"
+#endif
+#ifdef MIME_SVC_NtBindCompositionSurface
+    table[MIME_SVC_NtBindCompositionSurface & 0xFFF] = (SERVICE){(void *)NtBindCompositionSurface, STACK_ARGS(6), 1, 0};
+#else
+#warning "NtBindCompositionSurface has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUnBindCompositionSurface
+    table[MIME_SVC_NtUnBindCompositionSurface & 0xFFF] = (SERVICE){(void *)NtUnBindCompositionSurface, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUnBindCompositionSurface has no syscall number"
 #endif
 }

@@ -620,6 +620,7 @@ static NTSTATUS NTAPI process_callout(PEPROCESS process, BOOLEAN initialize)
     DisplayProcessExited(PsGetProcessId(process));
     if (p) {
         GpuFreeProcess(p);
+        WddmFreeProcess(p);
         VkFreeProcess(p);
         CaptureFreeProcess(p);
         AudioFreeProcess(p);

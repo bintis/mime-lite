@@ -83,6 +83,7 @@ typedef struct FONT_FACE {
     UCHAR AnsiChars[4]; /* first, last, default and break, for TEXTMETRICA and the TMDIFF of the services. */
     BOOLEAN Raster;     /* a FNT font of a .fon file, at DirOffset in it, with no TrueType data. */
     BOOLEAN Signed;     /* has a DSIG table, which windows takes for an OpenType font. */
+    BOOLEAN Postscript; /* OpenType with CFF outlines, which windows reports as a device font. */
     SHORT XMin, XMax;   /* the bounding box of the head table. */
     WCHAR CmapFirst, CmapLast; /* the characters the unicode cmap starts and ends with, 0 for none. */
     SHORT EnumAscent, EnumDescent; /* of the VDMX table at the 32 pixels of an enumeration, -1 without one. */
