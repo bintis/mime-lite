@@ -1,0 +1,15 @@
+LIBRARY BOOTVID.dll
+EXPORTS
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
+    VidBitBlt
+    VidBitBltEx
+    VidBufferToScreenBlt
+    VidCleanUp
+    VidDisplayString
+    VidInitialize
+    VidResetDisplay
+    VidScreenToBufferBlt
+    VidSetScrollRegion
+    VidSetTextColor
+    VidSolidColorFill

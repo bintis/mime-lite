@@ -1,0 +1,7 @@
+LIBRARY globmerger.sys
+EXPORTS
+    CimfsMountBootVolume
+    CimfsSetBootInformation
+    CompositefsSetBootInformation
+    DllInitialize PRIVATE
+    DllUnload PRIVATE

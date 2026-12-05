@@ -1,0 +1,9 @@
+LIBRARY kd.dll
+EXPORTS
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
+    KdInitialize
+    KdPower
+    KdReceivePacket
+    KdSendPacket
+    KdSetHiberRange

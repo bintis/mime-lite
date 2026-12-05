@@ -1,0 +1,7 @@
+LIBRARY ntosext.sys
+EXPORTS
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
+    ExpMicrocodeInformationLoad
+    ExpMicrocodeInformationUnload
+    ExpMicrocodeInitialization

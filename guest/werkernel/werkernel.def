@@ -1,0 +1,10 @@
+LIBRARY werkernel.sys
+EXPORTS
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
+    WerLiveKernelCancelReport
+    WerLiveKernelCloseHandle
+    WerLiveKernelCreateReport
+    WerLiveKernelInitSystem
+    WerLiveKernelOpenDumpFile
+    WerLiveKernelSubmitReport

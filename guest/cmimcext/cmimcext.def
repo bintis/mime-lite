@@ -1,0 +1,6 @@
+LIBRARY cmimcext.sys
+EXPORTS
+    CmCompleteInitMachineConfig
+    CmSetInitMachineConfig
+    DllInitialize PRIVATE
+    DllUnload PRIVATE

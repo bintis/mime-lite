@@ -1,0 +1,33 @@
+LIBRARY clfs.sys
+EXPORTS
+    CLFS_LSN_INVALID DATA
+    CLFS_LSN_NULL DATA
+    ClfsAddLogContainer
+    ClfsCloseLogFileObject
+    ClfsCreateLogFile
+    ClfsCreateMarshallingArea
+    ClfsDeleteLogByPointer
+    ClfsDeleteMarshallingArea
+    ClfsFlushToLsn
+    ClfsGetLogFileInformation
+    ClfsLsnBlockOffset
+    ClfsLsnContainer
+    ClfsLsnCreate
+    ClfsLsnDifference
+    ClfsLsnEqual
+    ClfsLsnGreater
+    ClfsLsnInvalid
+    ClfsLsnLess
+    ClfsLsnNull
+    ClfsLsnRecordSequence
+    ClfsMgmtDeregisterManagedClient
+    ClfsMgmtInstallPolicy
+    ClfsMgmtRegisterManagedClient
+    ClfsReadLogRecord
+    ClfsReadNextLogRecord
+    ClfsReadRestartArea
+    ClfsReserveAndAppendLog
+    ClfsTerminateReadLog
+    ClfsWriteRestartArea
+    DllInitialize PRIVATE
+    DllUnload PRIVATE
