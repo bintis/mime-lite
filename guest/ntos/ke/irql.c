@@ -76,6 +76,267 @@ void NTAPI KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock)
     *lock = 0;
 }
 
+#define SYNCH_LEVEL 12
+
+KIRQL NTAPI KeAcquireSpinLockRaiseToSynch(PKSPIN_LOCK lock)
+{
+    KIRQL old = KfRaiseIrql(SYNCH_LEVEL);
+    *lock = 1;
+    return old;
+}
+
+/* a dpc runs at dispatch level already, but the routines stay callable from below it. */
+KIRQL NTAPI KeAcquireSpinLockForDpc(PKSPIN_LOCK lock)
+{
+    KIRQL old = KiCurrentIrql() < DISPATCH_LEVEL ? KfRaiseIrql(DISPATCH_LEVEL) : DISPATCH_LEVEL;
+    *lock = 1;
+    return old;
+}
+
+void NTAPI KeReleaseSpinLockForDpc(PKSPIN_LOCK lock, KIRQL irql)
+{
+    KeReleaseSpinLock(lock, irql);
+}
+
+BOOLEAN FASTCALL KeTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
+{
+    if (*lock)
+        return FALSE;
+    *lock = 1;
+    return TRUE;
+}
+
+BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK lock)
+{
+    return *lock == 0;
+}
+
+/*
+ * the locks windows points every processor's lock queue at, KSPIN_LOCK_QUEUE_NUMBER for KeAcquireQueuedSpinLock.
+ * the other numbers have no lock on windows 26300 either.
+ */
+static struct {
+    KSPIN_LOCK Lock;
+} __attribute__((aligned(64))) g_queued_locks[LockQueueMaximumLock];
+
+void KiInitializeLockQueue(PKSPIN_LOCK_QUEUE queue)
+{
+    static const UCHAR numbers[] = {
+        LockQueueVacbLock,       LockQueueMasterLock,       LockQueueNonPagedPoolLock, LockQueueIoCancelLock,
+        LockQueueIoVpbLock,      LockQueueIoDatabaseLock,   LockQueueIoCompletionLock, LockQueueNtfsStructLock,
+        LockQueueAfdWorkQueueLock, LockQueueBcbLock,
+    };
+    memset(queue, 0, sizeof(KSPIN_LOCK_QUEUE) * LockQueueMaximumLock);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(numbers); i++)
+        queue[numbers[i]].Lock = &g_queued_locks[numbers[i]].Lock;
+}
+
+/* the lock word holds the last queue entry as on windows, which the kernel lock keeps from ever being contended. */
+static void queue_acquire(PKSPIN_LOCK_QUEUE entry)
+{
+    entry->Next = nullptr;
+    *entry->Lock = (KSPIN_LOCK)entry;
+}
+
+static void queue_release(PKSPIN_LOCK_QUEUE entry)
+{
+    *entry->Lock = 0;
+    entry->Next = nullptr;
+}
+
+#ifdef __x86_64__
+static PKSPIN_LOCK_QUEUE numbered(ULONG number)
+{
+    return &KeGetPcr()->LockArray[number];
+}
+#else
+static KSPIN_LOCK_QUEUE g_lock_queue[LockQueueMaximumLock];
+
+static PKSPIN_LOCK_QUEUE numbered(ULONG number)
+{
+    if (!g_lock_queue[LockQueueMasterLock].Lock)
+        KiInitializeLockQueue(g_lock_queue);
+    return &g_lock_queue[number];
+}
+#endif
+
+KIRQL FASTCALL KeAcquireQueuedSpinLock(ULONG number)
+{
+    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
+    queue_acquire(numbered(number));
+    return old;
+}
+
+KIRQL FASTCALL KeAcquireQueuedSpinLockRaiseToSynch(ULONG number)
+{
+    KIRQL old = KfRaiseIrql(SYNCH_LEVEL);
+    queue_acquire(numbered(number));
+    return old;
+}
+
+void FASTCALL KeReleaseQueuedSpinLock(ULONG number, KIRQL irql)
+{
+    queue_release(numbered(number));
+    KeLowerIrql(irql);
+}
+
+static LOGICAL try_numbered(ULONG number, KIRQL level, PKIRQL old)
+{
+    KIRQL irql = KfRaiseIrql(level);
+    PKSPIN_LOCK_QUEUE entry = numbered(number);
+    if (*entry->Lock) {
+        KeLowerIrql(irql);
+        return FALSE;
+    }
+    queue_acquire(entry);
+    *old = irql;
+    return TRUE;
+}
+
+LOGICAL FASTCALL KeTryToAcquireQueuedSpinLock(ULONG number, PKIRQL old)
+{
+    return try_numbered(number, DISPATCH_LEVEL, old);
+}
+
+LOGICAL FASTCALL KeTryToAcquireQueuedSpinLockRaiseToSynch(ULONG number, PKIRQL old)
+{
+    return try_numbered(number, SYNCH_LEVEL, old);
+}
+
+void FASTCALL KeAcquireInStackQueuedSpinLock(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
+{
+    handle->OldIrql = KfRaiseIrql(DISPATCH_LEVEL);
+    handle->LockQueue.Lock = lock;
+    queue_acquire(&handle->LockQueue);
+}
+
+void FASTCALL KeAcquireInStackQueuedSpinLockRaiseToSynch(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
+{
+    handle->OldIrql = KfRaiseIrql(SYNCH_LEVEL);
+    handle->LockQueue.Lock = lock;
+    queue_acquire(&handle->LockQueue);
+}
+
+void FASTCALL KeAcquireInStackQueuedSpinLockAtDpcLevel(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
+{
+    handle->LockQueue.Lock = lock;
+    queue_acquire(&handle->LockQueue);
+}
+
+void NTAPI KeAcquireInStackQueuedSpinLockForDpc(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
+{
+    handle->OldIrql = KiCurrentIrql() < DISPATCH_LEVEL ? KfRaiseIrql(DISPATCH_LEVEL) : DISPATCH_LEVEL;
+    handle->LockQueue.Lock = lock;
+    queue_acquire(&handle->LockQueue);
+}
+
+void FASTCALL KeReleaseInStackQueuedSpinLock(PKLOCK_QUEUE_HANDLE handle)
+{
+    queue_release(&handle->LockQueue);
+    KeLowerIrql(handle->OldIrql);
+}
+
+void FASTCALL KeReleaseInStackQueuedSpinLockFromDpcLevel(PKLOCK_QUEUE_HANDLE handle)
+{
+    queue_release(&handle->LockQueue);
+}
+
+void NTAPI KeReleaseInStackQueuedSpinLockForDpc(PKLOCK_QUEUE_HANDLE handle)
+{
+    KeReleaseInStackQueuedSpinLock(handle);
+}
+
+/* EX_SPIN_LOCK: the top bit for the exclusive owner, the shared owners counted below it. */
+#define EX_SPIN_EXCLUSIVE 0x80000000u
+
+static BOOLEAN ex_try_shared(volatile LONG *lock)
+{
+    LONG v = *lock;
+    if (v & EX_SPIN_EXCLUSIVE)
+        return FALSE;
+    *lock = v + 1;
+    return TRUE;
+}
+
+static BOOLEAN ex_try_exclusive(volatile LONG *lock)
+{
+    if (*lock)
+        return FALSE;
+    *lock = (LONG)EX_SPIN_EXCLUSIVE;
+    return TRUE;
+}
+
+static void ex_wait(volatile LONG *lock, BOOLEAN (*take)(volatile LONG *))
+{
+    while (!take(lock))
+        KiPause();
+}
+
+KIRQL NTAPI ExAcquireSpinLockShared(volatile LONG *lock)
+{
+    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
+    ex_wait(lock, ex_try_shared);
+    return old;
+}
+
+void NTAPI ExAcquireSpinLockSharedAtDpcLevel(volatile LONG *lock)
+{
+    ex_wait(lock, ex_try_shared);
+}
+
+KIRQL NTAPI ExAcquireSpinLockExclusive(volatile LONG *lock)
+{
+    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
+    ex_wait(lock, ex_try_exclusive);
+    return old;
+}
+
+void NTAPI ExAcquireSpinLockExclusiveAtDpcLevel(volatile LONG *lock)
+{
+    ex_wait(lock, ex_try_exclusive);
+}
+
+LOGICAL NTAPI ExTryAcquireSpinLockSharedAtDpcLevel(volatile LONG *lock)
+{
+    return ex_try_shared(lock);
+}
+
+LOGICAL NTAPI ExTryAcquireSpinLockExclusiveAtDpcLevel(volatile LONG *lock)
+{
+    return ex_try_exclusive(lock);
+}
+
+void NTAPI ExReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock)
+{
+    *lock -= 1;
+}
+
+void NTAPI ExReleaseSpinLockShared(volatile LONG *lock, KIRQL irql)
+{
+    *lock -= 1;
+    KeLowerIrql(irql);
+}
+
+void NTAPI ExReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock)
+{
+    *lock = 0;
+}
+
+void NTAPI ExReleaseSpinLockExclusive(volatile LONG *lock, KIRQL irql)
+{
+    *lock = 0;
+    KeLowerIrql(irql);
+}
+
+/* only the one shared owner can become the exclusive one. */
+LOGICAL NTAPI ExTryConvertSharedSpinLockExclusive(volatile LONG *lock)
+{
+    if (*lock != 1)
+        return FALSE;
+    *lock = (LONG)EX_SPIN_EXCLUSIVE;
+    return TRUE;
+}
+
 void NTAPI KeEnterCriticalRegion(void)
 {
     KiCurrentThread()->KernelApcDisable--;
@@ -128,6 +389,34 @@ void FASTCALL ExReleaseFastMutexUnsafe(PFAST_MUTEX mutex)
         KeSetEvent(&mutex->Event, 0, FALSE);
 }
 
+/* the mutex when it is free, nothing when it is not. */
+static BOOLEAN try_fast_mutex(PFAST_MUTEX mutex)
+{
+    LONG expected = 1;
+    if (!__atomic_compare_exchange_n(&mutex->Count, &expected, 0, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return FALSE;
+    mutex->Owner = KiCurrentThread();
+    return TRUE;
+}
+
+BOOLEAN FASTCALL ExTryToAcquireFastMutex(PFAST_MUTEX mutex)
+{
+    KeEnterCriticalRegion();
+    if (try_fast_mutex(mutex))
+        return TRUE;
+    KeLeaveCriticalRegion();
+    return FALSE;
+}
+
+BOOLEAN NTAPI KeTryToAcquireGuardedMutex(PKGUARDED_MUTEX mutex)
+{
+    KeEnterGuardedRegion();
+    if (try_fast_mutex(mutex))
+        return TRUE;
+    KeLeaveGuardedRegion();
+    return FALSE;
+}
+
 void FASTCALL ExAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KeEnterCriticalRegion();
@@ -157,18 +446,36 @@ void NTAPI KeReleaseGuardedMutex(PKGUARDED_MUTEX mutex)
     KeLeaveGuardedRegion();
 }
 
-/* push locks and eresources, exclusive only for now. */
+/* push locks, and eresources, which are only taken exclusive for now. */
 void NTAPI ExInitializePushLock(PEX_PUSH_LOCK lock)
 {
     lock->Value = 0;
 }
 
+/*
+ * a push lock as windows lays one out: bit 0 locked, the count of shared owners from bit 4, so a lock held shared is
+ * 0x11 and up. waiters poll, which windows does not; nothing outside these calls reads the word.
+ */
+#define PUSH_LOCK_LOCKED 1
+#define PUSH_LOCK_SHARE 0x10
+
+static void push_lock_pause(void)
+{
+    if (KiCurrentIrql() < DISPATCH_LEVEL) {
+        LARGE_INTEGER t = {.QuadPart = -10000};
+        KeDelayExecutionThread(KernelMode, FALSE, &t);
+    } else {
+        KiPause();
+    }
+}
+
 void FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK lock)
 {
-    while (__atomic_exchange_n(&lock->Value, 1, __ATOMIC_ACQUIRE)) {
-        LARGE_INTEGER t;
-        t.QuadPart = -10000;
-        KeDelayExecutionThread(KernelMode, FALSE, &t);
+    ULONG_PTR expected = 0;
+    while (!__atomic_compare_exchange_n(&lock->Value, &expected, PUSH_LOCK_LOCKED, FALSE, __ATOMIC_ACQUIRE,
+                                        __ATOMIC_RELAXED)) {
+        expected = 0;
+        push_lock_pause();
     }
 }
 
@@ -179,70 +486,107 @@ void FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK lock)
 
 void FASTCALL ExfAcquirePushLockShared(PEX_PUSH_LOCK lock)
 {
-    ExfAcquirePushLockExclusive(lock);
+    ULONG_PTR v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    for (;;) {
+        /* free, or held by readers only. */
+        if (v == 0 || (v & PUSH_LOCK_LOCKED && v >= PUSH_LOCK_SHARE)) {
+            ULONG_PTR next = v ? v + PUSH_LOCK_SHARE : PUSH_LOCK_SHARE | PUSH_LOCK_LOCKED;
+            if (__atomic_compare_exchange_n(&lock->Value, &v, next, TRUE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+                return;
+            continue;
+        }
+        push_lock_pause();
+        v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    }
+}
+
+BOOLEAN NTAPI ExTryAcquirePushLockExclusiveEx(PEX_PUSH_LOCK lock, ULONG flags)
+{
+    (void)flags;
+    ULONG_PTR expected = 0;
+    return __atomic_compare_exchange_n(&lock->Value, &expected, PUSH_LOCK_LOCKED, FALSE, __ATOMIC_ACQUIRE,
+                                       __ATOMIC_RELAXED);
+}
+
+BOOLEAN NTAPI ExTryAcquirePushLockSharedEx(PEX_PUSH_LOCK lock, ULONG flags)
+{
+    (void)flags;
+    ULONG_PTR v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    while (v == 0 || (v & PUSH_LOCK_LOCKED && v >= PUSH_LOCK_SHARE)) {
+        ULONG_PTR next = v ? v + PUSH_LOCK_SHARE : PUSH_LOCK_SHARE | PUSH_LOCK_LOCKED;
+        if (__atomic_compare_exchange_n(&lock->Value, &v, next, TRUE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return TRUE;
+    }
+    return FALSE;
 }
 
 void FASTCALL ExfReleasePushLockShared(PEX_PUSH_LOCK lock)
 {
+    ULONG_PTR v = __atomic_load_n(&lock->Value, __ATOMIC_RELAXED);
+    for (;;) {
+        ULONG_PTR next = v - PUSH_LOCK_SHARE;
+        if (next < PUSH_LOCK_SHARE)
+            next = 0;
+        if (__atomic_compare_exchange_n(&lock->Value, &v, next, TRUE, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return;
+    }
+}
+
+void FASTCALL ExfReleasePushLock(PEX_PUSH_LOCK lock)
+{
+    if (__atomic_load_n(&lock->Value, __ATOMIC_RELAXED) >= PUSH_LOCK_SHARE)
+        ExfReleasePushLockShared(lock);
+    else
+        ExfReleasePushLockExclusive(lock);
+}
+
+/* the Ex forms of the wdk, whose flags say only whether the caller left the critical region to them. */
+void NTAPI ExAcquirePushLockExclusiveEx(PEX_PUSH_LOCK lock, ULONG flags)
+{
+    (void)flags;
+    ExfAcquirePushLockExclusive(lock);
+}
+
+void NTAPI ExReleasePushLockExclusiveEx(PEX_PUSH_LOCK lock, ULONG flags)
+{
+    (void)flags;
     ExfReleasePushLockExclusive(lock);
 }
 
-/* the resources that are initialised, which SystemLocksInformation lists. */
-static volatile LONG g_resource_count;
-
-ULONG ExQueryResourceCount(void)
+void NTAPI ExAcquirePushLockSharedEx(PEX_PUSH_LOCK lock, ULONG flags)
 {
-    return (ULONG)__atomic_load_n(&g_resource_count, __ATOMIC_RELAXED);
+    (void)flags;
+    ExfAcquirePushLockShared(lock);
 }
 
-NTSTATUS NTAPI ExInitializeResourceLite(PERESOURCE resource)
+void NTAPI ExReleasePushLockSharedEx(PEX_PUSH_LOCK lock, ULONG flags)
 {
-    memset(resource, 0, sizeof(*resource));
-    resource->ExclusiveWaiters = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(KEVENT), KI_TAG('E', 'r', 'e', 's'));
-    if (!resource->ExclusiveWaiters)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    KeInitializeEvent(resource->ExclusiveWaiters, SynchronizationEvent, TRUE);
-    __atomic_add_fetch(&g_resource_count, 1, __ATOMIC_RELAXED);
-    return STATUS_SUCCESS;
+    (void)flags;
+    ExfReleasePushLockShared(lock);
 }
 
-NTSTATUS NTAPI ExDeleteResourceLite(PERESOURCE resource)
+void NTAPI ExReleasePushLockEx(PEX_PUSH_LOCK lock, ULONG flags)
 {
-    if (resource->ExclusiveWaiters)
-        __atomic_sub_fetch(&g_resource_count, 1, __ATOMIC_RELAXED);
-    ExFreePool(resource->ExclusiveWaiters);
-    resource->ExclusiveWaiters = nullptr;
-    return STATUS_SUCCESS;
+    (void)flags;
+    ExfReleasePushLock(lock);
 }
 
-BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE resource, BOOLEAN wait)
+LOGICAL FASTCALL KeTryToAcquireInStackQueuedSpinLockAtDpcLevel(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
 {
-    PKTHREAD self = KiCurrentThread();
-    if (resource->Address == self) {
-        resource->ActiveCount++;
-        return TRUE;
-    }
-    if (!wait) {
-        LARGE_INTEGER zero = {};
-        if (KeWaitForSingleObject(resource->ExclusiveWaiters, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS)
-            return FALSE;
-    } else {
-        KeWaitForSingleObject(resource->ExclusiveWaiters, Executive, KernelMode, FALSE, nullptr);
-    }
-    resource->Address = self;
-    resource->ActiveCount = 1;
+    handle->LockQueue.Next = nullptr;
+    handle->LockQueue.Lock = lock;
+    if (*lock)
+        return FALSE;
+    queue_acquire(&handle->LockQueue);
     return TRUE;
 }
 
-BOOLEAN NTAPI ExAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait)
+void FASTCALL KeAcquireGuardedMutexUnsafe(PFAST_MUTEX mutex)
 {
-    return ExAcquireResourceExclusiveLite(resource, wait);
+    ExAcquireFastMutexUnsafe(mutex);
 }
 
-void FASTCALL ExReleaseResourceLite(PERESOURCE resource)
+void FASTCALL KeReleaseGuardedMutexUnsafe(PFAST_MUTEX mutex)
 {
-    if (--resource->ActiveCount == 0) {
-        resource->Address = nullptr;
-        KeSetEvent(resource->ExclusiveWaiters, 0, FALSE);
-    }
+    ExReleaseFastMutexUnsafe(mutex);
 }

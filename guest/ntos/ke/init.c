@@ -4,7 +4,6 @@
 #include "../ntos.h"
 
 KPCR KiBootPcr;
-static KPCR g_secondary_pcrs[MAXIMUM_PROCESSORS - 1];
 
 void KiLogPrintf(const char *fmt, ...)
 {
@@ -44,6 +43,22 @@ ULONG vDbgPrintEx(ULONG component, ULONG level, PCSTR format, va_list ap)
         n = (int)sizeof(buf) - 1;
     if (n > 0)
         HalLog(buf, (SIZE_T)n);
+    return STATUS_SUCCESS;
+}
+
+/* the prefix, then the message, in one write as windows hands both to the debugger at once. */
+ULONG vDbgPrintExWithPrefix(PCSTR prefix, ULONG component, ULONG level, PCSTR format, va_list ap)
+{
+    char buf[512];
+    SIZE_T n = strnlen(prefix, sizeof(buf) - 1);
+    memcpy(buf, prefix, n);
+    int m = mime_vformat(buf + n, sizeof(buf) - n, format, ap);
+    if (m > (int)(sizeof(buf) - n) - 1)
+        m = (int)(sizeof(buf) - n) - 1;
+    if (m > 0)
+        n += (SIZE_T)m;
+    if (n)
+        HalLog(buf, n);
     return STATUS_SUCCESS;
 }
 
@@ -156,7 +171,10 @@ void KiStartProcessors(void)
     if (count > MAXIMUM_PROCESSORS)
         count = MAXIMUM_PROCESSORS;
     for (ULONG i = 1; i < count; i++) {
-        PKPCR pcr = &g_secondary_pcrs[i - 1];
+        /* windows' processor block is over 50 KiB, so the regions of the other processors come from the pool. */
+        PKPCR pcr = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*pcr), KI_TAG('K', 'p', 'c', 'r'));
+        if (!pcr)
+            break;
         memset(pcr, 0, sizeof(*pcr));
         pcr->Self = pcr;
         pcr->CurrentPrcb = &pcr->Prcb;
@@ -222,8 +240,6 @@ void KiInitializeKernel(MimeBootInfo *boot)
     ExInitialize();
     PsInitialize();
     SepInitialize();
-    extern void PspCreateSubsystemProcess(void);
-    PspCreateSubsystemProcess();
     KiInitializeSystemServices();
     extern void KiRegisterLateServices(void);
     KiRegisterLateServices();
@@ -248,16 +264,24 @@ static void KiPhase1Initialization(PVOID context)
     PspStartReaper();
     ExpStartEtw();
     ExpInitializeErrorPort();
+    ExpCreateCallbacks();
     MiInitializeLoadedModules();
+    KdInitializeDataBlock();
     IoInitialize();
     CmInitSystem1();
+    ExInitializeBootSharedData();
     ExInitializeTimeZone();
     IopStartCameras();
     NTSTATUS status = PspInitializeSystemDll();
     if (!NT_SUCCESS(status))
         KeBugCheckEx(0x0000006B, status, 0, 0, 0); /* PROCESS1_INITIALIZATION_FAILED. */
     ExCreateKnownDlls();
+    MiBindKernelImports();
+    ExpInitializeLibraries();
+    /* the filter manager is a boot driver of every windows, loaded before any driver that imports from it. */
+    MmLoadExportDriver("FLTMGR.SYS");
 
+    /* win32k is part of the base system image set (before third-party boot/system drivers in 26300's load order). */
     UNICODE_STRING win32k = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\win32k.sys");
     PKLDR_DATA_TABLE_ENTRY module;
     status = MmLoadSystemImage(&win32k, &module);
@@ -270,12 +294,19 @@ static void KiPhase1Initialization(PVOID context)
         KiLogPrintf("cannot load win32k.sys: %08x", status);
     }
 
-    /* the filter manager is a boot driver of every windows, loaded before any driver that imports from it. */
-    MmLoadExportDriver("FLTMGR.SYS");
+    /* IoInitSystem: the drivers of the services, boot first. */
+    IopInitializeSystemDrivers();
+
+    /* On Windows, user-mode subsystem processes (smss/csrss) start after Phase 1 system drivers finish initializing. */
+    extern void PspCreateSubsystemProcess(void);
+    PspCreateSubsystemProcess();
 
     extern void ExPopulateReference(void);
     ExPopulateReference();
     ExInitializeCsr();
     IopPublishDeviceLinks();
+#ifdef MIME_KERNEL_LAYOUT
+    MiFreeKernelInitialization();
+#endif
     MiSessionInitialize();
 }

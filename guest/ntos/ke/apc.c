@@ -348,6 +348,16 @@ static NTSTATUS set_context(PETHREAD thread, PCONTEXT context)
     return status;
 }
 
+NTSTATUS PspGetContextThreadDirect(PETHREAD thread, PCONTEXT context)
+{
+    return get_context(thread, context);
+}
+
+NTSTATUS PspSetContextThreadDirect(PETHREAD thread, PCONTEXT context)
+{
+    return set_context(thread, context);
+}
+
 NTSTATUS NTAPI NtSetContextThread(HANDLE handle, PCONTEXT context)
 {
     PETHREAD thread;
@@ -603,6 +613,35 @@ NTSTATUS NTAPI NtSetContextThread(HANDLE handle, PCONTEXT context)
 }
 
 #endif
+
+/* the alert of a mode, taken; a user mode one with none pending lets the user apcs run as the thread returns. */
+BOOLEAN NTAPI KeTestAlertThread(KPROCESSOR_MODE mode)
+{
+    PKTHREAD thread = KiCurrentThread();
+    ULONG64 s = KiAcquireDispatcherLock();
+    BOOLEAN alerted = thread->Alerted[mode];
+    if (alerted)
+        thread->Alerted[mode] = FALSE;
+    else if (mode == UserMode && !IsListEmpty(&thread->ApcListHead[UserMode]))
+        thread->UserApcPending = TRUE;
+    KiReleaseDispatcherLock(s);
+    return alerted;
+}
+
+/* a thread in an alertable wait of a mode the alert covers wakes with STATUS_ALERTED, another keeps the alert. */
+BOOLEAN NTAPI KeAlertThread(PKTHREAD thread, KPROCESSOR_MODE mode)
+{
+    ULONG64 s = KiAcquireDispatcherLock();
+    BOOLEAN previous = thread->Alerted[mode];
+    if (!previous) {
+        if (thread->State == Waiting && thread->Alertable && mode >= thread->WaitMode)
+            KiUnwaitThread(thread, STATUS_ALERTED);
+        else
+            thread->Alerted[mode] = TRUE;
+    }
+    KiReleaseDispatcherLock(s);
+    return previous;
+}
 
 NTSTATUS NTAPI NtTestAlert(void)
 {

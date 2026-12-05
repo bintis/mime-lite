@@ -14,6 +14,13 @@ static ULONG64 g_next_tick;
 static ULONG64 g_boot_counter;
 static ULONG g_timer_cpu;
 ULONG64 KeBootFiletime;
+/* the two keys windows draws from the counter at boot and encodes kernel pointers with, see KdEncodeDataBlock. */
+ULONG64 KiWaitNever, KiWaitAlways;
+/*
+ * the cookie the load configuration of the kernel names. the loader of windows replaces the default every image is
+ * built with, and the kernel keeps the complement beside it.
+ */
+ULONG_PTR __security_cookie = 0x2B992DDFA232, __security_cookie_complement = ~(ULONG_PTR)0x2B992DDFA232;
 
 ULONG64 KiQueryInterruptTime(void)
 {
@@ -220,6 +227,9 @@ void KiProgramNextTimer(void)
 #endif
 }
 
+/* ex/hrtimer.c: the callback, the period and the deletion of the timers of KeInitializeTimer2 and ExAllocateTimer. */
+void KiTimer2Expired(PKTIMER timer, ULONG64 now);
+
 /* dispatcher lock held. */
 void KiInsertTimer(PKTIMER timer, ULONG64 due)
 {
@@ -415,6 +425,10 @@ void KiClockInterrupt(PKTRAP_FRAME frame)
         t->TimerListEntry.Flink = nullptr;
         t->Header.SignalState = 1;
         KiSignalWaiters(&t->Header, 0);
+        if (t->Header.Type == KI_TIMER2_NOTIFICATION_OBJECT || t->Header.Type == KI_TIMER2_SYNCHRONIZATION_OBJECT) {
+            KiTimer2Expired(t, now);
+            continue;
+        }
         if (t->Dpc)
             KeInsertQueueDpc(t->Dpc, (PVOID)(ULONG_PTR)now, nullptr);
         if (t->Period > 0)
@@ -428,6 +442,14 @@ void KiClockInterrupt(PKTRAP_FRAME frame)
 void KiInitializeTimers(void)
 {
     InitializeListHead(&g_timer_list);
+    ULONG64 c = HalReadCounter();
+    KiWaitNever = __builtin_rotateright64(c ^ __builtin_rotateleft64(c, 43), c & 0xF);
+    c = HalReadCounter();
+    KiWaitAlways = __builtin_rotateleft64(__builtin_rotateright64(c, 47) ^ c, c & 0xF);
+    /* 48 bits, as the loader of windows draws it, and never the default. */
+    c = (HalReadCounter() ^ KiWaitNever ^ (ULONG_PTR)&__security_cookie) & 0xFFFFFFFFFFFF;
+    __security_cookie = c && c != 0x2B992DDFA232 ? c : 0x2B992DDFA233;
+    __security_cookie_complement = ~__security_cookie;
     g_boot_counter = HalBootInfo->boot_counter;
     KeBootFiletime = HalBootInfo->boot_filetime;
     initialize_hypervisor_page();

@@ -17,6 +17,39 @@ static KSERVICE_DESCRIPTOR g_nt_services[MIME_NT_SERVICES_COUNT];
 static KI_SERVICE_TABLE g_tables[2] = {{g_nt_services, MIME_NT_SERVICES_COUNT}, {nullptr, 0}};
 static WIN32_CALLOUTS g_win32;
 
+#ifdef __x86_64__
+typedef struct _KI_SERVICE_DESCRIPTOR_ENTRY {
+    PLONG Base;
+    PVOID Count;
+    ULONG64 Limit;
+    PUCHAR Number;
+} KI_SERVICE_DESCRIPTOR_ENTRY;
+
+LONG KiServiceTable[MIME_NT_SERVICES_COUNT];
+UCHAR KiArgumentTable[MIME_NT_SERVICES_COUNT];
+KI_SERVICE_DESCRIPTOR_ENTRY KeServiceDescriptorTable[2] = {
+    {KiServiceTable, nullptr, MIME_NT_SERVICES_COUNT, KiArgumentTable},
+    {nullptr, nullptr, 0, nullptr},
+};
+KI_SERVICE_DESCRIPTOR_ENTRY KeServiceDescriptorTableShadow[2] = {
+    {KiServiceTable, nullptr, MIME_NT_SERVICES_COUNT, KiArgumentTable},
+    {nullptr, nullptr, 0, nullptr},
+};
+KI_SERVICE_DESCRIPTOR_ENTRY KeServiceDescriptorTableFilter[2] = {
+    {KiServiceTable, nullptr, MIME_NT_SERVICES_COUNT, KiArgumentTable},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+static NTSTATUS NTAPI zw_not_implemented(void);
+
+static void ssdt_set_nt(ULONG number, PVOID routine, UCHAR stack_args)
+{
+    LONG64 delta = (LONG64)((ULONG_PTR)routine - (ULONG_PTR)KiServiceTable);
+    KiServiceTable[number] = (LONG)((delta << 4) | (stack_args & 0xF));
+    KiArgumentTable[number] = (UCHAR)(stack_args * 8);
+}
+#endif
+
 void NTAPI PsEstablishWin32Callouts(WIN32_CALLOUTS *callouts)
 {
     g_win32 = *callouts;
@@ -66,8 +99,13 @@ static NTSTATUS convert_to_gui_thread(void)
 NTSTATUS KeRegisterSystemServices(ULONG table, PKSERVICE_DESCRIPTOR services, ULONG count)
 {
     if (table == 0) {
-        for (ULONG i = 0; i < count; i++)
+        for (ULONG i = 0; i < count; i++) {
             g_nt_services[i] = services[i];
+#ifdef __x86_64__
+            ssdt_set_nt(i, services[i].Implemented ? services[i].Routine : (PVOID)zw_not_implemented,
+                        services[i].StackArgs);
+#endif
+        }
     }
     return STATUS_SUCCESS;
 }
@@ -75,10 +113,26 @@ NTSTATUS KeRegisterSystemServices(ULONG table, PKSERVICE_DESCRIPTOR services, UL
 BOOLEAN NTAPI KeAddSystemServiceTable(PKSERVICE_DESCRIPTOR table, PVOID unused, ULONG count, PVOID arguments,
                                       ULONG index)
 {
+    (void)unused, (void)arguments;
     if (index != 1 || g_tables[1].Table)
         return FALSE;
     g_tables[1].Table = table;
     g_tables[1].Count = count;
+#ifdef __x86_64__
+    SIZE_T table_bytes = count * sizeof(LONG);
+    PLONG w32 = MmAllocateIndependentPages(table_bytes, (ULONG)-1);
+    PUCHAR w32_args = ExAllocatePool2(POOL_FLAG_NON_PAGED, count, KI_TAG('W', '3', '2', 'S'));
+    if (w32 && w32_args) {
+        for (ULONG i = 0; i < count; i++) {
+            PVOID fn = table[i].Implemented && table[i].Routine ? table[i].Routine : (PVOID)zw_not_implemented;
+            LONG64 delta = (LONG64)((ULONG_PTR)fn - (ULONG_PTR)w32);
+            w32[i] = (LONG)((delta << 4) | (table[i].StackArgs & 0xF));
+            w32_args[i] = (UCHAR)(table[i].StackArgs * 8);
+        }
+        KeServiceDescriptorTableShadow[1] = (KI_SERVICE_DESCRIPTOR_ENTRY){w32, nullptr, count, w32_args};
+        KeServiceDescriptorTableFilter[1] = KeServiceDescriptorTableShadow[1];
+    }
+#endif
     return TRUE;
 }
 
@@ -88,6 +142,9 @@ void KiRegisterService(ULONG number, PVOID routine, UCHAR stack_args)
         g_nt_services[number].Routine = routine;
         g_nt_services[number].StackArgs = stack_args;
         g_nt_services[number].Implemented = 1;
+#ifdef __x86_64__
+        ssdt_set_nt(number, routine, stack_args);
+#endif
     }
 }
 
@@ -97,7 +154,37 @@ void KiRegisterLateServices(void)
     extern void NtQuerySystemInformationEx(void);
     KiRegisterService(MIME_SVC_NtQuerySystemInformationEx, (void *)NtQuerySystemInformationEx,
                       6 > KI_SERVICE_REGISTER_ARGS ? 6 - KI_SERVICE_REGISTER_ARGS : 0);
+#ifdef __x86_64__
+    for (ULONG i = 0; i < MIME_NT_SERVICES_COUNT; i++) {
+        if (!g_nt_services[i].Implemented)
+            ssdt_set_nt(i, (PVOID)zw_not_implemented, 0);
+    }
+#endif
 }
+
+#ifdef __x86_64__
+static NTSTATUS NTAPI zw_not_implemented(void)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+/* arch/x64/zw.S: the routine of a service for a Zw call, the previous mode it replaces and its stack arguments. */
+static const char *service_name(ULONG table, ULONG index);
+PVOID KiZwBegin(ULONG number, ULONG64 *state)
+{
+    PKTHREAD thread = KiCurrentThread();
+    PKSERVICE_DESCRIPTOR service = &g_nt_services[number];
+    UCHAR stack_args = service->StackArgs > 16 ? 16 : service->StackArgs;
+    *state = thread->PreviousMode | (ULONG64)stack_args << 8;
+    thread->PreviousMode = KernelMode;
+    return service->Implemented ? service->Routine : (PVOID)zw_not_implemented;
+}
+
+void KiZwEnd(ULONG previous_mode)
+{
+    KiCurrentThread()->PreviousMode = (KPROCESSOR_MODE)previous_mode;
+}
+#endif
 
 static const char *service_name(ULONG table, ULONG index)
 {
@@ -544,7 +631,7 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
         break;
     case FAST_RESOLUTION: {
         ULONG current;
-        status = ExSetTimerResolution((ULONG)a0, (BOOLEAN)a1, &current);
+        status = ExpSetTimerResolution((ULONG)a0, (BOOLEAN)a1, &current);
         if (NT_SUCCESS(status))
             outputs[output_count++] = (FAST_OUTPUT){(PVOID)a2, current, sizeof(ULONG)};
         break;

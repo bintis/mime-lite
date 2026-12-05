@@ -8,7 +8,7 @@
 LIST_ENTRY KiReadyListHead[MAXIMUM_PRIORITY];
 ULONG KiReadySummary;
 PKPRCB KiProcessorBlock[MAXIMUM_PROCESSORS];
-ULONG KeNumberProcessors = 1;
+KI_ALMOSTRO ULONG KeNumberProcessors = 1;
 volatile ULONG KiKernelLock[32] __attribute__((aligned(64))) = {[KI_LOCK_OWNER] = ~0u};
 ULONG64 KiKernelLockPhys;
 
@@ -24,6 +24,10 @@ void KiDispatcherLockContended(void)
             /* a processor that changed translations may be waiting for this one to take the change in. */
             if (pcr->FlushPending)
                 KiSettleTlbFlush();
+#ifdef __x86_64__
+            if (pcr->GenericPending)
+                KiGenericJoin();
+#endif
             KiPause();
         }
     } while (__atomic_exchange_n(&KiDispatcherLock, 1, __ATOMIC_ACQUIRE));
@@ -136,6 +140,7 @@ void KiInitializeThread(PKTHREAD thread, PKPROCESS process, PVOID stack_top, PVO
     thread->Header.SignalState = 0;
     InitializeListHead(&thread->Header.WaitListHead);
     thread->InitialStack = stack_top;
+    thread->StackBase = stack_top;
     thread->StackLimit = stack_limit;
     thread->Process = process;
     thread->ApcStateProcess = process;
@@ -518,6 +523,9 @@ void KiSwapThread(void)
     next->Processor = (UCHAR)prcb->Number;
     next->Quantum = KI_DEFAULT_QUANTUM_HNS;
     prcb->CurrentThread = next;
+#ifdef __x86_64__
+    prcb->RspBase = (ULONG64)next->InitialStack;
+#endif
     prcb->ContextSwitches++;
     next->ContextSwitches++;
     /* a busy processor ticks for its quanta, an idle one sleeps until its next timer. */
@@ -622,13 +630,46 @@ void NTAPI KeInitializeDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context
 {
     memset(dpc, 0, sizeof(*dpc));
     dpc->Type = DpcObject;
+    dpc->Importance = 1; /* MediumImportance */
     dpc->DeferredRoutine = routine;
     dpc->DeferredContext = context;
+}
+
+/* a threaded dpc runs as an ordinary one: the kernel lock already keeps dpcs from each other. */
+void NTAPI KeInitializeThreadedDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context)
+{
+    KeInitializeDpc(dpc, routine, context);
+    dpc->Type = 0x1A; /* ThreadedDpcObject */
+}
+
+/* the processor a dpc runs on, its index past this mark in Number as windows keeps it. */
+#define DPC_TARGETED 0x800
+
+void NTAPI KeSetTargetProcessorDpc(PRKDPC dpc, CCHAR number)
+{
+    if ((UCHAR)number < KeNumberProcessors && !dpc->DpcData)
+        dpc->Number = (USHORT)(DPC_TARGETED + (UCHAR)number);
+}
+
+NTSTATUS NTAPI KeSetTargetProcessorDpcEx(PRKDPC dpc, PPROCESSOR_NUMBER number)
+{
+    if (number->Group != 0 || number->Number >= KeNumberProcessors)
+        return STATUS_INVALID_PARAMETER;
+    if (!dpc->DpcData)
+        dpc->Number = (USHORT)(DPC_TARGETED + number->Number);
+    return STATUS_SUCCESS;
+}
+
+void NTAPI KeSetImportanceDpc(PRKDPC dpc, ULONG importance)
+{
+    dpc->Importance = (UCHAR)importance;
 }
 
 BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC dpc, PVOID arg1, PVOID arg2)
 {
     PKPRCB prcb = KeGetCurrentPrcb();
+    if (dpc->Number >= DPC_TARGETED && dpc->Number - DPC_TARGETED < KeNumberProcessors)
+        prcb = KiProcessorBlock[dpc->Number - DPC_TARGETED];
     ULONG64 s = KiAcquireDispatcherLock();
     if (dpc->Inserted) {
         KiReleaseDispatcherLock(s);
@@ -644,6 +685,12 @@ BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC dpc, PVOID arg1, PVOID arg2)
         link = &(*link)->Next;
     *link = &dpc->DpcListEntry;
     prcb->DpcPending = TRUE;
+    /* another processor runs it as soon as it looks: an idle one that has not halted looks by itself. */
+    if (prcb != KeGetCurrentPrcb()) {
+        KiMemoryBarrierFull();
+        if (prcb->CurrentThread != prcb->IdleThread || prcb->IdleState == KI_IDLE_HALTED)
+            KiSendIpi(prcb->Number);
+    }
     KiReleaseDispatcherLock(s);
     return TRUE;
 }

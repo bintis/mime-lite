@@ -158,10 +158,16 @@ static BOOLEAN acquire_object(PDISPATCHER_HEADER h, PKTHREAD thread)
     switch (h->Type) {
     case EventSynchronizationObject:
     case TimerSynchronizationObject:
+    case KI_TIMER2_SYNCHRONIZATION_OBJECT:
         h->SignalState = 0;
         break;
     case SemaphoreObject:
         h->SignalState--;
+        break;
+    case QueueObject:
+        /* an entry is the thread's once KeRemoveQueueEx is woken for it, see ke/queue.c. other waits take nothing. */
+        if (thread && thread->WaitReason == WrQueue)
+            h->SignalState--;
         break;
     case MutantObject: {
         PKMUTANT m = (PKMUTANT)h;
@@ -182,6 +188,16 @@ static BOOLEAN acquire_object(PDISPATCHER_HEADER h, PKTHREAD thread)
     return FALSE;
 }
 
+/* the blocks of a wait: the objects', then the timer's when the wait has a timeout. */
+static PKWAIT_BLOCK wait_block(PKTHREAD thread, ULONG i)
+{
+    if (!thread->WaitBlockList)
+        return nullptr;
+    if (i < thread->WaitBlockCount)
+        return &thread->WaitBlockList[i];
+    return i == thread->WaitBlockCount && thread->WaitTimed ? &thread->WaitBlock[TIMER_WAIT_BLOCK] : nullptr;
+}
+
 /* dispatcher lock held. an object that would satisfy the thread's wait right now, a sign of a lost wake, or null. */
 PVOID KiSatisfiedWaitObject(PKTHREAD thread)
 {
@@ -189,7 +205,8 @@ PVOID KiSatisfiedWaitObject(PKTHREAD thread)
         return nullptr;
     BOOLEAN all = thread->WaitBlockList->WaitType == WaitAll;
     PVOID first = nullptr;
-    for (PKWAIT_BLOCK b = thread->WaitBlockList; b; b = b->NextWaitBlock) {
+    PKWAIT_BLOCK b;
+    for (ULONG i = 0; (b = wait_block(thread, i)); i++) {
         if (b->WaitKey == STATUS_TIMEOUT)
             continue;
         BOOLEAN signaled = is_signaled(b->Object, thread);
@@ -203,7 +220,8 @@ PVOID KiSatisfiedWaitObject(PKTHREAD thread)
 
 static BOOLEAN thread_all_signaled(PKTHREAD thread)
 {
-    for (PKWAIT_BLOCK b = thread->WaitBlockList; b; b = b->NextWaitBlock) {
+    PKWAIT_BLOCK b;
+    for (ULONG i = 0; (b = wait_block(thread, i)); i++) {
         if (b->WaitKey == STATUS_TIMEOUT)
             continue;
         if (!is_signaled(b->Object, thread))
@@ -217,7 +235,8 @@ static void cancel_thread_timer(PKTHREAD thread);
 /* dispatcher lock held. */
 void KiUnwaitThread(PKTHREAD thread, LONG_PTR status)
 {
-    for (PKWAIT_BLOCK b = thread->WaitBlockList; b; b = b->NextWaitBlock) {
+    PKWAIT_BLOCK b;
+    for (ULONG i = 0; (b = wait_block(thread, i)); i++) {
         if (b->BlockState) {
             RemoveEntryList(&b->WaitListEntry);
             b->BlockState = 0;
@@ -225,6 +244,8 @@ void KiUnwaitThread(PKTHREAD thread, LONG_PTR status)
     }
     cancel_thread_timer(thread);
     thread->WaitBlockList = nullptr;
+    thread->WaitBlockCount = 0;
+    thread->WaitTimed = FALSE;
     thread->WaitStatus = status;
     KiReadyThread(thread);
 }
@@ -236,6 +257,14 @@ void KiSignalWaiters(PDISPATCHER_HEADER object, KPRIORITY increment)
     while (e != &object->WaitListHead && object->SignalState > 0) {
         PKWAIT_BLOCK b = CONTAINING_RECORD(e, KWAIT_BLOCK, WaitListEntry);
         e = e->Flink;
+        /* a dpc that waits for the object, see ExQueueDpcEventWait: its block holds the dpc where a thread would be. */
+        if (b->WaitType == WaitDpc) {
+            acquire_object(object, nullptr);
+            RemoveEntryList(&b->WaitListEntry);
+            b->BlockState = KI_WAIT_BLOCK_INACTIVE;
+            KeInsertQueueDpc((PKDPC)b->Thread, object, b);
+            continue;
+        }
         PKTHREAD thread = b->Thread;
         if (thread->State != Waiting)
             continue;
@@ -246,7 +275,8 @@ void KiSignalWaiters(PDISPATCHER_HEADER object, KPRIORITY increment)
             KiUnwaitThread(thread, status);
         } else if (thread_all_signaled(thread)) {
             LONG_PTR status = STATUS_WAIT_0;
-            for (PKWAIT_BLOCK w = thread->WaitBlockList; w; w = w->NextWaitBlock)
+            PKWAIT_BLOCK w;
+            for (ULONG i = 0; (w = wait_block(thread, i)); i++)
                 if (w->WaitKey != STATUS_TIMEOUT && acquire_object(w->Object, thread))
                     status = STATUS_ABANDONED;
             KiUnwaitThread(thread, status);
@@ -287,6 +317,8 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
         return STATUS_INVALID_PARAMETER;
     if (!blocks)
         blocks = thread->WaitBlock;
+    /* set before the objects are looked at: what a satisfied wait takes from a queue depends on it. */
+    thread->WaitReason = (UCHAR)reason;
 
     ULONG64 due = 0;
     if (timeout && timeout->QuadPart != 0) {
@@ -351,8 +383,6 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
             return STATUS_TIMEOUT;
         }
 
-        PKWAIT_BLOCK prev = nullptr;
-        thread->WaitBlockList = nullptr;
         for (ULONG i = 0; i < count; i++) {
             PKWAIT_BLOCK b = &blocks[i];
             b->Thread = thread;
@@ -360,14 +390,11 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
             b->WaitKey = (USHORT)i;
             b->WaitType = (UCHAR)type;
             b->BlockState = 1;
-            b->NextWaitBlock = nullptr;
             InsertTailList(&((PDISPATCHER_HEADER)objects[i])->WaitListHead, &b->WaitListEntry);
-            if (prev)
-                prev->NextWaitBlock = b;
-            else
-                thread->WaitBlockList = b;
-            prev = b;
         }
+        thread->WaitBlockCount = (UCHAR)count;
+        thread->WaitTimed = due != 0;
+        thread->WaitBlockList = count ? blocks : due ? &thread->WaitBlock[TIMER_WAIT_BLOCK] : nullptr;
         if (due) {
             PKWAIT_BLOCK tb = &thread->WaitBlock[TIMER_WAIT_BLOCK];
             tb->Thread = thread;
@@ -375,13 +402,8 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
             tb->WaitKey = (USHORT)STATUS_TIMEOUT;
             tb->WaitType = WaitAny;
             tb->BlockState = 1;
-            tb->NextWaitBlock = nullptr;
             thread->Timer.Header.SignalState = 0;
             InsertTailList(&thread->Timer.Header.WaitListHead, &tb->WaitListEntry);
-            if (prev)
-                prev->NextWaitBlock = tb;
-            else
-                thread->WaitBlockList = tb;
             KiInsertTimer(&thread->Timer, due);
         }
 
