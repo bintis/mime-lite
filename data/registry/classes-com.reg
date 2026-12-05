@@ -232,6 +232,25 @@
 [HKCR\AppID\{9BA05972-F6A8-11CF-A442-00A0C90A8F39}]
 "RunAs"="Interactive User"
 
+; the shell service host broker queried by windows.storage.dll!GetUserChoiceForUrl for http/https app-URI handlers,
+; served by explorer.exe in the user session alongside the genuine Windows.Shell.ServiceHostBuilder and
+; OneCoreUAPCommonProxyStub proxy-stubs.
+[HKCR\CLSID\{3480A401-BDE9-4407-BC02-798A866AC051}]
+@="ShellServiceHostBrokerProvider"
+[HKCR\CLSID\{3480A401-BDE9-4407-BC02-798A866AC051}\LocalServer32]
+@=expand:"%SystemRoot%\\explorer.exe"
+[HKCR\CLSID\{1A66AEDC-93C3-4ACC-BA96-08F5716429F7}\InprocServer32]
+@=expand:"%SystemRoot%\\System32\\Windows.Shell.ServiceHostBuilder.dll"
+"ThreadingModel"="Both"
+[HKCR\Interface\{0F4ACCB1-D8F9-4011-BA37-2557925A78CF}]
+@="IServiceHostBrokerProvider"
+[HKCR\Interface\{0F4ACCB1-D8F9-4011-BA37-2557925A78CF}\ProxyStubClsid32]
+@="{1A66AEDC-93C3-4ACC-BA96-08F5716429F7}"
+[HKCR\Interface\{5CB6A5E8-DFA2-599C-BBCB-5CDFB401649F}\ProxyStubClsid32]
+@="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
+[HKCR\Interface\{FA7937E4-AABA-5DC9-BE17-0D54955AA9B3}\ProxyStubClsid32]
+@="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
+
 ; the host of the user mode drivers, which every windows registers whether a driver runs in it or not.
 [HKCR\AppID\WUDFHost.exe]
 "AppID"="{ea7e288b-94c7-4045-bc54-0433a4c87976}"

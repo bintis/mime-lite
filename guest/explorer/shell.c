@@ -3,6 +3,7 @@
 #include <mime/traydata.h>
 #include <mime/win32/winbase.h>
 #include <mime/win32/winuser.h>
+#include <mime/win32/objbase.h>
 #include <mime/win32/shellapi.h>
 #include <mime/win32/commctrl.h>
 #include <rtl.h>
@@ -315,6 +316,226 @@ static void make_desktop(HINSTANCE instance)
     ShowWindow(shell, SW_SHOWNA);
 }
 
+/*
+ * ShellServiceHostBrokerProvider ({3480A401-BDE9-4407-BC02-798A866AC051}): windows.storage.dll!GetUserChoiceForUrl
+ * queries this broker for AppUriHandler registrations on http/https URLs before falling back to HKCR\{http,https}.
+ * Returning an empty IVectorView lets the shell fall through cleanly to HKCR\{http,https}\shell\open\command.
+ */
+static const CLSID CLSID_ShellServiceHostBrokerProvider = {
+    0x3480A401, 0xBDE9, 0x4407, {0xBC, 0x02, 0x79, 0x8A, 0x86, 0x6A, 0xC0, 0x51}};
+static const IID IID_IServiceHostBrokerProvider = {
+    0x0F4ACCB1, 0xD8F9, 0x4011, {0xBA, 0x37, 0x25, 0x57, 0x92, 0x5A, 0x78, 0xCF}};
+static const GUID SID_AppUriHandlerQuery = {
+    0x9089C807, 0xD432, 0x4025, {0xB7, 0xAB, 0x62, 0x2B, 0x7A, 0x25, 0x3E, 0xB3}};
+static const IID IID_IAppUriHandlerQuery = {
+    0x5CB6A5E8, 0xDFA2, 0x599C, {0xBB, 0xCB, 0x5C, 0xDF, 0xB4, 0x01, 0x64, 0x9F}};
+static const IID IID_IVectorView_AppUriHandler = {
+    0xFA7937E4, 0xAABA, 0x5DC9, {0xBE, 0x17, 0x0D, 0x54, 0x95, 0x5A, 0xA9, 0xB3}};
+static const IID IID_IInspectable_Local = {
+    0xAF86E2E0, 0xB12D, 0x4C6A, {0x9C, 0x5A, 0xD7, 0xAA, 0x65, 0x10, 0x1E, 0x90}};
+
+static ULONG STDMETHODCALLTYPE static_addref(void *self) { (void)self; return 2; }
+static ULONG STDMETHODCALLTYPE static_release(void *self) { (void)self; return 1; }
+
+static HRESULT STDMETHODCALLTYPE insp_get_iids(void *self, ULONG *count, IID **iids)
+{
+    (void)self;
+    if (count)
+        *count = 0;
+    if (iids)
+        *iids = nullptr;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE insp_get_name(void *self, void **name)
+{
+    (void)self;
+    if (name)
+        *name = nullptr;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE insp_get_trust(void *self, ULONG *level)
+{
+    (void)self;
+    if (level)
+        *level = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE empty_view_qi(void *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IInspectable_Local) ||
+        IsEqualIID(riid, &IID_IVectorView_AppUriHandler)) {
+        *out = self;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static HRESULT STDMETHODCALLTYPE empty_view_get_at(void *self, UINT index, void *value)
+{
+    (void)self;
+    (void)index;
+    (void)value;
+    return (HRESULT)0x8000000B; /* E_BOUNDS */
+}
+
+static HRESULT STDMETHODCALLTYPE empty_view_get_size(void *self, UINT *size)
+{
+    (void)self;
+    if (!size)
+        return E_POINTER;
+    *size = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE empty_view_index_of(void *self, void *value, UINT *index, unsigned char *found)
+{
+    (void)self;
+    (void)value;
+    if (index)
+        *index = 0;
+    if (found)
+        *found = 0;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE empty_view_get_many(void *self, UINT start, UINT capacity, void *items, UINT *actual)
+{
+    (void)self;
+    (void)start;
+    (void)capacity;
+    (void)items;
+    if (actual)
+        *actual = 0;
+    return S_OK;
+}
+
+static void *const g_empty_view_vtbl[] = {
+    empty_view_qi,    static_addref,       static_release,   insp_get_iids,       insp_get_name,
+    insp_get_trust,   empty_view_get_at,   empty_view_get_size, empty_view_index_of, empty_view_get_many,
+};
+static struct { void *const *lpVtbl; } g_empty_view = {g_empty_view_vtbl};
+
+static HRESULT STDMETHODCALLTYPE app_uri_qi(void *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IInspectable_Local) ||
+        IsEqualIID(riid, &IID_IAppUriHandlerQuery)) {
+        *out = self;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static HRESULT STDMETHODCALLTYPE app_uri_notimpl(void *self)
+{
+    (void)self;
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE app_uri_find_handlers(void *self, void *url, void *user, void **out)
+{
+    (void)self;
+    (void)url;
+    (void)user;
+    if (!out)
+        return E_POINTER;
+    *out = &g_empty_view;
+    return S_OK;
+}
+
+static void *const g_app_uri_vtbl[18] = {
+    app_uri_qi,       static_addref,    static_release,   insp_get_iids,    insp_get_name,
+    insp_get_trust,   app_uri_notimpl,  app_uri_notimpl,  app_uri_notimpl,  app_uri_notimpl,
+    app_uri_notimpl,  app_uri_notimpl,  app_uri_notimpl,  app_uri_notimpl,  app_uri_find_handlers,
+    app_uri_notimpl,  app_uri_notimpl,  app_uri_notimpl,
+};
+static struct { void *const *lpVtbl; } g_app_uri_query = {g_app_uri_vtbl};
+
+static HRESULT STDMETHODCALLTYPE broker_qi(void *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IServiceHostBrokerProvider)) {
+        *out = self;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static HRESULT STDMETHODCALLTYPE broker_query_service(void *self, REFGUID sid, REFIID riid, void **out)
+{
+    (void)self;
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (sid && IsEqualGUID(sid, &SID_AppUriHandlerQuery))
+        return app_uri_qi(&g_app_uri_query, riid, out);
+    return E_NOINTERFACE;
+}
+
+static void *const g_broker_vtbl[] = {broker_qi, static_addref, static_release, broker_query_service};
+static struct { void *const *lpVtbl; } g_broker = {g_broker_vtbl};
+
+static HRESULT STDMETHODCALLTYPE factory_qi(IClassFactory *self, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IClassFactory)) {
+        *out = self;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static HRESULT STDMETHODCALLTYPE factory_create(IClassFactory *self, IUnknown *outer, REFIID riid, void **out)
+{
+    (void)self;
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (outer)
+        return CLASS_E_NOAGGREGATION;
+    return broker_qi(&g_broker, riid, out);
+}
+
+static HRESULT STDMETHODCALLTYPE factory_lock(IClassFactory *self, BOOL lock)
+{
+    (void)self;
+    (void)lock;
+    return S_OK;
+}
+
+static const IClassFactoryVtbl g_broker_factory_vtbl = {
+    factory_qi, (ULONG(STDMETHODCALLTYPE *)(IClassFactory *))static_addref,
+    (ULONG(STDMETHODCALLTYPE *)(IClassFactory *))static_release, factory_create, factory_lock};
+static IClassFactory g_broker_factory = {&g_broker_factory_vtbl};
+
+static DWORD WINAPI broker_thread(void *unused)
+{
+    (void)unused;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
+        return 0;
+    DWORD cookie = 0;
+    for (int i = 0; i < 150; i++) {
+        if (SUCCEEDED(CoRegisterClassObject(&CLSID_ShellServiceHostBrokerProvider, (IUnknown *)&g_broker_factory,
+                                            CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &cookie)))
+            break;
+        Sleep(200);
+    }
+    Sleep(INFINITE);
+    return 0;
+}
+
 /* the explorer.exe that starts with the session is its shell and owns the taskbar, which the machine does not show. */
 void ShellRun(void)
 {
@@ -332,6 +553,9 @@ void ShellRun(void)
     if (!window)
         ExitProcess(1);
     place(window);
+    HANDLE broker = CreateThread(nullptr, 0, broker_thread, nullptr, 0, nullptr);
+    if (broker)
+        CloseHandle(broker);
     /* programs put their icons back when a taskbar appears. */
     SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0);
     MSG msg;
