@@ -139,6 +139,20 @@ void HalSendGenericIpi(ULONG64 mask)
     send_mask(mask, KI_VECTOR_GENERIC);
 }
 
+/* APIC delivery mode NMI (4 << 8) with level assert (1 << 14). */
+#define APIC_ICR_NMI 0x00004400u
+
+void NTAPI HalSendNMI(PKAFFINITY_EX affinity)
+{
+    if (!affinity || !affinity->Count)
+        return;
+    ULONG n = KeNumberProcessors;
+    ULONG64 valid = n >= 64 ? ~0ull : ((1ull << n) - 1);
+    ULONG64 mask = affinity->Bitmap[0] & valid;
+    for (; mask; mask &= mask - 1)
+        send_ipi((ULONG)__builtin_ctzll(mask), APIC_ICR_NMI);
+}
+
 /* exported to drivers. the kernel's own interrupts are ended in KiTrapCommon. */
 void HalEndOfInterrupt(ULONG vector)
 {

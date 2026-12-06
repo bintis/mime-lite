@@ -41,9 +41,11 @@ BOOLEAN KeInsertQueueApc(PKAPC apc, PVOID arg1, PVOID arg2, KPRIORITY increment)
         else
             InsertTailList(&thread->ApcListHead[KernelMode], &apc->ApcListEntry);
         thread->KernelApcPending = TRUE;
-        if (thread->State == Waiting && !thread->KernelApcDisable && !thread->SpecialApcDisable)
+        BOOLEAN special = !apc->NormalRoutine;
+        BOOLEAN deliverable = !thread->SpecialApcDisable && (special || !thread->KernelApcDisable);
+        if (thread->State == Waiting && deliverable)
             KiUnwaitThread(thread, STATUS_KERNEL_APC);
-        else
+        else if (deliverable)
             KiInterruptThread(thread);
     } else {
         InsertTailList(&thread->ApcListHead[UserMode], &apc->ApcListEntry);
@@ -61,7 +63,7 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame)
     PKTHREAD thread = KiCurrentThread();
     for (;;) {
         ULONG64 s = KiAcquireDispatcherLock();
-        if (thread->KernelApcDisable || thread->SpecialApcDisable) {
+        if (thread->SpecialApcDisable) {
             KiReleaseDispatcherLock(s);
             return;
         }
@@ -70,8 +72,15 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame)
             KiReleaseDispatcherLock(s);
             break;
         }
-        PKAPC apc = CONTAINING_RECORD(RemoveHeadList(&thread->ApcListHead[KernelMode]), KAPC, ApcListEntry);
+        PKAPC apc = CONTAINING_RECORD(thread->ApcListHead[KernelMode].Flink, KAPC, ApcListEntry);
+        if (apc->NormalRoutine && thread->KernelApcDisable) {
+            KiReleaseDispatcherLock(s);
+            break;
+        }
+        RemoveEntryList(&apc->ApcListEntry);
         apc->Inserted = FALSE;
+        if (IsListEmpty(&thread->ApcListHead[KernelMode]))
+            thread->KernelApcPending = FALSE;
         KiReleaseDispatcherLock(s);
         PKNORMAL_ROUTINE normal = apc->NormalRoutine;
         PVOID ctx = apc->NormalContext, a1 = apc->SystemArgument1, a2 = apc->SystemArgument2;
@@ -79,7 +88,7 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame)
         if (normal)
             normal(ctx, a1, a2);
     }
-    if (mode != UserMode || !frame)
+    if (mode != UserMode || !frame || thread->SpecialApcDisable || thread->KernelApcDisable)
         return;
     ULONG64 s = KiAcquireDispatcherLock();
     thread->UserApcPending = FALSE;

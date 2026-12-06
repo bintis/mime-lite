@@ -174,6 +174,10 @@ PVOID NTAPI RtlFindExportedRoutineByName(PVOID base, PCSTR name)
             PUCHAR address = image + ((const ULONG *)(image + exports->AddressOfFunctions))[ordinal];
             if (address > (const UCHAR *)exports && address < (const UCHAR *)exports + size)
                 return nullptr;
+#ifdef __x86_64__
+            if (KiIsForeignCaller((ULONG_PTR)__builtin_return_address(0)) && !KiIsForeignCode((ULONG_PTR)address))
+                return KiForeignImport(address, name);
+#endif
             return address;
         }
     }

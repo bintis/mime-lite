@@ -262,7 +262,7 @@ void KiExitToUserMode(PKTRAP_FRAME frame)
     PKTHREAD thread = KiCurrentThread();
     for (;;) {
         KiDisableInterrupts();
-        if (thread->KernelApcPending && !thread->KernelApcDisable && !thread->SpecialApcDisable) {
+        if (KiHasDeliverableKernelApc(thread)) {
             KiEnableInterrupts();
             KiDeliverApcs(KernelMode, frame);
             continue;

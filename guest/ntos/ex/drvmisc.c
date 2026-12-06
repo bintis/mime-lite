@@ -498,59 +498,87 @@ void NTAPI IoSetTopLevelIrp(PIRP irp)
 /* a copy that a missing page ends, from a physical address of the machine's ram or a mapped virtual one. */
 NTSTATUS NTAPI MmCopyMemory(PVOID target, ULONG64 source, SIZE_T size, ULONG flags, PSIZE_T copied)
 {
+    if (!copied || (!target && size))
+        return STATUS_INVALID_PARAMETER;
     *copied = 0;
     if (flags == MM_COPY_MEMORY_PHYSICAL) {
-        ULONG64 end = source + size;
-        if (end < source || source < HalBootInfo->ram_base || end > HalBootInfo->ram_base + HalBootInfo->ram_size)
+        if (!size)
+            return STATUS_SUCCESS;
+        ULONG64 ram_end = HalBootInfo->ram_base + HalBootInfo->ram_size;
+        if (source < HalBootInfo->ram_base || source >= ram_end)
             return STATUS_INVALID_ADDRESS;
-        for (SIZE_T done = 0; done < size;) {
+        SIZE_T avail = (SIZE_T)(ram_end - source);
+        SIZE_T to_copy = size <= avail ? size : avail;
+        for (SIZE_T done = 0; done < to_copy;) {
             ULONG64 pa = source + done;
             SIZE_T chunk = PAGE_SIZE - (pa & (PAGE_SIZE - 1));
-            if (chunk > size - done)
-                chunk = size - done;
+            if (chunk > to_copy - done)
+                chunk = to_copy - done;
             memcpy((PUCHAR)target + done, HalPhysmap(pa), chunk);
             done += chunk;
             *copied = done;
         }
-        return STATUS_SUCCESS;
+        return to_copy == size ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
     }
     if (flags != MM_COPY_MEMORY_VIRTUAL)
         return STATUS_INVALID_PARAMETER;
+    if (!size)
+        return STATUS_SUCCESS;
     for (SIZE_T done = 0; done < size;) {
         ULONG_PTR va = (ULONG_PTR)source + done;
         SIZE_T chunk = PAGE_SIZE - (va & (PAGE_SIZE - 1));
         if (chunk > size - done)
             chunk = size - done;
-        if (!MmIsAddressValid((PVOID)va))
-            return done ? STATUS_PARTIAL_COPY : STATUS_ACCESS_VIOLATION;
-        memcpy((PUCHAR)target + done, (PVOID)va, chunk);
+        if (va <= MIME_USER_ADDRESS_LIMIT) {
+            if (!NT_SUCCESS(KiCopyFromUser((PUCHAR)target + done, (PVOID)va, chunk)))
+                return done ? STATUS_PARTIAL_COPY : STATUS_ACCESS_VIOLATION;
+        } else {
+            if (!MmIsAddressValid((PVOID)va))
+                return done ? STATUS_PARTIAL_COPY : STATUS_ACCESS_VIOLATION;
+            memcpy((PUCHAR)target + done, (PVOID)va, chunk);
+        }
         done += chunk;
         *copied = done;
     }
     return STATUS_SUCCESS;
 }
 
-/* a range of physical addresses in system space, uncached unless the caller asks for a cached mapping. */
-PVOID NTAPI MmMapIoSpace(ULONG64 address, SIZE_T size, MEMORY_CACHING_TYPE cache)
+static PVOID map_io_attrs(ULONG64 address, SIZE_T size, ULONG64 attrs)
 {
     SIZE_T pages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(address, size);
-    if (!size || pages > 0x10000)
+    if (!size || !pages || pages > 0x10000)
         return nullptr;
     ULONG64 frames[64], *list = pages <= RTL_NUMBER_OF(frames) ? frames : ExAllocatePool2(POOL_FLAG_NON_PAGED, pages * 8, KI_TAG('M', 'm', 'I', 'o'));
     if (!list)
         return nullptr;
     for (SIZE_T i = 0; i < pages; i++)
         list[i] = (address & ~(ULONG64)(PAGE_SIZE - 1)) + i * PAGE_SIZE;
-    ULONG64 attrs = MM_KERNEL_RW | (cache == MmCached ? 0 : MM_PTE_UNCACHED);
     PUCHAR va = MmMapPagesInSystem(list, pages, attrs);
     if (list != frames)
         ExFreePool(list);
     return va ? va + (address & (PAGE_SIZE - 1)) : nullptr;
 }
 
+/* a range of physical addresses in system space, uncached unless the caller asks for a cached mapping. */
+PVOID NTAPI MmMapIoSpace(ULONG64 address, SIZE_T size, MEMORY_CACHING_TYPE cache)
+{
+    ULONG64 attrs = MM_KERNEL_RW | (cache == MmCached ? 0 : MM_PTE_UNCACHED);
+    return map_io_attrs(address, size, attrs);
+}
+
 PVOID NTAPI MmMapIoSpaceEx(ULONG64 address, SIZE_T size, ULONG protect)
 {
-    return MmMapIoSpace(address, size, (protect & PAGE_NOCACHE) ? MmNonCached : MmCached);
+    ULONG base = protect & 0xFF;
+    ULONG64 attrs = base == PAGE_READONLY ? MM_KERNEL_RO
+                  : base == PAGE_READWRITE ? MM_KERNEL_RW
+                  : base == PAGE_EXECUTE_READ ? MM_KERNEL_RX
+                  : base == PAGE_EXECUTE_READWRITE ? MM_KERNEL_RWX
+                                                   : 0;
+    if (!attrs)
+        return nullptr;
+    if (protect & (PAGE_NOCACHE | PAGE_WRITECOMBINE))
+        attrs |= MM_PTE_UNCACHED;
+    return map_io_attrs(address, size, attrs);
 }
 
 void NTAPI MmUnmapIoSpace(PVOID base, SIZE_T size)
@@ -586,7 +614,7 @@ PPHYSICAL_MEMORY_RANGE NTAPI MmGetPhysicalMemoryRangesEx(PVOID partition)
 
 PPHYSICAL_MEMORY_RANGE NTAPI MmGetPhysicalMemoryRangesEx2(PVOID partition, ULONG flags)
 {
-    return partition || flags ? nullptr : MmGetPhysicalMemoryRanges();
+    return partition || (flags & ~3u) ? nullptr : MmGetPhysicalMemoryRanges();
 }
 
 /* ram is mapped whole in system space, the address of which a physical one has. */
@@ -886,6 +914,8 @@ typedef ULONG_PTR(NTAPI *PKIPI_BROADCAST_WORKER)(ULONG_PTR argument);
 extern ULONG KiXsaveSize;
 #endif
 
+static volatile LONG g_generic_lock;
+
 static struct {
     PKIPI_BROADCAST_WORKER Worker;
     ULONG_PTR Argument;
@@ -930,9 +960,15 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER worker, ULONG_PTR argume
     if (count > 1 && !generic_areas())
         count = 1;
     KIRQL old = KiCurrentIrql();
-    if (old < SYNCH_LEVEL)
+    BOOLEAN raised = old < SYNCH_LEVEL;
+    if (raised)
         old = KfRaiseIrql(SYNCH_LEVEL);
     PKPCR pcr = KeGetPcr();
+    while (__atomic_exchange_n(&g_generic_lock, 1, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&pcr->GenericPending, __ATOMIC_ACQUIRE))
+            KiJoinGenericCall();
+        KiPause();
+    }
     g_generic.Worker = worker;
     g_generic.Argument = argument;
     __atomic_store_n(&g_generic.Running, (LONG)count - 1, __ATOMIC_RELAXED);
@@ -949,13 +985,15 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER worker, ULONG_PTR argume
         HalSendGenericIpi(targets);
     while (__atomic_load_n(&g_generic.Arrived, __ATOMIC_ACQUIRE) != 1)
         KiPause();
+    KIRQL saved_irql = pcr->Irql;
     pcr->Irql = IPI_LEVEL;
     __atomic_store_n(&g_generic.Arrived, 0, __ATOMIC_RELEASE);
     ULONG_PTR answer = worker(argument);
-    pcr->Irql = SYNCH_LEVEL;
+    pcr->Irql = saved_irql;
     while (__atomic_load_n(&g_generic.Running, __ATOMIC_ACQUIRE))
         KiPause();
-    if (old < SYNCH_LEVEL)
+    __atomic_store_n(&g_generic_lock, 0, __ATOMIC_RELEASE);
+    if (raised)
         KeLowerIrql(old);
     return answer;
 }
@@ -1156,6 +1194,8 @@ typedef struct GENERIC_CALL {
     volatile LONG Pending;
 } GENERIC_CALL;
 
+void NTAPI KeSetTargetProcessorDpc(PRKDPC dpc, CCHAR number);
+
 void NTAPI KeGenericCallDpc(PKDEFERRED_ROUTINE routine, PVOID context)
 {
     PKTHREAD thread = KiCurrentThread();
@@ -1165,9 +1205,10 @@ void NTAPI KeGenericCallDpc(PKDEFERRED_ROUTINE routine, PVOID context)
         KiSetAffinityThread(thread, 1ull << i);
         KDPC dpc;
         KeInitializeDpc(&dpc, routine, context);
+        KeSetTargetProcessorDpc(&dpc, (CCHAR)i);
         KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
         call.Index = (LONG)i;
-        routine(&dpc, context, &call, &call);
+        routine(&dpc, context, (PVOID)&call.Pending, &call);
         KeLowerIrql(old);
     }
     KiSetAffinityThread(thread, saved);
@@ -1181,8 +1222,8 @@ LOGICAL NTAPI KeSignalCallDpcSynchronize(PVOID argument)
 
 void NTAPI KeSignalCallDpcDone(PVOID argument)
 {
-    GENERIC_CALL *call = argument;
-    __atomic_sub_fetch(&call->Pending, 1, __ATOMIC_ACQ_REL);
+    volatile LONG *pending = argument;
+    __atomic_sub_fetch(pending, 1, __ATOMIC_ACQ_REL);
 }
 
 /* the dpcs queued on every processor so far have run when this returns. */
@@ -1255,11 +1296,16 @@ typedef struct _KNMI_HANDLER_CALLBACK {
 
 #define NMI_TAG KI_TAG('K', 'N', 'M', 'I')
 
+typedef BOOLEAN(NTAPI *PNMI_CALLBACK_)(PVOID context, BOOLEAN handled);
+
 static KSPIN_LOCK g_nmi_lock;
 static KNMI_HANDLER_CALLBACK *g_nmi_callbacks;
+static volatile LONG g_nmi_active;
 
 PVOID NTAPI KeRegisterNmiCallback(PVOID routine, PVOID context)
 {
+    if (!routine)
+        return nullptr;
     KNMI_HANDLER_CALLBACK *c = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), NMI_TAG);
     if (!c)
         return nullptr;
@@ -1269,7 +1315,7 @@ PVOID NTAPI KeRegisterNmiCallback(PVOID routine, PVOID context)
     KIRQL irql;
     KeAcquireSpinLock(&g_nmi_lock, &irql);
     c->Next = g_nmi_callbacks;
-    g_nmi_callbacks = c;
+    __atomic_store_n(&g_nmi_callbacks, c, __ATOMIC_RELEASE);
     KeReleaseSpinLock(&g_nmi_lock, irql);
     return c->Handle;
 }
@@ -1283,12 +1329,27 @@ NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle)
         at = &(*at)->Next;
     KNMI_HANDLER_CALLBACK *c = *at;
     if (c)
-        *at = c->Next;
+        __atomic_store_n(at, c->Next, __ATOMIC_SEQ_CST);
     KeReleaseSpinLock(&g_nmi_lock, irql);
     if (!c)
         return STATUS_INVALID_HANDLE;
+    while (__atomic_load_n(&g_nmi_active, __ATOMIC_ACQUIRE) != 0)
+        KiPause();
     ExFreePoolWithTag(c, NMI_TAG);
     return STATUS_SUCCESS;
+}
+
+void KiHandleNmi(PKTRAP_FRAME frame)
+{
+    (void)frame;
+    __atomic_fetch_add(&g_nmi_active, 1, __ATOMIC_SEQ_CST);
+    BOOLEAN handled = FALSE;
+    for (KNMI_HANDLER_CALLBACK *c = __atomic_load_n(&g_nmi_callbacks, __ATOMIC_ACQUIRE); c;
+         c = __atomic_load_n(&c->Next, __ATOMIC_ACQUIRE)) {
+        if (c->Callback && ((PNMI_CALLBACK_)c->Callback)(c->Context, handled))
+            handled = TRUE;
+    }
+    __atomic_fetch_sub(&g_nmi_active, 1, __ATOMIC_RELEASE);
 }
 
 /*
@@ -1296,14 +1357,19 @@ NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle)
  * frames come from anywhere in ram, which a driver that asks for the whole range gets on windows too; a narrower
  * range is answered only when the pages fall in it.
  */
+#define MM_ALLOCATE_FULLY_REQUIRED_ 0x40u
+
 PMDL NTAPI MmAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T bytes,
                                    MEMORY_CACHING_TYPE cache, ULONG flags)
 {
     (void)skip;
     (void)cache;
-    (void)flags;
     SIZE_T pages = BYTES_TO_PAGES(bytes);
     if (!pages || pages > 0x100000)
+        return nullptr;
+    ULONG64 lo = (ULONG64)low.QuadPart;
+    ULONG64 hi = (ULONG64)high.QuadPart;
+    if (lo > hi)
         return nullptr;
     PMDL mdl = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MDL) + pages * sizeof(ULONG64), KI_TAG('M', 'm', 'P', 'm'));
     if (!mdl)
@@ -1315,13 +1381,15 @@ PMDL NTAPI MmAllocatePagesForMdlEx(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, 
         ULONG64 pa = MmAllocatePage();
         if (!pa)
             break;
-        if ((LONGLONG)pa < low.QuadPart || (LONGLONG)(pa + PAGE_SIZE - 1) > high.QuadPart) {
+        if (pa < lo || pa > hi || (PAGE_SIZE - 1) > hi - pa) {
             MmFreePage(pa);
             break;
         }
         frames[got++] = pa >> PAGE_SHIFT;
     }
-    if (!got) {
+    if (!got || ((flags & MM_ALLOCATE_FULLY_REQUIRED_) && got < pages)) {
+        for (SIZE_T i = 0; i < got; i++)
+            MmFreePage(frames[i] << PAGE_SHIFT);
         ExFreePool(mdl);
         return nullptr;
     }
@@ -1364,10 +1432,11 @@ NTSTATUS NTAPI KeExpandKernelStackAndCallout(PEXPAND_STACK_CALLOUT callout, PVOI
     return KeExpandKernelStackAndCalloutEx(callout, parameter, size, TRUE, nullptr);
 }
 
-/* sessions are enabled for providers through NtTraceControl here, which the old kernel entry does not reach. */
 NTSTATUS NTAPI EtwEnableTrace(ULONG enable, ULONG flags, ULONG level, const GUID *guid, ULONG64 session,
                               UCHAR property, PVOID a7, PVOID a8)
 {
-    (void)enable, (void)flags, (void)level, (void)guid, (void)session, (void)property, (void)a7, (void)a8;
-    return STATUS_NOT_SUPPORTED;
+    (void)a7, (void)a8;
+    if (!guid)
+        return STATUS_INVALID_PARAMETER;
+    return EtwpEnableProvider((USHORT)(session & 0xFFFF), guid, enable, (UCHAR)level, (ULONG64)flags, 0, property);
 }

@@ -167,6 +167,11 @@ static DECLSPEC_NORETURN void idle_loop(void)
 /* the host starts each secondary processor on its idle thread's stack. */
 void KiStartProcessors(void)
 {
+#ifdef __x86_64__
+    PVOID nmi_stack = ExAllocatePool2(POOL_FLAG_NON_PAGED, 8192, KI_TAG('N', 'm', 'i', 'S'));
+    if (nmi_stack)
+        *(ULONG64 *)(KiBootPcr.Tss + 0x34) = ((ULONG64)nmi_stack + 8192) & ~15ull;
+#endif
     ULONG count = HalBootInfo->cpu_count;
     if (count > MAXIMUM_PROCESSORS)
         count = MAXIMUM_PROCESSORS;

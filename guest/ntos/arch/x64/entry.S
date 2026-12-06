@@ -165,10 +165,19 @@ KiFlushIpi:
     testb   $RPL_USER, 32(%rsp)         /* the interrupted code segment, above three registers and rip */
     jz      1f
     swapgs
-1:  movq    %cr3, %rax
+1:  testb   $KPCR_FLUSH_GLOBAL, %gs:KPCR_FLUSH_PENDING
+    jz      5f
+    movq    %cr4, %rax
+    movq    %rax, %rcx
+    andq    $~0x80, %rcx
+    movq    %rcx, %cr4
+    movq    %rax, %cr4
+    lock andb $0xFC, %gs:KPCR_FLUSH_PENDING
+    jmp     6f
+5:  movq    %cr3, %rax
     movq    %rax, %cr3                  /* the translations of the address space, not the global ones */
     lock andb $0xFE, %gs:KPCR_FLUSH_PENDING
-    cmpb    $0, HalApicMemory(%rip)
+6:  cmpb    $0, HalApicMemory(%rip)
     jne     3f
     xorl    %eax, %eax
     xorl    %edx, %edx
@@ -574,6 +583,55 @@ KiDebugTrap:
     pushq   $0
     pushq   $1
     jmp     KiTrapCommon
+
+/*
+ * NMI on IST3, taken without the kernel lock or APIC EOI. checks MSR_GS_BASE rather than CS so an NMI arriving on
+ * the swapgs boundary of syscall or a trap entry still sees the KPCR and restores the exact previous GS on exit.
+ */
+    .globl  KiNmiInterrupt
+    .p2align 4
+KiNmiInterrupt:
+    pushq   $0
+    pushq   $2
+    jmp     KiNmiCommon
+
+    .p2align 4
+    .seh_proc KiNmiCommon
+KiNmiCommon:
+    .seh_pushframe @code
+    .seh_stackalloc 0x1B0
+    .seh_savereg %rbx, 0x138
+    .seh_savereg %rbp, 0x140
+    .seh_savereg %rsi, 0x148
+    .seh_savereg %rdi, 0x150
+    .seh_savereg %r12, 0x178
+    .seh_savereg %r13, 0x180
+    .seh_savereg %r14, 0x188
+    .seh_savereg %r15, 0x190
+    .seh_endprologue
+    subq    $KTRAP_VECTOR, %rsp
+    SAVE_GPRS
+    cld
+    SAVE_XMM
+    movl    $0xC0000101, %ecx        /* MSR_GS_BASE */
+    rdmsr
+    xorl    %r12d, %r12d
+    testl   %edx, %edx
+    js      1f
+    swapgs
+    movl    $1, %r12d
+1:  movq    %rsp, %rcx
+    subq    $0x20, %rsp
+    call    KiHandleNmi
+    addq    $0x20, %rsp
+    RESTORE_XMM
+    testl   %r12d, %r12d
+    jz      2f
+    swapgs
+2:  RESTORE_GPRS
+    addq    $KTRAP_RIP, %rsp
+    iretq
+    .seh_endproc
 
 /*
  * common entry: the processor pushed ss, rsp, rflags, cs, rip, the stub an

@@ -149,7 +149,7 @@ static void shootdown(BOOLEAN global)
     /* the boot processor has no thread until the scheduler starts, and no other processor runs yet. */
     PKTHREAD thread = KiCurrentThread();
     PKPROCESS process = thread ? thread->ApcStateProcess : nullptr;
-    ULONG64 targets = 0;
+    ULONG64 targets = 0, wait_mask = 0;
     for (ULONG i = 0; i < KeNumberProcessors; i++) {
         PKPRCB p = KiProcessorBlock[i];
         if (!p || p == self)
@@ -157,20 +157,26 @@ static void shootdown(BOOLEAN global)
         PKPCR pcr = CONTAINING_RECORD(p, KPCR, Prcb);
         __atomic_fetch_or(&pcr->FlushPending, global ? KPCR_FLUSH_GLOBAL | KPCR_FLUSH_USER : KPCR_FLUSH_USER,
                           __ATOMIC_SEQ_CST);
-        if (!global && __atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) &&
-            p->CurrentThread->ApcStateProcess == process) {
+        if (global) {
             targets |= 1ull << i;
+            if (__atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST))
+                wait_mask |= 1ull << i;
+        } else if (__atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) &&
+                   p->CurrentThread->ApcStateProcess == process) {
+            targets |= 1ull << i;
+            wait_mask |= 1ull << i;
         }
     }
     if (targets)
         HalSendFlushIpi(targets);
     /* a processor has answered once it left user mode or flushed and cleared the request. */
-    while (targets) {
-        ULONG i = (ULONG)__builtin_ctzll(targets);
+    UCHAR bit = global ? KPCR_FLUSH_GLOBAL : KPCR_FLUSH_USER;
+    while (wait_mask) {
+        ULONG i = (ULONG)__builtin_ctzll(wait_mask);
         PKPCR pcr = CONTAINING_RECORD(KiProcessorBlock[i], KPCR, Prcb);
         if (!__atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) ||
-            !(__atomic_load_n(&pcr->FlushPending, __ATOMIC_SEQ_CST) & KPCR_FLUSH_USER))
-            targets &= targets - 1;
+            !(__atomic_load_n(&pcr->FlushPending, __ATOMIC_SEQ_CST) & bit))
+            wait_mask &= wait_mask - 1;
         else
             KiPause();
     }
@@ -185,13 +191,14 @@ void MiFlushTlbPage(ULONG_PTR va, USHORT asid, BOOLEAN global)
 /* long runs flush all of the process's translations instead. */
 void MiFlushTlbRange(ULONG_PTR va, SIZE_T pages, USHORT asid)
 {
+    BOOLEAN global = va >= 0xFFFF800000000000ull;
     if (pages > 32) {
-        flush_local_all(FALSE);
+        flush_local_all(global);
     } else {
         for (SIZE_T i = 0; i < pages; i++)
             __asm__ volatile("invlpg (%0)" ::"r"(va + (i << PAGE_SHIFT)) : "memory");
     }
-    shootdown(FALSE);
+    shootdown(global);
 }
 
 void MiFlushTlbAsid(USHORT asid)

@@ -2452,7 +2452,9 @@ typedef enum _SYSTEM_INFORMATION_CLASS {
     SystemHypervisorInformation = 91,
     SystemSecureBootInformation = 145,
     SystemProcessorFeaturesInformation = 154,
-    SystemHypervisorDetailInformation = 185,
+    SystemHypervisorDetailInformation = 159,
+    SystemIsolatedUserModeInformation = 165,
+    SystemLeapSecondInformation = 206,
 } SYSTEM_INFORMATION_CLASS;
 
 

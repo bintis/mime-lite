@@ -79,6 +79,7 @@ void HalSendIpiMask(ULONG64 mask);
 #ifdef __x86_64__
 void HalSendFlushIpi(ULONG64 mask);
 void HalSendGenericIpi(ULONG64 mask);
+void KiHandleNmi(PKTRAP_FRAME frame);
 #endif
 void HalDisarmTimer(void);
 ULONG64 HalCounterToHns(ULONG64 counter_delta);
@@ -603,6 +604,8 @@ void KiForeignRestore(PCONTEXT context);
 void KiNoteForeignImage(PVOID base, SIZE_T size);
 BOOLEAN KiIsForeignCode(ULONG_PTR pc);
 PVOID KiForeignImport(PVOID target, const char *name);
+void KiForeignRaiseIrql(void);
+void KiForeignLowerIrql(void);
 
 /*
  * a real lock, held with interrupts off for a few instructions and never across a wait: what the services that run
@@ -792,6 +795,13 @@ void KiDumpTrapFrame(const char *what, const KTRAP_FRAME *frame);
 void KiFlushInstructionCache(void);
 void KiInitializeProcessorArch(void);
 void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame);
+static inline BOOLEAN KiHasDeliverableKernelApc(PKTHREAD thread)
+{
+    if (!thread->KernelApcPending || thread->SpecialApcDisable || IsListEmpty(&thread->ApcListHead[KernelMode]))
+        return FALSE;
+    PKAPC apc = CONTAINING_RECORD(thread->ApcListHead[KernelMode].Flink, KAPC, ApcListEntry);
+    return !apc->NormalRoutine || !thread->KernelApcDisable;
+}
 void PspCheckForSuspendApc(PKTHREAD thread);
 NTSTATUS PspWaitForSuspension(PETHREAD thread);
 NTSTATUS PspSuspendThread(PETHREAD thread);
@@ -865,6 +875,8 @@ BOOLEAN NTAPI KeRegisterBugCheckReasonCallback(PKBUGCHECK_REASON_CALLBACK_RECORD
                                                KBUGCHECK_CALLBACK_REASON reason, PUCHAR component);
 PVOID NTAPI KeRegisterNmiCallback(PVOID routine, PVOID context);
 NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle);
+void NTAPI HalSendNMI(PKAFFINITY_EX affinity);
+NTSTATUS NTAPI KeDeregisterNmiCallback(PVOID handle);
 NTSTATUS NTAPI RtlQueryFeatureConfiguration(ULONG id, ULONG type, PULONG64 change_stamp, PVOID configuration);
 /* arch/x64/crashdump.S and ke/hvcrash.c: the areas are two page counts, then two physical addresses. */
 NTSTATUS HvlpInitializeHvCrashdump(PVOID areas);
@@ -886,6 +898,8 @@ USHORT KiProcessorModel(void);
 USHORT KiProcessorLevel(void);
 USHORT KiProcessorRevision(void);
 ULONG KiProcessorFeatureBits(void);
+ULONG KiProcessorFeatureBitsHigh(void);
+BOOLEAN KiHasCetShadowStack(void);
 void KiFormatProcessorIdentifier(PWCHAR text, ULONG chars); /* "ARMv8 (64-bit) Family 8 Model...". */
 typedef void (*KI_SET_REGISTRY_VALUE)(PCWSTR key, PCWSTR name, ULONG type, const void *data, ULONG length);
 void KiSetProcessorRegistryValues(PCWSTR key, KI_SET_REGISTRY_VALUE set); /* the processor's own CentralProcessor values. */
@@ -1176,6 +1190,8 @@ void MmInitializePhase1(void);
 ULONG64 MmAllocatePage(void);           /* zeroed. returns the physical address, 0 on failure. */
 ULONG64 MmAllocatePageNoZero(void);
 void MmFreePage(ULONG64 pa);
+void MmReferencePage(ULONG64 pa);
+void MmDereferencePage(ULONG64 pa);
 void MmFreePages(const ULONG64 *pages, ULONG count);
 void MmFreePagesQuiet(const ULONG64 *pages, ULONG count);
 void MmFreeZeroedPagesQuiet(const ULONG64 *pages, ULONG count);
@@ -1256,7 +1272,7 @@ void MmFreeKernelStack(PVOID allocation, PVOID limit, SIZE_T reserve);
 void ExInitializePool(void);
 SIZE_T ExQueryPoolUsage(void);
 ULONG ExQueryPoolTags(PVOID out, ULONG room);
-ULONG ExQueryBigPool(PVOID out, ULONG room);
+ULONG ExQueryBigPool(PVOID out, ULONG room, BOOLEAN include_va);
 ULONG ExQueryResourceCount(void);
 
 BOOLEAN MiIsCodeAddress(ULONG_PTR address);
@@ -1636,10 +1652,18 @@ NTSTATUS ObReferenceSecurity(PVOID object, SD_BLOB **sd);
 NTSTATUS ObStoreSecurity(PVOID object, SD_BLOB *sd);
 NTSTATUS ObCreateHandle(PEPROCESS process, PVOID object, ACCESS_MASK access, ULONG attributes, PHANDLE handle);
 NTSTATUS ObpQueryNameString(PVOID object, PUNICODE_STRING name, PWSTR buffer, ULONG buffer_chars);
+#define OB_MAX_CALL_CONTEXTS 16
+typedef struct OB_CALL_STATE {
+    ULONG Count;
+    PVOID Entries[OB_MAX_CALL_CONTEXTS];
+    PVOID Contexts[OB_MAX_CALL_CONTEXTS];
+} OB_CALL_STATE;
+
 BOOLEAN ObpObjectCallbacksPresent(PVOID object);
 ACCESS_MASK ObpCallPreCallbacks(PVOID object, ACCESS_MASK access, BOOLEAN duplicate, BOOLEAN kernel_handle,
-                                PEPROCESS source, PEPROCESS target);
-void ObpCallPostCallbacks(PVOID object, ACCESS_MASK granted, NTSTATUS result, BOOLEAN duplicate, BOOLEAN kernel_handle);
+                                PEPROCESS source, PEPROCESS target, OB_CALL_STATE *state);
+void ObpCallPostCallbacks(PVOID object, ACCESS_MASK granted, NTSTATUS result, BOOLEAN duplicate, BOOLEAN kernel_handle,
+                          const OB_CALL_STATE *state);
 NTSTATUS ObInheritHandles(PEPROCESS parent, PEPROCESS child);
 NTSTATUS ObInheritHandleList(PEPROCESS parent, PEPROCESS child, const HANDLE *list, ULONG count);
 NTSTATUS ObCloseHandle(HANDLE handle, KPROCESSOR_MODE mode);
@@ -1998,6 +2022,7 @@ NTSTATUS PsReferenceProcessHandle(HANDLE handle, ACCESS_MASK access, PEPROCESS *
 /* features on demand: a name that was not found may be the one a feature is used by. TRUE says to try the name again. */
 BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look);
 BOOLEAN ExFeatureKeyFault(HANDLE root, PCUNICODE_STRING name);
+BOOLEAN ExFeatureAskCatalogs(void);
 /* the activation context of a new process, from the manifest of its image: see sxs/process.c. */
 void PspSxsInitialize(void);
 NTSTATUS PspSxsCreateProcessContext(PEPROCESS process, PCUNICODE_STRING image);
@@ -2246,6 +2271,19 @@ NTSTATUS NsiDeviceControl(PFILE_OBJECT file, HANDLE event, PVOID apc, PVOID cont
                           ULONG code, PVOID input, ULONG in_len, PVOID output, ULONG out_len);
 NTSTATUS NsiCancel(PFILE_OBJECT file, PETHREAD thread, PVOID iosb);
 
+typedef struct NSI_ADAPTER_INFO {
+    UCHAR Mac[8];
+    ULONG MacLength;
+    ULONG PhysicalMedium;
+    ULONG Mtu;
+    ULONG64 Speed;
+    BOOLEAN Connected;
+    char Description[64];
+    WCHAR FriendlyName[96];
+} NSI_ADAPTER_INFO;
+BOOLEAN NsiNetAdapterInfo(NSI_ADAPTER_INFO *out);
+BOOLEAN NsiNetAdapterInfoByGuid(const GUID *guid, NSI_ADAPTER_INFO *out);
+
 /* netbt.c: netbios over tcp, \Device\NetBT_Tcpip_{guid}. */
 void IopInitializeNetbt(void);
 BOOLEAN IopIsNetbt(PFILE_OBJECT file);
@@ -2433,6 +2471,7 @@ void IopSignalFile(PFILE_OBJECT file);
 NTSTATUS IopSetCompletion(PFILE_OBJECT file, HANDLE port, PVOID key);
 void IopReleaseCompletion(PFILE_OBJECT file);
 NTSTATUS IoQueryFileSize(PFILE_OBJECT file, ULONG64 *size);
+void NTAPI IoRegisterFileSystem(PDEVICE_OBJECT device);
 NTSTATUS MimeFsDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry);
 
 /* ------------------------------------------------------------------ ex */
@@ -2492,6 +2531,11 @@ void EtwWriteProviderEvent(const GUID *provider);
 PVOID EtwpRegisterKernelProvider(const GUID *provider, PVOID kernel);
 void EtwpUnregisterKernelProvider(PVOID registration);
 void EtwpLogKernelEvent(const UCHAR *record);
+NTSTATUS EtwpEnableProvider(USHORT logger, const GUID *provider, ULONG control, UCHAR level, ULONG64 match_any,
+                            ULONG64 match_all, ULONG property);
+BOOLEAN EtwpHasSession(USHORT logger);
+NTSTATUS EtwpLogSessionEvent(USHORT logger, const UCHAR *record);
+NTSTATUS EtwpWriteTraceMessage(USHORT logger, const GUID *guid, USHORT number, const UCHAR *payload, ULONG payload_len);
 void EtwpWakeLogger(void);
 /* ex/etwkm.c for ex/etw.c: the enables of kernel providers, queued under its lock and delivered once it is released. */
 void EtwpQueueKernelEnable(PVOID kernel, const GUID *source, ULONG control, USHORT logger, UCHAR level, ULONG property,
@@ -2499,6 +2543,7 @@ void EtwpQueueKernelEnable(PVOID kernel, const GUID *source, ULONG control, USHO
 void EtwpDeliverKernelEnables(void);
 void EtwpDrainKernelEvents(void);
 /* ex/firmware.c: the variable store of the firmware, and the firmware type system information reports. */
+void KiBootIdentifier(GUID *out);
 void ExpInitializeFirmware(void);
 /* ex/power.c: the PowerRequest objects of NtPowerInformation. */
 void ExpInitializePower(void);

@@ -298,3 +298,34 @@ BOOLEAN KiIsForeignCaller(ULONG_PTR return_address)
 {
     return KiIsForeignCode(return_address) || return_address == (ULONG_PTR)KiForeignReturn;
 }
+
+/*
+ * a driver's code that raises the irql itself reaches the spin locks without a stub, as through a pointer it found by
+ * name: the lock is taken with the raise and kept until the level is back below dispatch.
+ */
+void KiForeignRaiseIrql(void)
+{
+    PKPCR pcr = KeGetPcr();
+    PKTHREAD thread = pcr->Prcb.CurrentThread;
+    if (thread && thread->ForeignUnlocked && KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number) {
+        pcr->UserMode = 0;
+        KiAcquireKernelLock();
+        thread->ForeignKept = TRUE;
+    }
+}
+
+void KiForeignLowerIrql(void)
+{
+    ULONG64 s = KiDisableInterrupts();
+    PKPCR pcr = KeGetPcr();
+    PKTHREAD thread = pcr->Prcb.CurrentThread;
+    if (pcr->Irql < DISPATCH_LEVEL && thread && thread->ForeignKept && !thread->ForeignCount && (s & 0x200) &&
+        KiKernelLock[KI_LOCK_OWNER] == pcr->Prcb.Number) {
+        thread->ForeignKept = FALSE;
+        if (pcr->FlushPending)
+            KiSettleTlbFlush();
+        __atomic_store_n(&pcr->UserMode, 1, __ATOMIC_SEQ_CST);
+        KiReleaseKernelLock();
+    }
+    KiRestoreInterrupts(s);
+}

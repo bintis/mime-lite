@@ -236,10 +236,42 @@ ULONG KiProcessorFeatureBits(void)
         KiCpuid(6, 0, regs);
         if (regs[2] & 1) bits |= 0x00400000; /* KF_ACNT2, the aperf and mperf counters */
     }
-    bits |= 0x0C000000;                     /* KF_SLAT and KF_VIRT_FIRMWARE_ENABLED, set on the reference machine */
+    if (KiVirtualizationFlags() & 1)
+        bits |= 0x0C000000;                 /* KF_SLAT and KF_VIRT_FIRMWARE_ENABLED when host virt is enabled */
     if (bit(l7, 1, 0))  bits |= 0x10000000; /* KF_RDWRFSGSBASE */
     bits |= 0xA0000000;                     /* KF_NX_BIT and KF_NX_ENABLED */
     return bits;
+}
+
+/* high 32 bits of KeFeatureBits (bits 32..63) derived from live host CPUID leaves. */
+ULONG KiProcessorFeatureBitsHigh(void)
+{
+    const ULONG *l1 = g_leaf1, *l7 = g_leaf7;
+    ULONG ext[4] = {};
+    KiCpuid(0x80000001, 0, ext);
+    ULONG hi = 0;
+    if (bit(l1, 2, 28)) hi |= 1u << 0;  /* KF_AVX */
+    if (bit(l7, 1, 5))  hi |= 1u << 1;  /* KF_AVX2 */
+    if (bit(l7, 1, 7))  hi |= 1u << 2;  /* KF_SMEP */
+    if (bit(l7, 1, 20)) hi |= 1u << 3;  /* KF_SMAP */
+    if (bit(l1, 2, 19)) hi |= 1u << 4;  /* KF_SSE4_1 */
+    if (bit(l1, 2, 20)) hi |= 1u << 5;  /* KF_SSE4_2 */
+    if (bit(l1, 2, 23)) hi |= 1u << 6;  /* KF_POPCNT */
+    if (bit(l1, 2, 25)) hi |= 1u << 13; /* KF_AES */
+    if (bit(l1, 2, 30)) hi |= 1u << 14; /* KF_RDRAND */
+    if (bit(l7, 1, 18)) hi |= 1u << 15; /* KF_RDSEED */
+    if (bit(l7, 1, 10)) hi |= 1u << 16; /* KF_INVPCID */
+    if (bit(ext, 3, 27)) hi |= 1u << 17; /* KF_RDTSCP */
+    if (bit(l7, 1, 9))  hi |= 1u << 18; /* KF_ERMS */
+    if (bit(l7, 1, 3))  hi |= 1u << 19; /* KF_BMI1 */
+    if (bit(l7, 1, 8))  hi |= 1u << 22; /* KF_BMI2 */
+    if (bit(l7, 2, 7))  hi |= 1u << 25; /* KF_CET_SS */
+    return hi;
+}
+
+BOOLEAN KiHasCetShadowStack(void)
+{
+    return bit(g_leaf7, 2, 7);
 }
 
 void KiFormatProcessorIdentifier(PWCHAR text, ULONG chars)
@@ -252,7 +284,7 @@ void KiFormatProcessorIdentifier(PWCHAR text, ULONG chars)
 /* the microcode revision and feature set windows keeps beside the processor name. */
 void KiSetProcessorRegistryValues(PCWSTR key, KI_SET_REGISTRY_VALUE set)
 {
-    ULONG feature_set = 0x3D193FFF; /* the bits windows sets for a current processor */
+    ULONG feature_set = KiProcessorFeatureBits() & 0x3FFFFFFFu;
     set(key, L"FeatureSet", REG_DWORD, &feature_set, sizeof(feature_set));
     /* the revision the processor answers, which the host gives the guest as its own, and the host's platform bits. */
     ULONG update = (ULONG)(KiReadMsr(0x8B) >> 32);

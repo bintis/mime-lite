@@ -194,6 +194,11 @@ void HalSendIpiMask(ULONG64 mask)
     KiInstructionBarrier();
 }
 
+void NTAPI HalSendNMI(PKAFFINITY_EX affinity)
+{
+    (void)affinity;
+}
+
 static void initialize_gic(void)
 {
     g_gicd = HalPhysmap(HalBootInfo->gic_dist_phys);

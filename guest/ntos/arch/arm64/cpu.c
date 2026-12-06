@@ -102,6 +102,16 @@ ULONG KiProcessorFeatureBits(void)
     return 0;
 }
 
+ULONG KiProcessorFeatureBitsHigh(void)
+{
+    return 0;
+}
+
+BOOLEAN KiHasCetShadowStack(void)
+{
+    return FALSE;
+}
+
 void KiFormatProcessorIdentifier(PWCHAR text, ULONG chars)
 {
     _snwprintf(text, chars, L"ARMv8 (64-bit) Family 8 Model %X Revision %u", KiProcessorModel(),
