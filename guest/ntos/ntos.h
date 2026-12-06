@@ -1893,6 +1893,9 @@ void CmRefreshTimeZoneRules(ULONG year);
 void ExInitialize(void);
 void ExpInitializeAtoms(void);
 void ExpInitializeWnf(void);
+void ExpInitializeErrorPort(void);
+NTSTATUS ExpSetErrorPort(PVOID info, ULONG length);
+void DbgkReportError(PEXCEPTION_RECORD record);
 /* dbgk/debug.c: user mode debugging. */
 extern POBJECT_TYPE DbgkDebugObjectType;
 extern const ULONG DbgkObjectSize;

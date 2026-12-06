@@ -110,13 +110,20 @@ static const HANDLER_VTABLE handler_vtable = {handler_query, handler_addref, han
 static void check_store_extensions(IInspectable *store, void *map, HSTRING hidden)
 {
     typedef HRESULT (STDMETHODCALLTYPE *BOX_BOOL)(void *, BOOLEAN, IInspectable **);
+    typedef HRESULT (STDMETHODCALLTYPE *BOX_STRING)(void *, HSTRING, IInspectable **);
+    typedef HRESULT (STDMETHODCALLTYPE *BOX_GUID)(void *, GUID, IInspectable **);
     typedef HRESULT (STDMETHODCALLTYPE *INSERT)(void *, HSTRING, IInspectable *, BOOLEAN *);
+    typedef HRESULT (STDMETHODCALLTYPE *LOOKUP)(void *, HSTRING, IInspectable **);
+    typedef HRESULT (STDMETHODCALLTYPE *HASKEY)(void *, HSTRING, BOOLEAN *);
+    typedef HRESULT (STDMETHODCALLTYPE *GETVIEW)(void *, void **);
+    typedef HRESULT (STDMETHODCALLTYPE *REMOVE)(void *, HSTRING);
     typedef HRESULT (STDMETHODCALLTYPE *SUBSCRIBE)(void *, HANDLER *, INT64 *);
     typedef HRESULT (STDMETHODCALLTYPE *UNSUBSCRIBE)(void *, INT64);
     typedef HRESULT (STDMETHODCALLTYPE *CLEAR)(void *);
+    typedef HRESULT (STDMETHODCALLTYPE *SIZE)(void *, UINT32 *);
     void *values = factory(L"Windows.Foundation.PropertyValue", &property_statics, "activate PropertyValue statics");
     void *observable = nullptr, *iterable = nullptr, *iterator = nullptr, *pair = nullptr;
-    IInspectable *box = nullptr;
+    IInspectable *box = nullptr, *str_box = nullptr, *guid_box = nullptr;
     check(store->lpVtbl->QueryInterface(store, &observable_iid, &observable) == S_OK && observable,
           "property store exposes IObservableMap");
     check(store->lpVtbl->QueryInterface(store, &iterable_iid, &iterable) == S_OK && iterable,
@@ -137,6 +144,44 @@ static void check_store_extensions(IInspectable *store, void *map, HSTRING hidde
         check(CALL(observable, 7, UNSUBSCRIBE)(observable, token) == S_OK && handler.Refs == 1,
               "unsubscribe releases the handler");
     }
+    /* Full 8381a750 property contract: application (String), applicationid (Guid), Lookup/HasKey/GetView/Remove */
+    HSTRING app_key = string(L"application"), appid_key = string(L"applicationid"), app_val = string(L"mime-app");
+    if (values) {
+        check(CALL(values, 18, BOX_STRING)(values, app_val, &str_box) == S_OK && str_box, "box application String");
+        static const GUID custom_guid = {0x11223344, 0x5566, 0x7788, {0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff,0x01}};
+        check(CALL(values, 20, BOX_GUID)(values, custom_guid, &guid_box) == S_OK && guid_box, "box applicationid Guid");
+    }
+    if (str_box && guid_box && box) {
+        BOOLEAN replaced = TRUE, has = FALSE;
+        /* Type-mismatch negative tests for all 3 allowed keys */
+        check(CALL(map, 10, INSERT)(map, app_key, box, &replaced) == E_INVALIDARG, "application rejects Boolean");
+        check(CALL(map, 10, INSERT)(map, appid_key, str_box, &replaced) == E_INVALIDARG, "applicationid rejects String");
+        check(CALL(map, 10, INSERT)(map, hidden, str_box, &replaced) == E_INVALIDARG, "hidden rejects String");
+        /* Valid inserts for application and applicationid */
+        check(CALL(map, 10, INSERT)(map, app_key, str_box, &replaced) == S_OK && !replaced, "insert application String");
+        check(CALL(map, 10, INSERT)(map, appid_key, guid_box, &replaced) == S_OK && !replaced, "insert applicationid Guid");
+        check(CALL(map, 10, INSERT)(map, app_key, str_box, &replaced) == S_OK && replaced, "replace application reports replaced=true");
+        check(CALL(map, 8, HASKEY)(map, app_key, &has) == S_OK && has, "HasKey true for application");
+        IInspectable *got = nullptr;
+        check(CALL(map, 6, LOOKUP)(map, app_key, &got) == S_OK && got, "Lookup returns application value");
+        release(got);
+        void *view = nullptr;
+        UINT32 vsz = 0;
+        check(CALL(map, 9, GETVIEW)(map, &view) == S_OK && view, "GetView returns IMapView");
+        if (view) {
+            check(CALL(view, 7, SIZE)(view, &vsz) == S_OK && vsz == 3, "GetView sees all 3 properties");
+            release(view);
+        }
+        check(CALL(map, 11, REMOVE)(map, app_key) == S_OK, "Remove application succeeds");
+        has = TRUE;
+        check(CALL(map, 8, HASKEY)(map, app_key, &has) == S_OK && !has, "HasKey false after Remove");
+        check(CALL(map, 11, REMOVE)(map, appid_key) == S_OK, "Remove applicationid succeeds");
+    }
+    WindowsDeleteString(app_key);
+    WindowsDeleteString(appid_key);
+    WindowsDeleteString(app_val);
+    release(str_box);
+    release(guid_box);
     if (iterable) {
         check(CALL(iterable, 6, GET_OBJECT)(iterable, &iterator) == S_OK && iterator,
               "create iterator over property snapshot");

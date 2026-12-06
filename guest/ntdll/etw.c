@@ -34,6 +34,8 @@ typedef struct ETW_REGISTRATION {
     BOOLEAN Enabled;
     UCHAR Level;
     LONG Seen;
+    ULONG CaptureSeq;
+    LONG SharedSlot;
     ULONGLONG MatchAny;
     ULONGLONG MatchAll;
 } ETW_REGISTRATION;
@@ -42,6 +44,11 @@ static RTL_SRWLOCK g_lock;
 static ETW_REGISTRATION *g_table;
 static ULONG g_count;
 static USHORT g_sequence;
+static volatile LONG g_callback_count;
+static volatile LONG g_watcher_running;
+
+static void start_watcher_if_needed(void);
+static void sync_registration(ULONGLONG handle, BOOLEAN force);
 
 static PVOID etw_alloc(SIZE_T size)
 {
@@ -101,14 +108,52 @@ static ULONG register_provider(const GUID *id, ULONG type, PVOID callback, PVOID
     r->Traits = nullptr;
     r->DescriptorType = FALSE;
     r->Seen = -1;
+    r->CaptureSeq = 0;
+    r->SharedSlot = -1;
     do
         r->Sequence = ++g_sequence;
     while (!r->Sequence);
     r->Used = TRUE;
     if (slot + 1 > g_count)
         g_count = slot + 1;
-    *handle = ((ULONGLONG)r->Sequence << 32) | (slot << 4) | 1;
+    ULONGLONG h = ((ULONGLONG)r->Sequence << 32) | (slot << 4) | 1;
+    *handle = h;
+    if (callback)
+        __sync_fetch_and_add(&g_callback_count, 1);
     RtlReleaseSRWLockExclusive(&g_lock);
+
+    /* Publish registration in shared ETW table so EnumerateTraceGuidsEx sees registered providers. */
+    ETWS_TABLE *table = etws_table(TRUE);
+    if (table) {
+        WCHAR image[ETWS_IMAGE_CHARS];
+        etws_current_image(image);
+        ULONG pid = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess;
+        LONG shared_slot = -1;
+        etws_lock(table);
+        for (ULONG i = 0; i < ETWS_MAX_REGS; i++) {
+            if (!table->Regs[i].Used) {
+                ETWS_REG_ENTRY *re = &table->Regs[i];
+                re->Guid = *id;
+                re->ProcessId = pid;
+                re->Order = ++table->NextOrder;
+                re->IsLegacy = (type == TYPE_CLASSIC) ? 1 : 0;
+                memcpy(re->Image, image, sizeof(re->Image));
+                re->Used = 1;
+                shared_slot = (LONG)i;
+                break;
+            }
+        }
+        etws_unlock(table);
+        if (shared_slot >= 0) {
+            RtlAcquireSRWLockExclusive(&g_lock);
+            ETW_REGISTRATION *r2 = lookup(h);
+            if (r2)
+                r2->SharedSlot = shared_slot;
+            RtlReleaseSRWLockExclusive(&g_lock);
+        }
+    }
+    if (callback)
+        start_watcher_if_needed();
     return ERROR_SUCCESS;
 }
 
@@ -122,10 +167,22 @@ static ULONG unregister(ULONGLONG handle, PVOID *classic_context)
         return fail(ERROR_INVALID_HANDLE);
     }
     PVOID traits = r->Traits;
+    LONG shared_slot = r->SharedSlot;
+    BOOLEAN had_cb = r->Callback != nullptr;
     if (classic_context)
         *classic_context = r->ClassicContext;
     RtlZeroMemory(r, sizeof(*r));
+    if (had_cb)
+        __sync_fetch_and_sub(&g_callback_count, 1);
     RtlReleaseSRWLockExclusive(&g_lock);
+    if (shared_slot >= 0 && shared_slot < ETWS_MAX_REGS) {
+        ETWS_TABLE *table = etws_table(FALSE);
+        if (table) {
+            etws_lock(table);
+            table->Regs[shared_slot].Used = 0;
+            etws_unlock(table);
+        }
+    }
     etw_free(traits);
     return ERROR_SUCCESS;
 }
@@ -171,6 +228,7 @@ static void sync_registration(ULONGLONG handle, BOOLEAN force)
     GUID guid;
     UCHAR level;
     ULONGLONG any, all;
+    ULONG capture_seq = 0;
     RtlAcquireSRWLockShared(&g_lock);
     ETW_REGISTRATION *r = lookup(handle);
     if (!r || r->Type != TYPE_EVENT || (r->Seen == generation && !force)) {
@@ -179,7 +237,10 @@ static void sync_registration(ULONGLONG handle, BOOLEAN force)
     }
     guid = r->Provider;
     RtlReleaseSRWLockShared(&g_lock);
-    BOOLEAN enabled = etws_provider_state(table, &guid, &level, &any, &all);
+    WCHAR image[ETWS_IMAGE_CHARS];
+    etws_current_image(image);
+    ULONG pid = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess;
+    BOOLEAN enabled = etws_provider_state_ex(table, &guid, pid, image, &level, &any, &all, &capture_seq);
     RtlAcquireSRWLockExclusive(&g_lock);
     r = lookup(handle);
     if (!r) {
@@ -187,15 +248,67 @@ static void sync_registration(ULONGLONG handle, BOOLEAN force)
         return;
     }
     BOOLEAN changed = r->Enabled != enabled || (enabled && (r->Level != level || r->MatchAny != any || r->MatchAll != all));
+    BOOLEAN captured = enabled && capture_seq != r->CaptureSeq;
     r->Seen = generation;
     r->Enabled = enabled;
     r->Level = level;
     r->MatchAny = any;
     r->MatchAll = all;
+    r->CaptureSeq = capture_seq;
     PVOID callback = r->Callback, context = r->Context;
     RtlReleaseSRWLockExclusive(&g_lock);
     if (changed && callback)
         ((ENABLE_CALLBACK)callback)(&guid, enabled ? 1 : 0, level, any, all, nullptr, context);
+    else if (captured && callback)
+        ((ENABLE_CALLBACK)callback)(&guid, 2, level, any, all, nullptr, context);
+}
+
+static NTSTATUS NTAPI etw_watcher_thread(PVOID context)
+{
+    (void)context;
+    LONG last_gen = -1;
+    for (;;) {
+        if (__sync_fetch_and_add(&g_callback_count, 0) <= 0) {
+            __sync_lock_release(&g_watcher_running);
+            if (__sync_fetch_and_add(&g_callback_count, 0) > 0 &&
+                !__sync_val_compare_and_swap(&g_watcher_running, 0, 1))
+                continue;
+            return STATUS_SUCCESS;
+        }
+        ETWS_TABLE *table = session_table();
+        if (table) {
+            LONG gen = table->Generation;
+            if (gen != last_gen) {
+                last_gen = gen;
+                ULONGLONG handles[64];
+                ULONG count = 0;
+                RtlAcquireSRWLockShared(&g_lock);
+                for (ULONG i = 0; g_table && i < g_count && count < RTL_NUMBER_OF(handles); i++) {
+                    if (g_table[i].Used && g_table[i].Type == TYPE_EVENT && g_table[i].Callback &&
+                        g_table[i].Seen != gen)
+                        handles[count++] = ((ULONGLONG)g_table[i].Sequence << 32) | (i << 4) | 1;
+                }
+                RtlReleaseSRWLockShared(&g_lock);
+                for (ULONG i = 0; i < count; i++)
+                    sync_registration(handles[i], FALSE);
+            }
+        }
+        LARGE_INTEGER interval = {.QuadPart = -50000}; /* 5 ms */
+        NtDelayExecution(FALSE, &interval);
+    }
+}
+
+static void start_watcher_if_needed(void)
+{
+    if (__sync_val_compare_and_swap(&g_watcher_running, 0, 1) != 0)
+        return;
+    HANDLE thread = nullptr;
+    NTSTATUS status = NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, nullptr, NtCurrentProcess(),
+                                       (PVOID)etw_watcher_thread, nullptr, 0, 0, 0, 0, nullptr);
+    if (NT_SUCCESS(status) && thread)
+        NtClose(thread);
+    else
+        __sync_lock_release(&g_watcher_running);
 }
 
 /* the data of an event is a list of descriptors of memory. */
@@ -223,36 +336,28 @@ static BYTE *build_record(const ETWS_RECORD *record, ULONG count, const EVENT_DA
     return out;
 }
 
-/* drops the oldest events of the ring until the new record fits. */
+/* drops the oldest events of the ring until the new record fits, flushing pending file blocks first. */
 static void make_room(ETWS_SESSION *session, ULONG length)
 {
+    if (session->CurrentFile[0] && !(session->LogFileMode & ETWS_MODE_BUFFERING) &&
+        session->FileWriteCursor < session->Write &&
+        session->Write + length - session->FileWriteCursor > ETWS_RING) {
+        etws_flush_file_blocks_nt(session, session->Write, FALSE);
+    }
     while (session->Write + length - session->Floor > ETWS_RING) {
-        session->Floor += ((ETWS_RECORD *)&session->Ring[session->Floor % ETWS_RING])->Length;
+        ULONG step = ((ETWS_RECORD *)&session->Ring[session->Floor % ETWS_RING])->Length;
+        if (!step || step > ETWS_RING) {
+            session->Floor = session->Write;
+            break;
+        }
+        session->Floor += step;
         session->EventsLost++;
     }
+    if (session->FileWriteCursor < session->Floor)
+        session->FileWriteCursor = session->Floor;
 }
 
-static void append_to_file(const ETWS_SESSION *session, const BYTE *bytes, ULONG length)
-{
-    UNICODE_STRING nt;
-    if (!RtlDosPathNameToNtPathName_U(session->File, &nt, nullptr, nullptr))
-        return;
-    OBJECT_ATTRIBUTES attributes;
-    InitializeObjectAttributes(&attributes, &nt, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
-    IO_STATUS_BLOCK io;
-    HANDLE file;
-    if (NT_SUCCESS(NtCreateFile(&file, FILE_APPEND_DATA | SYNCHRONIZE, &attributes, &io, nullptr, FILE_ATTRIBUTE_NORMAL,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                                FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0))) {
-        LARGE_INTEGER end;
-        end.QuadPart = -2;
-        NtWriteFile(file, nullptr, nullptr, nullptr, &io, (PVOID)bytes, length, &end, nullptr);
-        NtClose(file);
-    }
-    RtlFreeUnicodeString(&nt);
-}
-
-/* writes an event to each session that enables the provider and whose level and keywords it passes. */
+/* writes an event to each session that enables the provider and whose filters it passes. */
 static ULONG deliver_provider(const GUID *guid, const void *descriptor, const GUID *activity, const GUID *related,
                               ULONG count, const EVENT_DATA *data)
 {
@@ -292,6 +397,8 @@ static ULONG deliver_provider(const GUID *guid, const void *descriptor, const GU
     BYTE *copy = build_record(&record, count, data, length);
     if (!copy)
         return ERROR_NOT_ENOUGH_MEMORY;
+    WCHAR image[ETWS_IMAGE_CHARS];
+    etws_current_image(image);
     etws_lock(table);
     for (ULONG s = 0; s < ETWS_MAX_SESSIONS; s++) {
         ETWS_SESSION *session = &table->Sessions[s];
@@ -301,9 +408,20 @@ static ULONG deliver_provider(const GUID *guid, const void *descriptor, const GU
             ETWS_PROVIDER *provider = &session->Providers[p];
             if (!provider->Used || memcmp(&provider->Guid, guid, sizeof(GUID)))
                 continue;
-            if (!etws_passes(record.Level, record.Keyword, provider->Level, provider->MatchAny, provider->MatchAll) ||
+            if (!etws_provider_covers(session, provider, record.ProcessId, image) ||
+                !etws_passes_ex(record.Level, record.Keyword, provider->Level, provider->MatchAny, provider->MatchAll,
+                                provider->Property) ||
                 !etws_event_id_passes(&provider->EventIds, record.Id, record.Channel))
                 break;
+
+            /* If writing to a file and this record would overflow the current file buffer, flush first. */
+            ULONG buf_bytes = (session->BufferSize ? session->BufferSize : 4) * 1024;
+            if (session->CurrentFile[0] && !(session->LogFileMode & ETWS_MODE_BUFFERING) &&
+                session->FilePendingBytes > sizeof(ETWS_BLOCK_HDR) &&
+                session->FilePendingBytes + length > buf_bytes) {
+                etws_flush_file_blocks_nt(session, session->Write, FALSE);
+            }
+
             ULONG at = (ULONG)(session->Write % ETWS_RING);
             if (at + length > ETWS_RING) {
                 ETWS_RECORD pad = {};
@@ -317,9 +435,21 @@ static ULONG deliver_provider(const GUID *guid, const void *descriptor, const GU
             make_room(session, length);
             memcpy(&session->Ring[at], copy, length);
             session->Write += length;
-            session->BuffersWritten++;
-            if (session->File[0])
-                append_to_file(session, copy, length);
+            if (session->FlushTimer == 0) {
+                session->FlushedWrite = session->Write;
+                session->PendingFirstTime = 0;
+            } else if (!session->PendingFirstTime) {
+                session->PendingFirstTime = now.QuadPart;
+            }
+            if (session->CurrentFile[0] && !(session->LogFileMode & ETWS_MODE_BUFFERING)) {
+                if (!session->FilePendingBytes)
+                    session->FilePendingBytes = sizeof(ETWS_BLOCK_HDR);
+                session->FilePendingBytes += length;
+                if (session->FilePendingBytes >= buf_bytes)
+                    etws_flush_file_blocks_nt(session, session->Write, FALSE);
+            } else {
+                session->BuffersWritten++;
+            }
             break;
         }
     }

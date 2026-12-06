@@ -87,6 +87,7 @@ void InetRequestCleanup(INET_OBJECT *request)
     InetFree(request->StatusText);
     InetFree(request->VersionText);
     InetFree(request->Memory);
+    InetFree(request->CacheBuf);
     InetFree(request->Optional);
     InetFree(request->Op.Headers);
     InetCertificateFree(request->Certificate);
@@ -337,10 +338,13 @@ static DWORD AddDefaultHeaders(INET_OBJECT *request, BOOL via_proxy)
         request->JarCookie = FALSE;
     }
     if (!(request->Flags & INTERNET_FLAG_NO_COOKIES)) {
+        PWSTR url = InetRequestUrl(request);
+        BOOL cookie_ok = !url || InetCookieAllowed(url);
+        InetFree(url);
         AcquireSRWLockShared(&request->Lock);
         BOOL own = InetHeadersFind(&request->Request, "Cookie", 0) != nullptr;
         ReleaseSRWLockShared(&request->Lock);
-        char *cookies = own ? nullptr : InetCookiesFor(request->Host, ObjectPath(request), request->Secure);
+        char *cookies = (!own && cookie_ok) ? InetCookiesFor(request->Host, ObjectPath(request), request->Secure) : nullptr;
         if (cookies) {
             ok &= SetHeader(request, "Cookie", cookies);
             request->JarCookie = TRUE;
@@ -408,6 +412,7 @@ static DWORD Transmit(INET_OBJECT *request)
         error = AddDefaultHeaders(request, via_proxy);
         if (!error)
             error = BuildRequest(request, via_proxy, &out);
+        DWORD head_length = out.Length;
         if (!error && request->OptionalLength)
             Put(&out, request->Optional, request->OptionalLength);
         if (!error && out.Failed)
@@ -417,6 +422,7 @@ static DWORD Transmit(INET_OBJECT *request)
             return error;
         }
         InetNotify(request, INTERNET_STATUS_SENDING_REQUEST, nullptr, 0);
+        InetEtwRequestSent(request, out.Data, head_length);
         error = InetConnSend(request->Conn, out.Data, out.Length, SendTimeout(request));
         DWORD sent = out.Length;
         InetFree(out.Data);
@@ -469,6 +475,12 @@ static void ResetResponse(INET_OBJECT *request)
     request->BodyDone = FALSE;
     request->KeepAlive = FALSE;
     request->Position = 0;
+    InetFree(request->CacheBuf);
+    request->CacheBuf = nullptr;
+    request->CacheSize = 0;
+    request->CacheCapacity = 0;
+    request->Cacheable = FALSE;
+    request->FromCache = FALSE;
     ReleaseSRWLockExclusive(&request->Lock);
 }
 
@@ -562,6 +574,7 @@ static DWORD ReadHead(INET_OBJECT *request)
             return error;
     }
     InetNotify(request, INTERNET_STATUS_RESPONSE_RECEIVED, &total, sizeof(total));
+    InetEtwResponseReceived(request);
     return ERROR_SUCCESS;
 }
 
@@ -741,6 +754,39 @@ static DWORD ReadBody(INET_OBJECT *request, void *buffer, DWORD size, DWORD *rea
             return error;
     }
     request->Position += *read;
+    if (request->Cacheable && *read > 0) {
+        if (request->CacheSize + *read <= 4 * 1024 * 1024) {
+            if (request->CacheSize + *read > request->CacheCapacity) {
+                DWORD cap = request->CacheCapacity ? request->CacheCapacity * 2 : 4096;
+                while (cap < request->CacheSize + *read)
+                    cap *= 2;
+                BYTE *grown = InetRealloc(request->CacheBuf, cap);
+                if (grown) {
+                    request->CacheBuf = grown;
+                    request->CacheCapacity = cap;
+                } else {
+                    request->Cacheable = FALSE;
+                }
+            }
+            if (request->Cacheable) {
+                memcpy(request->CacheBuf + request->CacheSize, buffer, *read);
+                request->CacheSize += *read;
+            }
+        } else {
+            request->Cacheable = FALSE;
+            InetFree(request->CacheBuf);
+            request->CacheBuf = nullptr;
+            request->CacheSize = request->CacheCapacity = 0;
+        }
+    }
+    if (request->Cacheable && request->BodyDone) {
+        PWSTR url = InetRequestUrl(request);
+        if (url) {
+            InetCacheSave(request, url, request->CacheBuf, request->CacheSize);
+            InetFree(url);
+        }
+        request->Cacheable = FALSE;
+    }
     if (request->BodyDone && request->Conn && request->BodyMode != INET_BODY_MEMORY)
         FinishConnection(request);
     return ERROR_SUCCESS;
@@ -1089,6 +1135,7 @@ static DWORD Redirect(INET_OBJECT *request, BOOL *followed)
     Drain(request);
     request->State = INET_SENDING;
     InetNotifyString(request, INTERNET_STATUS_REDIRECT, url);
+    InetEtwRedirect(request, url);
     DWORD error = request->Closed ? ERROR_INTERNET_OPERATION_CANCELLED : ApplyRedirect(request, url);
     InetFree(url);
     if (error)
@@ -1152,11 +1199,19 @@ static void StoreCookies(INET_OBJECT *request)
 {
     if (request->Flags & INTERNET_FLAG_NO_COOKIES)
         return;
+    PWSTR url = InetRequestUrl(request);
+    BOOL allowed = !url || InetCookieAllowed(url);
+    InetFree(url);
     const char *value;
     for (DWORD i = 0; (value = InetHeadersFind(&request->Response, "Set-Cookie", i)); i++) {
-        InetCookieStore(request->Host, ObjectPath(request), value);
-        DWORD state = COOKIE_STATE_ACCEPT;
-        InetNotify(request, INTERNET_STATUS_COOKIE_RECEIVED, &state, sizeof(state));
+        if (allowed) {
+            InetCookieStore(request->Host, ObjectPath(request), value);
+            DWORD state = COOKIE_STATE_ACCEPT;
+            InetNotify(request, INTERNET_STATUS_COOKIE_RECEIVED, &state, sizeof(state));
+        } else {
+            DWORD state = COOKIE_STATE_REJECT;
+            InetNotify(request, INTERNET_STATUS_COOKIE_RECEIVED, &state, sizeof(state));
+        }
     }
 }
 
@@ -1192,6 +1247,17 @@ static DWORD ReceiveResponse(INET_OBJECT *request)
         }
         break;
     }
+    if (request->StatusCode == 304 && request->Revalidating) {
+        Drain(request);
+        FinishConnection(request);
+        PWSTR url = InetRequestUrl(request);
+        BOOL hit = url && InetCacheLoad(request, url, FALSE);
+        InetFree(url);
+        request->Revalidating = FALSE;
+        if (hit)
+            return ERROR_SUCCESS;
+    }
+    request->Revalidating = FALSE;
     const char *encoding = InetHeadersFind(&request->Response, "Content-Encoding", 0);
     if (encoding && request->Decoding) {
         BOOL gzip = ValueHas(encoding, "gzip") || ValueHas(encoding, "x-gzip");
@@ -1201,6 +1267,17 @@ static DWORD ReceiveResponse(INET_OBJECT *request)
     }
     if (request->BodyDone && request->Conn && request->BodyMode != INET_BODY_MEMORY)
         FinishConnection(request);
+    request->Cacheable = VerbIs(request, L"GET") && !request->SendEx && request->StatusCode == 200 &&
+                         !(request->Flags & INTERNET_FLAG_NO_CACHE_WRITE);
+    if (request->Cacheable && request->BodyDone) {
+        PWSTR url = InetRequestUrl(request);
+        if (url) {
+            InetCacheSave(request, url, request->BodyMode == INET_BODY_MEMORY ? request->Memory : nullptr,
+                          request->BodyMode == INET_BODY_MEMORY ? request->MemorySize : 0);
+            InetFree(url);
+        }
+        request->Cacheable = FALSE;
+    }
     return ERROR_SUCCESS;
 }
 
@@ -1246,6 +1323,35 @@ DWORD InetPrepareSend(INET_OBJECT *request, LPCWSTR headers, DWORD headers_lengt
 
 static DWORD Send(INET_OBJECT *request)
 {
+    request->Revalidating = FALSE;
+    if (VerbIs(request, L"GET") && !request->SendEx) {
+        PWSTR url = InetRequestUrl(request);
+        if (request->Flags & INTERNET_FLAG_FROM_CACHE) {
+            BOOL hit = url && InetCacheLoad(request, url, FALSE);
+            InetFree(url);
+            return hit ? ERROR_SUCCESS : ERROR_INTERNET_ITEM_NOT_FOUND;
+        }
+        if (!(request->Flags & (INTERNET_FLAG_RELOAD | INTERNET_FLAG_PRAGMA_NOCACHE | INTERNET_FLAG_RESYNCHRONIZE))) {
+            if (url && InetCacheLoad(request, url, TRUE)) {
+                InetFree(url);
+                return ERROR_SUCCESS;
+            }
+        }
+        if ((request->Flags & INTERNET_FLAG_RESYNCHRONIZE) && url) {
+            AcquireSRWLockShared(&request->Lock);
+            BOOL has_inm = InetHeadersFind(&request->Request, "If-None-Match", 0) != nullptr;
+            ReleaseSRWLockShared(&request->Lock);
+            if (!has_inm) {
+                char *etag = InetCacheETag(url);
+                if (etag) {
+                    SetHeader(request, "If-None-Match", etag);
+                    request->Revalidating = TRUE;
+                    InetFree(etag);
+                }
+            }
+        }
+        InetFree(url);
+    }
     DWORD error = Transmit(request);
     if (error)
         return error;

@@ -23,6 +23,38 @@ static DWORD WINAPI client(void*arg){
     check(s==0&&info.Handle&&info.Type==0x10&&info.Access==0x100000,"take reply event with original access and type");
     if(s==0){HANDLE e=(HANDLE)(ULONG_PTR)info.Handle;check(WaitForSingleObject(e,0)==WAIT_OBJECT_0,"transferred event references same signaled object");check(NtSetEvent(e,0)==(NTSTATUS)0xc0000022,"transferred read-only event cannot signal");CloseHandle(e);}
     info.Index=0;check(NtAlpcQueryInformationMessage(p,&reply,3,&info,sizeof(info),0)==(NTSTATUS)0xc0000225,"reply handle consumed once");
+    /* Negative checks: wrong port handle & read-only output buffer */
+    HANDLE dummy_port=0;PA dpa={.Max=256};
+    if(NtAlpcCreatePort(&dummy_port,0,&dpa)==0&&dummy_port){
+        check(NtAlpcQueryInformationMessage(dummy_port,&reply,3,&info,sizeof(info),0)==(NTSTATUS)0xc0000225,"QueryInformationMessage on wrong port rejected");
+        CloseHandle(dummy_port);
+    }
+    void *ro=VirtualAlloc(0,4096,MEM_COMMIT|MEM_RESERVE,PAGE_READONLY);
+    if(ro){
+        check(NtAlpcQueryInformationMessage(p,&reply,3,ro,sizeof(info),0)==(NTSTATUS)0xc0000005,"QueryInformationMessage rejects read-only info buffer");
+        VirtualFree(ro,0,MEM_RELEASE);
+    }
+#ifndef _WIN64
+    /* WoW64 40-byte header (0x40000000) roundtrip + QueryInformationMessage on 40-byte header! */
+    struct { USHORT Data,Total,Type,Offset; ULONG64 Process,Thread; ULONG Id,Pad; ULONG64 Callback; ULONG Payload; BYTE spare[16]; } s40={0}, r40={0};
+    s40.Data=4; s40.Total=44; s40.Payload=0x44332211;
+    SIZE_T sz40=sizeof(r40); ATTR a40={.Allocated=0x10000000};
+    s=NtAlpcSendWaitReceivePort(p,0x40020000u,&s40,0,&r40,&sz40,&a40,&t);
+    check(s==0&&r40.Payload==0x88776655u&&sz40==44&&r40.Total==44,"WoW64 40-byte header (0x40000000) sync reply");
+    struct {ULONG Index,Flags,Handle,Type,Access;} info40={0};
+    s=NtAlpcQueryInformationMessage(p,&r40,3,&info40,sizeof(info40),0);
+    check(s==0&&info40.Handle&&info40.Type==0x10,"WoW64 QueryInformationMessage handles 40-byte header");
+    if(s==0&&info40.Handle) CloseHandle((HANDLE)(ULONG_PTR)info40.Handle);
+#endif
+    /* Direct-handle port (without ALPC_PORFLG_INDIRECT_HANDLES) */
+    HANDLE dp=0;PA pa_dir={.Flags=0,.Max=256};
+    if(NtAlpcConnectPort(&dp,&n,0,&pa_dir,0x20000,0,0,0,0,0,&t)==0&&dp){
+        MESSAGE ds={.h={.Data=4,.Total=sizeof(HEADER)+4},.Payload=0x77770001}, dr={0}; SIZE_T dsz=sizeof(dr); ATTR da={.Allocated=0x10000000};
+        s=NtAlpcSendWaitReceivePort(dp,0x20000,&ds,0,&dr,&dsz,&da,&t);
+        check(s==0&&dr.Payload==0x77770002&&(da.Valid&0x10000000)&&!(da.Flags&0x40000)&&da.Handle&&da.Type==0x10,"direct-handle port delivers live handle inline");
+        if(s==0&&da.Handle){check(WaitForSingleObject(da.Handle,0)==WAIT_OBJECT_0,"direct handle references signaled event");CloseHandle(da.Handle);}
+        CloseHandle(dp);
+    }
     send.h.Id=0;send.h.Callback=0;send.h.Type=3;send.h.Total=sizeof(HEADER);send.h.Data=4;
     check(NtAlpcSendWaitReceivePort(p,0,&send,0,0,0,0,0)==(NTSTATUS)0xc000000d,"mismatched short message header rejected");
     send.h.Total=sizeof(HEADER)+4;send.Payload=0x99aa;
@@ -44,10 +76,38 @@ void mainCRTStartup(void){
     HANDLE p=0;if(s==0){s=NtAlpcAcceptConnectPort(&p,listener,0,0,&pa,(void*)0x89ab,&m,0,1);check(s==0&&p,"server accepts connection");}
     SetEvent(go);size=sizeof(m);s=recv(listener,&m,&size,0);check(s==0&&m.Payload==0x11223344&&(m.h.Type&0xff)==1,"server receives exact request");
     if(s==0){
+        /* Verify QueryInformationMessage class 0 (sender SID) and class 1 (modified id) */
+        BYTE sidbuf[128]={0}; ULONG sidlen=0;
+        check(NtAlpcQueryInformationMessage(p,&m,0,sidbuf,sizeof(sidbuf),&sidlen)==0&&sidlen>=12,"QueryInformationMessage class 0 returns sender SID");
+        ULONGLONG modid=0; ULONG modlen=0;
+        check(NtAlpcQueryInformationMessage(p,&m,1,&modid,sizeof(modid),&modlen)==0&&modlen==8,"QueryInformationMessage class 1 returns modified id");
         ATTR a={.Allocated=0x10000000,.Valid=0x10000000,.Handle=read_event,.Access=2};m.Payload=0x55667788;
         check(NtAlpcSendWaitReceivePort(p,0,&m,&a,0,0,0,0)==(NTSTATUS)0xc0000022,"ALPC cannot amplify sender handle access");
         a.Flags=0x10000;a.Access=0;
         check(NtAlpcSendWaitReceivePort(p,0,&m,&a,0,0,0,0)==0,"reply carries read-only event");
+    }
+    /* When server is x64 and client is x86, handle WoW64 40-byte request too */
+#ifdef _WIN64
+    size=sizeof(m);s=recv(listener,&m,&size,0);
+    if(s==0&&m.Payload==0x44332211){
+        ATTR a={.Allocated=0x10000000,.Valid=0x10000000,.Flags=0x10000,.Handle=read_event,.Access=0};
+        m.Payload=0x88776655u;
+        check(NtAlpcSendWaitReceivePort(p,0,&m,&a,0,0,0,0)==0,"server replies to WoW64 40-byte request");
+    }
+#endif
+    /* Accept second connection for direct-handle test */
+    HANDLE dp_srv=0;
+    size=sizeof(m);s=recv(listener,&m,&size,0);
+    if(s==0&&(m.h.Type&0xff)==10){
+        if(NtAlpcAcceptConnectPort(&dp_srv,listener,0,0,&pa,(void*)0x1234,&m,0,1)==0&&dp_srv){
+            size=sizeof(m);s=recv(listener,&m,&size,0);
+            if(s==0&&m.Payload==0x77770001){
+                ATTR a={.Allocated=0x10000000,.Valid=0x10000000,.Flags=0x10000,.Handle=read_event,.Access=0};
+                m.Payload=0x77770002;
+                check(NtAlpcSendWaitReceivePort(dp_srv,0,&m,&a,0,0,0,0)==0,"server replies with direct handle");
+            }
+            CloseHandle(dp_srv);
+        }
     }
     check(WaitForSingleObject(done,4000)==WAIT_OBJECT_0,"client completes synchronous exchange");
     size=sizeof(HEADER);s=recv(listener,&m,&size,0);check(s==(NTSTATUS)0xc0000023&&size==sizeof(HEADER)+4,"short receive reports required size without consuming");

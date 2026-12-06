@@ -43,8 +43,12 @@ static void element_changed(void *context);
 static void watch(VECTOR *v, IUnknown *element, BOOL on)
 {
     VALUE *value = v->Kind == KIND_METHOD ? nullptr : HttpValueOf(element, v->Kind);
-    if (value)
-        HttpValueWatch(value, on ? element_changed : nullptr, on ? v : nullptr);
+    if (value) {
+        if (on)
+            HttpValueWatch(value, element_changed, v);
+        else
+            HttpValueUnwatch(value, element_changed, v);
+    }
 }
 
 static void clear_items(VECTOR *v)

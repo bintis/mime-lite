@@ -4321,6 +4321,7 @@ static void on_control_command(FILEDLG *dialog, int id, int code, HWND sender)
     default:
         break;
     }
+    look_for_close(dialog);
 }
 
 static void end_dialog(FILEDLG *dialog, HRESULT result, INT_PTR code)

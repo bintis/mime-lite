@@ -214,7 +214,8 @@ static HRESULT STDMETHODCALLTYPE ch_free_buffer(IRpcChannelBuffer2 *This, RPCOLE
 
 static HRESULT STDMETHODCALLTYPE ch_get_dest_ctx(IRpcChannelBuffer2 *This, DWORD *context, void **data)
 {
-    *context = MSHCTX_LOCAL;
+    CHANNEL *c = (CHANNEL *)This;
+    *context = OrpcOwnEndpoint(c->Server->Oxid, c->Server->Endpoint) ? MSHCTX_CROSSCTX : MSHCTX_LOCAL;
     *data = nullptr;
     return S_OK;
 }
@@ -298,9 +299,20 @@ static HRESULT STDMETHODCALLTYPE sch_free_buffer(IRpcChannelBuffer2 *This, RPCOL
     return S_OK;
 }
 
+static HRESULT STDMETHODCALLTYPE sch_get_dest_ctx(IRpcChannelBuffer2 *This, DWORD *context, void **data)
+{
+    SCHANNEL *c = (SCHANNEL *)This;
+    ULONG pid;
+    *context = !I_RpcBindingInqLocalClientPID(c->Rpc->Handle, &pid) && pid == GetCurrentProcessId()
+                   ? MSHCTX_CROSSCTX
+                   : MSHCTX_LOCAL;
+    *data = nullptr;
+    return S_OK;
+}
+
 static const IRpcChannelBuffer2Vtbl g_server_channel_vtbl = {ch_query,         sch_add_ref,    sch_release,
                                                              sch_get_buffer,   sch_send_receive, sch_free_buffer,
-                                                             ch_get_dest_ctx,  ch_is_connected, ch_get_protocol_version};
+                                                             sch_get_dest_ctx, ch_is_connected, ch_get_protocol_version};
 
 HRESULT OrpcImpersonate(void *served, BOOL impersonate)
 {

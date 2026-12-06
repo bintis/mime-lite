@@ -8,6 +8,12 @@
 #include "windows_web_http_private.h"
 #include <rtl.h>
 
+typedef struct VALUE_WATCHER {
+    void (*Callback)(void *context);
+    void *Context;
+    UINT32 Count;
+} VALUE_WATCHER;
+
 struct VALUE {
     WRT_AGILE Object;
     VALUE_KIND Kind;
@@ -17,8 +23,8 @@ struct VALUE {
     double Quality;
     INT64 Date, Delta;
     IUnknown *Parameters, *Product;
-    void (*Changed)(void *context);
-    void *Context;
+    VALUE_WATCHER *Watchers;
+    UINT32 WatcherCount, WatcherCapacity;
 };
 
 static VALUE *value_of(void *iface)
@@ -46,14 +52,69 @@ static WCHAR *dup_string(HSTRING s)
 
 static void changed(VALUE *v)
 {
-    if (v->Changed)
-        v->Changed(v->Context);
+    VALUE_WATCHER stack[8];
+    VALUE_WATCHER *copy = stack;
+    UINT32 count = 0;
+    AcquireSRWLockShared(&v->Lock);
+    if (v->WatcherCount) {
+        count = v->WatcherCount;
+        if (count > RTL_NUMBER_OF(stack))
+            copy = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*copy));
+        if (copy)
+            memcpy(copy, v->Watchers, count * sizeof(*copy));
+        else
+            count = 0;
+    }
+    ReleaseSRWLockShared(&v->Lock);
+    for (UINT32 i = 0; i < count; i++)
+        if (copy[i].Callback)
+            copy[i].Callback(copy[i].Context);
+    if (copy != stack)
+        HeapFree(GetProcessHeap(), 0, copy);
 }
 
 void HttpValueWatch(VALUE *v, void (*callback)(void *context), void *context)
 {
-    v->Changed = callback;
-    v->Context = context;
+    if (!callback)
+        return;
+    AcquireSRWLockExclusive(&v->Lock);
+    for (UINT32 i = 0; i < v->WatcherCount; i++) {
+        if (v->Watchers[i].Callback == callback && v->Watchers[i].Context == context) {
+            v->Watchers[i].Count++;
+            ReleaseSRWLockExclusive(&v->Lock);
+            return;
+        }
+    }
+    if (v->WatcherCount == v->WatcherCapacity) {
+        UINT32 cap = v->WatcherCapacity ? v->WatcherCapacity * 2 : 4;
+        VALUE_WATCHER *grown = v->Watchers ? HeapReAlloc(GetProcessHeap(), 0, v->Watchers, cap * sizeof(*grown))
+                                           : HeapAlloc(GetProcessHeap(), 0, cap * sizeof(*grown));
+        if (!grown) {
+            ReleaseSRWLockExclusive(&v->Lock);
+            return;
+        }
+        v->Watchers = grown;
+        v->WatcherCapacity = cap;
+    }
+    v->Watchers[v->WatcherCount++] = (VALUE_WATCHER){callback, context, 1};
+    ReleaseSRWLockExclusive(&v->Lock);
+}
+
+void HttpValueUnwatch(VALUE *v, void (*callback)(void *context), void *context)
+{
+    if (!callback)
+        return;
+    AcquireSRWLockExclusive(&v->Lock);
+    for (UINT32 i = 0; i < v->WatcherCount; i++) {
+        if (v->Watchers[i].Callback == callback && v->Watchers[i].Context == context) {
+            if (--v->Watchers[i].Count == 0) {
+                memmove(&v->Watchers[i], &v->Watchers[i + 1], (v->WatcherCount - i - 1) * sizeof(*v->Watchers));
+                v->WatcherCount--;
+            }
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&v->Lock);
 }
 
 static void parameters_changed(void *context)
@@ -1133,6 +1194,7 @@ static const void *const g_string_vtbl[] = {VALUE_IN, value_to_string};
 static void value_destroy(WRT_OBJECT *object)
 {
     VALUE *v = (VALUE *)object;
+    HeapFree(GetProcessHeap(), 0, v->Watchers);
     HeapFree(GetProcessHeap(), 0, v->A);
     HeapFree(GetProcessHeap(), 0, v->B);
     HttpRelease(v->Parameters);

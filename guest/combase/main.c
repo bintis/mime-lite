@@ -81,6 +81,9 @@ ROAPI HRESULT WINAPI RoGetActivationFactory(HSTRING class_id, REFIID riid, void 
     HRESULT registered = CbRegisteredFactory(class_id, riid, factory);
     if (registered != REGDB_E_CLASSNOTREG)
         return registered;
+    registered = CbRemoteFactory(class_id, riid, factory);
+    if (registered != REGDB_E_CLASSNOTREG)
+        return registered;
     registered = CbRegistryFactory(class_id, riid, factory);
     if (registered != REGDB_E_CLASSNOTREG)
         return registered;

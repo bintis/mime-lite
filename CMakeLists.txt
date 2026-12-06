@@ -763,7 +763,8 @@ list(APPEND MIME_EXTRA_DLLS newdev:0x7FEBF0000000 windowscodecsext:0x7FEBE000000
 list(APPEND MIME_EXTRA_DLLS msdelta:0x7FEB3000000 qwave:0x7FEB2000000 wintypes:0x7FEB1000000)
 
 list(APPEND MIME_EXTRA_DLLS iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000 windows.system.diagnostics:0x7FEA60000000 actxprxy:0x7FEA30000000)
-list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
+list(APPEND MIME_EXTRA_DLLS wersvc:0x7FEA20000000)
+list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000 windows.web.diagnostics:0x7FEA40000000)
 
 list(APPEND MIME_EXTRA_DLLS windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000
     windows.networking.connectivity:0x7FEB40000000 cryptowinrt:0x7FEB30000000)
@@ -866,6 +867,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(includes_winhttp guest/lib)
     set(libs_winhttp ${MIME_LIB_${arch}}/ws2_32.lib)
     set(libs_wsock32 ${MIME_LIB_${arch}}/ws2_32.lib)
+    set(libs_wersvc ${MIME_LIB_${arch}}/advapi32.lib)
     set(libs_dnsapi ${MIME_LIB_${arch}}/ws2_32.lib)
     set(objects_wininet ${arch}-lib-png:guest/lib/png/inflate.c)
     set(includes_wininet guest/lib)
@@ -926,11 +928,13 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
         set(options_${runtime} -DROAPI=DECLSPEC_IMPORT)
     endforeach()
-    foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli)
+    foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli windows.web.diagnostics)
         set(objects_${runtime} ${arch}-lib-winrt)
         set(includes_${runtime} guest/lib)
         set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
     endforeach()
+    set(libs_windows.web.diagnostics ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/advapi32.lib
+        ${MIME_LIB_${arch}}/tdh.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/rpcrt4.lib)
     list(APPEND libs_iertutil ${MIME_LIB_${arch}}/advapi32.lib)
     list(APPEND libs_urlmon ${MIME_LIB_${arch}}/version.lib)
     list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
@@ -1309,6 +1313,21 @@ foreach(arch ${MIME_GUEST_ARCH} x86)
         ROM ${MIME_ROM_${arch}}/notepad.exe GROUPS guest)
 endforeach()
 
+# ===================================== dllhost =====================================
+
+# DllHost.exe, the default surrogate of a class whose AppID names DllSurrogate, in the system folder and of x86.
+foreach(arch ${MIME_GUEST_ARCH} x86)
+    mime_objects(${arch}-dllhost ${arch} SOURCES guest/dllhost/main.c)
+    set(dllhost_libs ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib ${MIME_LIB_${arch}}/ole32.lib)
+    set(dllhost_flags /subsystem:windows,10.0 /entry:mainCRTStartup /base:0x7FF6C8000000 /highentropyva /dynamicbase
+        /stack:0x100000,0x4000)
+    if(arch STREQUAL "x86")
+        set(dllhost_flags /subsystem:windows,6.0 /entry:mainCRTStartup /base:0x00400000 /dynamicbase /stack:0x100000,0x4000)
+    endif()
+    mime_link(${MIME_OUT_${arch}}/DllHost.exe ${arch} OBJECTS ${arch}-dllhost ${arch}-chkstk LIBS ${dllhost_libs}
+        FLAGS ${dllhost_flags} ROM ${MIME_ROM_${arch}}/DllHost.exe GROUPS guest)
+endforeach()
+
 # ===================================== x86 =====================================
 
 set(gen86 ${MIME_GEN}/x86)
@@ -1556,8 +1575,9 @@ set(http_native_imports ntdll kernel32 user32 gdi32 win32u combase wininet crypt
 set(certenroll_native_imports ntdll kernel32 user32 gdi32 win32u combase crypt32)
 list(APPEND MIME_X86_DLLS iertutil:0x1A000000:iertutil_native_imports windows.web:0x1A400000:json_imports windows.web.http:0x1A800000:http_native_imports certenroll:0x1AC00000:certenroll_native_imports windows.system.diagnostics:0x1BC00000:uri_imports actxprxy:0x1B400000:proxy_imports)
 set(vaultcli_imports ${iertutil_native_imports} crypt32)
-list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports)
-foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli)
+set(web_diagnostics_imports ntdll kernel32 user32 gdi32 win32u combase advapi32 tdh ole32 rpcrt4)
+list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports windows.web.diagnostics:0x1C400000:web_diagnostics_imports)
+foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli windows.web.diagnostics)
     set(objects_${runtime} x86-lib-winrt)
     set(includes_${runtime} guest/lib)
 endforeach()
@@ -1861,6 +1881,20 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
                 /stack:0x100000,0x4000
             ROM ${MIME_ROM_${arch}}/harderror.exe GROUPS guest)
     endif()
+endforeach()
+
+# ================================ error reporting ==================================
+
+foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
+    mime_objects(${arch}-werfault ${arch} SOURCES guest/werfault/main.c)
+    if(arch STREQUAL "x86")
+        set(werfault_flags /subsystem:windows,6.0 /entry:entry /base:0x00400000 /dynamicbase)
+    else()
+        set(werfault_flags /subsystem:windows,10.0 /entry:entry /base:0x7FF6C3000000 /highentropyva /dynamicbase)
+    endif()
+    mime_link(${MIME_OUT_${arch}}/WerFault.exe ${arch} OBJECTS ${arch}-werfault ${arch}-chkstk
+        LIBS ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib
+        FLAGS ${werfault_flags} /stack:0x100000,0x4000 ROM ${MIME_ROM_${arch}}/WerFault.exe GROUPS guest)
 endforeach()
 
 # ===================================== registry =====================================

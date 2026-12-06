@@ -479,6 +479,7 @@ WINOLEAPI HRESULT WINAPI MkParseDisplayName(IBindCtx *context, LPCOLESTR name, U
 #define MSHCTX_NOSHAREDMEM 1
 #define MSHCTX_DIFFERENTMACHINE 2
 #define MSHCTX_INPROC 3
+#define MSHCTX_CROSSCTX 4
 #endif
 
 WINOLEAPI HRESULT WINAPI CoMarshalInterface(IStream *stream, REFIID iid, IUnknown *object, DWORD destination,

@@ -378,9 +378,11 @@ static BOOL ip_bytes(const WCHAR *text, BYTE *out, DWORD *size)
                 return FALSE;
             gap = n;
             p++;
+        } else if (!*p) {
+            return FALSE;
         }
     }
-    if (*p || (gap < 0 && n != 8))
+    if (*p || (gap < 0 && n != 8) || (gap >= 0 && n >= 8))
         return FALSE;
     USHORT full[8] = {0};
     int tail = gap < 0 ? 0 : n - gap;

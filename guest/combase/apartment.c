@@ -10,11 +10,126 @@ typedef struct REGISTRATION {
     struct {
         HSTRING Name;
         PFNGETACTIVATIONFACTORY Factory;
+        IClassFactory *Remote;
+        DWORD Cookie;
     } Classes[1];
 } REGISTRATION;
 
+/*
+ * the class factory a remote registration leaves in the machine's class table. its CreateInstance calls the program's
+ * activation factory, whose object is marshaled back to the caller, so RoGetActivationFactory in another process gets
+ * an activation factory proxy rather than a local call.
+ */
+typedef struct CB_REMOTE_FACTORY {
+    IClassFactory Interface;
+    LONG Refs;
+    HSTRING Name;
+    PFNGETACTIVATIONFACTORY Get;
+} CB_REMOTE_FACTORY;
+
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static REGISTRATION *g_registrations;
+
+static HRESULT STDMETHODCALLTYPE remote_query(IClassFactory *This, REFIID riid, void **object)
+{
+    if (!object)
+        return E_POINTER;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IClassFactory)) {
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    *object = This;
+    InterlockedIncrement(&((CB_REMOTE_FACTORY *)This)->Refs);
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE remote_add_ref(IClassFactory *This)
+{
+    return InterlockedIncrement(&((CB_REMOTE_FACTORY *)This)->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE remote_release(IClassFactory *This)
+{
+    CB_REMOTE_FACTORY *factory = (CB_REMOTE_FACTORY *)This;
+    LONG refs = InterlockedDecrement(&factory->Refs);
+    if (!refs) {
+        WindowsDeleteString(factory->Name);
+        CbFree(factory);
+    }
+    return refs;
+}
+
+static HRESULT STDMETHODCALLTYPE remote_create(IClassFactory *This, IUnknown *outer, REFIID riid, void **object)
+{
+    CB_REMOTE_FACTORY *self = (CB_REMOTE_FACTORY *)This;
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (outer)
+        return CLASS_E_NOAGGREGATION;
+    IActivationFactory *factory = nullptr;
+    HRESULT hr = self->Get(self->Name, &factory);
+    if (FAILED(hr))
+        return hr;
+    if (!factory)
+        return E_POINTER;
+    hr = factory->lpVtbl->QueryInterface(factory, riid, object);
+    factory->lpVtbl->Release(factory);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE remote_lock(IClassFactory *This, BOOL lock)
+{
+    return S_OK;
+}
+
+static const IClassFactoryVtbl g_remote_vtbl = {remote_query, remote_add_ref, remote_release, remote_create,
+                                                remote_lock};
+
+static HRESULT remote_register(REFCLSID clsid, IUnknown *object, DWORD *cookie)
+{
+    typedef HRESULT(WINAPI * REGISTER)(REFCLSID, IUnknown *, DWORD, DWORD, DWORD *);
+    REGISTER register_object = (REGISTER)(void *)CbOleProc("CoRegisterClassObject");
+    if (!register_object)
+        return E_NOTIMPL;
+    return register_object(clsid, object, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, cookie);
+}
+
+static void remote_revoke(DWORD cookie)
+{
+    typedef HRESULT(WINAPI * REVOKE)(DWORD);
+    REVOKE revoke = (REVOKE)(void *)CbOleProc("CoRevokeClassObject");
+    if (revoke)
+        revoke(cookie);
+}
+
+static HRESULT remote_class_id(HSTRING name, CLSID *clsid)
+{
+    typedef void(WINAPI * CLSID_OF)(const WCHAR *, CLSID *);
+    CLSID_OF of = (CLSID_OF)(void *)CbOleProc("OrpcRuntimeClassClsid");
+    if (!of)
+        return E_NOTIMPL;
+    of(WindowsGetStringRawBuffer(name, nullptr), clsid);
+    return S_OK;
+}
+
+/* the activation property of combase 26300 that names the class of an out of process activation. */
+static HRESULT activation_properties(HSTRING name, BYTE *data, ULONG capacity, ULONG *size)
+{
+    UINT32 length;
+    const WCHAR *text = WindowsGetStringRawBuffer(name, &length);
+    ULONG bytes = length * sizeof(WCHAR);
+    if (!length || length >= 256 || bytes > capacity - 72)
+        return E_INVALIDARG;
+    memset(data, 0, 72 + bytes);
+    ULONG marker = 0x72657355, magic = 0x50746457;
+    memcpy(data, &marker, sizeof(marker));
+    memcpy(data + 64, &magic, sizeof(magic));
+    memcpy(data + 68, &bytes, sizeof(bytes));
+    memcpy(data + 72, text, bytes);
+    *size = 72 + bytes;
+    return S_OK;
+}
 
 HRESULT CbRegisteredFactory(HSTRING class_id, REFIID riid, void **factory)
 {
@@ -97,6 +212,46 @@ HRESULT CbRegistryFactory(HSTRING class_id, REFIID riid, void **factory)
     return hr;
 }
 
+/*
+ * a runtime class a server process registered here. the class table entry is the class factory the server published;
+ * the call to CreateInstance travels to that process and its activation factory comes back as a proxy.
+ */
+HRESULT CbRemoteFactory(HSTRING class_id, REFIID riid, void **factory)
+{
+    if (!factory)
+        return E_POINTER;
+    *factory = nullptr;
+    UINT32 length;
+    WindowsGetStringRawBuffer(class_id, &length);
+    if (!length || length >= 256)
+        return REGDB_E_CLASSNOTREG;
+    BYTE properties[72 + 512];
+    ULONG size;
+    HRESULT hr = activation_properties(class_id, properties, sizeof(properties), &size);
+    if (FAILED(hr))
+        return REGDB_E_CLASSNOTREG;
+    typedef HRESULT(WINAPI * FROM_PROPERTIES)(const BYTE *, ULONG, CLSID *);
+    FROM_PROPERTIES from = (FROM_PROPERTIES)(void *)CbOleProc("OrpcRuntimeClassFromProperties");
+    if (!from)
+        return REGDB_E_CLASSNOTREG;
+    CLSID clsid;
+    if (FAILED(from(properties, size, &clsid)))
+        return REGDB_E_CLASSNOTREG;
+    typedef HRESULT(WINAPI * GET_CLASS)(REFCLSID, DWORD, void *, REFIID, void **);
+    GET_CLASS get = (GET_CLASS)(void *)CbOleProc("CoGetClassObject");
+    if (!get)
+        return REGDB_E_CLASSNOTREG;
+    IClassFactory *remote = nullptr;
+    hr = get(&clsid, CLSCTX_LOCAL_SERVER, nullptr, &IID_IClassFactory, (void **)&remote);
+    if (FAILED(hr) || !remote)
+        return REGDB_E_CLASSNOTREG;
+    hr = remote->lpVtbl->CreateInstance(remote, nullptr, riid, factory);
+    remote->lpVtbl->Release(remote);
+    if (FAILED(hr))
+        *factory = nullptr;
+    return hr;
+}
+
 ROAPI HRESULT WINAPI RoRegisterActivationFactories(HSTRING *class_ids, PFNGETACTIVATIONFACTORY *factories, UINT32 count,
                                                    RO_REGISTRATION_COOKIE *cookie)
 {
@@ -121,6 +276,48 @@ ROAPI HRESULT WINAPI RoRegisterActivationFactories(HSTRING *class_ids, PFNGETACT
             return hr;
         }
         r->Classes[i].Factory = factories[i];
+        CLSID clsid;
+        hr = remote_class_id(r->Classes[i].Name, &clsid);
+        if (FAILED(hr)) {
+            for (UINT32 j = 0; j < i; j++) {
+                remote_revoke(r->Classes[j].Cookie);
+                r->Classes[j].Remote->lpVtbl->Release(r->Classes[j].Remote);
+                WindowsDeleteString(r->Classes[j].Name);
+            }
+            WindowsDeleteString(r->Classes[i].Name);
+            CbFree(r);
+            return hr;
+        }
+        CB_REMOTE_FACTORY *remote = CbAlloc(sizeof(*remote));
+        if (remote)
+            memset(remote, 0, sizeof(*remote));
+        if (!remote || FAILED(WindowsDuplicateString(r->Classes[i].Name, &remote->Name))) {
+            CbFree(remote);
+            for (UINT32 j = 0; j < i; j++) {
+                remote_revoke(r->Classes[j].Cookie);
+                r->Classes[j].Remote->lpVtbl->Release(r->Classes[j].Remote);
+                WindowsDeleteString(r->Classes[j].Name);
+            }
+            WindowsDeleteString(r->Classes[i].Name);
+            CbFree(r);
+            return E_OUTOFMEMORY;
+        }
+        remote->Interface.lpVtbl = &g_remote_vtbl;
+        remote->Refs = 1;
+        remote->Get = factories[i];
+        hr = remote_register(&clsid, (IUnknown *)&remote->Interface, &r->Classes[i].Cookie);
+        if (FAILED(hr)) {
+            remote->Interface.lpVtbl->Release(&remote->Interface);
+            for (UINT32 j = 0; j < i; j++) {
+                remote_revoke(r->Classes[j].Cookie);
+                r->Classes[j].Remote->lpVtbl->Release(r->Classes[j].Remote);
+                WindowsDeleteString(r->Classes[j].Name);
+            }
+            WindowsDeleteString(r->Classes[i].Name);
+            CbFree(r);
+            return hr;
+        }
+        r->Classes[i].Remote = &remote->Interface;
     }
     AcquireSRWLockExclusive(&g_lock);
     r->Next = g_registrations;
@@ -142,8 +339,13 @@ ROAPI void WINAPI RoRevokeActivationFactories(RO_REGISTRATION_COOKIE cookie)
     ReleaseSRWLockExclusive(&g_lock);
     REGISTRATION *r = cookie;
     if (r && r->Count) {
-        for (UINT32 i = 0; i < r->Count; i++)
+        for (UINT32 i = 0; i < r->Count; i++) {
+            if (r->Classes[i].Remote) {
+                remote_revoke(r->Classes[i].Cookie);
+                r->Classes[i].Remote->lpVtbl->Release(r->Classes[i].Remote);
+            }
             WindowsDeleteString(r->Classes[i].Name);
+        }
         CbFree(r);
     }
 }

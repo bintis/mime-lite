@@ -369,6 +369,12 @@ static void new_ipid(GUID *ipid, ULONG64 oxid)
 
 /* this process's endpoint, used as the rpc address and in the dual string array of object references. */
 static WCHAR g_endpoint[48];
+
+BOOL OrpcOwnEndpoint(ULONG64 oxid, const WCHAR *endpoint)
+{
+    return (ULONG)(oxid >> 32) == GetCurrentProcessId() && OrpcApartmentOf(oxid) &&
+           g_endpoint[0] && !wcscmp(g_endpoint, endpoint);
+}
 static SRWLOCK g_server_lock = SRWLOCK_INIT;
 static BOOL g_server_started;
 
@@ -386,18 +392,25 @@ HRESULT OrpcServerStart(const WCHAR **endpoint)
     AcquireSRWLockExclusive(&g_server_lock);
     if (!g_server_started) {
         static const WCHAR hex[] = L"0123456789abcdef";
-        ULONGLONG seed = ((ULONGLONG)GetCurrentProcessId() << 32) ^ GetTickCount64() ^ (ULONGLONG)(ULONG_PTR)&seed;
-        wcscpy(g_endpoint, L"OLE");
-        for (int i = 0; i < 16; i++)
-            g_endpoint[3 + i] = hex[(seed >> (4 * i)) & 15];
-        g_endpoint[19] = 0;
+        RPC_STATUS status = RPC_S_DUPLICATE_ENDPOINT;
+        for (ULONG attempt = 0; attempt < 8 && status == RPC_S_DUPLICATE_ENDPOINT; attempt++) {
+            LARGE_INTEGER counter = {};
+            QueryPerformanceCounter(&counter);
+            ULONGLONG seed = ((ULONGLONG)GetCurrentProcessId() << 32) ^ GetTickCount64() ^
+                             (ULONGLONG)counter.QuadPart ^ (ULONGLONG)(ULONG_PTR)&seed ^
+                             (0x9e3779b97f4a7c15ull * (attempt + 1));
+            wcscpy(g_endpoint, L"OLE");
+            for (int i = 0; i < 16; i++)
+                g_endpoint[3 + i] = hex[(seed >> (4 * i)) & 15];
+            g_endpoint[19] = 0;
+            status = RpcServerUseProtseqEpW((RPC_WSTR)L"ncalrpc", 20, (RPC_WSTR)g_endpoint, nullptr);
+        }
         g_orpc_interface.Length = sizeof(g_orpc_interface);
         g_orpc_interface.InterfaceId.SyntaxGUID = (GUID){0x6d696d65, 0x6f72, 0x7063, {0x6f, 0x6c, 0x65, 0x69, 0x66, 0x00, 0x00, 0x01}};
         g_orpc_interface.TransferSyntax.SyntaxGUID =
             (GUID){0x8A885D04, 0x1CEB, 0x11C9, {0x9F, 0xE8, 0x08, 0x00, 0x2B, 0x10, 0x48, 0x60}};
         g_orpc_interface.TransferSyntax.SyntaxVersion = (RPC_VERSION){2, 0};
         g_orpc_interface.DispatchTable = &g_dispatch_table;
-        RPC_STATUS status = RpcServerUseProtseqEpW((RPC_WSTR)L"ncalrpc", 20, (RPC_WSTR)g_endpoint, nullptr);
         if (!status)
             status = RpcServerRegisterIf3(&g_orpc_interface, nullptr, nullptr, RPC_IF_OLE | RPC_IF_AUTOLISTEN, 20,
                                           (ULONG)-1, nullptr, nullptr);

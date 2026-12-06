@@ -15,6 +15,7 @@ static void check(BOOL ok, const char *s) {
 typedef HRESULT(STDMETHODCALLTYPE *GET)(void *, void **);
 typedef HRESULT(STDMETHODCALLTYPE *PUT)(void *, void *);
 typedef HRESULT(STDMETHODCALLTYPE *SEND)(void *, void *, void **);
+typedef HRESULT(STDMETHODCALLTYPE *SENDMSG)(void *, void *, void **);
 typedef HRESULT(STDMETHODCALLTYPE *POST)(void *, void *, void *, void **);
 typedef HRESULT(STDMETHODCALLTYPE *CREATE)(void *, HSTRING, void **);
 static const GUID uri_iid = {
@@ -29,6 +30,12 @@ static const GUID client2_iid = {
     0xe8b7,
     0x4cec,
     {0xb1, 0xb0, 0xdc, 0x45, 0x5f, 0xe7, 0x2c, 0x92}};
+static const GUID method_factory = {
+    0x3c51d10d, 0x36d7, 0x40f8, {0xa8, 0x6d, 0xe7, 0x59, 0xca, 0xf2, 0xf8, 0x3f}};
+static const GUID request_factory = {
+    0x5bac994e, 0x3886, 0x412e, {0xae, 0xc3, 0x52, 0xec, 0x7f, 0x25, 0x61, 0x6f}};
+static const GUID buffer_access = {
+    0x905a0fef, 0xbc53, 0x11df, {0x8c, 0x49, 0, 0x1e, 0x4f, 0xc6, 0x86, 0xda}};
 static HSTRING hs(const WCHAR *s) {
   HSTRING h = 0;
   WindowsCreateString(s, lstrlenW(s), &h);
@@ -137,8 +144,9 @@ static void string_get(void *client, const WCHAR *url, const WCHAR *expect) {
     check(hr == S_OK && op, "GetStringAsync");
     if (op) {
       hr = wait_result(op, (void **)&text);
-      check(hr == S_OK && text &&
-                !lstrcmpW(WindowsGetStringRawBuffer(text, 0), expect),
+      check(hr == S_OK &&
+                (text ? !lstrcmpW(WindowsGetStringRawBuffer(text, 0), expect)
+                      : !expect[0]),
             "exact server response body");
       WindowsDeleteString(text);
       rel(op);
@@ -248,6 +256,157 @@ static void post_contract(void *client) {
   rel(body);
   rel(u);
 }
+static void *http_method(const WCHAR *name) {
+  void *f = 0, *m = 0;
+  HSTRING cls = hs(L"Windows.Web.Http.HttpMethod"), value = hs(name);
+  check(RoGetActivationFactory(cls, &method_factory, &f) == S_OK && f,
+        "HttpMethod factory");
+  if (f) {
+    check(FN(f, 6, CREATE)(f, value, &m) == S_OK && m,
+          "HttpMethod created");
+    rel(f);
+  }
+  WindowsDeleteString(cls);
+  WindowsDeleteString(value);
+  return m;
+}
+static void *http_request(const WCHAR *name, void *uri) {
+  void *f = 0, *r = 0, *m = http_method(name);
+  HSTRING cls = hs(L"Windows.Web.Http.HttpRequestMessage");
+  if (m && RoGetActivationFactory(cls, &request_factory, &f) == S_OK && f) {
+    check(FN(f, 6,
+             HRESULT(STDMETHODCALLTYPE *)(void *, void *, void *, void **))(
+              f, m, uri, &r) == S_OK &&
+              r,
+          "HttpRequestMessage created with method and URI");
+    rel(f);
+  }
+  WindowsDeleteString(cls);
+  rel(m);
+  return r;
+}
+static void read_response_text(void *response, const WCHAR *expect,
+                               const char *label) {
+  void *content = 0, *read = 0;
+  HSTRING text = 0;
+  if (!response)
+    return;
+  check(FN(response, 6, GET)(response, &content) == S_OK && content,
+        "response content object");
+  if (content)
+    check(FN(content, 10, GET)(content, &read) == S_OK && read,
+          "response content read operation");
+  if (read)
+    check(wait_result(read, (void **)&text) == S_OK && text &&
+              !lstrcmpW(WindowsGetStringRawBuffer(text, 0), expect),
+          label);
+  WindowsDeleteString(text);
+  rel(read);
+  rel(content);
+}
+static void method_contract(void *client) {
+  void *u = create(L"Windows.Foundation.Uri", &uri_iid,
+                   L"http://127.0.0.1:18449/put"),
+       *body = create(L"Windows.Web.Http.HttpStringContent", &string_iid,
+                      L"put-body-123"),
+       *op = 0, *response = 0;
+  if (u && body) {
+    check(FN(client, 13, POST)(client, u, body, &op) == S_OK && op,
+          "PutAsync accepts body");
+    if (op) {
+      check(wait_result(op, &response) == S_OK && response, "PUT response");
+      read_response_text(response, L"put:put-body-123",
+                         "PUT body exact echo");
+    }
+  }
+  rel(response);
+  rel(op);
+  rel(body);
+  rel(u);
+  u = create(L"Windows.Foundation.Uri", &uri_iid,
+             L"http://127.0.0.1:18449/delete");
+  op = response = 0;
+  if (u) {
+    check(FN(client, 6, SEND)(client, u, &op) == S_OK && op,
+          "DeleteAsync starts");
+    if (op) {
+      check(wait_result(op, &response) == S_OK && response,
+            "DELETE response");
+      read_response_text(response, L"delete:", "DELETE reached the server");
+    }
+  }
+  rel(response);
+  rel(op);
+  rel(u);
+  u = create(L"Windows.Foundation.Uri", &uri_iid,
+             L"http://127.0.0.1:18449/patch");
+  void *request = u ? http_request(L"PATCH", u) : 0;
+  body = create(L"Windows.Web.Http.HttpStringContent", &string_iid,
+                L"patch-body");
+  op = response = 0;
+  if (request && body) {
+    check(FN(request, 7, PUT)(request, body) == S_OK,
+          "request carries its content");
+    check(FN(client, 14, SENDMSG)(client, request, &op) == S_OK && op,
+          "SendAsync accepts a request message");
+    if (op) {
+      check(wait_result(op, &response) == S_OK && response,
+            "SendAsync response");
+      read_response_text(response, L"patch:patch-body",
+                         "SendAsync method and body exact echo");
+    }
+  }
+  rel(response);
+  rel(op);
+  rel(body);
+  rel(request);
+  rel(u);
+}
+static void result_shapes(void *client) {
+  void *u = create(L"Windows.Foundation.Uri", &uri_iid,
+                   L"http://127.0.0.1:18449/final"),
+       *op = 0, *buffer = 0, *bytes = 0;
+  if (u) {
+    check(FN(client, 9, SEND)(client, u, &op) == S_OK && op,
+          "GetBufferAsync starts");
+    if (op) {
+      check(wait_result(op, &buffer) == S_OK && buffer, "buffer result");
+      if (buffer)
+        check(((IUnknown *)buffer)
+                      ->lpVtbl->QueryInterface(buffer, &buffer_access,
+                                               (void **)&bytes) == S_OK &&
+                  bytes,
+              "buffer exposes byte access");
+      if (bytes) {
+        BYTE *raw = 0;
+        check(FN(bytes, 3, GET)(bytes, (void **)&raw) == S_OK && raw &&
+                  raw[0] == 'r' && raw[1] == 'e' && raw[2] == 'd' &&
+                  raw[3] == 'i' && raw[4] == 'r' && raw[5] == 'e' &&
+                  raw[6] == 'c' && raw[7] == 't' && raw[8] == '-' &&
+                  raw[9] == 'o' && raw[10] == 'k',
+              "buffer carries the exact response bytes");
+      }
+    }
+  }
+  rel(bytes);
+  rel(buffer);
+  rel(op);
+  rel(u);
+  u = create(L"Windows.Foundation.Uri", &uri_iid,
+             L"http://127.0.0.1:18449/final");
+  op = 0;
+  void *stream = 0;
+  if (u) {
+    check(FN(client, 10, SEND)(client, u, &op) == S_OK && op,
+          "GetStreamAsync starts");
+    if (op)
+      check(wait_result(op, &stream) == S_OK && stream,
+            "stream result object");
+  }
+  rel(stream);
+  rel(op);
+  rel(u);
+}
 static void try_contract(void *c) {
   void *c2 = 0;
   check(((IUnknown *)c)->lpVtbl->QueryInterface(c, &client2_iid, &c2) == S_OK &&
@@ -331,6 +490,15 @@ void mainCRTStartup(void) {
       string_get(c, L"http://127.0.0.1:18449/cookie", L"gr_cookie=roundtrip");
       string_get(c, L"http://127.0.0.1:18449/redirect", L"redirect-ok");
       string_get(c, L"http://127.0.0.1:18449/gzip", L"decoded-ok");
+      method_contract(c);
+      result_shapes(c);
+      string_get(c, L"http://127.0.0.1:18449/secure-set", L"gr-ok");
+      string_get(c, L"http://127.0.0.1:18449/cookie", L"gr_cookie=roundtrip");
+      string_get(c, L"http://127.0.0.1:18449/scope-set", L"gr-ok");
+      string_get(c, L"http://127.0.0.1:18449/scope/ok", L"scoped=yes");
+      string_get(c, L"http://127.0.0.1:18449/other", L"scoped=no");
+      string_get(c, L"http://127.0.0.1:18449/delete-cookie", L"gr-ok");
+      string_get(c, L"http://127.0.0.1:18449/cookie", L"");
       rel(c);
     }
     RoUninitialize();

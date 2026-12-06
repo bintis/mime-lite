@@ -189,7 +189,12 @@ static BOOL rot_find(IMoniker *name, IUnknown **object, FILETIME *time)
     WCHAR key[ROT_KEY_CHARS];
     BYTE objref[ROT_OBJREF_BYTES];
     ULONG size = 0;
-    if (!MonikerRotKey(name, key, RTL_NUMBER_OF(key)) || !OrpcRotLookup(key, object ? objref : nullptr, &size, time))
+    if (!MonikerRotKey(name, key, RTL_NUMBER_OF(key)))
+        return FALSE;
+    /* the hint is the first test: an unset byte means no process registered a moniker with this comparison key. */
+    if (OrpcRotHintState(key) == 0)
+        return FALSE;
+    if (!OrpcRotLookup(key, object ? objref : nullptr, &size, time))
         return FALSE;
     if (object && FAILED(OrpcRotUnmarshal(objref, size, &IID_IUnknown, (void **)object)))
         return FALSE;

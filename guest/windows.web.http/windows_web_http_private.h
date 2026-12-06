@@ -242,8 +242,9 @@ VALUE *HttpValueOf(void *iface, VALUE_KIND kind);
 /* a value of ours for any object of that kind, referenced: another program's is read through its text. */
 VALUE *HttpValueFrom(IUnknown *object, VALUE_KIND kind);
 const WCHAR *HttpValueName(VALUE *v);
-/* the callback a value calls after it changes, one at a time. */
+/* callbacks a value calls after it changes; multiple vectors may share one value. */
 void HttpValueWatch(VALUE *v, void (*callback)(void *context), void *context);
+void HttpValueUnwatch(VALUE *v, void (*callback)(void *context), void *context);
 HRESULT HttpValueFactory(const WCHAR *name, IActivationFactory **out);
 const VECTOR_TYPE *HttpValueVectorType(VALUE_KIND kind);
 const IID *HttpValueIid(VALUE_KIND kind);

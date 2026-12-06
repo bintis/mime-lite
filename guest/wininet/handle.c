@@ -420,6 +420,7 @@ HINTERNET InetOpenRequest(INET_OBJECT *parent, LPCWSTR verb, LPCWSTR object, LPC
         return nullptr;
     }
     NotifyCreated(request);
+    InetEtwHandleCreated(request);
     HINTERNET handle = request->Handle;
     InetRelease(request);
     SetLastError(ERROR_SUCCESS);
@@ -499,6 +500,8 @@ DECLSPEC_EXPORT BOOL WINAPI InternetCloseHandle(HINTERNET handle)
             if (level != depth)
                 continue;
             HINTERNET closing = closed[i]->Handle;
+            if (closed[i]->Type == INTERNET_HANDLE_TYPE_HTTP_REQUEST)
+                InetEtwHandleClosed(closed[i]);
             if (!deferred || !deferred[i])
                 InetNotify(closed[i], INTERNET_STATUS_HANDLE_CLOSING, &closing, sizeof(closing));
             InetRelease(closed[i]);
@@ -836,7 +839,11 @@ DECLSPEC_EXPORT BOOL WINAPI InternetQueryOptionW(HINTERNET handle, DWORD option,
         ok = url ? QueryString(url, buffer, length) : InetFail(ERROR_NOT_ENOUGH_MEMORY);
         InetFree(url);
     } else if (option == INTERNET_OPTION_REQUEST_FLAGS) {
-        DWORD flags = INTERNET_REQFLAG_CACHE_WRITE_DISABLED;
+        DWORD flags = 0;
+        if (object->FromCache)
+            flags |= INTERNET_REQFLAG_FROM_CACHE;
+        if (object->Flags & INTERNET_FLAG_NO_CACHE_WRITE)
+            flags |= INTERNET_REQFLAG_CACHE_WRITE_DISABLED;
         if (object->ViaProxy)
             flags |= INTERNET_REQFLAG_VIA_PROXY;
         ok = QueryDword(flags, buffer, length);
@@ -889,13 +896,13 @@ static BOOL SetString(PWSTR *field, LPCWSTR value, DWORD length)
     return TRUE;
 }
 
-/* measure wide option text, honoring terminators before the byte limit. */
-static DWORD StringLength(LPCWSTR value, DWORD bytes)
+/* measure wide option text, honoring terminators before the TCHAR count limit. */
+static DWORD StringLength(LPCWSTR value, DWORD count)
 {
     DWORD chars = 0;
-    if (!bytes)
+    if (!count)
         return value ? (DWORD)lstrlenW(value) : 0;
-    while (chars < bytes / sizeof(WCHAR) && value[chars])
+    while (chars < count && value[chars])
         chars++;
     return chars;
 }
@@ -930,14 +937,15 @@ DECLSPEC_EXPORT BOOL WINAPI InternetSetOptionW(HINTERNET handle, DWORD option, L
             MaxConnsPerServer = value;
         else
             MaxConnsPer10Server = value;
+    } else if (option == INTERNET_OPTION_END_BROWSER_SESSION || option == INTERNET_OPTION_RESET_URLCACHE_SESSION) {
+        InetCacheClear();
     } else if (option == INTERNET_OPTION_SETTINGS_CHANGED || option == INTERNET_OPTION_REFRESH ||
-               option == INTERNET_OPTION_END_BROWSER_SESSION || option == INTERNET_OPTION_RESET_URLCACHE_SESSION ||
                option == INTERNET_OPTION_PROXY_SETTINGS_CHANGED || option == INTERNET_OPTION_IGNORE_OFFLINE ||
                option == INTERNET_OPTION_DISABLE_AUTODIAL || option == INTERNET_OPTION_ERROR_MASK ||
                option == INTERNET_OPTION_SUPPRESS_BEHAVIOR || option == INTERNET_OPTION_CODEPAGE ||
                option == INTERNET_OPTION_ENCODE_EXTRA || option == INTERNET_OPTION_REQUEST_PRIORITY ||
                option == INTERNET_OPTION_IDN || option == INTERNET_OPTION_COOKIES_3RD_PARTY) {
-        /* no effect: proxy settings are read per request and caching is absent. */
+        /* proxy settings are read per request; other hints are accepted without side effect. */
     } else if (option == INTERNET_OPTION_HANDLE_TYPE || option == INTERNET_OPTION_VERSION ||
                option == INTERNET_OPTION_URL || option == INTERNET_OPTION_CONNECTED_STATE ||
                option == INTERNET_OPTION_SECURITY_CERTIFICATE_STRUCT ||

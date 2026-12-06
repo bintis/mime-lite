@@ -688,8 +688,9 @@ static IPH_SNAPSHOT *build(void)
                 dynamic |= (x->flags & MIME_AFD_ADDR_DYNAMIC) != 0;
             }
         }
+        BOOL has_dhcp_lease = (a->dhcp_server[0] | a->dhcp_server[1] | a->dhcp_server[2] | a->dhcp_server[3]) != 0;
         BOOL wired_or_wireless = a->type == IF_TYPE_ETHERNET_CSMACD || a->type == IF_TYPE_IEEE80211;
-        a->dhcp = dynamic || (!v4 && a->hardware && wired_or_wireless);
+        a->dhcp = dynamic || has_dhcp_lease || (!v4 && a->hardware && wired_or_wireless);
         if (a->up)
             adapter_routes(s, a);
     }

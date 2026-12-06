@@ -84,6 +84,41 @@ static BOOL cache_path(PCWSTR product, WCHAR path[MAX_PATH])
     return TRUE;
 }
 
+static BOOL other_sid_owns_target(PCWSTR my_sid, PCWSTR product, PCWSTR target)
+{
+    HKEY userdata = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData", 0,
+                      KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY, &userdata))
+        return FALSE;
+    BOOL owned_by_other = FALSE;
+    WCHAR other[192], record[512], noted[MAX_PATH];
+    for (DWORD i = 0; !owned_by_other; i++) {
+        DWORD len = RTL_NUMBER_OF(other);
+        if (RegEnumKeyExW(userdata, i, other, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        if (!_wcsicmp(other, my_sid))
+            continue;
+        record_path(other, product, record);
+        DWORD size = sizeof(noted);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, record, L"LocalPackage", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr,
+                         noted, &size) == ERROR_SUCCESS &&
+            !_wcsicmp(noted, target))
+            owned_by_other = TRUE;
+    }
+    RegCloseKey(userdata);
+    return owned_by_other;
+}
+
+static BOOL sid_owns_target(PCWSTR my_sid, PCWSTR product, PCWSTR target)
+{
+    WCHAR record[512], noted[MAX_PATH];
+    record_path(my_sid, product, record);
+    DWORD size = sizeof(noted);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, record, L"LocalPackage", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr,
+                        noted, &size) == ERROR_SUCCESS &&
+           !_wcsicmp(noted, target);
+}
+
 static DWORD cache_package(const MIME_MSI_SERVER_REQUEST *request, HANDLE pipe)
 {
     WCHAR sid[192], target[MAX_PATH], record[512];
@@ -97,9 +132,16 @@ static DWORD cache_package(const MIME_MSI_SERVER_REQUEST *request, HANDLE pipe)
     RevertToSelf();
     if (!error && !cache_path(request->Product, target))
         error = ERROR_BAD_PATHNAME;
+    /* Refuse to overwrite a cached package owned by another SID or pre-existing without this SID's ownership. */
+    if (!error && other_sid_owns_target(sid, request->Product, target))
+        error = ERROR_ACCESS_DENIED;
+    BOOL existed = !error && GetFileAttributesW(target) != INVALID_FILE_ATTRIBUTES;
+    if (!error && existed && !sid_owns_target(sid, request->Product, target))
+        error = ERROR_ACCESS_DENIED;
     HANDLE file = INVALID_HANDLE_VALUE;
     if (!error) {
-        file = CreateFileW(target, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        file = CreateFileW(target, GENERIC_WRITE, 0, nullptr, existed ? CREATE_ALWAYS : CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             error = GetLastError();
     }
@@ -149,8 +191,8 @@ static DWORD remove_package(const MIME_MSI_SERVER_REQUEST *request, HANDLE pipe)
     DWORD size = sizeof(noted);
     DWORD error = RegGetValueW(HKEY_LOCAL_MACHINE, record, L"LocalPackage", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr,
                                noted, &size);
-    /* a package the service did not keep for this user stays. */
-    if (error || _wcsicmp(noted, target))
+    /* a package the service did not keep for this user, or also owned by another SID, stays. */
+    if (error || _wcsicmp(noted, target) || other_sid_owns_target(sid, request->Product, target))
         return ERROR_ACCESS_DENIED;
     if (!DeleteFileW(target) && GetLastError() != ERROR_FILE_NOT_FOUND)
         return GetLastError();

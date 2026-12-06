@@ -364,21 +364,41 @@ HRESULT ShCreateApplication(REFIID riid, void **object)
 
 /* ------------------------------------------------------------------ the view of a folder, for scripts */
 
+typedef struct IShellService IShellService;
+typedef struct IShellServiceVtbl {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(IShellService *This, REFIID riid, void **object);
+    ULONG(STDMETHODCALLTYPE *AddRef)(IShellService *This);
+    ULONG(STDMETHODCALLTYPE *Release)(IShellService *This);
+    HRESULT(STDMETHODCALLTYPE *SetOwner)(IShellService *This, IUnknown *owner);
+} IShellServiceVtbl;
+struct IShellService {
+    const IShellServiceVtbl *lpVtbl;
+};
+MIME_DEFINE_GUID(IID_IShellService, 0x5836FB00, 0x8187, 0x11CF, 0xA1, 0x2B, 0x00, 0xAA, 0x00, 0x4A, 0xE8, 0x37);
+
 typedef struct FOLDER_VIEW {
     IShellFolderViewDual Iface;
+    IShellService Service;
+    IUnknown *Owner;
     LONG Refs;
 } FOLDER_VIEW;
 
 static HRESULT STDMETHODCALLTYPE view_query_interface(IShellFolderViewDual *This, REFIID riid, void **object)
 {
+    FOLDER_VIEW *view = (FOLDER_VIEW *)This;
     if (!object)
         return E_POINTER;
     *object = nullptr;
+    if (IsEqualIID(riid, &IID_IShellService)) {
+        *object = &view->Service;
+        InterlockedIncrement(&view->Refs);
+        return S_OK;
+    }
     if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IDispatch) &&
         !IsEqualIID(riid, &IID_IShellFolderViewDual))
         return E_NOINTERFACE;
     *object = This;
-    InterlockedIncrement(&((FOLDER_VIEW *)This)->Refs);
+    InterlockedIncrement(&view->Refs);
     return S_OK;
 }
 
@@ -391,11 +411,56 @@ static ULONG STDMETHODCALLTYPE view_release(IShellFolderViewDual *This)
 {
     LONG refs = InterlockedDecrement(&((FOLDER_VIEW *)This)->Refs);
     if (!refs) {
+        if (((FOLDER_VIEW *)This)->Owner)
+            ((FOLDER_VIEW *)This)->Owner->lpVtbl->Release(((FOLDER_VIEW *)This)->Owner);
         InterlockedDecrement(&g_objects);
         ShFree(This);
     }
     return (ULONG)refs;
 }
+
+static HRESULT STDMETHODCALLTYPE service_query_interface(IShellService *This, REFIID riid, void **object)
+{
+    FOLDER_VIEW *view = (FOLDER_VIEW *)((PUCHAR)This - offsetof(FOLDER_VIEW, Service));
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IShellService)) {
+        *object = This;
+        InterlockedIncrement(&view->Refs);
+        return S_OK;
+    }
+    return view_query_interface(&view->Iface, riid, object);
+}
+
+static ULONG STDMETHODCALLTYPE service_add_ref(IShellService *This)
+{
+    return (ULONG)InterlockedIncrement(&((FOLDER_VIEW *)((PUCHAR)This - offsetof(FOLDER_VIEW, Service)))->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE service_release(IShellService *This)
+{
+    FOLDER_VIEW *view = (FOLDER_VIEW *)((PUCHAR)This - offsetof(FOLDER_VIEW, Service));
+    return view_release(&view->Iface);
+}
+
+static HRESULT STDMETHODCALLTYPE service_set_owner(IShellService *This, IUnknown *owner)
+{
+    FOLDER_VIEW *view = (FOLDER_VIEW *)((PUCHAR)This - offsetof(FOLDER_VIEW, Service));
+    if (owner)
+        owner->lpVtbl->AddRef(owner);
+    if (view->Owner)
+        view->Owner->lpVtbl->Release(view->Owner);
+    view->Owner = owner;
+    return S_OK;
+}
+
+static const IShellServiceVtbl g_service_vtbl = {
+    service_query_interface,
+    service_add_ref,
+    service_release,
+    service_set_owner,
+};
 
 static HRESULT STDMETHODCALLTYPE view_get_type_info_count(IShellFolderViewDual *This, UINT *count)
 {
@@ -446,6 +511,31 @@ static HRESULT STDMETHODCALLTYPE view_get_application(IShellFolderViewDual *This
     return ShCreateApplication(&IID_IDispatch, (void **)application);
 }
 
+/* the folder is the one of the owner shell made this view from, as the desktop view hands it over. */
+static HRESULT STDMETHODCALLTYPE view_get_folder(IShellFolderViewDual *This, IDispatch **folder)
+{
+    if (!folder)
+        return E_POINTER;
+    *folder = nullptr;
+    FOLDER_VIEW *view = (FOLDER_VIEW *)This;
+    if (!view->Owner)
+        return E_NOTIMPL;
+    IFolderView *owner = nullptr;
+    HRESULT hr = view->Owner->lpVtbl->QueryInterface(view->Owner, &IID_IFolderView, (void **)&owner);
+    if (FAILED(hr))
+        return hr;
+    hr = owner->lpVtbl->GetFolder(owner, &IID_IDispatch, (void **)folder);
+    owner->lpVtbl->Release(owner);
+    if (FAILED(hr) || !*folder) {
+        /* the desktop folder view hands its shell folder; scripts get the Folder object of the desktop. */
+        VARIANT desktop = {0};
+        desktop.vt = VT_I4;
+        desktop.lVal = 0;
+        hr = ShNameSpace(&desktop, folder);
+    }
+    return hr;
+}
+
 /* a view of the desktop has no folder, items or script to give. */
 static HRESULT STDMETHODCALLTYPE view_get_dispatch(IShellFolderViewDual *This, IDispatch **object)
 {
@@ -485,7 +575,7 @@ static const IShellFolderViewDualVtbl g_view_vtbl = {
     view_invoke,
     view_get_application,
     view_get_dispatch,
-    view_get_dispatch,
+    view_get_folder,
     view_get_dispatch,
     view_get_dispatch,
     view_select_item,
@@ -500,6 +590,7 @@ static HRESULT create_folder_view(REFIID riid, void **object)
     if (!view)
         return E_OUTOFMEMORY;
     view->Iface.lpVtbl = &g_view_vtbl;
+    view->Service.lpVtbl = &g_service_vtbl;
     view->Refs = 1;
     InterlockedIncrement(&g_objects);
     HRESULT hr = view_query_interface(&view->Iface, riid, object);

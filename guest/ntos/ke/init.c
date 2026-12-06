@@ -353,6 +353,7 @@ static void KiPhase1Initialization(PVOID context)
     MiInitializeLoadedModules();
     IoInitialize();
     ExInitializeAlpc();
+    ExpInitializeErrorPort();
     ExInitializeWorkerFactory();
     KiBootStamp("io");
     CmInitSystem1();

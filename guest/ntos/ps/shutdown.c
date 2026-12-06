@@ -585,6 +585,9 @@ NTSTATUS NTAPI NtInitiatePowerAction(ULONG action, ULONG lightest_state, ULONG f
 
 NTSTATUS NTAPI NtSetSystemInformation(SYSTEM_INFORMATION_CLASS klass, PVOID info, ULONG length)
 {
+    enum { SystemErrorPortInformation = 114 };
+    if ((ULONG)klass == SystemErrorPortInformation)
+        return ExpSetErrorPort(info, length);
     if ((ULONG)klass == SystemMimePoolInformation) {
         ULONG operation;
         if (length != sizeof(operation) || !NT_SUCCESS(KiCopyFromUser(&operation, info, sizeof(operation))))

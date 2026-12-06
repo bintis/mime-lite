@@ -117,6 +117,120 @@ void mainCRTStartup(void) {
                CLSCTX_INPROC_SERVER, 0, &IID_IUnknown, 0) == E_FAIL,
           "missing class does not fetch code");
   }
+  // 2e92f942: full iertutil feature control, browser paths, config, policy, brokers, fast mime
+  if (ie) {
+    DWORD(WINAPI * cfg_dword)(DWORD) = (void *)GetProcAddress(ie, (LPCSTR)793);
+    BOOLEAN(WINAPI * cfg_bool)(DWORD) = (void *)GetProcAddress(ie, (LPCSTR)791);
+    HRESULT(WINAPI * get_path)(const GUID *, DWORD, WCHAR *, DWORD) = (void *)GetProcAddress(ie, (LPCSTR)820);
+    HRESULT(WINAPI * feat_val)(const GUID *, DWORD *) = (void *)GetProcAddress(ie, (LPCSTR)700);
+    HRESULT(WINAPI * feat_en)(const GUID *) = (void *)GetProcAddress(ie, (LPCSTR)701);
+    HRESULT(WINAPI * feat_en_ex)(const GUID *, DWORD) = (void *)GetProcAddress(ie, (LPCSTR)702);
+    HRESULT(WINAPI * feat_dw)(const GUID *, const WCHAR *, DWORD *) = (void *)GetProcAddress(ie, (LPCSTR)703);
+    BOOL(WINAPI * pol_present)(const char *, DWORD, DWORD) = (void *)GetProcAddress(ie, (LPCSTR)173);
+    void(WINAPI * rel_keys)(void) = (void *)GetProcAddress(ie, (LPCSTR)169);
+    HRESULT(WINAPI * user_broker)(void **) = (void *)GetProcAddress(ie, (LPCSTR)58);
+    HRESULT(WINAPI * elev_broker)(const GUID *, const GUID *, void **) = (void *)GetProcAddress(ie, (LPCSTR)855);
+    BOOL(WINAPI * fast_mime)(const char *, DWORD, char *, DWORD, DWORD *) =
+        (void *)GetProcAddress(ie, "FastMimeGetFileExtension");
+    check(cfg_dword && cfg_bool && get_path && feat_val && feat_en && feat_en_ex && feat_dw && pol_present &&
+              rel_keys && user_broker && elev_broker && fast_mime,
+          "2e92f942: all iertutil feature/path/policy/broker/mime exports present");
+    if (cfg_dword && cfg_bool) {
+      SetLastError(99);
+      check(cfg_dword(0x1000002D) == 0 && GetLastError() == 0, "IeConfigDword(PROCESS_KIND) == 0");
+      check(cfg_dword(0x1234) == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "IeConfigDword invalid rejected");
+      BOOL any_il = cfg_bool(0x20000004) || cfg_bool(0x20000005) || cfg_bool(0x20000006);
+      check(any_il, "IeConfigBool reports process integrity level");
+      check(!cfg_bool(0x20000003), "IeConfigBool AppContainer false for desktop test");
+    }
+    if (get_path) {
+      static const GUID cache_file = {0xce85b054, 0xc71f, 0x4f34, {0xb8, 0xeb, 0x55, 0xbf, 0xf6, 0x1f, 0x05, 0x0a}};
+      static const GUID cookie_file = {0xfbfca3c9, 0x5bfb, 0x4842, {0xab, 0xe9, 0x38, 0x9c, 0x94, 0x1d, 0x51, 0x94}};
+      static const GUID bad_file = {0x11111111, 0x2222, 0x3333, {0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb}};
+      WCHAR p1[512] = {0}, p2[512] = {0}, tiny[16] = {0};
+      check(get_path(&cache_file, 0, tiny, 16) == E_INVALIDARG, "browser path cch < 260 rejected");
+      check(get_path(&bad_file, 0, p1, 512) == (HRESULT)0x80070002L, "unknown browser file GUID NOT_FOUND");
+      check(get_path(&cache_file, 0x10, p1, 512) == S_OK && p1[0] != 0, "browser cache profile path resolved");
+      check(get_path(&cookie_file, 0x10, p2, 512) == S_OK && p2[0] != 0 && lstrcmpiW(p1, p2) != 0,
+            "browser cookie profile path resolved distinct from cache");
+    }
+    if (feat_en && feat_en_ex && feat_val && feat_dw) {
+      // FEATURE_IGNORE_MAPPINGS_FOR_CREDPOLICY default = 1 (enabled -> S_OK)
+      static const GUID f_cred = {0x195f2d54, 0x396d, 0x47ad, {0xa7, 0x6a, 0xa4, 0xd7, 0x22, 0x85, 0xc0, 0x0a}};
+      // FEATURE_ENABLE_TOKEN_BINDING non-boolean default = 2
+      static const GUID f_tb = {0x68894248, 0xb459, 0x4b2c, {0xab, 0xbf, 0xc6, 0x83, 0x92, 0xe9, 0x7b, 0x18}};
+      // FEATURE_DISALLOW_NULL_IN_RESPONSE_HEADERS boolean default = 0 -> override via HKCU preference "*"
+      static const GUID f_nullhdr = {0x562ef509, 0x7d3a, 0x4001, {0xa7, 0xd2, 0x84, 0xdd, 0xd4, 0x09, 0x75, 0x8c}};
+      // FEATURE_BUFFERBREAKING_818408 supports IeQueryFeatureDword
+      static const GUID f_buf = {0x428bf17b, 0x00eb, 0x4359, {0xac, 0x87, 0x84, 0x41, 0x88, 0x17, 0x7b, 0x35}};
+      static const GUID f_bad = {0xdeadbeef, 0x1234, 0x5678, {1, 2, 3, 4, 5, 6, 7, 8}};
+
+      // Write HKCU FeatureControl "*" = 1 for f_nullhdr BEFORE first feat_en so open_feature_roots() sees HKCU key!
+      HKEY fk = 0;
+      DWORD one = 1;
+      if (!RegCreateKeyExW(
+              HKEY_CURRENT_USER,
+              L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_DISALLOW_NULL_IN_RESPONSE_HEADERS",
+              0, 0, 0, KEY_WRITE, 0, &fk, 0)) {
+        RegSetValueExW(fk, L"*", 0, REG_DWORD, (const BYTE *)&one, sizeof(one));
+        RegCloseKey(fk);
+      }
+      check(feat_en(&f_nullhdr) == S_OK, "HKCU FeatureControl '*' override enables feature");
+      RegDeleteKeyW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_DISALLOW_NULL_IN_RESPONSE_HEADERS");
+
+      check(feat_en(&f_cred) == S_OK, "default-enabled feature returns S_OK");
+      check(feat_en(&f_bad) == E_INVALIDARG, "unknown feature returns E_INVALIDARG");
+      check(feat_en(&f_tb) == E_FAIL, "non-boolean feature rejected by IsFeatureEnabled");
+      DWORD v = 0;
+      check(feat_val(&f_tb, &v) == S_OK && v == 2, "IeFeatureValue non-boolean default == 2");
+      check(feat_val(&f_cred, &v) == E_INVALIDARG, "boolean feature rejected by IeFeatureValue");
+
+      // IeQueryFeatureDword: unknown GUID -> E_UNEXPECTED; known GUID with Settings value -> reads exact DWORD
+      check(feat_dw(&f_cred, L"Test", &v) == E_UNEXPECTED, "IeQueryFeatureDword rejects non-listed GUID");
+      HKEY sk = 0;
+      DWORD magic = 0x55aa1234;
+      if (!RegCreateKeyExW(
+              HKEY_CURRENT_USER,
+              L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BUFFERBREAKING_818408\\Settings",
+              0, 0, 0, KEY_WRITE, 0, &sk, 0)) {
+        RegSetValueExW(sk, L"TestVal", 0, REG_DWORD, (const BYTE *)&magic, sizeof(magic));
+        RegCloseKey(sk);
+      }
+      v = 0;
+      check(feat_dw(&f_buf, L"TestVal", &v) == S_OK && v == magic, "IeQueryFeatureDword reads Settings DWORD");
+      RegDeleteKeyW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BUFFERBREAKING_818408\\Settings");
+      RegDeleteKeyW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BUFFERBREAKING_818408");
+    }
+    if (pol_present && rel_keys) {
+      check(!pol_present("Software\\Policies\\Microsoft\\Internet Explorer\\Main", 1, 3),
+            "absent HKCU IE Main policy key reports not present");
+      check(pol_present("Software\\Policies\\OtherVendor\\Unknown", 1, 3),
+            "unknown policy path defaults to present=TRUE");
+      rel_keys();
+    }
+    if (user_broker && elev_broker) {
+      void *b = (void *)0x1;
+      check(user_broker(&b) == (HRESULT)0x8007064AL, "IeCoCreateUserBroker returns ERROR_BAD_CONFIGURATION");
+      check(elev_broker(&shell, &IID_IUnknown, &b) == E_FAIL && !b,
+            "IeGetBrowserElevationBroker returns E_FAIL and clears out");
+    }
+    if (fast_mime) {
+      char ext[16] = {0};
+      DWORD flag = 99;
+      check(fast_mime("text/plain; charset=utf-8", 25, ext, sizeof(ext), &flag) && !lstrcmpA(ext, ".txt") && flag == 1,
+            "FastMimeGetFileExtension strips params and returns .txt flag=1");
+      check(fast_mime("application/json", 16, ext, sizeof(ext), &flag) && !lstrcmpA(ext, ".json") && flag == 0,
+            "FastMimeGetFileExtension application/json -> .json");
+      check(!fast_mime("application/x-unknown-mime", 26, ext, sizeof(ext), &flag),
+            "FastMimeGetFileExtension unknown returns FALSE");
+    }
+  }
   if (url)
     FreeLibrary(url);
   if (ie)

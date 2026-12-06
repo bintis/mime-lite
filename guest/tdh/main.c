@@ -110,7 +110,9 @@ static MANIFEST *load_manifest(const GUID *provider)
     DWORD expanded = ExpandEnvironmentStringsW(raw, path, MAX_PATH);
     if (!expanded || expanded > MAX_PATH)
         return nullptr;
-    HMODULE module = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE);
+    /* Prefer the loaded provider image when the loader knows this path. Its
+     * event schema must match the code that emitted the record. */
+    HMODULE module = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
     HRSRC resource = module ? FindResourceExW(module, L"WEVT_TEMPLATE", MAKEINTRESOURCEW(1), 0) : nullptr;
     HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
     const UCHAR *crim = loaded ? LockResource(loaded) : nullptr;
@@ -341,7 +343,7 @@ static ULONG locate(const TDH_EVENT_RECORD *event, PCWSTR name, ULONG array_inde
             for (ULONG element = 0; element < values; element++) {
                 ULONG position = at + total, end = position;
                 if (item.InType == 19) {
-                    if (length - position < 8)
+                    if (length - position < 8 || data[position] != 1 || data[position + 1] > 15)
                         return ERROR_NOT_FOUND;
                     one = 8 + 4u * data[position + 1];
                 } else if (item.InType == 1) {

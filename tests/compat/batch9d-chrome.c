@@ -3,9 +3,27 @@
 #include <mime/win32/commctrl.h>
 #include <mime/win32/shobjidl.h>
 #include <mime/win32/uxtheme.h>
+#include <mime/win32/winactctx.h>
 static unsigned failures,visited,mode;static HWND owner;static WCHAR folder[MAX_PATH];
 static void check(BOOL ok,const char*s){HANDLE o=GetStdHandle(STD_OUTPUT_HANDLE);WriteFile(o,ok?"PASS ":"FAIL ",5,0,0);WriteFile(o,s,lstrlenA(s),0,0);WriteFile(o,"\r\n",2,0,0);failures+=!ok;}
 static BOOL same(const WCHAR*a,const WCHAR*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static BOOL has_text(const WCHAR*a,const WCHAR*b){while(*a){const WCHAR*x=a,*y=b;while(*x&&*y&&*x==*y){x++;y++;}if(!*y)return TRUE;a++;}return FALSE;}
+static void controls_manifest(void){
+ HANDLE ctx=0;check(GetCurrentActCtx(&ctx),"dialog runs under an activation context");
+ BOOL found=FALSE;
+ if(ctx){
+  for(ULONG i=1;i<32;i++){
+   BYTE buffer[8192];SIZE_T written=0;ULONG index=i;
+   if(!QueryActCtxW(0,ctx,&index,AssemblyDetailedInformationInActivationContext,buffer,sizeof(buffer),&written))break;
+   ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION*info=(void*)buffer;
+   if(info->lpAssemblyEncodedAssemblyIdentity&&
+      has_text(info->lpAssemblyEncodedAssemblyIdentity,L"Microsoft.Windows.Common-Controls")&&
+      has_text(info->lpAssemblyEncodedAssemblyIdentity,L"version=\"6.0.0.0\""))found=TRUE;
+  }
+  ReleaseActCtx(ctx);
+ }
+ check(found,"comctl32 version 6 assembly is present in the dialog context");
+}
 static void dump(HWND window){
  RECT r;GetWindowRect(window,&r);LONG w=r.right-r.left,h=r.bottom-r.top;if(w<=0||h<=0||w>2048||h>2048)return;
  BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=w,.biHeight=-h,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
@@ -17,7 +35,7 @@ static void dump(HWND window){
  check(file!=INVALID_HANDLE_VALUE,"save dialog capture");SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
 }
 static UINT_PTR CALLBACK hook(HWND child,UINT message,WPARAM wp,LPARAM lp){
- if(message==WM_NOTIFY&&((NMHDR*)lp)->code==CDN_INITDONE){SetTimer(child,77,50,0);return 0;}
+ if(message==WM_NOTIFY&&((NMHDR*)lp)->code==CDN_INITDONE){controls_manifest();SetTimer(child,77,50,0);return 0;}
  if(message!=WM_TIMER||wp!=77)return 0;KillTimer(child,77);visited++;
  HWND d=GetParent(child),list=GetDlgItem(d,1006),address=GetDlgItem(d,1004),search=GetDlgItem(d,1014),name=GetDlgItem(d,1008);
  check(!IsWindowEnabled(owner),"owner disabled only during modal dialog");

@@ -375,6 +375,7 @@ DWORD SspiRedeem(DWORD pid, const UCHAR *id, UINT64 *handle);
 
 /* boot.c */
 void BootStart(void);
+void TriggerStart(void);
 void ShutdownInit(void);
 void TimerAdd(DWORD delay, void (*callback)(void *), void *context);
 void TimerInit(void);

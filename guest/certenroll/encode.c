@@ -75,7 +75,10 @@ static HRESULT basic_worker(void *context, const WCHAR *name, SIZE_T name_length
         for (const WCHAR *c = text; *c; c++) {
             if (*c < L'0' || *c > L'9')
                 return E_INVALIDARG;
-            length = length * 10 + (*c - L'0');
+            DWORD digit = (DWORD)(*c - L'0');
+            if (length > (0xFFFFFFFFu - digit) / 10u)
+                return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+            length = length * 10u + digit;
         }
         info->fPathLenConstraint = TRUE;
         info->dwPathLenConstraint = length;

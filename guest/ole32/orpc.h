@@ -95,6 +95,7 @@ DWORD WINAPI OrpcWait(DWORD count, const HANDLE *handles, DWORD timeout, void *c
 
 /* started when the first object leaves the process. */
 HRESULT OrpcServerStart(const WCHAR **endpoint);
+BOOL OrpcOwnEndpoint(ULONG64 oxid, const WCHAR *endpoint);
 /* dispatches every COM interface served over rpc. */
 void WINAPI OrpcDispatch(PRPC_MESSAGE message);
 
@@ -152,6 +153,7 @@ HRESULT OrpcRemCall(OXID_ENTRY *server, ULONG method, const BYTE *in, ULONG in_s
 /* ------------------------------------------------------------------ proxy and stub classes of ole32's own interfaces */
 
 HRESULT OrpcBuiltinFactory(REFIID iid, IPSFactoryBuffer **factory);
+BOOL OrpcWinRtFactory(REFIID iid, IPSFactoryBuffer **factory);
 
 /* ------------------------------------------------------------------ machine wide tables */
 
@@ -163,8 +165,17 @@ BOOL OrpcRotLookup(const WCHAR *key, BYTE *objref, ULONG *size, FILETIME *time);
 HRESULT OrpcRotUnmarshal(const BYTE *objref, ULONG size, REFIID iid, void **object);
 #define ROT_OBJREF_BYTES 320
 
+/* the rpcss hint table, see rpcss_client.c. -1 when rpcss has not started, else the hint byte. */
+int OrpcRotHintState(const WCHAR *key);
+HRESULT OrpcRotHintPublish(const WCHAR *key);
+
 HRESULT OrpcClassPublish(REFCLSID clsid, IUnknown *factory, DWORD flags, DWORD cookie);
 void OrpcClassRevoke(DWORD cookie);
-HRESULT OrpcClassGet(REFCLSID clsid, REFIID iid, void **object);
+HRESULT OrpcClassGet(REFCLSID clsid, DWORD context, REFIID iid, void **object);
+
+/* a dllhost started for an AppID, its classes loaded and registered, and the address of its activation property reader. */
+DECLSPEC_EXPORT HRESULT WINAPI CoSurrogateRegisterAppId(LPCWSTR appid);
+DECLSPEC_EXPORT void WINAPI OrpcRuntimeClassClsid(const WCHAR *name, CLSID *clsid);
+DECLSPEC_EXPORT HRESULT WINAPI OrpcRuntimeClassFromProperties(const BYTE *data, ULONG size, CLSID *clsid);
 
 #endif

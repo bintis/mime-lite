@@ -197,6 +197,8 @@ HRESULT OrpcRotPublish(const WCHAR *key, IUnknown *object, DWORD flags, DWORD co
     local->Next = g_local;
     g_local = local;
     ReleaseSRWLockExclusive(&g_local_lock);
+    /* rpcss owns the hint table the machine's other programs read before they call here. */
+    OrpcRotHintPublish(key);
     return S_OK;
 }
 

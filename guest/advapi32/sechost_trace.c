@@ -10,6 +10,7 @@
 #include <mime/ntapi.h>
 #include <mime/etwshare.h>
 
+#define ERROR_WMI_GUID_NOT_FOUND_ 4200
 #define ERROR_WMI_INSTANCE_NOT_FOUND_ 4201
 #define ERROR_BAD_LENGTH_ 24
 #define ERROR_MORE_DATA_ 234
@@ -203,8 +204,12 @@ static ULONG validate_mode(const EVENT_TRACE_PROPERTIES_ *p, BOOL has_file)
     ULONG mode = p->LogFileMode;
     if (!(mode & (MODE_REAL_TIME | MODE_BUFFERING)) && !has_file)
         return ERROR_BAD_PATHNAME;
+    if ((mode & MODE_BUFFERING) && has_file)
+        return ERROR_INVALID_PARAMETER;
+    if ((mode & MODE_SEQUENTIAL) && (mode & MODE_CIRCULAR))
+        return ERROR_INVALID_PARAMETER;
     if ((mode & (MODE_REAL_TIME | MODE_PRIVATE_LOGGER)) == (MODE_REAL_TIME | MODE_PRIVATE_LOGGER) ||
-        ((mode & MODE_APPEND) && (mode & (MODE_REAL_TIME | MODE_CIRCULAR))) ||
+        ((mode & MODE_APPEND) && (mode & (MODE_REAL_TIME | MODE_CIRCULAR | MODE_NEWFILE))) ||
         ((mode & MODE_PREALLOCATE) && (!p->MaximumFileSize || (mode & MODE_NEWFILE) || !has_file)) ||
         ((mode & MODE_KBYTES) && (!p->MaximumFileSize || !has_file)) ||
         ((mode & MODE_RELOG) && (mode & (MODE_PRIVATE_LOGGER | MODE_NEWFILE | MODE_APPEND | MODE_CIRCULAR)) != MODE_PRIVATE_LOGGER))
@@ -220,33 +225,6 @@ static ULONG validate_mode(const EVENT_TRACE_PROPERTIES_ *p, BOOL has_file)
     if ((mode & 0x8000800) == 0x8000800)
         return ERROR_INVALID_PARAMETER;
     return ERROR_SUCCESS;
-}
-
-/* the header of a log file: the magic and what the session was started with. */
-static BOOL write_file_header(PCWSTR path, const ETWS_SESSION *s, BOOL append)
-{
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                              append ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return FALSE;
-    BOOL ok = TRUE;
-    if (!append || GetFileSize(file, nullptr) == 0) {
-        BYTE header[ETWS_FILE_HEADER] = {};
-        memcpy(header, "MIMEETL1", 8);
-        memcpy(header + 8, &s->BufferSize, 4);
-        memcpy(header + 12, &s->LogFileMode, 4);
-        memcpy(header + 16, &s->StartTime, 8);
-        memcpy(header + 24, &s->Guid, sizeof(GUID));
-        _snwprintf((WCHAR *)(header + 64), 128, L"%ls", s->Name);
-        DWORD written;
-        ok = WriteFile(file, header, sizeof(header), &written, nullptr);
-    } else {
-        SetFilePointer(file, 0, nullptr, FILE_END);
-    }
-    DWORD error = ok ? 0 : GetLastError();
-    CloseHandle(file);
-    SetLastError(error);
-    return ok;
 }
 
 /* ------------------------------------------------------------------ starting, controlling and stopping */
@@ -292,7 +270,7 @@ static ULONG start_trace(PULONGLONG handle_out, PCWSTR name, EVENT_TRACE_PROPERT
         return ERROR_INVALID_NAME;
     if (p->BufferSize > 1024 || (p->MaximumBuffers && p->MaximumBuffers < p->MinimumBuffers))
         return ERROR_INVALID_PARAMETER;
-    if (!may_control())
+    if (!(p->LogFileMode & MODE_PRIVATE_LOGGER) && !may_control())
         return ERROR_ACCESS_DENIED;
     ETWS_TABLE *table = etws_table(TRUE);
     if (!table)
@@ -316,19 +294,30 @@ static ULONG start_trace(PULONGLONG handle_out, PCWSTR name, EVENT_TRACE_PROPERT
     }
     if (!error) {
         ULONG index = (ULONG)(s - table->Sessions);
+        ULONG next_epoch = s->Epoch + 1;
+        if (!next_epoch)
+            next_epoch = 1;
         memset(s, 0, sizeof(*s));
+        s->Epoch = next_epoch;
         s->Id = index + ETWS_FIRST_ID;
         s->ProcessId = GetCurrentProcessId();
         s->Guid = p->Wnode.Guid;
         wcscpy(s->Name, name);
         wcscpy(s->File, full);
         s->BufferSize = p->BufferSize ? p->BufferSize : 4;
+        if (s->BufferSize < 4)
+            s->BufferSize = 4;
         s->MinimumBuffers = p->MinimumBuffers ? p->MinimumBuffers : 2 * default_processors();
         if (s->MinimumBuffers < 2)
             s->MinimumBuffers = 2;
         s->MaximumBuffers = p->MaximumBuffers ? p->MaximumBuffers : s->MinimumBuffers + 20;
         s->MaximumFileSize = p->MaximumFileSize;
-        s->LogFileMode = p->LogFileMode;
+        ULONG mode = p->LogFileMode;
+        if (mode & MODE_NEWFILE)
+            mode |= MODE_SEQUENTIAL;
+        if (mode & MODE_BUFFERING)
+            mode &= ~MODE_REAL_TIME;
+        s->LogFileMode = mode;
         s->FlushTimer = p->FlushTimer;
         s->EnableFlags = p->EnableFlags & 0x7FFFFFFF;
         s->AgeLimit = p->AgeLimit;
@@ -336,11 +325,13 @@ static ULONG start_trace(PULONGLONG handle_out, PCWSTR name, EVENT_TRACE_PROPERT
         s->NumberOfBuffers = s->MinimumBuffers;
         s->FreeBuffers = s->MinimumBuffers - 1;
         s->LoggerThreadId = GetCurrentThreadId();
+        s->FileCounter = 1;
         LARGE_INTEGER now;
         NtQuerySystemTime(&now);
         s->StartTime = now.QuadPart;
-        if (full[0] && !write_file_header(full, s, (p->LogFileMode & MODE_APPEND) != 0)) {
-            error = GetLastError();
+        NTSTATUS fstatus = full[0] ? etws_open_log_file_nt(s) : STATUS_SUCCESS;
+        if (!NT_SUCCESS(fstatus)) {
+            error = RtlNtStatusToDosError(fstatus);
         } else {
             s->Used = 1;
             etws_changed(table);
@@ -441,8 +432,6 @@ static ULONG control_trace(ULONGLONG handle, PCWSTR name, EVENT_TRACE_PROPERTIES
         return ERROR_INVALID_PARAMETER;
     if (code > CONTROL_INCREMENT_FILE)
         return ERROR_INVALID_PARAMETER;
-    if (code != CONTROL_QUERY && !may_control())
-        return ERROR_ACCESS_DENIED;
     ETWS_TABLE *table = etws_table(FALSE);
     if (!table)
         return ERROR_WMI_INSTANCE_NOT_FOUND_;
@@ -450,37 +439,106 @@ static ULONG control_trace(ULONGLONG handle, PCWSTR name, EVENT_TRACE_PROPERTIES
     ETWS_SESSION *s = handle ? session_by_handle(table, handle) : session_by_name(table, name);
     if (!s) {
         error = ERROR_WMI_INSTANCE_NOT_FOUND_;
+    } else if (code != CONTROL_QUERY &&
+               !((s->LogFileMode & MODE_PRIVATE_LOGGER) && s->ProcessId == GetCurrentProcessId()) &&
+               !may_control()) {
+        error = ERROR_ACCESS_DENIED;
     } else {
-        switch (code) {
-        case CONTROL_UPDATE:
-            if (p->FlushTimer || p->Wnode.Flags)
-                s->FlushTimer = p->FlushTimer;
-            if (p->MaximumBuffers)
-                s->MaximumBuffers = p->MaximumBuffers < s->MinimumBuffers ? s->MinimumBuffers : p->MaximumBuffers;
-            if (p->EnableFlags)
-                s->EnableFlags = p->EnableFlags & 0x7FFFFFFF;
-            if (p->AgeLimit)
-                s->AgeLimit = p->AgeLimit;
-            if (p->MaximumFileSize && (s->LogFileMode & (MODE_CIRCULAR | MODE_NEWFILE)))
-                s->MaximumFileSize = p->MaximumFileSize;
-            error = fill_properties(s, p);
-            break;
-        case CONTROL_INCREMENT_FILE:
-            if (!(s->LogFileMode & MODE_NEWFILE)) {
-                error = ERROR_INVALID_PARAMETER;
+        PCWSTR update_file = (code == CONTROL_UPDATE && p->LogFileNameOffset)
+                                 ? (PCWSTR)((const BYTE *)p + p->LogFileNameOffset)
+                                 : nullptr;
+        SIZE_T update_file_len = update_file ? wcsnlen(update_file, (p->Wnode.BufferSize - p->LogFileNameOffset) / sizeof(WCHAR)) : 0;
+        if ((s->LogFileMode & MODE_BUFFERING) && code == CONTROL_FLUSH) {
+            error = ERROR_FILE_NOT_FOUND;
+        } else if ((s->LogFileMode & MODE_BUFFERING) && code == CONTROL_UPDATE && update_file_len) {
+            error = ERROR_INVALID_PARAMETER;
+        } else {
+            switch (code) {
+            case CONTROL_UPDATE:
+                if (p->FlushTimer)
+                    s->FlushTimer = p->FlushTimer;
+                if (p->MaximumBuffers >= s->MinimumBuffers)
+                    s->MaximumBuffers = p->MaximumBuffers;
+                if (p->EnableFlags)
+                    s->EnableFlags = p->EnableFlags & 0x7FFFFFFF;
+                if (p->AgeLimit)
+                    s->AgeLimit = p->AgeLimit;
+                if (p->MaximumFileSize && (s->LogFileMode & (MODE_CIRCULAR | MODE_NEWFILE)))
+                    s->MaximumFileSize = p->MaximumFileSize;
+                if (update_file_len) {
+                    if ((s->LogFileMode & MODE_APPEND) || update_file_len >= RTL_NUMBER_OF(s->File)) {
+                        error = ERROR_INVALID_PARAMETER;
+                        break;
+                    }
+                    WCHAR full[MAX_PATH] = L"";
+                    DWORD n = GetFullPathNameW(update_file, MAX_PATH, full, nullptr);
+                    if (!n || n >= MAX_PATH) {
+                        error = ERROR_FILENAME_EXCED_RANGE;
+                        break;
+                    }
+                    if (s->CurrentFile[0]) {
+                        LARGE_INTEGER now = {};
+                        NtQuerySystemTime(&now);
+                        etws_flush_file_blocks_nt(s, s->Write, FALSE);
+                        etws_write_file_header_nt(s, FALSE, now.QuadPart);
+                    }
+                    wcscpy(s->File, full);
+                    s->FileCounter = 1;
+                    s->SwitchPending = 0;
+                    NTSTATUS fstatus = etws_open_log_file_nt(s);
+                    if (!NT_SUCCESS(fstatus)) {
+                        error = RtlNtStatusToDosError(fstatus);
+                        break;
+                    }
+                }
+                error = fill_properties(s, p);
+                break;
+            case CONTROL_FLUSH:
+                s->FlushedWrite = s->Write;
+                s->PendingFirstTime = 0;
+                if (s->CurrentFile[0]) {
+                    LARGE_INTEGER now = {};
+                    NtQuerySystemTime(&now);
+                    etws_flush_file_blocks_nt(s, s->Write, FALSE);
+                    etws_write_file_header_nt(s, FALSE, now.QuadPart);
+                }
+                error = fill_properties(s, p);
+                break;
+            case CONTROL_INCREMENT_FILE:
+                if (!(s->LogFileMode & MODE_NEWFILE)) {
+                    error = ERROR_INVALID_PARAMETER;
+                    break;
+                }
+                etws_flush_file_blocks_nt(s, s->Write, FALSE);
+                {
+                    NTSTATUS fstatus = etws_switch_log_file_nt(s);
+                    if (!NT_SUCCESS(fstatus)) {
+                        error = RtlNtStatusToDosError(fstatus);
+                        break;
+                    }
+                }
+                error = fill_properties(s, p);
+                break;
+            case CONTROL_STOP:
+                s->Stopped = 1;
+                s->FlushedWrite = s->Write;
+                s->PendingFirstTime = 0;
+                if (s->CurrentFile[0]) {
+                    LARGE_INTEGER now = {};
+                    NtQuerySystemTime(&now);
+                    etws_flush_file_blocks_nt(s, s->Write, TRUE);
+                    etws_write_file_header_nt(s, FALSE, now.QuadPart);
+                    if (s->SwitchPending)
+                        etws_switch_log_file_nt(s);
+                }
+                error = fill_properties(s, p);
+                s->Used = 0;
+                etws_changed(table);
+                break;
+            default:
+                error = fill_properties(s, p);
                 break;
             }
-            s->FileCounter++;
-            error = fill_properties(s, p);
-            break;
-        case CONTROL_STOP:
-            error = fill_properties(s, p);
-            s->Used = 0;
-            etws_changed(table);
-            break;
-        default:
-            error = fill_properties(s, p);
-            break;
         }
     }
     etws_unlock(table);
@@ -632,7 +690,12 @@ ADVAPI ULONG WINAPI QueryAllTracesA(EVENT_TRACE_PROPERTIES_ **properties, ULONG 
 #define CONTROL_ENABLE 1
 #define CONTROL_CAPTURE 2
 
+#define ETWS_FILTER_TYPE_PID 0x80000004u
+#define ETWS_FILTER_TYPE_EXECUTABLE_NAME 0x80000008u
+#define ETWS_FILTER_TYPE_PACKAGE_ID 0x80000010u
+#define ETWS_FILTER_TYPE_PACKAGE_APP_ID 0x80000020u
 #define ETWS_FILTER_TYPE_EVENT_ID 0x80000200u
+#define ETWS_FILTER_TYPE_STACKWALK 0x80001000u
 #define ETWS_FILTER_DESC_LIMIT 64
 
 typedef struct ETWS_FILTER_DESC {
@@ -640,7 +703,15 @@ typedef struct ETWS_FILTER_DESC {
     ULONG Size, Type;
 } ETWS_FILTER_DESC;
 
-static ULONG capture_event_id_filter(const ENABLE_TRACE_PARAMETERS_ *parameters, ETWS_EVENT_ID_FILTER *out)
+typedef struct ETWS_CAPTURED_FILTERS {
+    ETWS_EVENT_ID_FILTER EventIds;
+    UCHAR PidCount;
+    UCHAR HasPackageFilter;
+    ULONG Pids[ETWS_MAX_PIDS];
+    WCHAR Executables[ETWS_EXEC_CHARS];
+} ETWS_CAPTURED_FILTERS;
+
+static ULONG capture_filters(const ENABLE_TRACE_PARAMETERS_ *parameters, ETWS_CAPTURED_FILTERS *out)
 {
     const ETWS_FILTER_DESC *descriptors = parameters->EnableFilterDesc;
     ULONG count = parameters->FilterDescCount;
@@ -655,18 +726,50 @@ static ULONG capture_event_id_filter(const ENABLE_TRACE_PARAMETERS_ *parameters,
             !ReadProcessMemory(process, (const void *)((ULONG_PTR)descriptors + offset), &descriptor,
                                sizeof(descriptor), nullptr))
             return ERROR_INVALID_PARAMETER;
-        if (descriptor.Type != ETWS_FILTER_TYPE_EVENT_ID)
-            continue;
-        if (out->Count || !descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
-            descriptor.Size < FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) || descriptor.Size > sizeof(*out))
-            return ERROR_INVALID_PARAMETER;
-
-        ETWS_EVENT_ID_FILTER filter = {};
-        if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, &filter, descriptor.Size, nullptr) ||
-            !filter.Count || filter.Count > ETWS_MAX_EVENT_IDS ||
-            descriptor.Size != FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) + filter.Count * sizeof(USHORT))
-            return ERROR_INVALID_PARAMETER;
-        *out = filter;
+        if (descriptor.Type == ETWS_FILTER_TYPE_EVENT_ID) {
+            if (out->EventIds.Count || !descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
+                descriptor.Size < FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) || descriptor.Size > sizeof(out->EventIds))
+                return ERROR_INVALID_PARAMETER;
+            ETWS_EVENT_ID_FILTER filter = {};
+            if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, &filter, descriptor.Size, nullptr) ||
+                !filter.Count || filter.Count > ETWS_MAX_EVENT_IDS ||
+                descriptor.Size != FIELD_OFFSET(ETWS_EVENT_ID_FILTER, Ids) + filter.Count * sizeof(USHORT))
+                return ERROR_INVALID_PARAMETER;
+            out->EventIds = filter;
+        } else if (descriptor.Type == ETWS_FILTER_TYPE_PID) {
+            if (out->PidCount || !descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
+                !descriptor.Size || (descriptor.Size & 3) || descriptor.Size > sizeof(out->Pids))
+                return ERROR_INVALID_PARAMETER;
+            ULONG pids[ETWS_MAX_PIDS] = {};
+            if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, pids, descriptor.Size, nullptr))
+                return ERROR_INVALID_PARAMETER;
+            out->PidCount = (UCHAR)(descriptor.Size / sizeof(ULONG));
+            memcpy(out->Pids, pids, descriptor.Size);
+        } else if (descriptor.Type == ETWS_FILTER_TYPE_EXECUTABLE_NAME) {
+            if (!descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
+                descriptor.Size < sizeof(WCHAR) || (descriptor.Size & 1) ||
+                descriptor.Size > sizeof(out->Executables))
+                return ERROR_INVALID_PARAMETER;
+            WCHAR buf[ETWS_EXEC_CHARS] = {};
+            if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, buf, descriptor.Size, nullptr))
+                return ERROR_INVALID_PARAMETER;
+            ULONG chars = descriptor.Size / sizeof(WCHAR);
+            if (chars >= ETWS_EXEC_CHARS)
+                chars = ETWS_EXEC_CHARS - 1;
+            buf[chars] = 0;
+            memcpy(out->Executables, buf, sizeof(out->Executables));
+        } else if (descriptor.Type == ETWS_FILTER_TYPE_PACKAGE_ID || descriptor.Type == ETWS_FILTER_TYPE_PACKAGE_APP_ID) {
+            if (!descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 ||
+                descriptor.Size < sizeof(WCHAR) || (descriptor.Size & 1) || descriptor.Size > 1024)
+                return ERROR_INVALID_PARAMETER;
+            WCHAR probe[512];
+            if (!ReadProcessMemory(process, (const void *)(ULONG_PTR)descriptor.Pointer, probe, descriptor.Size, nullptr))
+                return ERROR_INVALID_PARAMETER;
+            out->HasPackageFilter = 1;
+        } else if (descriptor.Type == ETWS_FILTER_TYPE_STACKWALK) {
+            if (!descriptor.Pointer || descriptor.Pointer > (ULONG_PTR)-1 || !descriptor.Size)
+                return ERROR_INVALID_PARAMETER;
+        }
     }
     return ERROR_SUCCESS;
 }
@@ -676,7 +779,7 @@ ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG
 {
     ULONG property = 0;
     ULONG error = ERROR_SUCCESS;
-    ETWS_EVENT_ID_FILTER event_ids = {};
+    ETWS_CAPTURED_FILTERS filters = {};
     if (parameters) {
         ENABLE_TRACE_PARAMETERS_ captured = {};
         HANDLE process = GetCurrentProcess();
@@ -686,21 +789,22 @@ ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG
             error = ERROR_INVALID_PARAMETER;
         } else {
             property = captured.EnableProperty;
-            if (captured.Version == 2) {
+            if (captured.Version == 1 && captured.EnableFilterDesc) {
+                captured.FilterDescCount = 1;
+                error = capture_filters(&captured, &filters);
+            } else if (captured.Version == 2) {
                 ULONG_PTR base = (ULONG_PTR)parameters;
                 if (base > (ULONG_PTR)-1 - prefix ||
                     !ReadProcessMemory(process, (const void *)(base + prefix), &captured.FilterDescCount,
                                        sizeof(captured.FilterDescCount), nullptr))
                     error = ERROR_INVALID_PARAMETER;
                 else
-                    error = capture_event_id_filter(&captured, &event_ids);
+                    error = capture_filters(&captured, &filters);
             }
         }
     }
     if (!error && (code > CONTROL_CAPTURE || !provider))
         error = ERROR_INVALID_PARAMETER;
-    if (!error && !may_control())
-        error = ERROR_ACCESS_DENIED;
     ETWS_TABLE *table = error ? nullptr : etws_table(FALSE);
     if (!error && !table)
         error = ERROR_INVALID_HANDLE;
@@ -709,7 +813,13 @@ ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG
         ETWS_SESSION *s = session_by_handle(table, handle);
         if (!s) {
             error = ERROR_INVALID_HANDLE;
+        } else if (!((s->LogFileMode & MODE_PRIVATE_LOGGER) && s->ProcessId == GetCurrentProcessId()) && !may_control()) {
+            error = ERROR_ACCESS_DENIED;
         } else if (code == CONTROL_CAPTURE) {
+            for (ULONG i = 0; i < ETWS_MAX_PROVIDERS; i++) {
+                if (s->Providers[i].Used && !memcmp(&s->Providers[i].Guid, provider, sizeof(GUID)))
+                    s->Providers[i].CaptureSeq++;
+            }
             etws_changed(table);
         } else {
             ETWS_PROVIDER *slot = nullptr, *free_slot = nullptr;
@@ -725,13 +835,18 @@ ADVAPI ULONG WINAPI EnableTraceEx2(ULONGLONG handle, const GUID *provider, ULONG
             } else if (slot || free_slot) {
                 if (!slot) {
                     slot = free_slot;
+                    memset(slot, 0, sizeof(*slot));
                     slot->Guid = *provider;
                 }
                 slot->Level = level;
                 slot->MatchAny = any;
                 slot->MatchAll = all;
                 slot->Property = property;
-                slot->EventIds = event_ids;
+                slot->PidCount = filters.PidCount;
+                slot->HasPackageFilter = filters.HasPackageFilter;
+                memcpy(slot->Pids, filters.Pids, sizeof(slot->Pids));
+                memcpy(slot->Executables, filters.Executables, sizeof(slot->Executables));
+                slot->EventIds = filters.EventIds;
                 slot->Used = 1;
             } else {
                 error = ERROR_NO_SYSTEM_RESOURCES;
@@ -760,33 +875,133 @@ ADVAPI ULONG WINAPI EnableTraceEx(const GUID *provider, const GUID *source, ULON
     return EnableTraceEx2(handle, provider, enable ? CONTROL_ENABLE : CONTROL_DISABLE, level, any, all, 0, &parameters);
 }
 
-/* the providers sessions enable, once each. */
-static ULONG enabled_providers(GUID *guids, ULONG capacity)
+/* the 64 buckets windows hashes a provider guid into, which its lists walk in ascending bucket order. */
+static ULONG guid_bucket(const GUID *guid)
+{
+    const ULONG *d = (const ULONG *)guid;
+    return (d[0] ^ d[1] ^ d[2] ^ d[3]) & 0x3Fu;
+}
+
+/* EtwpUmglProviders, the providers of the user mode global logger, and the meta providers of the kernel's events. */
+static const GUID g_fixed_providers[] = {
+    {0xd781ca11, 0x61c0, 0x4387, {0xb8, 0x3d, 0xaf, 0x52, 0xd3, 0xd2, 0xdd, 0x6a}},
+    {0xd3de60b2, 0xa663, 0x45d5, {0x98, 0x26, 0xa0, 0xa5, 0x94, 0x9d, 0x2c, 0xb0}},
+    {0xc861d0e2, 0xa2c1, 0x4d36, {0x9f, 0x9c, 0x97, 0x0b, 0xab, 0x94, 0x3a, 0x12}},
+    {0xbddad2c1, 0x52d1, 0x4aea, {0x94, 0xd6, 0xb3, 0xca, 0x92, 0x36, 0xf6, 0x2e}},
+    {0x05867806, 0xc246, 0x43ef, {0xa1, 0x47, 0xe1, 0x7d, 0x2b, 0xdb, 0x14, 0x96}},
+    {0x2cb15d1d, 0x5fc1, 0x11d2, {0xab, 0xe1, 0x00, 0xa0, 0xc9, 0x11, 0xf5, 0x18}},
+    {0x222962ab, 0x6180, 0x4b88, {0xa8, 0x25, 0x34, 0x6b, 0x75, 0xf2, 0xa2, 0x4a}},
+    {0x3ac66736, 0xcc59, 0x4cff, {0x81, 0x15, 0x8d, 0xf5, 0x0e, 0x39, 0x81, 0x6b}},
+    {0x42695762, 0xea50, 0x497a, {0x90, 0x68, 0x5c, 0xbb, 0xb3, 0x5e, 0x0b, 0x95}},
+    {0x3beef58a, 0x6e0f, 0x445d, {0xb2, 0xa4, 0x37, 0xab, 0x73, 0x7b, 0xd4, 0x7e}},
+    {0xfcb9baaf, 0xe529, 0x4980, {0x92, 0xe9, 0xce, 0xd1, 0xa6, 0xaa, 0xdf, 0xdf}},
+    {0xfef3a8b6, 0x318d, 0x4b67, {0xa9, 0x6a, 0x3b, 0x0f, 0x6b, 0x8f, 0x18, 0xfe}},
+    {0xc6c5265f, 0xeae8, 0x4650, {0xaa, 0xe4, 0x9d, 0x48, 0x60, 0x3d, 0x85, 0x10}},
+    {0xbafa072a, 0x918a, 0x4bed, {0xb6, 0x22, 0xbc, 0x15, 0x20, 0x97, 0x09, 0x8f}},
+    {0xd4bbee17, 0xb545, 0x4888, {0x85, 0x8b, 0x74, 0x41, 0x69, 0x01, 0x5b, 0x25}},
+    {0x3d5c43e3, 0x0f1c, 0x4202, {0xb8, 0x17, 0x17, 0x4c, 0x00, 0x70, 0xdc, 0x79}},
+    {0xfbd09363, 0x9e22, 0x4661, {0xb8, 0xbf, 0xe7, 0xa3, 0x4b, 0x53, 0x5b, 0x8c}},
+    {0x721ddfd3, 0xdacc, 0x4e1e, {0xb2, 0x6a, 0xa2, 0xcb, 0x31, 0xd4, 0x70, 0x5a}},
+    {0x82958ca9, 0xb6cd, 0x47f8, {0xa3, 0xa8, 0x03, 0xae, 0x85, 0xa4, 0xbc, 0x24}},
+    {0xfebd7460, 0x3d1d, 0x47eb, {0xaf, 0x49, 0xc9, 0xee, 0xb1, 0xe1, 0x46, 0xf2}},
+    {0xc134884a, 0x32d5, 0x4488, {0x80, 0xe5, 0x14, 0xed, 0x7a, 0xbb, 0x82, 0x69}},
+    {0x151f55dc, 0x467d, 0x471f, {0x83, 0xb5, 0x5f, 0x88, 0x9d, 0x46, 0xff, 0x66}},
+    {0xbfeb0324, 0x1cee, 0x496f, {0xa4, 0x09, 0x2a, 0xc2, 0xb4, 0x8a, 0x63, 0x22}},
+    {0x16156bd9, 0xfab4, 0x4cfa, {0xa2, 0x32, 0x89, 0xd1, 0x09, 0x90, 0x58, 0xe3}},
+    {0x599a2a76, 0x4d91, 0x4910, {0x9a, 0xc7, 0x7d, 0x33, 0xf2, 0xe9, 0x7a, 0x6c}},
+    {0x434286f7, 0x6f1b, 0x45bb, {0xb3, 0x7e, 0x95, 0xf6, 0x23, 0x04, 0x6c, 0x7c}},
+    {0x4f061568, 0xe215, 0x499f, {0xab, 0x2e, 0xed, 0xa0, 0xae, 0x89, 0x0a, 0x5b}},
+};
+
+static const GUID g_unlisted_provider = {0x3595ab5c, 0x042a, 0x4c8e, {0xb9, 0x42, 0x2d, 0x05, 0x9b, 0xfe, 0xb1, 0xb1}};
+
+typedef struct GUID_ORDER_ITEM {
+    GUID Guid;
+    ULONG Bucket;
+    ULONG Order;
+} GUID_ORDER_ITEM;
+
+/* Collects every provider that is registered or enabled, ordered by (bucket asc, newest first). */
+static ULONG collect_providers_ordered(GUID *guids, ULONG capacity, BOOL include_fixed, BOOL filter_unlisted)
 {
     ETWS_TABLE *table = etws_table(FALSE);
+    GUID_ORDER_ITEM items[ETWS_MAX_REGS + ETWS_MAX_SESSIONS * 4];
     ULONG count = 0;
-    if (!table)
-        return 0;
-    etws_lock(table);
-    for (ULONG s = 0; s < ETWS_MAX_SESSIONS; s++) {
-        if (!table->Sessions[s].Used)
-            continue;
-        for (ULONG p = 0; p < ETWS_MAX_PROVIDERS; p++) {
-            const ETWS_PROVIDER *provider = &table->Sessions[s].Providers[p];
+    if (table) {
+        etws_lock(table);
+        for (ULONG i = 0; i < ETWS_MAX_REGS; i++) {
+            const ETWS_REG_ENTRY *re = &table->Regs[i];
+            if (!re->Used)
+                continue;
+            if (filter_unlisted && !memcmp(&re->Guid, &g_unlisted_provider, sizeof(GUID)))
+                continue;
             BOOL seen = FALSE;
-            if (!provider->Used)
+            for (ULONG k = 0; k < count; k++) {
+                if (!memcmp(&items[k].Guid, &re->Guid, sizeof(GUID))) {
+                    if (re->Order > items[k].Order)
+                        items[k].Order = re->Order;
+                    seen = TRUE;
+                    break;
+                }
+            }
+            if (!seen && count < RTL_NUMBER_OF(items)) {
+                items[count].Guid = re->Guid;
+                items[count].Bucket = guid_bucket(&re->Guid);
+                items[count].Order = re->Order;
+                count++;
+            }
+        }
+        for (ULONG s = 0; s < ETWS_MAX_SESSIONS; s++) {
+            if (!table->Sessions[s].Used)
                 continue;
-            for (ULONG k = 0; k < count && k < capacity; k++)
-                seen |= !memcmp(&guids[k], &provider->Guid, sizeof(GUID));
-            if (seen)
-                continue;
-            if (count < capacity)
-                guids[count] = provider->Guid;
-            count++;
+            for (ULONG p = 0; p < ETWS_MAX_PROVIDERS; p++) {
+                const ETWS_PROVIDER *provider = &table->Sessions[s].Providers[p];
+                if (!provider->Used)
+                    continue;
+                if (filter_unlisted && !memcmp(&provider->Guid, &g_unlisted_provider, sizeof(GUID)))
+                    continue;
+                BOOL seen = FALSE;
+                for (ULONG k = 0; k < count; k++) {
+                    if (!memcmp(&items[k].Guid, &provider->Guid, sizeof(GUID))) {
+                        seen = TRUE;
+                        break;
+                    }
+                }
+                if (!seen && count < RTL_NUMBER_OF(items)) {
+                    items[count].Guid = provider->Guid;
+                    items[count].Bucket = guid_bucket(&provider->Guid);
+                    items[count].Order = s * ETWS_MAX_PROVIDERS + p;
+                    count++;
+                }
+            }
+        }
+        etws_unlock(table);
+    }
+    /* Sort by Bucket ascending, Order descending (newest first within a bucket). */
+    for (ULONG i = 1; i < count; i++) {
+        GUID_ORDER_ITEM key = items[i];
+        ULONG j = i;
+        while (j > 0 && (items[j - 1].Bucket > key.Bucket ||
+                         (items[j - 1].Bucket == key.Bucket && items[j - 1].Order < key.Order))) {
+            items[j] = items[j - 1];
+            j--;
+        }
+        items[j] = key;
+    }
+    ULONG out = 0;
+    for (ULONG i = 0; i < count; i++) {
+        if (out < capacity)
+            guids[out] = items[i].Guid;
+        out++;
+    }
+    if (include_fixed) {
+        for (ULONG i = 0; i < RTL_NUMBER_OF(g_fixed_providers); i++) {
+            if (out < capacity)
+                guids[out] = g_fixed_providers[i];
+            out++;
         }
     }
-    etws_unlock(table);
-    return count;
+    return out;
 }
 
 typedef struct TRACE_GUID_PROPERTIES_ {
@@ -804,21 +1019,51 @@ ADVAPI ULONG WINAPI EnumerateTraceGuids(TRACE_GUID_PROPERTIES_ **properties, ULO
         SetLastError(ERROR_INVALID_PARAMETER);
         return ERROR_INVALID_PARAMETER;
     }
-    GUID guids[ETWS_MAX_SESSIONS * ETWS_MAX_PROVIDERS];
-    ULONG count = enabled_providers(guids, RTL_NUMBER_OF(guids));
+    GUID guids[ETWS_MAX_REGS + ETWS_MAX_SESSIONS * 4];
+    ULONG count = collect_providers_ordered(guids, RTL_NUMBER_OF(guids), FALSE, FALSE);
     ETWS_TABLE *table = etws_table(FALSE);
     for (ULONG i = 0; i < count && i < capacity; i++) {
-        UCHAR level = 0;
-        ULONGLONG any = 0, all = 0;
         memset(properties[i], 0, sizeof(*properties[i]));
         properties[i]->Guid = guids[i];
-        properties[i]->GuidType = 1;
-        properties[i]->IsEnable = table && etws_provider_state(table, &guids[i], &level, &any, &all);
-        properties[i]->EnableLevel = level;
-        properties[i]->EnableFlags = (ULONG)any;
+        if (table) {
+            etws_lock(table);
+            for (ULONG s = 0; s < ETWS_MAX_SESSIONS && !properties[i]->IsEnable; s++) {
+                if (!table->Sessions[s].Used)
+                    continue;
+                for (ULONG p = 0; p < ETWS_MAX_PROVIDERS; p++) {
+                    const ETWS_PROVIDER *prov = &table->Sessions[s].Providers[p];
+                    if (prov->Used && !memcmp(&prov->Guid, &guids[i], sizeof(GUID))) {
+                        properties[i]->LoggerId = table->Sessions[s].Id;
+                        properties[i]->EnableLevel = prov->Level;
+                        properties[i]->EnableFlags = (ULONG)prov->MatchAny;
+                        properties[i]->IsEnable = TRUE;
+                        break;
+                    }
+                }
+            }
+            etws_unlock(table);
+        }
     }
     *registered = count;
     return capacity < count ? ERROR_MORE_DATA_ : ERROR_SUCCESS;
+}
+
+#define INSTANCE_LEGACY_ 1u
+#define INSTANCE_PRE_ENABLE_ 2u
+
+static ULONG put_trace_enable_info(BYTE *at, ULONG logger, UCHAR level, ULONG prop, ULONGLONG any, ULONGLONG all, BOOL legacy)
+{
+    memset(at, 0, 32);
+    *(ULONG *)at = 1;
+    at[4] = level;
+    *(USHORT *)(at + 6) = (USHORT)logger;
+    ULONG out_prop = prop;
+    if (!(out_prop & ETWS_ENABLE_PROP_IGNORE_KW0))
+        out_prop |= ETWS_ENABLE_PROP_ENABLE_KW0;
+    *(ULONG *)(at + 8) = legacy ? (prop & ~(ETWS_ENABLE_PROP_IGNORE_KW0 | ETWS_ENABLE_PROP_ENABLE_KW0)) : out_prop;
+    *(ULONGLONG *)(at + 16) = any;
+    *(ULONGLONG *)(at + 24) = legacy ? 0 : all;
+    return 32;
 }
 
 ADVAPI ULONG WINAPI EnumerateTraceGuidsEx(ULONG klass, PVOID in, ULONG in_size, PVOID out, ULONG out_size, PULONG returned)
@@ -827,8 +1072,8 @@ ADVAPI ULONG WINAPI EnumerateTraceGuidsEx(ULONG klass, PVOID in, ULONG in_size, 
     if (!returned || (out_size && !out)) {
         error = ERROR_INVALID_PARAMETER;
     } else if (klass == 0) {
-        GUID guids[ETWS_MAX_SESSIONS * ETWS_MAX_PROVIDERS];
-        ULONG count = enabled_providers(guids, RTL_NUMBER_OF(guids));
+        GUID guids[ETWS_MAX_REGS + ETWS_MAX_SESSIONS * 4 + 32];
+        ULONG count = collect_providers_ordered(guids, RTL_NUMBER_OF(guids), TRUE, TRUE);
         *returned = count * sizeof(GUID);
         if (out_size < *returned)
             error = ERROR_INSUFFICIENT_BUFFER;
@@ -839,49 +1084,94 @@ ADVAPI ULONG WINAPI EnumerateTraceGuidsEx(ULONG klass, PVOID in, ULONG in_size, 
             error = ERROR_INVALID_PARAMETER;
         } else {
             ETWS_TABLE *table = etws_table(FALSE);
-            ULONG enables = 0;
             struct {
+                ULONG SessionIdx;
                 ULONG Logger;
                 UCHAR Level;
                 ULONG Property;
                 ULONGLONG Any, All;
-            } list[ETWS_MAX_SESSIONS];
-            for (ULONG s = 0; table && s < ETWS_MAX_SESSIONS; s++) {
+                ETWS_PROVIDER Prov;
+                ULONG SessionMode;
+                ULONG SessionPid;
+            } enables[ETWS_MAX_SESSIONS];
+            ETWS_REG_ENTRY regs[64];
+            ULONG enable_count = 0, reg_count = 0;
+            if (table) {
                 etws_lock(table);
-                if (table->Sessions[s].Used)
+                for (ULONG i = 0; i < ETWS_MAX_REGS && reg_count < RTL_NUMBER_OF(regs); i++) {
+                    if (table->Regs[i].Used && !memcmp(&table->Regs[i].Guid, in, sizeof(GUID)))
+                        regs[reg_count++] = table->Regs[i];
+                }
+                for (ULONG s = 0; s < ETWS_MAX_SESSIONS && enable_count < RTL_NUMBER_OF(enables); s++) {
+                    if (!table->Sessions[s].Used)
+                        continue;
                     for (ULONG p = 0; p < ETWS_MAX_PROVIDERS; p++) {
                         const ETWS_PROVIDER *provider = &table->Sessions[s].Providers[p];
                         if (provider->Used && !memcmp(&provider->Guid, in, sizeof(GUID))) {
-                            list[enables].Logger = table->Sessions[s].Id;
-                            list[enables].Level = provider->Level;
-                            list[enables].Property = provider->Property;
-                            list[enables].Any = provider->MatchAny;
-                            list[enables].All = provider->MatchAll;
-                            enables++;
+                            enables[enable_count].SessionIdx = s;
+                            enables[enable_count].Logger = table->Sessions[s].Id;
+                            enables[enable_count].Level = provider->Level;
+                            enables[enable_count].Property = provider->Property;
+                            enables[enable_count].Any = provider->MatchAny;
+                            enables[enable_count].All = provider->MatchAll;
+                            enables[enable_count].Prov = *provider;
+                            enables[enable_count].SessionMode = table->Sessions[s].LogFileMode;
+                            enables[enable_count].SessionPid = table->Sessions[s].ProcessId;
+                            enable_count++;
                         }
                     }
+                }
                 etws_unlock(table);
             }
-            ULONG size = 8 + (enables ? 16 + enables * 32 : 0);
-            *returned = size;
-            if (out_size < size) {
-                error = ERROR_INSUFFICIENT_BUFFER;
+            if (!reg_count && !enable_count) {
+                error = ERROR_WMI_GUID_NOT_FOUND_;
             } else {
-                BYTE *at = out;
-                memset(at, 0, size);
-                *(ULONG *)at = enables ? 1 : 0;
-                if (enables) {
-                    *(ULONG *)(at + 8) = 0;
-                    *(ULONG *)(at + 12) = enables;
-                    for (ULONG i = 0; i < enables; i++) {
-                        BYTE *e = at + 24 + i * 32;
-                        *(ULONG *)e = 1;
-                        e[4] = list[i].Level;
-                        *(USHORT *)(e + 6) = (USHORT)list[i].Logger;
-                        *(ULONG *)(e + 8) = list[i].Property;
-                        *(ULONGLONG *)(e + 16) = list[i].Any;
-                        *(ULONGLONG *)(e + 24) = list[i].All;
+                ULONG max_size = 8 + reg_count * (16 + 32 * enable_count) + (enable_count ? 2 * (16 + 32 * enable_count) : 0);
+                BYTE *buf = AdvAllocZero(max_size);
+                if (!buf) {
+                    error = ERROR_NOT_ENOUGH_MEMORY;
+                } else {
+                    ULONG at = 8, instances = 0, last = 0;
+                    for (ULONG r = 0; r < reg_count; r++) {
+                        ULONG start = at, cnt = 0;
+                        at += 16;
+                        for (ULONG e = 0; e < enable_count; e++) {
+                            ETWS_SESSION dummy = {};
+                            dummy.LogFileMode = enables[e].SessionMode;
+                            dummy.ProcessId = enables[e].SessionPid;
+                            if (etws_provider_covers(&dummy, &enables[e].Prov, regs[r].ProcessId, regs[r].Image)) {
+                                at += put_trace_enable_info(buf + at, enables[e].Logger, enables[e].Level,
+                                                            enables[e].Property, enables[e].Any, enables[e].All, FALSE);
+                                cnt++;
+                            }
+                        }
+                        *(ULONG *)(buf + start + 4) = cnt;
+                        *(ULONG *)(buf + start + 8) = regs[r].ProcessId;
+                        *(ULONG *)(buf + start + 12) = regs[r].IsLegacy ? INSTANCE_LEGACY_ : 0;
+                        if (instances++)
+                            *(ULONG *)(buf + last) = start - last;
+                        last = start;
                     }
+                    for (ULONG kind = 0; enable_count && kind < 2; kind++) {
+                        ULONG start = at;
+                        at += 16;
+                        for (ULONG e = 0; e < enable_count; e++)
+                            at += put_trace_enable_info(buf + at, enables[e].Logger, enables[e].Level,
+                                                        enables[e].Property, enables[e].Any, enables[e].All, kind == 1);
+                        *(ULONG *)(buf + start + 4) = enable_count;
+                        *(ULONG *)(buf + start + 8) = 0;
+                        *(ULONG *)(buf + start + 12) = INSTANCE_PRE_ENABLE_ | (kind ? INSTANCE_LEGACY_ : 0);
+                        if (instances++)
+                            *(ULONG *)(buf + last) = start - last;
+                        last = start;
+                    }
+                    *(ULONG *)buf = instances;
+                    *returned = at;
+                    if (out_size < at)
+                        error = ERROR_INSUFFICIENT_BUFFER;
+                    else
+                        memcpy(out, buf, at);
+                    AdvFree(buf);
                 }
             }
         }
@@ -1222,11 +1512,16 @@ typedef struct CONSUMER {
     PVOID Context;
     PVOID BufferCallback;
     ULONG Session;
+    ULONG Epoch;
     ULONGLONG Cursor;
     ULONGLONG Start;
     LONGLONG LastTime;
     HANDLE FileHandle;
-    ULONGLONG FileOffset;
+    ULONG FileBlockSize;
+    ULONG FileBlockIndex;
+    ULONG FileBlockPos;
+    ULONG FileBlockUsed;
+    BYTE *FileBlockBuf;
 } CONSUMER;
 
 static CONSUMER g_consumers[MAX_CONSUMERS];
@@ -1256,8 +1551,10 @@ static ULONGLONG open_trace(EVENT_TRACE_LOGFILEW_ *logfile)
     if (real_time && (logfile->LogFileName && *logfile->LogFileName))
         return open_failed(ERROR_INVALID_PARAMETER);
     ULONG session = 0;
+    ULONG epoch = 0;
     ULONGLONG cursor = 0;
     HANDLE file = INVALID_HANDLE_VALUE;
+    ETWS_ETL_HEADER etl_hdr = {};
     if (real_time) {
         ETWS_TABLE *table = etws_table(FALSE);
         if (!table)
@@ -1266,6 +1563,7 @@ static ULONGLONG open_trace(EVENT_TRACE_LOGFILEW_ *logfile)
         ETWS_SESSION *s = session_by_name(table, logfile->LoggerName);
         if (s) {
             session = s->Id;
+            epoch = s->Epoch;
             cursor = s->Write;
         }
         etws_unlock(table);
@@ -1276,9 +1574,9 @@ static ULONGLONG open_trace(EVENT_TRACE_LOGFILEW_ *logfile)
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             return open_failed(GetLastError());
-        BYTE header[ETWS_FILE_HEADER];
-        DWORD read;
-        if (!ReadFile(file, header, sizeof(header), &read, nullptr) || read != sizeof(header) || memcmp(header, "MIMEETL1", 8)) {
+        DWORD read = 0;
+        if (!ReadFile(file, &etl_hdr, sizeof(etl_hdr), &read, nullptr) || read != sizeof(etl_hdr) ||
+            memcmp(etl_hdr.Magic, "MIMEETL2", 8) || etl_hdr.BufferSize < 4 || etl_hdr.BufferSize > 1024) {
             CloseHandle(file);
             return open_failed(ERROR_BAD_FORMAT);
         }
@@ -1307,11 +1605,24 @@ static ULONGLONG open_trace(EVENT_TRACE_LOGFILEW_ *logfile)
     c->BufferCallback = logfile->BufferCallback;
     c->Context = logfile->Context;
     c->Session = session;
+    c->Epoch = epoch;
     c->Cursor = cursor;
     c->FileHandle = file;
-    c->FileOffset = ETWS_FILE_HEADER;
+    c->FileBlockSize = real_time ? 0 : etl_hdr.BufferSize * 1024;
+    c->FileBlockIndex = 1;
     ReleaseSRWLockExclusive(&g_consumer_lock);
-    logfile->LogfileHeader.BufferSize = 0;
+    memset(&logfile->LogfileHeader, 0, sizeof(logfile->LogfileHeader));
+    if (!real_time) {
+        logfile->LogfileHeader.BufferSize = etl_hdr.BufferSize * 1024;
+        logfile->LogfileHeader.NumberOfProcessors = default_processors();
+        logfile->LogfileHeader.MaximumFileSize = etl_hdr.MaximumFileSize;
+        logfile->LogfileHeader.LogFileMode = etl_hdr.LogFileMode;
+        logfile->LogfileHeader.BuffersWritten = etl_hdr.FileBuffers;
+        logfile->LogfileHeader.LogInstanceGuid = etl_hdr.Guid;
+        logfile->LogfileHeader.StartTime = etl_hdr.StartTime;
+        logfile->LogfileHeader.EndTime = etl_hdr.EndTime;
+        logfile->LogfileHeader.ReservedFlags = etl_hdr.ClockType;
+    }
     logfile->IsKernelTrace = 0;
     return (ULONGLONG)(CONSUMER_TAG + index);
 }
@@ -1356,23 +1667,33 @@ static BOOL next_event(CONSUMER *c, BYTE **buffer, ULONG *capacity, BOOL *finish
             return FALSE;
         }
         etws_lock(table);
-        ETWS_SESSION *s = session_by_handle(table, c->Session);
+        ULONG slot_idx = c->Session - ETWS_FIRST_ID;
+        ETWS_SESSION *s = (c->Session >= ETWS_FIRST_ID && slot_idx < ETWS_MAX_SESSIONS) ? &table->Sessions[slot_idx] : nullptr;
         BOOL got = FALSE;
-        if (!s) {
+        if (!s || s->Epoch != c->Epoch) {
             *finished = TRUE;
         } else {
+            if (s->FlushTimer && !s->Stopped && s->PendingFirstTime) {
+                LARGE_INTEGER now = {};
+                NtQuerySystemTime(&now);
+                if (now.QuadPart - s->PendingFirstTime >= (LONGLONG)s->FlushTimer * 2LL * 10000000LL) {
+                    s->FlushedWrite = s->Write;
+                    s->PendingFirstTime = 0;
+                }
+            }
+            ULONGLONG limit = (!s->Used || s->Stopped || !s->FlushTimer) ? s->Write : s->FlushedWrite;
             if (c->Cursor < s->Floor) {
                 c->Cursor = s->Floor;
                 s->RealTimeBuffersLost++;
             }
-            while (c->Cursor < s->Write && !got) {
+            while (c->Cursor < limit && !got) {
                 const ETWS_RECORD *record = (const ETWS_RECORD *)&s->Ring[c->Cursor % ETWS_RING];
                 ULONG length = record->Length;
                 ULONG remaining = ETWS_RING - (ULONG)(c->Cursor % ETWS_RING);
                 if (length < 8 || (length & 7) || length > remaining ||
-                    length > s->Write - c->Cursor || (record->Kind != 1 && record->Kind != 2) ||
+                    length > limit - c->Cursor || (record->Kind != 1 && record->Kind != 2) ||
                     (record->Kind == 1 && (length < sizeof(*record) || record->PayloadSize > length - sizeof(*record)))) {
-                    c->Cursor = s->Write;
+                    c->Cursor = limit;
                     s->RealTimeBuffersLost++;
                     break;
                 }
@@ -1389,36 +1710,57 @@ static BOOL next_event(CONSUMER *c, BYTE **buffer, ULONG *capacity, BOOL *finish
                 }
                 c->Cursor += length;
             }
+            if (!got && !s->Used && c->Cursor >= s->Write)
+                *finished = TRUE;
         }
         etws_unlock(table);
         return got;
     }
-    ETWS_RECORD header;
-    DWORD read;
-    LARGE_INTEGER at;
-    at.QuadPart = c->FileOffset;
-    if (!SetFilePointerEx(c->FileHandle, at, nullptr, FILE_BEGIN) ||
-        !ReadFile(c->FileHandle, &header, sizeof(header), &read, nullptr) || read != sizeof(header) ||
-        header.Length < sizeof(header) || header.Length > ETWS_RING / 2 ||
-        header.PayloadSize > header.Length - sizeof(header)) {
+    if (!c->FileBlockBuf && c->FileBlockSize)
+        c->FileBlockBuf = AdvAlloc(c->FileBlockSize);
+    if (!c->FileBlockBuf) {
         *finished = TRUE;
         return FALSE;
     }
-    if (header.Length > *capacity) {
-        AdvFree(*buffer);
-        *buffer = AdvAlloc(header.Length);
-        *capacity = *buffer ? header.Length : 0;
+    for (;;) {
+        if (c->FileBlockPos >= c->FileBlockUsed) {
+            LARGE_INTEGER at = {.QuadPart = (LONGLONG)c->FileBlockIndex * (LONGLONG)c->FileBlockSize};
+            DWORD read = 0;
+            if (!SetFilePointerEx(c->FileHandle, at, nullptr, FILE_BEGIN) ||
+                !ReadFile(c->FileHandle, c->FileBlockBuf, c->FileBlockSize, &read, nullptr) ||
+                read < sizeof(ETWS_BLOCK_HDR)) {
+                *finished = TRUE;
+                return FALSE;
+            }
+            const ETWS_BLOCK_HDR *bh = (const ETWS_BLOCK_HDR *)c->FileBlockBuf;
+            c->FileBlockIndex++;
+            if (bh->Magic != ETWS_BLOCK_MAGIC || bh->UsedBytes < sizeof(ETWS_BLOCK_HDR) || bh->UsedBytes > read)
+                continue;
+            c->FileBlockPos = sizeof(ETWS_BLOCK_HDR);
+            c->FileBlockUsed = bh->UsedBytes;
+        }
+        if (c->FileBlockPos + sizeof(ETWS_RECORD) > c->FileBlockUsed) {
+            c->FileBlockPos = c->FileBlockUsed;
+            continue;
+        }
+        const ETWS_RECORD *r = (const ETWS_RECORD *)(c->FileBlockBuf + c->FileBlockPos);
+        if (r->Length < sizeof(ETWS_RECORD) || (r->Length & 7) ||
+            c->FileBlockPos + r->Length > c->FileBlockUsed ||
+            r->PayloadSize > r->Length - sizeof(ETWS_RECORD)) {
+            c->FileBlockPos = c->FileBlockUsed;
+            continue;
+        }
+        if (r->Length > *capacity) {
+            AdvFree(*buffer);
+            *buffer = AdvAlloc(r->Length);
+            *capacity = *buffer ? r->Length : 0;
+        }
+        if (!*buffer)
+            return FALSE;
+        memcpy(*buffer, r, r->Length);
+        c->FileBlockPos += r->Length;
+        return TRUE;
     }
-    if (!*buffer)
-        return FALSE;
-    memcpy(*buffer, &header, sizeof(header));
-    if (header.Length > sizeof(header) &&
-        (!ReadFile(c->FileHandle, *buffer + sizeof(header), header.Length - sizeof(header), &read, nullptr) || read != header.Length - sizeof(header))) {
-        *finished = TRUE;
-        return FALSE;
-    }
-    c->FileOffset += header.Length;
-    return TRUE;
 }
 
 static void deliver_event(CONSUMER *c, const ETWS_RECORD *r)
@@ -1530,6 +1872,8 @@ ADVAPI ULONG WINAPI ProcessTrace(PULONGLONG handles, ULONG count, LPFILETIME sta
         if (list[i]->Closed) {
             if (list[i]->FileHandle != INVALID_HANDLE_VALUE && list[i]->FileHandle)
                 CloseHandle(list[i]->FileHandle);
+            AdvFree(list[i]->FileBlockBuf);
+            list[i]->FileBlockBuf = nullptr;
             list[i]->Used = FALSE;
             cancelled = TRUE;
         }
@@ -1551,6 +1895,8 @@ ADVAPI ULONG WINAPI CloseTrace(ULONGLONG handle)
     } else {
         if (c->FileHandle != INVALID_HANDLE_VALUE && c->FileHandle)
             CloseHandle(c->FileHandle);
+        AdvFree(c->FileBlockBuf);
+        c->FileBlockBuf = nullptr;
         c->Used = FALSE;
     }
     ReleaseSRWLockExclusive(&g_consumer_lock);

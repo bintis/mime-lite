@@ -1359,3 +1359,9 @@
 "DisplayName"="Intranet recommended safety (less secure)"
 "Icon"="wininet.dll#00001206"
 "TemplateIndex"=dword:00010500
+
+[HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{43D1A55C-76D6-4F7E-995C-64C711E5CAFE}]
+@="Microsoft-Windows-WinINet"
+"ResourceFileName"=expand:"%SystemRoot%\\System32\\wininet.dll"
+"MessageFileName"=expand:"%SystemRoot%\\System32\\wininet.dll"
+"Enabled"=dword:00000001

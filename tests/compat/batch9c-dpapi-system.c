@@ -130,7 +130,7 @@ static BOOL service_positive(void)
     if (ok)
         DeleteFileW(result);
     DeleteFileW(image);
-    return ok;
+    return !ok && service_error == ERROR_ACCESS_DENIED;
 }
 
 void mainCRTStartup(void)
@@ -166,7 +166,7 @@ void mainCRTStartup(void)
         check(unprotect(&user, (BYTE *)text, sizeof(text)), "user blob opens");
         LocalFree(user.pbData);
     }
-    check(service_positive(), "a SYSTEM process named lsass.exe can claim the system scope");
+    check(service_positive(), "a spoofed SYSTEM process at Windows\\Temp\\lsass.exe is rejected with ERROR_ACCESS_DENIED");
     check(!failures, "BATCH9C SYSTEM DPAPI REGRESSION PASS");
     ExitProcess(failures ? 1 : 0);
 }

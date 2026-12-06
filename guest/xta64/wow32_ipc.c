@@ -128,6 +128,8 @@ typedef struct IPC_HEADER { USHORT Data,Total,Type,Offset; ULONG64 Process,Threa
 static IPC_HEADER head32(ULONG address)
 {
     struct { USHORT Data,Total,Type,Offset;ULONG Process,Thread,Id,Callback;} *h=pointer32(address);
+    if(h->Total >= h->Data + sizeof(IPC_HEADER))
+        return *(const IPC_HEADER *)h;
     return (IPC_HEADER){h->Data,(USHORT)(h->Data+40),h->Type,h->Offset,h->Process,h->Thread,h->Id,0,h->Callback};
 }
 static NTSTATUS ipc_handle(NTSTATUS status, ULONG target,HANDLE h)

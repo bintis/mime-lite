@@ -111,25 +111,25 @@ static const BYTE g_system_sid[] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
 
 /*
  * DPAPI_SYSTEM is the security authority's scope.  Windows reaches it through
- * lsass.  This self-contained implementation runs the same work in crypt32,
- * so it names the lsass image and the effective SYSTEM token as the authority
- * instead of accepting every SYSTEM service.
+ * lsass.  This self-contained implementation checks both the exact System32
+ * lsass.exe image path and the process's own SYSTEM token (not the thread's
+ * impersonation token, so lsass protecting on behalf of an impersonated user
+ * still holds authority while a spoofed basename or non-SYSTEM process fails).
  */
 static BOOL caller_is_system(void)
 {
-    WCHAR image[MAX_PATH];
+    WCHAR image[MAX_PATH], expected[MAX_PATH];
     DWORD length = RTL_NUMBER_OF(image);
     if (!QueryFullProcessImageNameW(NtCurrentProcess(), 0, image, &length))
         return FALSE;
-    const WCHAR *name = image;
-    for (const WCHAR *p = image; *p; p++)
-        if (*p == L'\\' || *p == L'/')
-            name = p + 1;
-    if (_wcsicmp(name, L"lsass.exe"))
+    UINT win_len = GetWindowsDirectoryW(expected, RTL_NUMBER_OF(expected));
+    if (!win_len || win_len + 20 >= RTL_NUMBER_OF(expected))
+        return FALSE;
+    wcscpy(expected + win_len, L"\\System32\\lsass.exe");
+    if (_wcsicmp(image, expected))
         return FALSE;
     HANDLE token = nullptr;
-    if (!NT_SUCCESS(NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &token)) &&
-        !NT_SUCCESS(NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &token)))
+    if (!NT_SUCCESS(NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &token)))
         return FALSE;
     BYTE buffer[256];
     ULONG size;
@@ -357,11 +357,20 @@ static BOOL key_store(BOOL machine, BOOL system, WCHAR *dir, DWORD capacity, BYT
     /* the sid with its terminator, as windows mixes it in. */
     mime_hmac(&mime_sha1, password, sizeof(password), sid, (wcslen(sid) + 1) * sizeof(WCHAR), prekey);
     SecureZeroMemory(password, sizeof(password));
-    if (machine) {
+    if (machine && !system) {
         if (!create_directories(dir))
             OutputDebugStringA("dpapi: machine key directory failed\n");
         else if (!machine_key_acl(dir))
             OutputDebugStringA("dpapi: machine key acl failed\n");
+    } else if (system) {
+        if (create_directories(dir)) {
+            HANDLE folder = CreateFileW(dir, WRITE_DAC | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (folder != INVALID_HANDLE_VALUE) {
+                system_only_acl(folder);
+                CloseHandle(folder);
+            }
+        }
     }
     return TRUE;
 }
@@ -727,7 +736,8 @@ BOOL WINAPI CryptProtectData(DATA_BLOB *pDataIn, LPCWSTR szDataDescr, DATA_BLOB 
     const MimeHashAlg *hash = &mime_sha512;
     if (pDataIn->cbData > 0x40000000)
         return CrFail(ERROR_FILE_TOO_LARGE);
-    DWORD description = szDataDescr ? (DWORD)(wcslen(szDataDescr) + 1) * sizeof(WCHAR) : 0;
+    const WCHAR *descr = (system && szDataDescr && !*szDataDescr) ? nullptr : szDataDescr;
+    DWORD description = descr ? (DWORD)(wcslen(descr) + 1) * sizeof(WCHAR) : 0;
     DWORD padded = (pDataIn->cbData / 16 + 1) * 16;
     DWORD size = 4 + 16 + 4 + 16 + 4 + 4 + description + 4 + 4 + 4 + BLOB_SALT + 4 + 4 + 4 + 4 + BLOB_HMAC_KEY + 4 +
                  padded + 4 + hash->digest_size;
@@ -750,7 +760,7 @@ BOOL WINAPI CryptProtectData(DATA_BLOB *pDataIn, LPCWSTR szDataDescr, DATA_BLOB 
     put32(&p, (dwFlags & (CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_SYSTEM)) | prompt);
     put32(&p, description);
     if (description)
-        put(&p, szDataDescr, description);
+        put(&p, descr, description);
     put32(&p, CALG_AES_256_);
     put32(&p, 256);
     put32(&p, sizeof(salt));
@@ -864,7 +874,7 @@ BOOL WINAPI CryptUnprotectData(DATA_BLOB *pDataIn, LPWSTR *ppszDataDescr, DATA_B
         sign_size != hash->digest_size)
         return CrFail(ERROR_INVALID_DATA);
     BOOL system = (flags & CRYPTPROTECT_SYSTEM) != 0;
-    if (system && !caller_is_system())
+    if (system && !((dwFlags & CRYPTPROTECT_SYSTEM) && caller_is_system()))
         return CrFail(ERROR_ACCESS_DENIED);
     BOOL machine = system || (flags & CRYPTPROTECT_LOCAL_MACHINE) != 0;
     MASTER_KEY key;

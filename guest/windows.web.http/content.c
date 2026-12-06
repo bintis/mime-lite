@@ -617,7 +617,9 @@ static HRESULT STDMETHODCALLTYPE stream_read(void *This, IUnknown *buffer, UINT3
 
 static HRESULT STDMETHODCALLTYPE stream_close(void *This)
 {
-    stream_of(This)->Closed = TRUE;
+    STREAM *s = stream_of(This);
+    s->Closed = TRUE;
+    drop_transfer(s->Content);
     return S_OK;
 }
 

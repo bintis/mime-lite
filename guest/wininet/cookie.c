@@ -204,6 +204,43 @@ static BOOL Store(const char *host, const char *path, const char *line, BOOL fro
     return TRUE;
 }
 
+/* check urlmon IInternetSecurityManager + IInternetZoneManager cookie policy (URLACTION_COOKIES = 0x1A02). */
+BOOL InetCookieAllowed(LPCWSTR url)
+{
+    if (!url || !*url)
+        return TRUE;
+    static HMODULE urlmon;
+    static HRESULT(WINAPI * create_sm)(void *, void **, DWORD);
+    static HRESULT(WINAPI * create_zm)(void *, void **, DWORD);
+    if (!urlmon) {
+        HMODULE mod = LoadLibraryW(L"urlmon.dll");
+        if (mod) {
+            create_sm = (HRESULT(WINAPI *)(void *, void **, DWORD))GetProcAddress(mod, "CoInternetCreateSecurityManager");
+            create_zm = (HRESULT(WINAPI *)(void *, void **, DWORD))GetProcAddress(mod, "CoInternetCreateZoneManager");
+            urlmon = mod;
+        }
+    }
+    if (!create_sm || !create_zm)
+        return TRUE;
+    void *sm = nullptr, *zm = nullptr;
+    BOOL allowed = TRUE;
+    if (SUCCEEDED(create_sm(nullptr, &sm, 0)) && sm) {
+        DWORD zone = 3;
+        HRESULT(WINAPI * map_zone)(void *, LPCWSTR, DWORD *, DWORD) =
+            (HRESULT(WINAPI *)(void *, LPCWSTR, DWORD *, DWORD))(*(void ***)sm)[5];
+        if (SUCCEEDED(map_zone(sm, url, &zone, 0)) && SUCCEEDED(create_zm(nullptr, &zm, 0)) && zm) {
+            DWORD policy = 0;
+            HRESULT(WINAPI * get_policy)(void *, DWORD, DWORD, BYTE *, DWORD, DWORD) =
+                (HRESULT(WINAPI *)(void *, DWORD, DWORD, BYTE *, DWORD, DWORD))(*(void ***)zm)[7];
+            if (SUCCEEDED(get_policy(zm, zone, 0x1A02, (BYTE *)&policy, sizeof(policy), 0)) && (policy & 0x0F) == 3)
+                allowed = FALSE;
+            ((ULONG(WINAPI *)(void *))(*(void ***)zm)[2])(zm);
+        }
+        ((ULONG(WINAPI *)(void *))(*(void ***)sm)[2])(sm);
+    }
+    return allowed;
+}
+
 void InetCookieStore(LPCWSTR host, LPCWSTR path, const char *set_cookie)
 {
     char *narrow_host = InetNarrow(host, -1), *narrow_path = InetNarrow(path, -1);
@@ -539,9 +576,286 @@ DECLSPEC_EXPORT VOID WINAPI InternetFreeCookies(INET_COOKIE2 *cookies, DWORD cou
     InetFree(cookies);
 }
 
-/* the URL cache. */
+/* the URL cache: in-process HTTP response cache honoring Cache-Control, Expires, ETag, and WinINet flags. */
 
-/* the URL cache is unimplemented and always enumerates as empty. */
+typedef struct INET_CACHE_ENTRY {
+    struct INET_CACHE_ENTRY *Next;
+    PWSTR Url;
+    DWORD StatusCode;
+    char *StatusLine;
+    char *StatusText;
+    char *VersionText;
+    INET_HEADERS Headers;
+    BYTE *Body;
+    DWORD BodySize;
+    ULONGLONG ExpiresAt;
+    BOOL NoCache;
+    char *ETag;
+} INET_CACHE_ENTRY;
+
+static SRWLOCK CacheLock = SRWLOCK_INIT;
+static INET_CACHE_ENTRY *CacheHead;
+static DWORD CacheCount;
+
+static void FreeCacheEntry(INET_CACHE_ENTRY *e)
+{
+    if (!e)
+        return;
+    InetFree(e->Url);
+    InetFree(e->StatusLine);
+    InetFree(e->StatusText);
+    InetFree(e->VersionText);
+    InetHeadersClear(&e->Headers);
+    InetFree(e->Body);
+    InetFree(e->ETag);
+    InetFree(e);
+}
+
+static BOOL CacheUrlEqual(LPCWSTR a, LPCWSTR b)
+{
+    if (!a || !b)
+        return FALSE;
+    LPCWSTR sa = wcsstr(a, L"://"), sb = wcsstr(b, L"://");
+    if (!sa || !sb)
+        return !lstrcmpW(a, b);
+    LPCWSTR pa = wcschr(sa + 3, '/'), pb = wcschr(sb + 3, '/');
+    SIZE_T la = pa ? (SIZE_T)(pa - a) : (SIZE_T)lstrlenW(a);
+    SIZE_T lb = pb ? (SIZE_T)(pb - b) : (SIZE_T)lstrlenW(b);
+    if (la != lb || _wcsnicmp(a, b, la) != 0)
+        return FALSE;
+    return !lstrcmpW(pa ? pa : L"/", pb ? pb : L"/");
+}
+
+static BOOL ParseCacheControl(const char *value, BOOL *no_store, BOOL *no_cache, ULONGLONG *expires_at, ULONGLONG now)
+{
+    BOOL has_max_age = FALSE;
+    for (const char *p = value; p && *p;) {
+        while (*p == ',' || *p == ' ' || *p == '\t')
+            p++;
+        const char *end = p;
+        while (*end && *end != ',')
+            end++;
+        const char *eq = p;
+        while (eq < end && *eq != '=')
+            eq++;
+        DWORD klen = 0, vlen = 0;
+        const char *k = Trim(p, eq, &klen);
+        const char *v = eq < end ? Trim(eq + 1, end, &vlen) : "";
+        if (klen == 8 && !_strnicmp(k, "no-store", 8))
+            *no_store = TRUE;
+        else if (klen == 8 && !_strnicmp(k, "no-cache", 8))
+            *no_cache = TRUE;
+        else if (klen == 7 && !_strnicmp(k, "max-age", 7) && vlen) {
+            ULONGLONG secs = 0;
+            BOOL ok = TRUE;
+            for (DWORD i = 0; i < vlen; i++) {
+                if (v[i] < '0' || v[i] > '9') {
+                    ok = FALSE;
+                    break;
+                }
+                if (secs < 0x7FFFFFFFu)
+                    secs = secs * 10 + (ULONGLONG)(v[i] - '0');
+            }
+            if (ok) {
+                has_max_age = TRUE;
+                *expires_at = secs ? now + secs * 10000000ULL : 0;
+            }
+        }
+        p = *end ? end + 1 : end;
+    }
+    return has_max_age;
+}
+
+BOOL InetCacheLoad(INET_OBJECT *request, LPCWSTR url, BOOL only_if_fresh)
+{
+    if (!request || !url)
+        return FALSE;
+    ULONGLONG now = Now();
+    AcquireSRWLockShared(&CacheLock);
+    INET_CACHE_ENTRY *found = nullptr;
+    for (INET_CACHE_ENTRY *e = CacheHead; e; e = e->Next) {
+        if (CacheUrlEqual(e->Url, url)) {
+            found = e;
+            break;
+        }
+    }
+    if (!found || (only_if_fresh && (found->NoCache || found->ExpiresAt <= now))) {
+        ReleaseSRWLockShared(&CacheLock);
+        return FALSE;
+    }
+    DWORD status = found->StatusCode;
+    char *sline = found->StatusLine ? InetDuplicateA(found->StatusLine, (DWORD)-1) : nullptr;
+    char *stext = found->StatusText ? InetDuplicateA(found->StatusText, (DWORD)-1) : nullptr;
+    char *vtext = found->VersionText ? InetDuplicateA(found->VersionText, (DWORD)-1) : nullptr;
+    BYTE *body = found->BodySize ? InetAlloc(found->BodySize) : nullptr;
+    DWORD body_size = found->BodySize;
+    if (body && body_size)
+        memcpy(body, found->Body, body_size);
+    INET_HEADERS headers = {0};
+    BOOL ok = (!body_size || body) && (!found->VersionText || vtext);
+    for (DWORD i = 0; ok && i < found->Headers.Count; i++) {
+        const INET_HEADER *h = &found->Headers.Items[i];
+        ok = InetHeadersAppend(&headers, h->Name, (DWORD)strlen(h->Name), h->Value, (DWORD)strlen(h->Value));
+    }
+    ReleaseSRWLockShared(&CacheLock);
+    if (!ok) {
+        InetFree(sline);
+        InetFree(stext);
+        InetFree(vtext);
+        InetFree(body);
+        InetHeadersClear(&headers);
+        return FALSE;
+    }
+    AcquireSRWLockExclusive(&request->Lock);
+    InetHeadersClear(&request->Response);
+    InetFree(request->StatusLine);
+    InetFree(request->StatusText);
+    InetFree(request->VersionText);
+    InetFree(request->Memory);
+    request->StatusCode = status;
+    request->StatusLine = sline;
+    request->StatusText = stext;
+    request->VersionText = vtext;
+    request->Response = headers;
+    request->Memory = body;
+    request->MemorySize = body_size;
+    request->MemoryOffset = 0;
+    request->BodyMode = INET_BODY_MEMORY;
+    request->BodyLeft = 0;
+    request->BodyDone = TRUE;
+    request->Position = 0;
+    request->State = INET_RECEIVED;
+    request->FromCache = TRUE;
+    request->Cacheable = FALSE;
+    ReleaseSRWLockExclusive(&request->Lock);
+    return TRUE;
+}
+
+char *InetCacheETag(LPCWSTR url)
+{
+    if (!url)
+        return nullptr;
+    AcquireSRWLockShared(&CacheLock);
+    char *etag = nullptr;
+    for (INET_CACHE_ENTRY *e = CacheHead; e; e = e->Next) {
+        if (CacheUrlEqual(e->Url, url)) {
+            if (e->ETag)
+                etag = InetDuplicateA(e->ETag, (DWORD)-1);
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&CacheLock);
+    return etag;
+}
+
+void InetCacheSave(INET_OBJECT *request, LPCWSTR url, const BYTE *body, DWORD body_size)
+{
+    if (!request || !url)
+        return;
+    BOOL no_store = FALSE, no_cache = FALSE, has_max_age = FALSE;
+    ULONGLONG now = Now(), expires_at = 0;
+    const char *cc;
+    for (DWORD i = 0; (cc = InetHeadersFind(&request->Response, "Cache-Control", i)); i++)
+        if (ParseCacheControl(cc, &no_store, &no_cache, &expires_at, now))
+            has_max_age = TRUE;
+    if (no_store)
+        return;
+    const char *pragma = InetHeadersFind(&request->Response, "Pragma", 0);
+    if (pragma && strstr(pragma, "no-cache"))
+        no_cache = TRUE;
+    if (!has_max_age) {
+        const char *exp = InetHeadersFind(&request->Response, "Expires", 0);
+        SYSTEMTIME st;
+        FILETIME ft;
+        if (exp && InetParseTime(exp, &st) && SystemTimeToFileTime(&st, &ft))
+            expires_at = (ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    }
+    const char *etag = InetHeadersFind(&request->Response, "ETag", 0);
+    INET_CACHE_ENTRY *e = InetAllocZero(sizeof(*e));
+    if (!e)
+        return;
+    e->Url = InetDuplicate(url);
+    e->StatusCode = request->StatusCode;
+    e->StatusLine = request->StatusLine ? InetDuplicateA(request->StatusLine, (DWORD)-1) : nullptr;
+    e->StatusText = request->StatusText ? InetDuplicateA(request->StatusText, (DWORD)-1) : nullptr;
+    e->VersionText = request->VersionText ? InetDuplicateA(request->VersionText, (DWORD)-1) : nullptr;
+    e->ExpiresAt = expires_at;
+    e->NoCache = no_cache;
+    e->ETag = etag ? InetDuplicateA(etag, (DWORD)-1) : nullptr;
+    e->BodySize = body_size;
+    if (body_size) {
+        e->Body = InetAlloc(body_size);
+        if (e->Body)
+            memcpy(e->Body, body, body_size);
+    }
+    BOOL ok = e->Url && (!body_size || e->Body);
+    for (DWORD i = 0; ok && i < request->Response.Count; i++) {
+        const INET_HEADER *h = &request->Response.Items[i];
+        ok = InetHeadersAppend(&e->Headers, h->Name, (DWORD)strlen(h->Name), h->Value, (DWORD)strlen(h->Value));
+    }
+    if (!ok) {
+        FreeCacheEntry(e);
+        return;
+    }
+    AcquireSRWLockExclusive(&CacheLock);
+    for (INET_CACHE_ENTRY **link = &CacheHead; *link; link = &(*link)->Next) {
+        if (CacheUrlEqual((*link)->Url, url)) {
+            INET_CACHE_ENTRY *old = *link;
+            *link = old->Next;
+            CacheCount--;
+            FreeCacheEntry(old);
+            break;
+        }
+    }
+    if (CacheCount >= 128 && CacheHead) {
+        INET_CACHE_ENTRY **tail = &CacheHead;
+        while ((*tail)->Next)
+            tail = &(*tail)->Next;
+        FreeCacheEntry(*tail);
+        *tail = nullptr;
+        CacheCount--;
+    }
+    e->Next = CacheHead;
+    CacheHead = e;
+    CacheCount++;
+    ReleaseSRWLockExclusive(&CacheLock);
+}
+
+BOOL InetCacheDelete(LPCWSTR url)
+{
+    if (!url || !*url)
+        return InetFail(ERROR_INVALID_PARAMETER);
+    AcquireSRWLockExclusive(&CacheLock);
+    BOOL removed = FALSE;
+    for (INET_CACHE_ENTRY **link = &CacheHead; *link; link = &(*link)->Next) {
+        if (CacheUrlEqual((*link)->Url, url)) {
+            INET_CACHE_ENTRY *old = *link;
+            *link = old->Next;
+            CacheCount--;
+            FreeCacheEntry(old);
+            removed = TRUE;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&CacheLock);
+    return removed ? TRUE : InetFail(ERROR_FILE_NOT_FOUND);
+}
+
+void InetCacheClear(void)
+{
+    AcquireSRWLockExclusive(&CacheLock);
+    INET_CACHE_ENTRY *list = CacheHead;
+    CacheHead = nullptr;
+    CacheCount = 0;
+    ReleaseSRWLockExclusive(&CacheLock);
+    while (list) {
+        INET_CACHE_ENTRY *next = list->Next;
+        FreeCacheEntry(list);
+        list = next;
+    }
+}
+
+/* the URL cache enumeration APIs remain minimal; HTTP cache lookups use the in-process table above. */
 DECLSPEC_EXPORT HANDLE WINAPI FindFirstUrlCacheEntryA(LPCSTR pattern, LPVOID entry, LPDWORD size)
 {
     SetLastError(size ? ERROR_NO_MORE_ITEMS : ERROR_INVALID_PARAMETER);
@@ -628,10 +942,9 @@ DECLSPEC_EXPORT BOOL WINAPI CommitUrlCacheEntryW(LPCWSTR url, LPCWSTR local_file
     return TRUE;
 }
 
-/* there is no entry to delete or to open a stream on. */
 DECLSPEC_EXPORT BOOL WINAPI DeleteUrlCacheEntryW(LPCWSTR url)
 {
-    return InetFail(url ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER);
+    return InetCacheDelete(url);
 }
 
 DECLSPEC_EXPORT HANDLE WINAPI RetrieveUrlCacheEntryStreamW(LPCWSTR url, LPVOID entry, LPDWORD size, BOOL random_read,

@@ -813,7 +813,7 @@ static HRESULT get_class_object(REFCLSID clsid, DWORD context, REFIID riid, void
     }
     if (!(context & CLSCTX_LOCAL_SERVER))
         return REGDB_E_CLASSNOTREG;
-    hr = OrpcClassGet(clsid, riid, object);
+    hr = OrpcClassGet(clsid, context, riid, object);
     /* The queue manager can serve local activations inside the guest caller. */
     if (hr == REGDB_E_CLASSNOTREG && IsEqualGUID(clsid, &CLSID_BackgroundCopyManager))
         return get_inproc_class_object(clsid, riid, object);

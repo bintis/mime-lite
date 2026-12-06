@@ -145,6 +145,14 @@ typedef struct INET_OBJECT {
     BOOL JarCookie;
     BOOL ProxyAuthTried;
     BOOL ViaProxy;
+    /* response cache capture and hit state. */
+    BYTE *CacheBuf;
+    DWORD CacheSize;
+    DWORD CacheCapacity;
+    BOOL Cacheable;
+    BOOL FromCache;
+    BOOL Revalidating;
+    GUID ActivityId;
     /* serialize asynchronous operations on the request worker. */
     HANDLE Worker;
     HANDLE Wake;
@@ -174,6 +182,11 @@ enum { INET_OP_SEND, INET_OP_END, INET_OP_READ, INET_OP_READ_EX, INET_OP_QUERY, 
 
 /* handle.c. */
 PWSTR InetDuplicate(LPCWSTR text);
+void InetEtwHandleCreated(INET_OBJECT *request);
+void InetEtwRequestSent(INET_OBJECT *request, const char *head, DWORD head_length);
+void InetEtwResponseReceived(INET_OBJECT *request);
+void InetEtwRedirect(INET_OBJECT *request, LPCWSTR url);
+void InetEtwHandleClosed(INET_OBJECT *request);
 PWSTR InetDuplicateN(LPCWSTR text, DWORD length);
 char *InetDuplicateA(const char *text, DWORD length);
 void *InetAlloc(SIZE_T size);
@@ -266,6 +279,12 @@ BOOL InetPickProxy(INET_OBJECT *request, LPCWSTR host, BOOL secure, PWSTR proxy,
 /* Cookie header for the URL, or NULL if no cookies match. */
 char *InetCookiesFor(LPCWSTR host, LPCWSTR path, BOOL secure);
 void InetCookieStore(LPCWSTR host, LPCWSTR path, const char *set_cookie);
+BOOL InetCookieAllowed(LPCWSTR url);
+BOOL InetCacheLoad(INET_OBJECT *request, LPCWSTR url, BOOL only_if_fresh);
+char *InetCacheETag(LPCWSTR url);
+void InetCacheSave(INET_OBJECT *request, LPCWSTR url, const BYTE *body, DWORD body_size);
+BOOL InetCacheDelete(LPCWSTR url);
+void InetCacheClear(void);
 
 /* time.c. */
 BOOL InetParseTime(const char *text, SYSTEMTIME *time);

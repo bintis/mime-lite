@@ -504,6 +504,18 @@ static DECLSPEC_NORETURN void unhandled32(const MIME_EXCEPTION32 *record, const 
                     record->Information[1]);
     wow64_print("  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x", context->Eax,
                 context->Ebx, context->Ecx, context->Edx, context->Esi, context->Edi, context->Ebp, context->Esp);
+    EXCEPTION_RECORD native_record = {
+        .ExceptionCode = record->Code,
+        .ExceptionFlags = record->Flags,
+        .ExceptionAddress = (PVOID)(ULONG_PTR)record->Address,
+        .NumberParameters = record->Count > EXCEPTION_MAXIMUM_PARAMETERS ? EXCEPTION_MAXIMUM_PARAMETERS : record->Count,
+    };
+    for (ULONG i = 0; i < native_record.NumberParameters; i++)
+        native_record.ExceptionInformation[i] = record->Information[i];
+
+    CONTEXT native_context = {.ContextFlags = CONTEXT_FULL};
+    context32_to_64(context, &native_context);
+    NtRaiseException(&native_record, &native_context, FALSE);
     NtTerminateProcess(NtCurrentProcess(), record->Code);
     for (;;)
         ;

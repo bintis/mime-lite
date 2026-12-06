@@ -39,6 +39,10 @@ static const GUID cert2_iid = {
     0x8a25,
     0x4d96,
     {0xa4, 0x92, 0x8f, 0xc2, 0x9a, 0xc4, 0xfd, 0xa6}};
+static const GUID san2_iid = {
+    0x437a78c6, 0x1c51, 0x41ea, {0xb3, 0x4a, 0x3d, 0x65, 0x43, 0x98, 0xa3, 0x70}};
+static const GUID cert_iter_iid = {
+    0x0c7d1423, 0xe8fd, 0x5a91, {0xb5, 0x5c, 0x8b, 0xfb, 0xe7, 0xac, 0x2d, 0x40}};
 static void *factory(const WCHAR *s, const GUID *i) {
   HSTRING h = hs(s);
   void *f = 0;
@@ -285,8 +289,315 @@ static void extensions(void) {
   check(FN(e, 10, STR)(e, text) == E_INVALIDARG,
         "invalid extension input rejected");
   WindowsDeleteString(text);
+  // pathlength overflow must fail (not silently wrap around)
+  text = hs(L"{text}ca=true&pathlength=4294967296");
+  check(FAILED(FN(e, 10, STR)(e, text)), "pathlength overflow rejected");
+  WindowsDeleteString(text);
+  WindowsDeleteString(oid);
+
+  // {text} EKU exact DER oracle
+  oid = hs(L"2.5.29.37");
+  text = hs(L"{text}1.3.6.1.5.5.7.3.1, 1.3.6.1.5.5.7.3.2");
+  check(FN(e, 7, STR)(e, oid) == S_OK && FN(e, 10, STR)(e, text) == S_OK,
+        "extension encodes EKU text");
+  const BYTE exp_eku[] = {0x30, 0x14, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03,
+                          0x01, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02};
+  data = 0;
+  n = 0;
+  equal = FN(e, 11, ARR)(e, &n, &data) == S_OK && n == sizeof(exp_eku);
+  for (UINT32 i = 0; equal && i < n; i++)
+    equal = data[i] == exp_eku[i];
+  check(equal, "DER exact independent EKU vector");
+  CoTaskMemFree(data);
+  WindowsDeleteString(text);
+  WindowsDeleteString(oid);
+
+  // {text} SAN exact DER oracle (dns + email + url + ipv4)
+  oid = hs(L"2.5.29.17");
+  text = hs(L"{text}dns=a.test&email=u@a.test&url=https://a.test&ipaddress=10.1.2.3");
+  check(FN(e, 7, STR)(e, oid) == S_OK && FN(e, 10, STR)(e, text) == S_OK,
+        "extension encodes SAN text");
+  const BYTE exp_san[] = {0x30, 0x28, 0x82, 0x06, 'a',  '.',  't',  'e',  's',  't',  0x81, 0x08, 'u',  '@',
+                          'a',  '.',  't',  'e',  's',  't',  0x86, 0x0e, 'h',  't',  't',  'p',  's',  ':',
+                          '/',  '/',  'a',  '.',  't',  'e',  's',  't',  0x87, 0x04, 10,   1,    2,    3};
+  data = 0;
+  n = 0;
+  equal = FN(e, 11, ARR)(e, &n, &data) == S_OK && n == sizeof(exp_san);
+  for (UINT32 i = 0; equal && i < n; i++)
+    equal = data[i] == exp_san[i];
+  check(equal, "DER exact independent SAN text vector");
+  CoTaskMemFree(data);
+  WindowsDeleteString(text);
+
+  // {hex}, {octet}{hex}, {octet}base64, {asn}base64, bare base64
+  const BYTE exp_cafe[] = {0x04, 0x02, 0xca, 0xfe};
+  const WCHAR *cafe_inputs[] = {L"{hex}04 02 ca fe", L"{octet}{hex}ca fe", L"{octet}yv4="};
+  for (int k = 0; k < 3; k++) {
+    text = hs(cafe_inputs[k]);
+    check(FN(e, 10, STR)(e, text) == S_OK, "encode hex/octet form");
+    data = 0;
+    n = 0;
+    equal = FN(e, 11, ARR)(e, &n, &data) == S_OK && n == sizeof(exp_cafe);
+    for (UINT32 i = 0; equal && i < n; i++)
+      equal = data[i] == exp_cafe[i];
+    check(equal, "DER exact hex/octet bytes");
+    CoTaskMemFree(data);
+    WindowsDeleteString(text);
+  }
+  const BYTE exp_b64[] = {0x04, 0x02, 0x03, 0x04};
+  const WCHAR *b64_inputs[] = {L"{asn}BAIDBA==", L"BAIDBA=="};
+  for (int k = 0; k < 2; k++) {
+    text = hs(b64_inputs[k]);
+    check(FN(e, 10, STR)(e, text) == S_OK, "encode asn/bare base64 form");
+    data = 0;
+    n = 0;
+    equal = FN(e, 11, ARR)(e, &n, &data) == S_OK && n == sizeof(exp_b64);
+    for (UINT32 i = 0; equal && i < n; i++)
+      equal = data[i] == exp_b64[i];
+    check(equal, "DER exact asn/base64 bytes");
+    CoTaskMemFree(data);
+    WindowsDeleteString(text);
+  }
   WindowsDeleteString(oid);
   rel(e);
+}
+
+static void *cert_from_der(const BYTE *der, DWORD n) {
+  void *f = factory(L"Windows.Storage.Streams.Buffer", &buffer_iid), *b = 0, *a = 0, *c = 0;
+  if (!f)
+    return 0;
+  FN(f, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, void **))(f, n, &b);
+  rel(f);
+  if (!b)
+    return 0;
+  if (SUCCEEDED(((IUnknown *)b)->lpVtbl->QueryInterface(b, &bytes_iid, &a)) && a) {
+    BYTE *raw = 0;
+    FN(a, 3, GET)(a, (void **)&raw);
+    if (raw)
+      for (DWORD i = 0; i < n; i++)
+        raw[i] = der[i];
+    rel(a);
+  }
+  FN(b, 8, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32))(b, n);
+  f = factory(L"Windows.Security.Cryptography.Certificates.Certificate", &cert_iid);
+  if (f) {
+    FN(f, 6, HRESULT(STDMETHODCALLTYPE *)(void *, void *, void **))(f, b, &c);
+    rel(f);
+  }
+  rel(b);
+  return c;
+}
+
+static void san_full_matrix(void) {
+  BYTE der[8192];
+  DWORD n = fixture(L"san_all.der", der, sizeof(der));
+  if (!n)
+    return;
+  void *c = cert_from_der(der, n);
+  check(c != 0, "Certificate from san_all.der");
+  if (!c)
+    return;
+  // Check EKU vector (slot 18 = get_EnhancedKeyUsages)
+  void *eku = 0;
+  check(FN(c, 18, GET)(c, &eku) == S_OK && eku, "Certificate EnhancedKeyUsages");
+  if (eku) {
+    UINT32 cnt = 0;
+    check(FN(eku, 7, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))(eku, &cnt) == S_OK && cnt == 2,
+          "EKU count is 2");
+    HSTRING e0 = 0, e1 = 0;
+    FN(eku, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, HSTRING *))(eku, 0, &e0);
+    FN(eku, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, HSTRING *))(eku, 1, &e1);
+    check(e0 && e1 && !lstrcmpW(WindowsGetStringRawBuffer(e0, 0), L"1.3.6.1.5.5.7.3.1") &&
+              !lstrcmpW(WindowsGetStringRawBuffer(e1, 0), L"1.3.6.1.5.5.7.3.2"),
+          "EKU OIDs match independent DER");
+    WindowsDeleteString(e0);
+    WindowsDeleteString(e1);
+    rel(eku);
+  }
+  void *c2 = 0;
+  check(((IUnknown *)c)->lpVtbl->QueryInterface(c, &cert2_iid, &c2) == S_OK && c2, "ICertificate2 on san_all");
+  if (c2) {
+    void *san = 0;
+    check(FN(c2, 11, GET)(c2, &san) == S_OK && san, "SAN projection on san_all");
+    if (san) {
+      // Slot 6: Email, 7: IP, 8: URL, 9: DNS, 10: DirectoryName, 11: UserPrincipalName
+      const WCHAR *want_single[] = {L"alice@san.test", L"https://san-all.test/path", L"san-all.test",
+                                    L"O=MimeOrg, CN=DirTest", L"alice@corp.test"};
+      int slots[] = {6, 8, 9, 10, 11};
+      for (int i = 0; i < 5; i++) {
+        void *v = 0;
+        check(FN(san, slots[i], GET)(san, &v) == S_OK && v, "SAN 6-kind view");
+        if (v) {
+          UINT32 cnt = 0;
+          HSTRING s = 0;
+          check(FN(v, 7, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))(v, &cnt) == S_OK && cnt == 1,
+                "SAN kind count 1");
+          check(FN(v, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, HSTRING *))(v, 0, &s) == S_OK &&
+                    !lstrcmpW(WindowsGetStringRawBuffer(s, 0), want_single[i]),
+                "SAN email/url/dns/directoryName/UPN exact DER match");
+          WindowsDeleteString(s);
+          rel(v);
+        }
+      }
+      // IP vector has 2 items: IPv4 127.0.0.2 and IPv6 2001:db8:0:0:0:0:0:1
+      void *ipv = 0;
+      check(FN(san, 7, GET)(san, &ipv) == S_OK && ipv, "SAN IP view");
+      if (ipv) {
+        UINT32 cnt = 0;
+        HSTRING ip0 = 0, ip1 = 0;
+        check(FN(ipv, 7, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))(ipv, &cnt) == S_OK && cnt == 2,
+              "SAN IP count 2 (IPv4 + IPv6)");
+        FN(ipv, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, HSTRING *))(ipv, 0, &ip0);
+        FN(ipv, 6, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, HSTRING *))(ipv, 1, &ip1);
+        check(ip0 && !lstrcmpW(WindowsGetStringRawBuffer(ip0, 0), L"127.0.0.2") && ip1 &&
+                  !lstrcmpW(WindowsGetStringRawBuffer(ip1, 0), L"2001:db8:0:0:0:0:0:1"),
+              "SAN IPv4 + IPv6 exact projection");
+        WindowsDeleteString(ip0);
+        WindowsDeleteString(ip1);
+        rel(ipv);
+      }
+      // SubjectAlternativeNameInfo2::get_Extension roundtrip + invalid IPv6 rejected
+      void *san2 = 0;
+      check(((IUnknown *)san)->lpVtbl->QueryInterface(san, &san2_iid, &san2) == S_OK && san2, "ISubjectAlternativeNameInfo2");
+      if (san2) {
+        void *ext = 0;
+        check(FN(san2, 12, GET)(san2, &ext) == S_OK && ext, "SAN2 get_Extension encodes all 6 kinds");
+        if (ext) {
+          BYTE *raw = 0;
+          UINT32 raw_n = 0;
+          check(FN(ext, 11, ARR)(ext, &raw_n, &raw) == S_OK && raw_n > 32, "SAN2 Extension Value non-empty DER");
+          CoTaskMemFree(raw);
+          rel(ext);
+        }
+        // Append bad IPv6 ("2001::1:") to mutable IPs vector -> get_Extension must reject with E_INVALIDARG
+        void *ips_mut = 0;
+        if (SUCCEEDED(FN(san2, 7, GET)(san2, &ips_mut)) && ips_mut) {
+          HSTRING bad_ip = hs(L"2001::1:");
+          FN(ips_mut, 13, STR)(ips_mut, bad_ip);
+          WindowsDeleteString(bad_ip);
+          void *bad_ext = 0;
+          check(FN(san2, 12, GET)(san2, &bad_ext) == E_INVALIDARG && !bad_ext,
+                "malformed IPv6 rejected in SAN2 Extension encoding");
+          rel(ips_mut);
+        }
+        rel(san2);
+      }
+      rel(san);
+    }
+    rel(c2);
+  }
+  rel(c);
+}
+
+static void cross_signed_and_chain_order(void) {
+  BYTE root_a[4096], ca_self[4096], ca_by_a[4096], ca_exp[4096], leaf_der[4096];
+  DWORD n_ra = fixture(L"cross_root_a.der", root_a, sizeof(root_a));
+  DWORD n_cs = fixture(L"cross_ca_self.der", ca_self, sizeof(ca_self));
+  DWORD n_ca = fixture(L"cross_ca_by_a.der", ca_by_a, sizeof(ca_by_a));
+  DWORD n_ce = fixture(L"cross_ca_expired.der", ca_exp, sizeof(ca_exp));
+  DWORD n_lf = fixture(L"cross_leaf.der", leaf_der, sizeof(leaf_der));
+  if (!n_ra || !n_cs || !n_ca || !n_ce || !n_lf)
+    return;
+
+  PCCERT_CONTEXT c_ra = CertCreateCertificateContext(X509_ASN_ENCODING, root_a, n_ra);
+  PCCERT_CONTEXT c_cs = CertCreateCertificateContext(X509_ASN_ENCODING, ca_self, n_cs);
+  PCCERT_CONTEXT c_ca = CertCreateCertificateContext(X509_ASN_ENCODING, ca_by_a, n_ca);
+  PCCERT_CONTEXT c_ce = CertCreateCertificateContext(X509_ASN_ENCODING, ca_exp, n_ce);
+  PCCERT_CONTEXT c_lf = CertCreateCertificateContext(X509_ASN_ENCODING, leaf_der, n_lf);
+
+  HCERTSTORE root = CertOpenSystemStoreW(0, L"ROOT");
+  PCCERT_CONTEXT add_ra = 0, add_cs = 0;
+  check(root && CertAddCertificateContextToStore(root, c_ra, CERT_STORE_ADD_ALWAYS, &add_ra) &&
+            CertAddCertificateContextToStore(root, c_cs, CERT_STORE_ADD_ALWAYS, &add_cs),
+        "install CrossRootA and CrossCA_Self into ROOT");
+
+  // 1. Valid additional store containing CrossCA_ByA (same subject+key as CrossCA_Self in ROOT)
+  //    MUST win over CrossCA_Self -> 3-element chain Leaf -> CrossCA_ByA (0x1001) -> CrossRootA (0x1000)
+  HCERTSTORE extra_valid = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, 0);
+  CertAddCertificateContextToStore(extra_valid, c_ca, CERT_STORE_ADD_ALWAYS, 0);
+  CERT_CHAIN_PARA para = {sizeof(para)};
+  PCCERT_CHAIN_CONTEXT chain = 0;
+  check(CertGetCertificateChain(0, c_lf, 0, extra_valid, &para, 0, 0, &chain) && chain &&
+            chain->rgpChain[0]->cElement == 3,
+        "473e1614: valid additional cross-signed issuer preferred over ROOT (3 elements)");
+  if (chain && chain->rgpChain[0]->cElement == 3) {
+    const CRYPT_INTEGER_BLOB *ser = &chain->rgpChain[0]->rgpElement[1]->pCertContext->pCertInfo->SerialNumber;
+    check(ser->cbData == 2 && ser->pbData[0] == 0x01 && ser->pbData[1] == 0x10,
+          "473e1614: element[1] is cross-signed issuer serial 0x1001");
+    CertFreeCertificateChain(chain);
+  }
+  CertCloseStore(extra_valid, 0);
+
+  // 2. Expired cross-signed CA in additional store MUST NOT beat valid CrossCA_Self in ROOT -> 2 elements
+  HCERTSTORE extra_exp = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, 0);
+  CertAddCertificateContextToStore(extra_exp, c_ce, CERT_STORE_ADD_ALWAYS, 0);
+  chain = 0;
+  check(CertGetCertificateChain(0, c_lf, 0, extra_exp, &para, 0, 0, &chain) && chain &&
+            chain->rgpChain[0]->cElement == 2,
+        "473e1614: expired additional issuer falls back to valid ROOT (2 elements)");
+  if (chain && chain->rgpChain[0]->cElement >= 2) {
+    const CRYPT_INTEGER_BLOB *ser = &chain->rgpChain[0]->rgpElement[1]->pCertContext->pCertInfo->SerialNumber;
+    check(ser->cbData == 2 && ser->pbData[0] == 0x02 && ser->pbData[1] == 0x20,
+          "473e1614: fallback element[1] is CrossCA_Self serial 0x2002");
+    CertFreeCertificateChain(chain);
+  }
+  CertCloseStore(extra_exp, 0);
+
+  // 3. WinRT BuildChainAsync GetCertificates(includeRoot=TRUE vs FALSE) + Validate() (2029d33a)
+  void *wrt_leaf = cert_from_der(leaf_der, n_lf);
+  if (wrt_leaf) {
+    void *op = 0;
+    check(FN(wrt_leaf, 6, HRESULT(STDMETHODCALLTYPE *)(void *, void *, void **))(wrt_leaf, 0, &op) == S_OK && op,
+          "2029d33a: BuildChainAsync on cross_leaf");
+    if (op) {
+      IAsyncInfo *info = 0;
+      ((IUnknown *)op)->lpVtbl->QueryInterface(op, &IID_IAsyncInfo, (void **)&info);
+      AsyncStatus st = AsyncStatus_Started;
+      for (int i = 0; info && i < 500 && st == AsyncStatus_Started; i++) {
+        info->lpVtbl->get_Status(info, &st);
+        Sleep(10);
+      }
+      void *wchain = 0;
+      check(FN(op, 8, GET)(op, &wchain) == S_OK && wchain, "2029d33a: BuildChainAsync result");
+      if (wchain) {
+        INT32 val_st = -1;
+        check(FN(wchain, 6, HRESULT(STDMETHODCALLTYPE *)(void *, INT32 *))(wchain, &val_st) == S_OK &&
+                  (val_st == 0 || val_st == 12),
+              "2029d33a: CertificateChain.Validate() returns Success(0) or RevocationInformationMissing(12)");
+        void *with_root = 0, *no_root = 0;
+        check(FN(wchain, 8, HRESULT(STDMETHODCALLTYPE *)(void *, BOOLEAN, void **))(wchain, TRUE, &with_root) == S_OK &&
+                  with_root,
+              "2029d33a: GetCertificates(includeRoot=TRUE)");
+        check(FN(wchain, 8, HRESULT(STDMETHODCALLTYPE *)(void *, BOOLEAN, void **))(wchain, FALSE, &no_root) == S_OK &&
+                  no_root,
+              "2029d33a: GetCertificates(includeRoot=FALSE)");
+        UINT32 n_with = 0, n_no = 0;
+        if (with_root)
+          FN(with_root, 7, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))(with_root, &n_with);
+        if (no_root)
+          FN(no_root, 7, HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))(no_root, &n_no);
+        check(n_with == 2 && n_no == 1, "2029d33a: chain order count with_root=2, without_root=1");
+        rel(with_root);
+        rel(no_root);
+        rel(wchain);
+      }
+      rel(info);
+      rel(op);
+    }
+    rel(wrt_leaf);
+  }
+
+  if (add_ra)
+    CertDeleteCertificateFromStore(add_ra);
+  if (add_cs)
+    CertDeleteCertificateFromStore(add_cs);
+  if (root)
+    CertCloseStore(root, 0);
+  CertFreeCertificateContext(c_ra);
+  CertFreeCertificateContext(c_cs);
+  CertFreeCertificateContext(c_ca);
+  CertFreeCertificateContext(c_ce);
+  CertFreeCertificateContext(c_lf);
 }
 static const GUID filter4_iid = {
     0x9fe36ccf,
@@ -504,6 +815,8 @@ void mainCRTStartup(void) {
     offline_chain(der, n);
   }
   extensions();
+  san_full_matrix();
+  cross_signed_and_chain_order();
   wininet_chain();
   RoUninitialize();
   check(!failures, "BATCH9C CERT CONTRACT REGRESSION PASS");

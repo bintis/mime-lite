@@ -267,3 +267,6 @@ EXPORTS
     OleCreateDefaultHandler@16
     OleDoAutoConvert@8
     StgCreatePropSetStg@12
+    CoSurrogateRegisterAppId@4
+    OrpcRuntimeClassClsid@8
+    OrpcRuntimeClassFromProperties@12

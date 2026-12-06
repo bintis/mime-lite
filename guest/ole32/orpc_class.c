@@ -11,6 +11,8 @@
 #define CLASS_TABLE_ENTRIES 128
 #define CLASS_OBJREF_MAX 320
 #define CLASS_START_TIMEOUT_MS 120000
+#define CLASS_EXIT_GRACE_MS 30000
+#define CLASS_POLL_MS 25
 #define LS_E_EXEC_FAILURE ((HRESULT)0x80080005)
 
 typedef struct CLASS_ENTRY_SHARED {
@@ -67,8 +69,6 @@ static ULONG64 creation_time(DWORD pid, BOOL *denied)
 /* registrations of processes that are gone do not count. */
 static BOOL alive(const CLASS_ENTRY_SHARED *e)
 {
-    if (e->Pid == GetCurrentProcessId())
-        return TRUE;
     if (!e->Created)
         return FALSE;
     BOOL denied = FALSE;
@@ -232,7 +232,7 @@ void OrpcClassRevoke(DWORD cookie)
 /* the class's local server command line, with -Embedding appended. */
 static BOOL local_server_command(REFCLSID clsid, WCHAR *out, DWORD chars)
 {
-    HKEY key;
+    HKEY key = nullptr;
     if (OleOpenClassKey(clsid, L"LocalServer32", KEY_READ, &key))
         return FALSE;
     WCHAR raw[MAX_PATH + 64];
@@ -281,6 +281,84 @@ static BOOL runs_as_interactive_user(REFCLSID clsid)
     return class_text(path, L"RunAs", runas, RTL_NUMBER_OF(runas)) && !_wcsicmp(runas, L"Interactive User");
 }
 
+typedef struct CLASS_LAUNCH {
+    WCHAR Command[1024];
+    GUID AppId;
+    BOOL Surrogate;
+    BOOL Interactive;
+} CLASS_LAUNCH;
+
+static void class_key_path(REFCLSID clsid, WCHAR *path, DWORD chars)
+{
+    (void)chars;
+    wcscpy(path, L"CLSID\\");
+    OleFormatGuid(clsid, path + 6);
+}
+
+/*
+ * the AppID of a class and the DllSurrogate of that AppID. a class of a library with DllSurrogate runs in a surrogate:
+ * the dllhost of the view of the class when the value is empty, told the AppID by /Processid, otherwise the program
+ * the value names, told the class and -Embedding. LocalServer32 still wins for a class that has both.
+ */
+static BOOL launch_info(REFCLSID clsid, DWORD context, CLASS_LAUNCH *launch)
+{
+    memset(launch, 0, sizeof(*launch));
+    if (local_server_command(clsid, launch->Command, RTL_NUMBER_OF(launch->Command))) {
+        launch->Interactive = runs_as_interactive_user(clsid);
+        return TRUE;
+    }
+    WCHAR path[128], appid[64], app_path[96], raw[MAX_PATH], command[MAX_PATH + 128];
+    class_key_path(clsid, path, RTL_NUMBER_OF(path));
+    if (!class_text(path, L"AppID", appid, RTL_NUMBER_OF(appid)) || appid[0] != L'{' || wcslen(appid) > 38)
+        return FALSE;
+    wcscpy(app_path, L"AppID\\");
+    wcscat(app_path, appid);
+    HKEY aliases;
+    if (OleOpenClassesKey(app_path, KEY_READ, &aliases))
+        return FALSE;
+    DWORD type, bytes = sizeof(raw) - sizeof(WCHAR);
+    LSTATUS status = RegQueryValueExW(aliases, L"DllSurrogate", nullptr, &type, (BYTE *)raw, &bytes);
+    RegCloseKey(aliases);
+    if (status || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes >= sizeof(raw))
+        return FALSE;
+    raw[bytes / sizeof(WCHAR)] = 0;
+    /* the surrogate hosts an in process server, not a class that names a program of its own. */
+    wcscat(path, L"\\InprocServer32");
+    HKEY inproc;
+    if (OleOpenClassesKey(path, KEY_READ, &inproc))
+        return FALSE;
+    RegCloseKey(inproc);
+    WCHAR expanded[MAX_PATH];
+    const WCHAR *custom = raw;
+    if (type == REG_EXPAND_SZ) {
+        if (!ExpandEnvironmentStringsW(raw, expanded, RTL_NUMBER_OF(expanded)))
+            return FALSE;
+        custom = expanded;
+    }
+    launch->Surrogate = TRUE;
+    if (!OleParseGuid(appid, &launch->AppId))
+        return FALSE;
+    launch->Interactive = class_text(app_path, L"RunAs", command, 48) && !_wcsicmp(command, L"Interactive User");
+    if (custom[0]) {
+        WCHAR class_text_value[64];
+        OleFormatGuid(clsid, class_text_value);
+        _snwprintf(launch->Command, RTL_NUMBER_OF(launch->Command), L"%ls %ls -Embedding", custom,
+                   class_text_value);
+    } else {
+        /* combase puts the asked width in the activation context; without one the caller's view is used. */
+        BOOL wow = (context & CLSCTX_ACTIVATE_32_BIT_SERVER) != 0;
+        if (!wow && !(context & CLSCTX_ACTIVATE_64_BIT_SERVER))
+            wow = sizeof(void *) == 4;
+        _snwprintf(launch->Command, RTL_NUMBER_OF(launch->Command), L"%%SystemRoot%%\\%ls\\DllHost.exe /Processid:%ls",
+                   wow ? L"SysWOW64" : L"System32", appid);
+    }
+    launch->Command[RTL_NUMBER_OF(launch->Command) - 1] = 0;
+    if (!ExpandEnvironmentStringsW(launch->Command, command, RTL_NUMBER_OF(command)))
+        return FALSE;
+    lstrcpynW(launch->Command, command, RTL_NUMBER_OF(launch->Command));
+    return TRUE;
+}
+
 typedef DWORD(WINAPI *LAUNCH_UNELEVATED)(LPCWSTR application, LPCWSTR command_line, LPCWSTR directory, DWORD flags,
                                          const STARTUPINFOW *startup, PROCESS_INFORMATION *info, DWORD *elevation);
 
@@ -289,17 +367,18 @@ typedef DWORD(WINAPI *LAUNCH_UNELEVATED)(LPCWSTR application, LPCWSTR command_li
  * program that is elevated is its token without the administrator half, from the broker in services.exe, the place
  * dcom's launcher service has on windows. a machine that has none starts it as the caller does.
  */
-static BOOL start_server(REFCLSID clsid, WCHAR *command, PROCESS_INFORMATION *info)
+static BOOL start_server(CLASS_LAUNCH *launch, PROCESS_INFORMATION *info)
 {
     STARTUPINFOW startup = {sizeof(startup)};
-    if (runs_as_interactive_user(clsid)) {
+    if (launch->Interactive) {
         HMODULE advapi32 = LoadLibraryW(L"advapi32.dll");
-        LAUNCH_UNELEVATED launch = advapi32 ? (LAUNCH_UNELEVATED)(void *)GetProcAddress(advapi32, "LaunchUnelevated") : nullptr;
+        LAUNCH_UNELEVATED broker =
+            advapi32 ? (LAUNCH_UNELEVATED)(void *)GetProcAddress(advapi32, "LaunchUnelevated") : nullptr;
         DWORD elevation;
-        if (launch && launch(nullptr, command, nullptr, 0, &startup, info, &elevation) == ERROR_SUCCESS)
+        if (broker && broker(nullptr, launch->Command, nullptr, 0, &startup, info, &elevation) == ERROR_SUCCESS)
             return TRUE;
     }
-    return CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, info);
+    return CreateProcessW(nullptr, launch->Command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, info);
 }
 
 /* copies a served class's reference out of the table, false if the class is not served. */
@@ -325,7 +404,7 @@ static BOOL find_class(REFCLSID clsid, BYTE *objref, ULONG *size)
     return found;
 }
 
-HRESULT OrpcClassGet(REFCLSID clsid, REFIID iid, void **object)
+HRESULT OrpcClassGet(REFCLSID clsid, DWORD context, REFIID iid, void **object)
 {
     HRESULT hr = table_open();
     if (FAILED(hr))
@@ -334,29 +413,69 @@ HRESULT OrpcClassGet(REFCLSID clsid, REFIID iid, void **object)
     ULONG size = 0;
     HANDLE process = nullptr;
     if (!find_class(clsid, objref, &size)) {
-        WCHAR command[MAX_PATH + 96];
-        if (!local_server_command(clsid, command, RTL_NUMBER_OF(command)))
+        CLASS_LAUNCH launch;
+        if (!launch_info(clsid, context, &launch))
             return REGDB_E_CLASSNOTREG;
+        /*
+         * one surrogate is started for an AppID even when two of its classes are asked for at once. a second caller
+         * waits on the first launch and then finds the class the host registered.
+         */
+        WCHAR gate_name[96] = L"Global\\MimeClassLaunch-";
+        SIZE_T gate_at = wcslen(gate_name);
+        if (launch.Surrogate)
+            OleFormatGuid(&launch.AppId, gate_name + gate_at);
+        else
+            OleFormatGuid(clsid, gate_name + gate_at);
+        HANDLE gate = CreateMutexW(nullptr, FALSE, gate_name);
+        if (gate)
+            WaitForSingleObject(gate, INFINITE);
+        if (find_class(clsid, objref, &size)) {
+            if (gate) {
+                ReleaseMutex(gate);
+                CloseHandle(gate);
+            }
+            goto unmarshal;
+        }
         PROCESS_INFORMATION info;
-        if (!start_server(clsid, command, &info))
+        if (!start_server(&launch, &info)) {
+            if (gate) {
+                ReleaseMutex(gate);
+                CloseHandle(gate);
+            }
             return LS_E_EXEC_FAILURE;
+        }
         CloseHandle(info.hThread);
         process = info.hProcess;
-        ULONGLONG end = GetTickCount64() + CLASS_START_TIMEOUT_MS;
-        BOOL got = FALSE;
-        while (!got && GetTickCount64() < end) {
-            Sleep(20);
-            got = find_class(clsid, objref, &size);
-            /* a server that exited before serving the class never will. */
-            if (!got && WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
-                got = find_class(clsid, objref, &size);
-                break;
+        ULONGLONG now = GetTickCount64(), deadline = now + CLASS_START_TIMEOUT_MS;
+        BOOL exited = FALSE;
+        BOOL got = find_class(clsid, objref, &size);
+        while (!got && now < deadline) {
+            DWORD poll = (DWORD)min(CLASS_POLL_MS, deadline - now);
+            if (exited) {
+                Sleep(poll);
+            } else {
+                DWORD wait = WaitForSingleObject(process, poll);
+                if (wait == WAIT_OBJECT_0) {
+                    exited = TRUE;
+                    /* The launch process can delegate registration to a child. */
+                    ULONGLONG grace_end = GetTickCount64() + CLASS_EXIT_GRACE_MS;
+                    deadline = min(deadline, grace_end);
+                } else if (wait != WAIT_TIMEOUT) {
+                    break;
+                }
             }
+            now = GetTickCount64();
+            got = find_class(clsid, objref, &size);
         }
         CloseHandle(process);
+        if (gate) {
+            ReleaseMutex(gate);
+            CloseHandle(gate);
+        }
         if (!got)
             return LS_E_EXEC_FAILURE;
     }
+unmarshal:
     IStream *stream;
     hr = CreateStreamOnHGlobal(nullptr, TRUE, &stream);
     if (FAILED(hr))
@@ -368,4 +487,126 @@ HRESULT OrpcClassGet(REFCLSID clsid, REFIID iid, void **object)
     hr = CoUnmarshalInterface(stream, iid, object);
     stream->lpVtbl->Release(stream);
     return hr;
+}
+
+/* ------------------------------------------------------------------ surrogate hosts */
+
+static BOOL default_text(HKEY key, WCHAR *out, DWORD chars)
+{
+    WCHAR raw[MAX_PATH];
+    DWORD type, bytes = sizeof(raw) - sizeof(WCHAR);
+    LSTATUS status = RegQueryValueExW(key, nullptr, nullptr, &type, (BYTE *)raw, &bytes);
+    if (status || (type != REG_SZ && type != REG_EXPAND_SZ) || bytes < sizeof(WCHAR))
+        return FALSE;
+    raw[bytes / sizeof(WCHAR)] = 0;
+    if (type == REG_EXPAND_SZ)
+        return ExpandEnvironmentStringsW(raw, out, chars) != 0 && out[0] != 0;
+    if (wcslen(raw) >= chars)
+        return FALSE;
+    wcscpy(out, raw);
+    return out[0] != 0;
+}
+
+typedef HRESULT(WINAPI *DLL_GET_CLASS_OBJECT)(REFCLSID, REFIID, void **);
+
+/* registers every class of the AppID in one view of the registry, each class once. */
+static ULONG register_appid_view(HKEY root, LPCWSTR classes_path, const WCHAR *appid, GUID *seen, ULONG seen_count)
+{
+    HKEY classes;
+    if (RegOpenKeyExW(root, classes_path, 0, KEY_READ, &classes))
+        return 0;
+    ULONG registered = 0;
+    for (DWORD index = 0;; index++) {
+        WCHAR name[64];
+        DWORD chars = RTL_NUMBER_OF(name);
+        if (RegEnumKeyExW(classes, index, name, &chars, nullptr, nullptr, nullptr, nullptr))
+            break;
+        CLSID clsid;
+        if (!OleParseGuid(name, &clsid))
+            continue;
+        BOOL duplicate = FALSE;
+        for (ULONG i = 0; i < seen_count && !duplicate; i++)
+            duplicate = IsEqualCLSID(&seen[i], &clsid);
+        if (duplicate)
+            continue;
+        WCHAR path[128], class_appid[64];
+        class_key_path(&clsid, path, RTL_NUMBER_OF(path));
+        if (!class_text(path, L"AppID", class_appid, RTL_NUMBER_OF(class_appid)) || _wcsicmp(class_appid, appid))
+            continue;
+        HKEY inproc;
+        if (OleOpenClassKey(&clsid, L"InprocServer32", KEY_READ, &inproc))
+            continue;
+        WCHAR dll[MAX_PATH];
+        BOOL has_dll = default_text(inproc, dll, RTL_NUMBER_OF(dll));
+        RegCloseKey(inproc);
+        if (!has_dll)
+            continue;
+        HMODULE module = LoadLibraryExW(dll, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!module)
+            continue;
+        DLL_GET_CLASS_OBJECT get = (DLL_GET_CLASS_OBJECT)(void *)GetProcAddress(module, "DllGetClassObject");
+        IClassFactory *factory = nullptr;
+        HRESULT hr = get ? get(&clsid, &IID_IClassFactory, (void **)&factory) : REGDB_E_CLASSNOTREG;
+        BOOL kept = FALSE;
+        if (SUCCEEDED(hr) && factory) {
+            DWORD cookie;
+            hr = CoRegisterClassObject(&clsid, (IUnknown *)factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &cookie);
+            if (SUCCEEDED(hr)) {
+                registered++;
+                seen[seen_count++] = clsid;
+                kept = TRUE;
+            }
+            factory->lpVtbl->Release(factory);
+        }
+        if (!kept)
+            FreeLibrary(module);
+    }
+    RegCloseKey(classes);
+    return registered;
+}
+
+static void write_surrogate_marker(const WCHAR *appid, ULONG classes)
+{
+    HKEY key;
+    RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MimeBatch9Rpcss", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
+                    nullptr);
+    if (key)
+        RegCloseKey(key);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MimeBatch9Rpcss\\Host", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
+                        nullptr))
+        return;
+    WCHAR path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    DWORD pid = GetCurrentProcessId(), bits = sizeof(void *) * 8, session = 0;
+    ProcessIdToSessionId(pid, &session);
+    RegSetValueExW(key, L"Path", 0, REG_SZ, (const BYTE *)path, (length + 1) * sizeof(WCHAR));
+    RegSetValueExW(key, L"Pid", 0, REG_DWORD, (const BYTE *)&pid, sizeof(pid));
+    RegSetValueExW(key, L"Bits", 0, REG_DWORD, (const BYTE *)&bits, sizeof(bits));
+    RegSetValueExW(key, L"Session", 0, REG_DWORD, (const BYTE *)&session, sizeof(session));
+    RegSetValueExW(key, L"Classes", 0, REG_DWORD, (const BYTE *)&classes, sizeof(classes));
+    RegSetValueExW(key, L"AppID", 0, REG_SZ, (const BYTE *)appid, (wcslen(appid) + 1) * sizeof(WCHAR));
+    RegCloseKey(key);
+}
+
+/*
+ * dllhost of the view of the AppID starts here. it loads the InprocServer32 of every class whose AppID names it and
+ * publishes their factories for the machine, so the first class starts the host and the later classes of the AppID find
+ * it as the same process.
+ */
+HRESULT WINAPI CoSurrogateRegisterAppId(LPCWSTR appid)
+{
+    if (!appid)
+        return E_INVALIDARG;
+    GUID parsed;
+    if (!OleParseGuid(appid, &parsed))
+        return E_INVALIDARG;
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
+        return hr;
+    GUID seen[128];
+    ULONG count = 0;
+    count += register_appid_view(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID", appid, seen, count);
+    count += register_appid_view(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes\\CLSID", appid, seen, count);
+    write_surrogate_marker(appid, count);
+    return count ? S_OK : REGDB_E_CLASSNOTREG;
 }

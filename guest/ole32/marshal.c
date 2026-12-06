@@ -146,7 +146,7 @@ static HRESULT STDMETHODCALLTYPE ftm_get_unmarshal_class(IMarshal *self, REFIID 
 {
     if (!clsid)
         return E_POINTER;
-    *clsid = context == MSHCTX_INPROC ? CLSID_InProcFreeMarshaler : CLSID_StdMarshal;
+    *clsid = context == MSHCTX_INPROC || context == MSHCTX_CROSSCTX ? CLSID_InProcFreeMarshaler : CLSID_StdMarshal;
     return S_OK;
 }
 
@@ -155,7 +155,7 @@ static HRESULT STDMETHODCALLTYPE ftm_get_marshal_size_max(IMarshal *self, REFIID
 {
     if (!size)
         return E_POINTER;
-    if (context != MSHCTX_INPROC) {
+    if (context != MSHCTX_INPROC && context != MSHCTX_CROSSCTX) {
         IUnknown *unknown = object ? object : ftm_from_marshal(self)->Outer;
         return OrpcMarshalSizeMax(size, iid, unknown, context, flags);
     }
@@ -167,7 +167,7 @@ static HRESULT STDMETHODCALLTYPE ftm_marshal_interface(IMarshal *self, IStream *
                                                        DWORD context, void *reserved, DWORD flags)
 {
     IUnknown *target = object ? object : ftm_from_marshal(self)->Outer;
-    if (context != MSHCTX_INPROC)
+    if (context != MSHCTX_INPROC && context != MSHCTX_CROSSCTX)
         return marshal_standard(stream, iid, target, context, flags);
     IUnknown *unknown;
     HRESULT hr = target->lpVtbl->QueryInterface(target, iid, (void **)&unknown);

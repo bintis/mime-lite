@@ -116,6 +116,16 @@ static void layout_adapter(LAYOUT *l, const IPH_SNAPSHOT *s, const IPH_ADAPTER *
         memcpy(name, a->name, strlen(a->name) + 1);
         out->AdapterName = name;
     }
+    if (a->dhcp_server[0] | a->dhcp_server[1] | a->dhcp_server[2] | a->dhcp_server[3]) {
+        SOCKADDR_IN *sa = take(l, (sizeof(*sa) + 7) & ~(SIZE_T)7, 8);
+        if (out && sa) {
+            SOCKADDR_INET full;
+            IphSockaddr(&full, AF_INET, a->dhcp_server, 0);
+            memcpy(sa, &full.Ipv4, sizeof(*sa));
+            out->Dhcpv4Server.lpSockaddr = (SOCKADDR *)sa;
+            out->Dhcpv4Server.iSockaddrLength = (INT)sizeof(*sa);
+        }
+    }
     if (!(flags & GAA_FLAG_SKIP_UNICAST)) {
         void **next = out ? (void **)&out->FirstUnicastAddress : nullptr;
         for (ULONG i = 0; i < a->address_count; i++) {
@@ -425,6 +435,13 @@ ULONG WINAPI GetAdaptersInfo(PIP_ADAPTER_INFO info, PULONG size)
             if (!last) {
                 address_string(&e->GatewayList, any4, broadcast4);
                 e->GatewayList.Context = 0;
+            }
+            if (memcmp(a->dhcp_server, any4, 4)) {
+                address_string(&e->DhcpServer, a->dhcp_server, broadcast4);
+                if (a->dhcp_obtained) {
+                    e->LeaseObtained = (LONGLONG)a->dhcp_obtained;
+                    e->LeaseExpires = (LONGLONG)(a->dhcp_obtained + a->dhcp_lease);
+                }
             }
         }
     }

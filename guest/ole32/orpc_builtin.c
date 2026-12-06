@@ -158,6 +158,7 @@ HRESULT STDMETHODCALLTYPE IStorage_EnumElements_Stub(IStorage *This, unsigned lo
 HRESULT OrpcBuiltinFactory(REFIID iid, IPSFactoryBuffer **factory)
 {
     if (SUCCEEDED(OleDelegateFactory(iid, factory))) return S_OK;
+    if (OrpcWinRtFactory(iid, factory)) return S_OK;
     if (!builtin(iid))
         return E_NOINTERFACE;
     return orpcbuiltin_DllGetClassObject(&orpcbuiltin_ProxyClsid, &IID_IPSFactoryBuffer, (void **)factory);

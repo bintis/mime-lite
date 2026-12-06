@@ -26,7 +26,7 @@ def phase(box,binary,name,files,args=()):
    wr=csv.writer(out,delimiter='\t');wr.writerow(['name','status','rc','duration_ms','binary_sha256','test_sha256'])
    for f in files:
     start=time.monotonic();log=name+'-'+f.stem+'.log'
-    admin=['--admin'] if f.stem.startswith(('batch9e-keyboard-foreground-contract-', 'batch9e-color-contract-', 'batch8e-io-','msi-component-catalog-','batch9c-registry-backup-','batch9c-registry-tags-','batch9c-dpapi-system-','batch9f-tdh-','batch9f-etw-','batch9-wave2-','batch9b-vbscript-', 'batch9d-actxprxy-contract-', 'batch9f-harderror-box-')) else []
+    admin=['--admin'] if f.stem.startswith(('batch9e-keyboard-foreground-contract-', 'batch9e-color-contract-', 'batch8e-io-','msi-component-catalog-','batch9c-registry-backup-','batch9c-registry-tags-','batch9c-dpapi-system-','batch9d-msi-contract-','batch9f-tdh-','batch9f-etw-','batch9f-web-diagnostics-','batch9-wave2-','batch9b-vbscript-', 'batch9d-actxprxy-contract-', 'batch9f-harderror-box-', 'batch9f-rpcss-contract-')) else []
     try:rc=call(box,binary,log,'run',*admin,f,*args)
     except subprocess.TimeoutExpired:rc=124
     lines=(box/log).read_text(errors='replace').splitlines()

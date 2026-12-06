@@ -39,6 +39,8 @@ HRESULT CbDesignModeFactory(REFIID riid, void **factory);
 
 /* apartment.c: factories a program registers for itself. */
 HRESULT CbRegisteredFactory(HSTRING class_id, REFIID riid, void **factory);
+/* apartment.c: factories a program registered with another process, reached through the class table. */
+HRESULT CbRemoteFactory(HSTRING class_id, REFIID riid, void **factory);
 /* apartment.c: in process classes of the registry. */
 HRESULT CbRegistryFactory(HSTRING class_id, REFIID riid, void **factory);
 

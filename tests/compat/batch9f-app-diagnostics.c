@@ -95,11 +95,37 @@ void mainCRTStartup(void) {
         rel(op);
       }
       void *w = 0;
+      /* Also test RequestInfoForPackageAsync (slot 8) and RequestInfoForAppAsync (slot 9) */
+      typedef HRESULT(STDMETHODCALLTYPE *REQ_STR)(void *, HSTRING, void **);
+      HSTRING pkg = 0, aumid = 0;
+      WindowsCreateString(L"Mime.NonExistent.Pkg", 20, &pkg);
+      WindowsCreateString(L"Mime.NonExistent!App", 20, &aumid);
+      op = 0;
+      check(CALL(f2, 8, REQ_STR)(f2, pkg, &op) == S_OK && op, "RequestInfoForPackageAsync succeeds");
+      if (op) {
+        list = 0;
+        check(CALL(op, 8, OBJ)(op, &list) == S_OK && list, "RequestInfoForPackageAsync returns vector");
+        rel(list);
+        rel(op);
+      }
+      op = 0;
+      check(CALL(f2, 10, REQ_STR)(f2, aumid, &op) == S_OK && op, "RequestInfoForAppAsync(aumid) succeeds");
+      if (op) {
+        list = 0;
+        check(CALL(op, 8, OBJ)(op, &list) == S_OK && list, "RequestInfoForAppAsync returns vector");
+        rel(list);
+        rel(op);
+      }
+      WindowsDeleteString(pkg);
+      WindowsDeleteString(aumid);
+
       check(CALL(f2, 6, OBJ)(f2, &w) == S_OK && w, "watcher creation");
       if (w) {
         UINT32 status = 99;
         check(CALL(w, 14, NUM)(w, &status) == S_OK && status == 0,
               "watcher initially created");
+        check(CALL(w, 16, ACTION)(w) == (HRESULT)0x8000000EL,
+              "stopping watcher before Start returns E_ILLEGAL_METHOD_CALL");
         HANDLER done = {vtbl, 1, TRUE, FALSE, 0},
                 stop = {vtbl, 1, FALSE, FALSE, 0};
         INT64 td = 0, ts = 0;
