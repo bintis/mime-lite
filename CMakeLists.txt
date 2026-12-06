@@ -628,7 +628,7 @@ set(MIME_DUAL_ENTRY_X64
     avrt.dll cfgmgr32.dll comctl32.dll comdlg32.dll coremessaging.dll credui.dll cryptnet.dll cryptui.dll
     d2d1.dll d3d10.dll d3d10_1.dll d3d10_1core.dll d3d10core.dll d3d11.dll d3d12.dll d3d9.dll d3dcompiler_47.dll
     dcomp.dll ddraw.dll dhcpcsvc.dll dinput.dll dinput8.dll dsound.dll dwmapi.dll dxgi.dll dxva2.dll esent.dll
-    explorerframe.dll fwpuclnt.dll gpapi.dll hid.dll mmdevapi.dll
+    explorerframe.dll fwpuclnt.dll gpapi.dll hid.dll imm32.dll mmdevapi.dll
     mpr.dll msacm32.dll msauddecmft.dll mscms.dll msctf.dll msftedit.dll msimg32.dll msmpeg2vdec.dll mswsock.dll ndfapi.dll netapi32.dll
     netutils.dll nlansp_c.dll normaliz.dll oleacc.dll oledlg.dll opengl32.dll pdh.dll psapi.dll riched20.dll rpcss.dll
     schannel.dll secur32.dll sensapi.dll setupapi.dll shfolder.dll srvcli.dll tbs.dll tdh.dll twinapi.appcore.dll

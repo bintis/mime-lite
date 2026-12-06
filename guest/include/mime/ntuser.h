@@ -874,6 +874,7 @@ enum {
     MIME_IME_TSF,
     MIME_IME_PENDING,
     MIME_IME_RESET,
+    MIME_IME_STATE, /* the input method context of a window changed: tell the host again. */
 };
 #define MIME_TSF_MESSAGE 0x0401
 W32KAPI ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buffer, ULONG size);

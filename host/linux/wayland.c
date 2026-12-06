@@ -191,6 +191,7 @@ static struct {
 
     struct zwp_text_input_v3 *text_input;
     MimeWlWindow *text_focus;
+    bool text_off; /* the guest's focus window takes no input method text. */
     bool has_preedit;
 
     struct wl_surface *cursor_surface;
@@ -1482,7 +1483,7 @@ void mime_wl_window_icon(MimeWlWindow *w, const uint8_t *pixels, int width, int 
 static void text_enable(void)
 {
     MimeWlWindow *w = g.text_focus;
-    if (!g.text_input || !w)
+    if (!g.text_input || !w || g.text_off)
         return;
     zwp_text_input_v3_enable(g.text_input);
     zwp_text_input_v3_set_content_type(g.text_input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
@@ -1575,6 +1576,26 @@ void mime_wl_window_text_area(MimeWlWindow *w, int x, int y, int width, int heig
         zwp_text_input_v3_set_cursor_rectangle(g.text_input, x, y, width, height);
         zwp_text_input_v3_commit(g.text_input);
     }
+}
+
+/*
+ * the guest's focus window takes input method text or not. when not, the input method is disabled, so the
+ * compositor sends the keys as wl_keyboard keys and not as text.
+ */
+void mime_wl_text_wanted(bool on)
+{
+    if (g.text_off == !on)
+        return;
+    g.text_off = !on;
+    if (!g.text_input || !g.text_focus)
+        return;
+    if (on) {
+        text_enable();
+    } else {
+        zwp_text_input_v3_disable(g.text_input);
+        zwp_text_input_v3_commit(g.text_input);
+    }
+    wl_display_flush(g.display);
 }
 
 /* the protocol resets the state of the input method when the input is enabled again. */

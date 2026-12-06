@@ -16,6 +16,8 @@ WINUSERAPI HANDLE WINAPI GetPropW(HWND hwnd, LPCWSTR name);
 WINUSERAPI HANDLE WINAPI RemovePropW(HWND hwnd, LPCWSTR name);
 WINUSERAPI DWORD WINAPI GetWindowThreadProcessId(HWND hwnd, LPDWORD pid);
 WINUSERAPI HWND WINAPI GetFocus(void);
+WINUSERAPI LRESULT WINAPI SendMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI BOOL WINAPI ScreenToClient(HWND hwnd, LPPOINT point);
 
 WINUSERAPI UINT WINAPI RegisterWindowMessageW(LPCWSTR name);
 
@@ -199,6 +201,7 @@ IMMAPI HIMC WINAPI ImmAssociateContext(HWND hwnd, HIMC himc)
     if ((!himc || owned_by_thread(himc)) && window_context(hwnd, &old) && old != himc)
         set_window_context(hwnd, himc);
     unlock();
+    NtUserMimeIme(MIME_IME_STATE, 0, 0, nullptr, 0);
     return old;
 }
 
@@ -240,6 +243,7 @@ IMMAPI BOOL WINAPI ImmAssociateContextEx(HWND hwnd, HIMC himc, DWORD flags)
             EnumChildWindows(hwnd, associate_child, (LPARAM)&a);
     }
     unlock();
+    NtUserMimeIme(MIME_IME_STATE, 0, 0, nullptr, 0);
     return ok;
 }
 
@@ -251,10 +255,56 @@ static BOOL own_context(HIMC himc)
     return ok;
 }
 
+static void report_area(const POINT *at, const RECT *exclude, LONG height);
+
+/*
+ * Asks the focus window for the text entry position via WM_IME_REQUEST, as Windows IME does for programs
+ * (such as Unity games) that never call ImmSetCompositionWindow or ImmSetCandidateWindow.
+ */
+#define MIME_WM_IME_REQUEST 0x0288
+#define MIME_IMR_COMPOSITIONWINDOW 0x0001
+#define MIME_IMR_CANDIDATEWINDOW 0x0002
+#define MIME_IMR_QUERYCHARPOSITION 0x0006
+typedef struct {
+    DWORD dwSize;
+    DWORD dwCharPos;
+    POINT pt;
+    UINT cLineHeight;
+    RECT rcDocument;
+} MIME_IMECHARPOSITION;
+
+static void query_ime_position(void)
+{
+    static BOOL busy; /* the window procedure may read the composition again. */
+    HWND focus = GetFocus();
+    if (busy || !focus)
+        return;
+    busy = TRUE;
+    MIME_IMECHARPOSITION cp = {sizeof(cp)};
+    if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_QUERYCHARPOSITION, (LPARAM)&cp)) {
+        POINT at = cp.pt;
+        ScreenToClient(focus, &at);
+        report_area(&at, nullptr, (LONG)cp.cLineHeight);
+    } else {
+        CANDIDATEFORM cd = {0};
+        COMPOSITIONFORM cf = {0};
+        if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_CANDIDATEWINDOW, (LPARAM)&cd) &&
+            (cd.dwStyle & (CFS_CANDIDATEPOS | CFS_EXCLUDE | CFS_POINT))) {
+            report_area(&cd.ptCurrentPos, (cd.dwStyle & CFS_EXCLUDE) ? &cd.rcArea : nullptr, 0);
+        } else if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_COMPOSITIONWINDOW, (LPARAM)&cf) &&
+                   cf.dwStyle != CFS_DEFAULT) {
+            report_area(&cf.ptCurrentPos, (cf.dwStyle & CFS_RECT) ? &cf.rcArea : nullptr, 0);
+        }
+    }
+    busy = FALSE;
+}
+
 IMMAPI LONG WINAPI ImmGetCompositionStringW(HIMC himc, DWORD index, LPVOID buffer, DWORD size)
 {
     if (!own_context(himc))
         return 0;
+    if (index == GCS_COMPSTR)
+        query_ime_position();
     return (LONG)NtUserMimeIme(MIME_IME_GET, index, 0, buffer, size);
 }
 

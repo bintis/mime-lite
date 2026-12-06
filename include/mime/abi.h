@@ -804,10 +804,15 @@ typedef struct MimeDragIcon {
 } MimeDragIcon;
 #define MIME_DRAG_ICON_MAX 512 /* pixels each way. */
 
-/* MIME_HC_IME_CONTROL probes host protocol support with 1 or 0, or ends composition. */
+/*
+ * MIME_HC_IME_CONTROL probes host protocol support with 1 or 0, or ends composition. MIME_IME_ENABLE takes 1 or 0 in
+ * place of the window: whether the guest's focus window takes input-method text. With 0 the host input method
+ * releases the keys, so programs that read raw key state (such as games using WASD) receive them.
+ */
 enum {
     MIME_IME_QUERY = 1,
     MIME_IME_CANCEL = 2,
+    MIME_IME_ENABLE = 3,
 };
 
 /* what the host pointer does over a window: as usual, kept in a rectangle, or locked to report motion alone. */

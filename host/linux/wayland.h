@@ -148,6 +148,7 @@ void mime_wl_window_icon(MimeWlWindow *w, const uint8_t *pixels, int width, int 
 /* where text is entered, for the popups of an input method. */
 void mime_wl_window_text_area(MimeWlWindow *w, int x, int y, int width, int height);
 void mime_wl_text_reset(void);
+void mime_wl_text_wanted(bool on);
 
 MimeWlWindow *mime_wl_keyboard_focus(void);
 MimeWlWindow *mime_wl_pointer_focus(void);

@@ -4,6 +4,7 @@
  * until the next event. text without composition becomes MIME_INPUT_CHAR.
  */
 #include "ui_internal.h"
+#include "wayland.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -189,6 +190,11 @@ static void cancel_main(void *arg)
         mime_ui_clear_composition(window);
 }
 
+static void enable_main(void *arg)
+{
+    mime_wl_text_wanted(arg != nullptr);
+}
+
 uint64_t mime_ui_ime_control(uint32_t op, uint32_t window, uint64_t *value)
 {
     *value = 0;
@@ -199,6 +205,11 @@ uint64_t mime_ui_ime_control(uint32_t op, uint32_t window, uint64_t *value)
     case MIME_IME_CANCEL:
         if (mime_ui_has_video())
             mime_ui_call_main(cancel_main, (void *)(uintptr_t)window);
+        return MIME_HC_STATUS_OK;
+    case MIME_IME_ENABLE:
+        mime_info("input method %s for the focus window", window ? "on" : "off");
+        if (mime_ui_has_video())
+            mime_ui_call_main(enable_main, (void *)(uintptr_t)(window != 0));
         return MIME_HC_STATUS_OK;
     }
     return MIME_HC_STATUS_INVALID;

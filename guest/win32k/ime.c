@@ -52,6 +52,7 @@ static struct {
     BOOLEAN Queried, Available;
     HWND AreaWindow;
     LONG Area[5];
+    BOOLEAN StateSent, StateOn; /* the last input method state given to the host. */
 } g_ime;
 
 static BOOLEAN available(void)
@@ -271,8 +272,26 @@ static void finish_composition(BOOLEAN complete)
  * a composition belongs to the focus window: when the focus moves elsewhere, or nowhere, it is completed where it
  * was. this is a guess at windows, where an input method completes it when its context is deactivated.
  */
+/*
+ * tells the host whether the focus window takes input method text. a window that ImmAssociateContext gave no
+ * context does not, as games do while no text box has the focus.
+ */
+static void report_state(void)
+{
+    if (!available())
+        return;
+    WND *w = target_window();
+    BOOLEAN on = !w || !ime_disabled(w);
+    if (g_ime.StateSent && g_ime.StateOn == on)
+        return;
+    g_ime.StateSent = TRUE;
+    g_ime.StateOn = on;
+    HalMimeHypercall(MIME_HC_IME_CONTROL, MIME_IME_ENABLE, on, 0, 0, 0, 0, nullptr);
+}
+
 void ImeFocusChanged(void)
 {
+    report_state();
     if (!g_ime.Composing)
         return;
     WND *w = WndLookup(g_ime.Window);
@@ -326,6 +345,10 @@ ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buffer, ULO
     switch (op) {
     case MIME_IME_AVAILABLE:
         result = available();
+        break;
+    case MIME_IME_STATE:
+        report_state();
+        result = 1;
         break;
     case MIME_IME_AREA: {
         LONG area[5];
