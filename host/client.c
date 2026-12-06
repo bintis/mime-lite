@@ -10,6 +10,9 @@
 #include <mime/abi.h>
 
 #include <errno.h>
+#ifdef __linux__
+#include <dirent.h>
+#endif
 #include <limits.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -182,6 +185,77 @@ static int machine_up(const MimePaths *paths, bool quiet)
     return r;
 }
 
+#ifdef __linux__
+static bool read_sysfs_text(const char *path, char *buf, size_t size)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, buf, size - 1);
+    close(fd);
+    if (n <= 0)
+        return false;
+    buf[n] = '\0';
+    return true;
+}
+
+static void write_sysfs_text(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    size_t len = strlen(text);
+    ssize_t wrote = write(fd, text, len);
+    (void)wrote;
+    close(fd);
+}
+
+/*
+ * apply safe, best-effort Linux gaming runtime defaults while still root:
+ * 1) switch discrete host amdgpu (>= 2 GiB VRAM, never a passthrough iGPU) from BOOTUP_DEFAULT to 3D_FULL_SCREEN;
+ * 2) accelerate khugepaged collapse so fragmented guest RAM recovers 2 MiB THP promptly.
+ */
+static void tune_host_gaming_runtime(void)
+{
+    DIR *dir = opendir("/sys/class/drm");
+    if (dir) {
+        struct dirent *de;
+        while ((de = readdir(dir)) != nullptr) {
+            if (strncmp(de->d_name, "card", 4) != 0 || de->d_name[4] < '0' || de->d_name[4] > '9' ||
+                strchr(de->d_name, '-') != nullptr)
+                continue;
+            char path[512];
+            char buf[4096];
+            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/uevent", de->d_name);
+            if (!read_sysfs_text(path, buf, sizeof(buf)))
+                continue;
+            if (!strstr(buf, "DRIVER=amdgpu") || strstr(buf, "PCI_SLOT_NAME=0000:0f:00.0"))
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/mem_info_vram_total", de->d_name);
+            if (!read_sysfs_text(path, buf, sizeof(buf)))
+                continue;
+            if (strtoull(buf, nullptr, 10) < (2ull << 30))
+                continue;
+            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/pp_power_profile_mode", de->d_name);
+            if (!read_sysfs_text(path, buf, sizeof(buf)))
+                continue;
+            if (strstr(buf, " 0 BOOTUP_DEFAULT*") && strstr(buf, " 1 3D_FULL_SCREEN"))
+                write_sysfs_text(path, "1\n");
+        }
+        closedir(dir);
+    }
+
+    char val[64];
+    const char *scan_path = "/sys/kernel/mm/transparent_hugepage/khugepaged/pages_to_scan";
+    if (read_sysfs_text(scan_path, val, sizeof(val)) && strtoull(val, nullptr, 10) < 32768ull)
+        write_sysfs_text(scan_path, "32768\n");
+
+    const char *sleep_path = "/sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs";
+    if (read_sysfs_text(sleep_path, val, sizeof(val)) && strtoull(val, nullptr, 10) > 1000ull)
+        write_sysfs_text(sleep_path, "1000\n");
+}
+#endif
+
 int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
 {
 #ifdef __linux__
@@ -194,6 +268,7 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
     (void)setrlimit(RLIMIT_NOFILE, &(struct rlimit){524288, 524288});
     (void)setrlimit(RLIMIT_NICE, &(struct rlimit){40, 40});
     (void)setrlimit(RLIMIT_MEMLOCK, &(struct rlimit){RLIM_INFINITY, RLIM_INFINITY});
+    tune_host_gaming_runtime();
     /* the guest shows this machine and nothing made up, so a machine that cannot be read is not started. */
     MimeFirmware *firmware = nullptr;
     size_t size = 0;

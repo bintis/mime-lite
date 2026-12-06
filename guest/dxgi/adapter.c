@@ -199,6 +199,21 @@ static UINT64 *reservation_of(const DxgiGpu *gpu, DXGI_MEMORY_SEGMENT_GROUP grou
     return &g_reservations[index][group];
 }
 
+static UINT64 vram_limit_bytes(void)
+{
+    WCHAR buf[32];
+    DWORD len = GetEnvironmentVariableW(L"MIME_VRAM_LIMIT_MB", buf, RTL_NUMBER_OF(buf));
+    if (!len || len >= RTL_NUMBER_OF(buf))
+        return 0;
+    UINT64 mb = 0;
+    for (DWORD i = 0; i < len; i++) {
+        if (buf[i] < L'0' || buf[i] > L'9')
+            return 0;
+        mb = mb * 10 + (UINT64)(buf[i] - L'0');
+    }
+    return mb ? (mb << 20) : 0;
+}
+
 /* budgets of vulkan's memory heaps, local being the gpu's own. */
 static void memory_info(const DxgiGpu *gpu, DXGI_MEMORY_SEGMENT_GROUP group, DXGI_QUERY_VIDEO_MEMORY_INFO *info)
 {
@@ -218,8 +233,22 @@ static void memory_info(const DxgiGpu *gpu, DXGI_MEMORY_SEGMENT_GROUP group, DXG
             if (local != (group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL))
                 continue;
             UINT64 size = memory.memoryProperties.memoryHeaps[i].size;
-            info->Budget += budget.heapBudget[i] ? budget.heapBudget[i] : size;
+            UINT64 heap_budget = budget.heapBudget[i] ? budget.heapBudget[i] : size;
+            if (!integrated && group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL) {
+                UINT64 margin = size / 10;
+                if (margin < (768ull << 20))
+                    margin = 768ull << 20;
+                heap_budget = heap_budget > margin ? heap_budget - margin : 0;
+                if (heap_budget < budget.heapUsage[i])
+                    heap_budget = budget.heapUsage[i];
+            }
+            info->Budget += heap_budget;
             info->CurrentUsage += budget.heapUsage[i];
+        }
+        if (!integrated && group == DXGI_MEMORY_SEGMENT_GROUP_LOCAL) {
+            UINT64 cap = vram_limit_bytes();
+            if (cap && info->Budget > cap)
+                info->Budget = cap > info->CurrentUsage ? cap : info->CurrentUsage;
         }
     }
     info->AvailableForReservation = info->Budget / 2;

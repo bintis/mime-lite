@@ -319,12 +319,10 @@ void KiSwapContext(PKTHREAD old, PKTHREAD next)
 static ULONG64 g_idle_poll_shortest, g_idle_poll_longest;
 
 /*
- * pause leaves the core to the other thread of it. the host counts the pauses that follow each other within
- * 128 cycles and, at 3000, takes the processor for one waiting on a lock, and looks for its holder to run
- * instead. rows of them with a gap between never get there.
+ * short pause bursts yield the SMT pipeline while letting KVM's pause-filter / halt-poll handle longer waits
+ * instead of burning host cycles in a guest RDTSC gap loop.
  */
-#define KI_IDLE_PAUSE_ROW 64
-#define KI_IDLE_PAUSE_GAP 512
+#define KI_IDLE_PAUSE_ROW 16
 
 FORCEINLINE BOOLEAN idle_work(PKPCR pcr, PKPRCB prcb)
 {
@@ -337,9 +335,18 @@ void KiIdleWait(void)
     PKPRCB prcb = pcr->CurrentPrcb;
     BOOLEAN mwaitx = HalBootInfo->idle_mwaitx != 0;
     if (!prcb->IdlePoll) {
-        g_idle_poll_shortest = HalBootInfo->timer_frequency / 80000; /* 12.5 microseconds */
-        /* 200 microseconds of spinning, a millisecond of mwaitx. */
-        g_idle_poll_longest = HalBootInfo->timer_frequency / (mwaitx ? 1000 : 5000);
+        if (mwaitx) {
+            g_idle_poll_shortest = HalBootInfo->timer_frequency / 80000; /* 12.5 microseconds */
+            g_idle_poll_longest = HalBootInfo->timer_frequency / 1000;   /* 1 millisecond of mwaitx */
+        } else {
+            /* host KVM already halt-polls up to halt_poll_ns; keep guest spin brief to avoid double-polling */
+            g_idle_poll_shortest = HalBootInfo->timer_frequency / 500000; /* 2 microseconds */
+            if (!g_idle_poll_shortest)
+                g_idle_poll_shortest = 1;
+            g_idle_poll_longest = HalBootInfo->timer_frequency / 64000;   /* ~15.6 microseconds */
+            if (g_idle_poll_longest < g_idle_poll_shortest)
+                g_idle_poll_longest = g_idle_poll_shortest;
+        }
         prcb->IdlePoll = g_idle_poll_shortest;
     }
     ULONG64 poll = prcb->IdlePoll;
@@ -353,12 +360,9 @@ void KiIdleWait(void)
     while (now - since < spin) {
         for (int i = 0; i < KI_IDLE_PAUSE_ROW && !idle_work(pcr, prcb); i++)
             __builtin_ia32_pause();
-        ULONG64 gap = HalReadCounter();
-        do
-            now = HalReadCounter();
-        while (now - gap < KI_IDLE_PAUSE_GAP && !idle_work(pcr, prcb));
         if (idle_work(pcr, prcb))
             break;
+        now = HalReadCounter();
     }
     __asm__ volatile("cli" ::: "memory");
     /*

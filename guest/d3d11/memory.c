@@ -38,6 +38,7 @@ struct D3dRingChunk {
     D3dAllocation alloc;
     VkDeviceSize head;
     UINT64 serial;
+    ULONGLONG idle_since;
     VkDescriptorSet table_set;
 };
 
@@ -198,26 +199,33 @@ static UINT sweep_blocks(D3dDevice *device, BOOL now)
 
 void D3dMemorySweep(D3dDevice *device, BOOL now)
 {
-    if (!now && GetTickCount64() - device->blocks_swept < SWEEP_MS)
+    ULONGLONG tick = GetTickCount64();
+    if (!now && tick - device->blocks_swept < SWEEP_MS)
         return;
-    if (now) {
-        /* ring chunks the gpu is done with go back to their blocks. */
-        UINT64 completed = D3dCompleted(device);
-        AcquireSRWLockExclusive(&device->ring_lock);
-        for (D3dRingChunk **link = &device->ring_chunks; *link;) {
-            D3dRingChunk *chunk = *link;
-            if (chunk->serial <= completed) {
+    /* ring chunks the gpu is done with go back to their blocks once idle (or immediately when now is set). */
+    UINT64 completed = D3dCompleted(device);
+    AcquireSRWLockExclusive(&device->ring_lock);
+    BOOL kept_warm = FALSE;
+    for (D3dRingChunk **link = &device->ring_chunks; *link;) {
+        D3dRingChunk *chunk = *link;
+        if (chunk->serial <= completed) {
+            if (!now && !kept_warm && chunk->alloc.size == RING_CHUNK_SIZE) {
+                kept_warm = TRUE;
+                link = &chunk->next;
+                continue;
+            }
+            if (now || (chunk->idle_since && tick - chunk->idle_since >= EMPTY_MS)) {
                 *link = chunk->next;
                 if (chunk->table_set)
                     device->vk.vkFreeDescriptorSets(device->vk.device, device->table_pool, 1, &chunk->table_set);
                 D3dFree(device, &chunk->alloc);
                 HeapFree(GetProcessHeap(), 0, chunk);
-            } else {
-                link = &chunk->next;
+                continue;
             }
         }
-        ReleaseSRWLockExclusive(&device->ring_lock);
+        link = &chunk->next;
     }
+    ReleaseSRWLockExclusive(&device->ring_lock);
     AcquireSRWLockExclusive(&device->memory_lock);
     sweep_blocks(device, now);
     ReleaseSRWLockExclusive(&device->memory_lock);
@@ -321,18 +329,61 @@ HRESULT D3dAllocBuffer(D3dDevice *device, D3dMemoryKind kind, VkDeviceSize size,
     return hr;
 }
 
+static HRESULT alloc_dedicated_image(D3dDevice *device, VkImage image, VkDeviceSize size, UINT allowed,
+                                     D3dAllocation *out)
+{
+    D3dVk *vk = &device->vk;
+    int type = pick_type(device, D3D_MEMORY_DEVICE, allowed);
+    if (type < 0)
+        return E_OUTOFMEMORY;
+    VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, image};
+    VkMemoryAllocateInfo info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicated, size, (UINT)type};
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (vk->vkAllocateMemory(vk->device, &info, nullptr, &memory) != VK_SUCCESS) {
+        D3dMemorySweep(device, TRUE);
+        if (vk->vkAllocateMemory(vk->device, &info, nullptr, &memory) != VK_SUCCESS) {
+            int other = system_type(device, allowed);
+            if (other < 0 || other == type)
+                return E_OUTOFMEMORY;
+            info.memoryTypeIndex = (UINT)other;
+            if (vk->vkAllocateMemory(vk->device, &info, nullptr, &memory) != VK_SUCCESS)
+                return E_OUTOFMEMORY;
+        }
+    }
+    if (vk->vkBindImageMemory(vk->device, image, memory, 0) != VK_SUCCESS) {
+        vk->vkFreeMemory(vk->device, memory, nullptr);
+        return E_OUTOFMEMORY;
+    }
+    memset(out, 0, sizeof(*out));
+    out->memory = memory;
+    out->size = size;
+    return S_OK;
+}
+
 HRESULT D3dAllocImage(D3dDevice *device, VkImage image, D3dAllocation *out)
 {
     D3dVk *vk = &device->vk;
-    VkMemoryRequirements req;
-    vk->vkGetImageMemoryRequirements(vk->device, image, &req);
-    int type = pick_type(device, D3D_MEMORY_DEVICE, req.memoryTypeBits);
+    VkMemoryDedicatedRequirements dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 req2 = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dedicated};
+    if (vk->vkGetImageMemoryRequirements2) {
+        VkImageMemoryRequirementsInfo2 req_info = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, image};
+        vk->vkGetImageMemoryRequirements2(vk->device, &req_info, &req2);
+    } else {
+        vk->vkGetImageMemoryRequirements(vk->device, image, &req2.memoryRequirements);
+    }
+    const VkMemoryRequirements *req = &req2.memoryRequirements;
+    if (dedicated.prefersDedicatedAllocation || dedicated.requiresDedicatedAllocation || req->size >= (4ull << 20)) {
+        HRESULT hr = alloc_dedicated_image(device, image, req->size, req->memoryTypeBits, out);
+        if (SUCCEEDED(hr) || dedicated.requiresDedicatedAllocation)
+            return hr;
+    }
+    int type = pick_type(device, D3D_MEMORY_DEVICE, req->memoryTypeBits);
     if (type < 0)
         return E_OUTOFMEMORY;
-    HRESULT hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)type, req.size, req.alignment, out);
+    HRESULT hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)type, req->size, req->alignment, out);
     int other;
-    if (FAILED(hr) && (other = system_type(device, req.memoryTypeBits)) >= 0 && other != type)
-        hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)other, req.size, req.alignment, out);
+    if (FAILED(hr) && (other = system_type(device, req->memoryTypeBits)) >= 0 && other != type)
+        hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)other, req->size, req->alignment, out);
     if (FAILED(hr))
         return hr;
     if (vk->vkBindImageMemory(vk->device, image, out->memory, out->offset) != VK_SUCCESS) {
@@ -376,6 +427,7 @@ HRESULT D3dAllocImageShared(D3dDevice *device, VkImage image, UINT64 import_id, 
         vk->vkFreeMemory(vk->device, memory, nullptr);
         return E_OUTOFMEMORY;
     }
+    device->has_shared_resources = TRUE;
     memset(out, 0, sizeof(*out));
     out->memory = memory;
     out->size = size;
@@ -386,7 +438,7 @@ HRESULT D3dAllocImageShared(D3dDevice *device, VkImage image, UINT64 import_id, 
 void D3dFree(D3dDevice *device, D3dAllocation *alloc)
 {
     if (!alloc->block) {
-        /* dedicated memory of a shared image. */
+        /* dedicated memory of a shared or large/dedicated image. */
         if (alloc->memory) {
             device->vk.vkFreeMemory(device->vk.device, alloc->memory, nullptr);
             memset(alloc, 0, sizeof(*alloc));
@@ -438,6 +490,7 @@ static D3dRingChunk *ring_chunk(D3dDevice *device, VkDeviceSize size)
             *link = chunk->next;
             chunk->next = nullptr;
             chunk->head = 0;
+            chunk->idle_since = 0;
             return chunk;
         }
     }
@@ -459,6 +512,7 @@ BOOL D3dRingAlloc(D3dDevice *device, VkDeviceSize size, VkDeviceSize align, D3dR
         if (chunk) {
             /* reusable once what is recorded now has run. */
             chunk->serial = device->next_serial;
+            chunk->idle_since = GetTickCount64();
             chunk->next = device->ring_chunks;
             device->ring_chunks = chunk;
         }
@@ -612,6 +666,7 @@ void D3dRingChunkRelease(D3dDevice *device, D3dRingChunk *chunk, UINT64 serial)
 {
     AcquireSRWLockExclusive(&device->ring_lock);
     chunk->serial = serial;
+    chunk->idle_since = GetTickCount64();
     chunk->next = device->ring_chunks;
     device->ring_chunks = chunk;
     ReleaseSRWLockExclusive(&device->ring_lock);

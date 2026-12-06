@@ -64,6 +64,21 @@ static void identify(const VkPhysicalDeviceProperties *p, DXGI_ADAPTER_DESC3 *de
     desc->SubSysId = 0;
 }
 
+static UINT64 vram_limit_bytes(void)
+{
+    WCHAR buf[32];
+    DWORD len = GetEnvironmentVariableW(L"MIME_VRAM_LIMIT_MB", buf, RTL_NUMBER_OF(buf));
+    if (!len || len >= RTL_NUMBER_OF(buf))
+        return 0;
+    UINT64 mb = 0;
+    for (DWORD i = 0; i < len; i++) {
+        if (buf[i] < L'0' || buf[i] > L'9')
+            return 0;
+        mb = mb * 10 + (UINT64)(buf[i] - L'0');
+    }
+    return mb ? (mb << 20) : 0;
+}
+
 static void describe(DxgiGpu *gpu, UINT index)
 {
     DXGI_ADAPTER_DESC3 *desc = &gpu->desc;
@@ -80,6 +95,15 @@ static void describe(DxgiGpu *gpu, UINT index)
     if (gpu->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
         desc->SharedSystemMemory += desc->DedicatedVideoMemory;
         desc->DedicatedVideoMemory = 128 << 20;
+    } else if (gpu->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        UINT64 margin = (UINT64)desc->DedicatedVideoMemory / 10;
+        if (margin < (768ull << 20))
+            margin = 768ull << 20;
+        if (desc->DedicatedVideoMemory > margin * 2)
+            desc->DedicatedVideoMemory -= (SIZE_T)margin;
+        UINT64 cap = vram_limit_bytes();
+        if (cap && desc->DedicatedVideoMemory > cap)
+            desc->DedicatedVideoMemory = (SIZE_T)cap;
     }
     /* windows gives every adapter half of the physical memory as its shared segment, whatever the driver could map. */
     MEMORYSTATUSEX status = {sizeof(status)};

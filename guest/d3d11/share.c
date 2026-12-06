@@ -60,6 +60,7 @@ static LUID adapter_luid(D3dDevice *device)
 
 void D3dShareDescribe(D3dResource *r, const VkImageCreateInfo *info, UINT type_index, UINT64 memory_size)
 {
+    r->child.device->has_shared_resources = TRUE;
     MimeShareBlob *b = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*b));
     if (!b)
         return;
@@ -141,6 +142,7 @@ HRESULT D3dShareHandle(D3dResource *r, BOOL nt, const SECURITY_ATTRIBUTES *attri
     ReleaseSRWLockExclusive(&r->share_lock);
     if (FAILED(hr))
         return hr;
+    r->child.device->has_shared_resources = TRUE;
     if (!nt) {
         *out = MimeLegacyHandle(r->share.legacy);
         return r->share.legacy ? S_OK : E_INVALIDARG;
@@ -213,6 +215,7 @@ HRESULT D3dShareOpen(D3dDevice *device, HANDLE handle, BOOL nt, REFIID riid, voi
         CloseHandle(own);
     if (FAILED(hr))
         return hr;
+    device->has_shared_resources = TRUE;
     D3D11_TEXTURE2D_DESC1 desc;
     LUID luid = adapter_luid(device);
     if (size != sizeof(blob) || !describe_texture(&blob, &desc) || blob.adapter.LowPart != luid.LowPart ||
@@ -629,6 +632,8 @@ HRESULT D3dCreateFence(D3dDevice *device, UINT64 value, D3D11_FENCE_FLAG flags, 
     HRESULT hr = create_fence(device, value, flags, &f);
     if (FAILED(hr))
         return hr;
+    if (flags & D3D11_FENCE_FLAG_SHARED)
+        device->has_shared_resources = TRUE;
     hr = f->iface.lpVtbl->QueryInterface(&f->iface, riid, out);
     f->iface.lpVtbl->Release(&f->iface);
     return hr;
@@ -643,6 +648,7 @@ HRESULT D3dOpenSharedFence(D3dDevice *device, HANDLE handle, REFIID riid, void *
     HRESULT hr = MimeShareOpen(handle, MIME_GFXSHARE_SYNC, &own, &blob, sizeof(blob), &size);
     if (FAILED(hr))
         return hr;
+    device->has_shared_resources = TRUE;
     if (size != sizeof(blob) || blob.magic != MIME_SHARE_MAGIC || blob.kind != MIME_SHARE_FENCE) {
         MimeShareClose(&own);
         return E_INVALIDARG;

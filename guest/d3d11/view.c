@@ -487,12 +487,16 @@ void D3dViewRefresh(D3dView *view)
     if (view->buffer_version == r->buf.version)
         return;
     D3dDevice *device = view->child.device;
-    D3dDefer(device, device->next_serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)view->buffer_view);
-    D3dHeapFree(device, view->heap_kind, view->heap_index);
-    view->buffer_view = VK_NULL_HANDLE;
-    view->heap_index = D3dHeapAlloc(device, view->heap_kind);
-    if (view->heap_index)
-        buffer_view(device, view);
+    AcquireSRWLockExclusive(&device->realize_lock);
+    if (view->buffer_version != r->buf.version) {
+        D3dDefer(device, device->next_serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)view->buffer_view);
+        D3dHeapFree(device, view->heap_kind, view->heap_index);
+        view->buffer_view = VK_NULL_HANDLE;
+        view->heap_index = D3dHeapAlloc(device, view->heap_kind);
+        if (view->heap_index)
+            buffer_view(device, view);
+    }
+    ReleaseSRWLockExclusive(&device->realize_lock);
 }
 
 /* raw and structured views read 4 byte words. */

@@ -835,6 +835,139 @@ static UINT full_mips(UINT width, UINT height, UINT depth)
     return mips;
 }
 
+/*
+ * enumerate the exact Vulkan view formats a mutable D3D11 texture can legally alias so the host driver (e.g. RADV)
+ * can preserve DCC / fast-clear compression instead of assuming arbitrary format reinterpretation.
+ */
+static UINT fill_view_formats(DXGI_FORMAT dxgi_fmt, VkFormat vk_format, const D3dFormat *f, BOOL depth_format,
+                              VkImageAspectFlags aspect, VkFormat out[8])
+{
+    UINT n = 0;
+#define ADD(fmt) (out[n++] = (fmt))
+    switch (dxgi_fmt) {
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+        ADD(VK_FORMAT_B8G8R8A8_UNORM);
+        ADD(VK_FORMAT_B8G8R8A8_SRGB);
+        break;
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        ADD(VK_FORMAT_R8G8B8A8_UNORM);
+        ADD(VK_FORMAT_R8G8B8A8_SRGB);
+        ADD(VK_FORMAT_R8G8B8A8_UINT);
+        ADD(VK_FORMAT_R8G8B8A8_SNORM);
+        ADD(VK_FORMAT_R8G8B8A8_SINT);
+        break;
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        ADD(VK_FORMAT_R8G8B8A8_UNORM);
+        ADD(VK_FORMAT_R8G8B8A8_SRGB);
+        break;
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        ADD(VK_FORMAT_R16G16B16A16_SFLOAT);
+        ADD(VK_FORMAT_R16G16B16A16_UNORM);
+        ADD(VK_FORMAT_R16G16B16A16_UINT);
+        ADD(VK_FORMAT_R16G16B16A16_SNORM);
+        ADD(VK_FORMAT_R16G16B16A16_SINT);
+        break;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        ADD(VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+        ADD(VK_FORMAT_A2B10G10R10_UINT_PACK32);
+        break;
+    case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+        ADD(VK_FORMAT_R32G32B32A32_SFLOAT);
+        ADD(VK_FORMAT_R32G32B32A32_UINT);
+        ADD(VK_FORMAT_R32G32B32A32_SINT);
+        break;
+    case DXGI_FORMAT_R32G32_TYPELESS:
+        ADD(VK_FORMAT_R32G32_SFLOAT);
+        ADD(VK_FORMAT_R32G32_UINT);
+        ADD(VK_FORMAT_R32G32_SINT);
+        break;
+    case DXGI_FORMAT_R16G16_TYPELESS:
+        ADD(VK_FORMAT_R16G16_SFLOAT);
+        ADD(VK_FORMAT_R16G16_UNORM);
+        ADD(VK_FORMAT_R16G16_UINT);
+        ADD(VK_FORMAT_R16G16_SNORM);
+        ADD(VK_FORMAT_R16G16_SINT);
+        break;
+    case DXGI_FORMAT_R8G8_TYPELESS:
+        ADD(VK_FORMAT_R8G8_UNORM);
+        ADD(VK_FORMAT_R8G8_UINT);
+        ADD(VK_FORMAT_R8G8_SNORM);
+        ADD(VK_FORMAT_R8G8_SINT);
+        break;
+    case DXGI_FORMAT_R8_TYPELESS:
+        ADD(VK_FORMAT_R8_UNORM);
+        ADD(VK_FORMAT_R8_UINT);
+        ADD(VK_FORMAT_R8_SNORM);
+        ADD(VK_FORMAT_R8_SINT);
+        break;
+    case DXGI_FORMAT_R32_TYPELESS:
+        if (!depth_format && !(aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+            ADD(VK_FORMAT_R32_SFLOAT);
+            ADD(VK_FORMAT_R32_UINT);
+            ADD(VK_FORMAT_R32_SINT);
+        }
+        break;
+    case DXGI_FORMAT_R16_TYPELESS:
+        if (!depth_format && !(aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+            ADD(VK_FORMAT_R16_SFLOAT);
+            ADD(VK_FORMAT_R16_UNORM);
+            ADD(VK_FORMAT_R16_UINT);
+            ADD(VK_FORMAT_R16_SNORM);
+            ADD(VK_FORMAT_R16_SINT);
+        }
+        break;
+    case DXGI_FORMAT_BC1_TYPELESS:
+    case DXGI_FORMAT_BC1_UNORM:
+    case DXGI_FORMAT_BC1_UNORM_SRGB:
+        ADD(VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC1_RGBA_SRGB_BLOCK);
+        break;
+    case DXGI_FORMAT_BC2_TYPELESS:
+    case DXGI_FORMAT_BC2_UNORM:
+    case DXGI_FORMAT_BC2_UNORM_SRGB:
+        ADD(VK_FORMAT_BC2_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC2_SRGB_BLOCK);
+        break;
+    case DXGI_FORMAT_BC3_TYPELESS:
+    case DXGI_FORMAT_BC3_UNORM:
+    case DXGI_FORMAT_BC3_UNORM_SRGB:
+        ADD(VK_FORMAT_BC3_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC3_SRGB_BLOCK);
+        break;
+    case DXGI_FORMAT_BC4_TYPELESS:
+        ADD(VK_FORMAT_BC4_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC4_SNORM_BLOCK);
+        break;
+    case DXGI_FORMAT_BC5_TYPELESS:
+        ADD(VK_FORMAT_BC5_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC5_SNORM_BLOCK);
+        break;
+    case DXGI_FORMAT_BC6H_TYPELESS:
+        ADD(VK_FORMAT_BC6H_UFLOAT_BLOCK);
+        ADD(VK_FORMAT_BC6H_SFLOAT_BLOCK);
+        break;
+    case DXGI_FORMAT_BC7_TYPELESS:
+    case DXGI_FORMAT_BC7_UNORM:
+    case DXGI_FORMAT_BC7_UNORM_SRGB:
+        ADD(VK_FORMAT_BC7_UNORM_BLOCK);
+        ADD(VK_FORMAT_BC7_SRGB_BLOCK);
+        break;
+    default:
+        if (!(f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_PLANAR)) && !depth_format &&
+            !(aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)))
+            ADD(vk_format);
+        break;
+    }
+#undef ADD
+    return n;
+}
+
 /* the image of a texture, its memory, and its first layout. */
 static HRESULT make_image(D3dDevice *device, D3dResource *r, const D3dImport *import, BOOL zero)
 {
@@ -857,9 +990,14 @@ static HRESULT make_image(D3dDevice *device, D3dResource *r, const D3dImport *im
     info.samples = samples;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = D3dImageUsage(bind, misc, usage);
-    /* the video processor samples these whatever the program bound. */
-    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && !(info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) &&
-        ((f->flags & D3D_FORMAT_PLANAR) || (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DECODER)))) {
+    /* the video processor only samples video-compatible surfaces when SRV was not requested. */
+    BOOL video_compat = (f->flags & D3D_FORMAT_PLANAR) || (bind & D3D11_BIND_DECODER) ||
+                        ((bind & D3D11_BIND_RENDER_TARGET) &&
+                         (vk_format == VK_FORMAT_B8G8R8A8_UNORM || vk_format == VK_FORMAT_B8G8R8A8_SRGB ||
+                          vk_format == VK_FORMAT_R8G8B8A8_UNORM || vk_format == VK_FORMAT_R8G8B8A8_SRGB ||
+                          vk_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                          vk_format == VK_FORMAT_R16G16B16A16_SFLOAT));
+    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && !(info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && video_compat) {
         VkFormatProperties fp;
         device->vk.vkGetPhysicalDeviceFormatProperties(device->vk.physical, vk_format, &fp);
         if ((f->flags & D3D_FORMAT_PLANAR) || (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
@@ -869,24 +1007,13 @@ static HRESULT make_image(D3dDevice *device, D3dResource *r, const D3dImport *im
     }
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if ((f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) || (bind & D3D11_BIND_RENDER_TARGET))
+    BOOL rt_srgb_pair = (bind & D3D11_BIND_RENDER_TARGET) &&
+                        (r->tex.format == DXGI_FORMAT_B8G8R8A8_UNORM || r->tex.format == DXGI_FORMAT_R8G8B8A8_UNORM);
+    if ((f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) || rt_srgb_pair)
         info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
-    /*
-     * the formats of the views it may get, where direct3d leaves few: the two of a bgra texture, typeless or not,
-     * and its own for one that is mutable only for being a render target, with the srgb one a swap chain's
-     * buffer also takes. a host may store an image whose views all read its texels the same way better.
-     */
-    VkFormat view_formats[2];
+    VkFormat view_formats[8];
     VkImageFormatListCreateInfo views = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, nullptr, 0, view_formats};
-    if (vk_format == VK_FORMAT_B8G8R8A8_UNORM || vk_format == VK_FORMAT_B8G8R8A8_SRGB) {
-        view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_UNORM;
-        view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_SRGB;
-    } else if (!(f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) &&
-               !(r->tex.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
-        view_formats[views.viewFormatCount++] = vk_format;
-        if (vk_format == VK_FORMAT_R8G8B8A8_UNORM)
-            view_formats[views.viewFormatCount++] = VK_FORMAT_R8G8B8A8_SRGB;
-    }
+    views.viewFormatCount = fill_view_formats(r->tex.format, vk_format, f, depth_format, r->tex.aspect, view_formats);
     if ((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) && views.viewFormatCount && !shared)
         info.pNext = &views;
     if ((misc & D3D11_RESOURCE_MISC_TEXTURECUBE) && layers >= 6)

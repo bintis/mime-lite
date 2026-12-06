@@ -135,6 +135,9 @@ static void identity(PCWSTR computer, PCWSTR user, PCWSTR sid)
     PCWSTR tcpip = L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters";
     set_sz(tcpip, L"Hostname", REG_SZ, computer);
     set_sz(tcpip, L"NV Hostname", REG_SZ, computer);
+    set_sz(tcpip, L"SearchList", REG_SZ, L"");
+    open_key(L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces");
+    open_key(L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces");
 
     WCHAR key[160] = {}, profile[96] = {};
     _snwprintf(key, RTL_NUMBER_OF(key) - 1, NT_CURRENT_VERSION L"\\ProfileList\\%ls", sid);

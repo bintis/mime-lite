@@ -132,11 +132,66 @@ uint64_t mime_vm_default_ram(void)
     return MIME_ALIGN_DOWN(MIME_MIN(mem, MIME_VMM_MAX_RAM), 2ull << 20);
 }
 
-/* every processor the machine may run on, up to the 64 of the guest's one processor group. */
+static bool read_cpu_topology_id(int cpu, const char *file, int *out)
+{
+    char path[128];
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/%s", cpu, file);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    int val = 0;
+    bool ok = fscanf(f, "%d", &val) == 1;
+    fclose(f);
+    if (ok)
+        *out = val;
+    return ok;
+}
+
+/*
+ * match physical CPU cores by default (avoiding SMT vCPU overcommit against host Vulkan/compositor threads
+ * that causes guest kernel lock-holder preemption). MIME_VCPUS overrides when explicitly set.
+ */
 static uint32_t host_cpu_count(void)
 {
+    const char *env = getenv("MIME_VCPUS");
+    if (env && *env) {
+        char *end = nullptr;
+        long v = strtol(env, &end, 10);
+        if (end != env && *end == '\0' && v >= 1)
+            return (uint32_t)MIME_MIN((uint64_t)v, MIME_VMM_MAX_VCPUS);
+    }
     cpu_set_t set;
-    long n = sched_getaffinity(0, sizeof(set), &set) == 0 ? CPU_COUNT(&set) : sysconf(_SC_NPROCESSORS_ONLN);
+    bool have_affinity = sched_getaffinity(0, sizeof(set), &set) == 0;
+    if (have_affinity) {
+        struct {
+            int pkg;
+            int core;
+        } cores[MIME_VMM_MAX_VCPUS];
+        uint32_t physical = 0;
+        for (int cpu = 0; cpu < CPU_SETSIZE && physical < MIME_VMM_MAX_VCPUS; cpu++) {
+            if (!CPU_ISSET(cpu, &set))
+                continue;
+            int pkg = 0, core = 0;
+            if (!read_cpu_topology_id(cpu, "physical_package_id", &pkg) ||
+                !read_cpu_topology_id(cpu, "core_id", &core))
+                continue;
+            bool seen = false;
+            for (uint32_t i = 0; i < physical; i++) {
+                if (cores[i].pkg == pkg && cores[i].core == core) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                cores[physical].pkg = pkg;
+                cores[physical].core = core;
+                physical++;
+            }
+        }
+        if (physical > 0)
+            return physical;
+    }
+    long n = have_affinity ? CPU_COUNT(&set) : sysconf(_SC_NPROCESSORS_ONLN);
     if (n < 1)
         n = 1;
     return (uint32_t)MIME_MIN((uint64_t)n, MIME_VMM_MAX_VCPUS);

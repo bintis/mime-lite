@@ -431,27 +431,32 @@ VkCommandBuffer D3dContextCommands(D3dContext *c, BOOL transfer)
     return c->cmd->buffer;
 }
 
+static VkCommandBuffer finish_commands(D3dContext *c)
+{
+    D3dDevice *device = c->child.device;
+    D3dContextFlushClears(c);
+    if (!c->cmd)
+        return VK_NULL_HANDLE;
+    end_rendering(c);
+    D3dQueriesClose(c, c->cmd->buffer);
+    /*
+     * only the processor reads the results, once the submission is done, so their copies wait for its end: one
+     * between two render pass instances keeps a tile based gpu from drawing them as one.
+     */
+    D3dQueriesCopy(c, c->cmd->buffer);
+    D3dBarrier(c->cmd->buffer, device);
+    c->pending_barrier = FALSE;
+    c->barrier_src_stages = 0;
+    c->barrier_src_access = 0;
+    device->vk.vkEndCommandBuffer(c->cmd->buffer);
+    return c->cmd->buffer;
+}
+
 /* returns the serial the submission signals. */
 UINT64 D3dContextSubmit(D3dContext *c, const VkSemaphoreSubmitInfo *wait, const VkSemaphoreSubmitInfo *signal)
 {
     D3dDevice *device = c->child.device;
-    D3dContextFlushClears(c);
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    if (c->cmd) {
-        end_rendering(c);
-        D3dQueriesClose(c, c->cmd->buffer);
-        /*
-         * only the processor reads the results, once the submission is done, so their copies wait for its end: one
-         * between two render pass instances keeps a tile based gpu from drawing them as one.
-         */
-        D3dQueriesCopy(c, c->cmd->buffer);
-        D3dBarrier(c->cmd->buffer, device);
-        c->pending_barrier = FALSE;
-        c->barrier_src_stages = 0;
-        c->barrier_src_access = 0;
-        device->vk.vkEndCommandBuffer(c->cmd->buffer);
-        cmd = c->cmd->buffer;
-    }
+    VkCommandBuffer cmd = finish_commands(c);
     UINT64 serial = D3dSubmit(device, cmd, wait, signal);
     if (c->cmd) {
         c->cmd->serial = serial;
@@ -2352,8 +2357,8 @@ static const ID3D11CommandListVtbl list_vtbl = {
 static void clear_state(D3dContext *c);
 
 /*
- * submits what the immediate context recorded so far, then the list's
- * command buffer, whose serial the list's resources take.
+ * submits what the immediate context recorded so far together with the list's
+ * command buffer in a single queue submission, whose serial both take.
  */
 static void STDMETHODCALLTYPE execute_command_list(ID3D11DeviceContext4 *iface, ID3D11CommandList *iface_list,
                                                    BOOL restore)
@@ -2365,8 +2370,12 @@ static void STDMETHODCALLTYPE execute_command_list(ID3D11DeviceContext4 *iface, 
     D3dCommandList *list = list_impl(iface_list);
     if (c->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
         return;
-    D3dContextFlush(c);
-    UINT64 serial = D3dSubmit(c->child.device, list->cmd, nullptr, nullptr);
+    VkCommandBuffer prev = finish_commands(c);
+    UINT64 serial = D3dSubmit2(c->child.device, prev, list->cmd, nullptr, nullptr);
+    if (c->cmd) {
+        c->cmd->serial = serial;
+        c->cmd = nullptr;
+    }
     list->last_serial = serial;
     for (UINT i = 0; i < list->resource_count; i++)
         if (list->resources[i]->last_use < serial)
@@ -2428,9 +2437,25 @@ static void STDMETHODCALLTYPE context_clear_state(ID3D11DeviceContext4 *iface) {
     clear_state(impl(iface));
 }
 
-static void STDMETHODCALLTYPE flush(ID3D11DeviceContext4 *iface) {
+static BOOL strict_flush_enabled(void)
+{
+    static LONG state = 0;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        s = GetEnvironmentVariableW(L"MIME_STRICT_FLUSH", nullptr, 0) > 0 ? 1 : -1;
+        InterlockedExchange(&state, s);
+    }
+    return s > 0;
+}
+
+static void STDMETHODCALLTYPE flush(ID3D11DeviceContext4 *iface)
+{
     D3D_SYNC(impl(iface));
-    D3dContextFlush(impl(iface));
+    D3dContext *c = impl(iface);
+    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE && !strict_flush_enabled() &&
+        !c->child.device->has_shared_resources && !c->query_copy_count)
+        return;
+    D3dContextFlush(c);
 }
 
 static D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE get_type(ID3D11DeviceContext4 *iface) { return impl(iface)->type; }

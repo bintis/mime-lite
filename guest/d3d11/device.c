@@ -97,19 +97,21 @@ void D3dWaitSerial(D3dDevice *device, UINT64 serial)
     }
 }
 
-/* submits the init commands, then cmd if any. returns the serial the submission signals. */
-UINT64 D3dSubmit(D3dDevice *device, VkCommandBuffer cmd, const VkSemaphoreSubmitInfo *wait,
-                 const VkSemaphoreSubmitInfo *signal)
+/* submits the init commands, then cmd0 and cmd1 if any. returns the serial the submission signals. */
+UINT64 D3dSubmit2(D3dDevice *device, VkCommandBuffer cmd0, VkCommandBuffer cmd1,
+                  const VkSemaphoreSubmitInfo *wait, const VkSemaphoreSubmitInfo *signal)
 {
     VkCommandBuffer init = D3dTakeInitCommands(device);
     AcquireSRWLockExclusive(device->queue_lock);
     UINT64 serial = device->next_serial;
-    VkCommandBufferSubmitInfo buffers[2];
+    VkCommandBufferSubmitInfo buffers[3];
     UINT count = 0;
     if (init)
         buffers[count++] = (VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, init};
-    if (cmd)
-        buffers[count++] = (VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, cmd};
+    if (cmd0)
+        buffers[count++] = (VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, cmd0};
+    if (cmd1)
+        buffers[count++] = (VkCommandBufferSubmitInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, cmd1};
     VkSemaphoreSubmitInfo signals[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
     signals[0].semaphore = device->timeline;
     signals[0].value = serial;
@@ -151,6 +153,13 @@ UINT64 D3dSubmit(D3dDevice *device, VkCommandBuffer cmd, const VkSemaphoreSubmit
     if (init)
         D3dInitDone(device);
     return serial;
+}
+
+/* submits the init commands, then cmd if any. returns the serial the submission signals. */
+UINT64 D3dSubmit(D3dDevice *device, VkCommandBuffer cmd, const VkSemaphoreSubmitInfo *wait,
+                 const VkSemaphoreSubmitInfo *signal)
+{
+    return D3dSubmit2(device, cmd, VK_NULL_HANDLE, wait, signal);
 }
 
 /* the next submission waits for the fence to reach the value. a full wait list is submitted first. */
@@ -286,6 +295,7 @@ static HRESULT acquire_vulkan_device(D3dDevice *device, IDXGIAdapter *adapter, c
     COPY(has_null_descriptor);
     COPY(inf_nan_widths);
     COPY(has_video);
+    COPY(has_unified_layouts);
     COPY(has_vrs);
     COPY(has_conservative);
     COPY(has_mesh);
@@ -1013,6 +1023,7 @@ static HRESULT STDMETHODCALLTYPE device_check_feature_support(ID3D11Device5 *ifa
     case D3D11_FEATURE_THREADING: {
         EXPECT(D3D11_FEATURE_DATA_THREADING);
         out->DriverConcurrentCreates = TRUE;
+        out->DriverCommandLists = GetEnvironmentVariableW(L"MIME_NO_COMMAND_LISTS", nullptr, 0) == 0;
         return S_OK;
     }
     case D3D11_FEATURE_DOUBLES: {

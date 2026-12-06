@@ -557,6 +557,51 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
     return device->removed != S_OK ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
 }
 
+static BOOL is_background_helper_process(void)
+{
+    static LONG state = 0;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        WCHAR path[MAX_PATH];
+        DWORD len = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+        const WCHAR *base = path;
+        if (len > 0 && len < ARRAYSIZE(path)) {
+            for (DWORD i = len; i > 0; i--) {
+                if (path[i - 1] == L'\\' || path[i - 1] == L'/') {
+                    base = &path[i];
+                    break;
+                }
+            }
+        } else {
+            base = L"";
+        }
+        BOOL helper = !_wcsicmp(base, L"HYP.exe") || !_wcsicmp(base, L"HYPHelper.exe") ||
+                      !_wcsicmp(base, L"ZFGameBrowser.exe") || !_wcsicmp(base, L"launcher.exe");
+        s = helper ? 1 : -1;
+        InterlockedExchange(&state, s);
+    }
+    return s > 0;
+}
+
+static UINT effective_sync_interval(D3dSwapChain *sc, UINT interval, UINT *flags)
+{
+    if (interval != 0)
+        return interval;
+    BOOL force_vsync = is_background_helper_process();
+    if (!force_vsync && sc->window) {
+        HWND fg = GetForegroundWindow();
+        HWND root = GetAncestor(sc->window, GA_ROOT);
+        if (fg && root && fg != root)
+            force_vsync = TRUE;
+    }
+    if (force_vsync) {
+        if (flags)
+            *flags &= ~DXGI_PRESENT_ALLOW_TEARING;
+        return 1;
+    }
+    return 0;
+}
+
 static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
 {
     D3dDevice *device = sc->device;
@@ -570,6 +615,9 @@ static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
         return DXGI_STATUS_OCCLUDED;
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
+    if (sc->window && !IsWindowVisible(sc->window))
+        Sleep(16);
+    interval = effective_sync_interval(sc, interval, &flags);
     VkPresentModeKHR mode = interval ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
     sc->wanted_mode = mode;
     sc->has_wanted_mode = TRUE;
@@ -794,6 +842,7 @@ static HRESULT present_composition(D3dSwapChain *sc, UINT interval, UINT flags, 
     }
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
+    interval = effective_sync_interval(sc, interval, &flags);
 
     /* keep the display at most the latency's worth of frames behind. */
     MIME_VBLANK vblank;

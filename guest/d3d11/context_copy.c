@@ -53,14 +53,23 @@ HRESULT D3dCtxMap(D3dContext *c, ID3D11Resource *resource, UINT sub, D3D11_MAP t
         if (!r->buf.mapped || sub || (r->usage != D3D11_USAGE_DYNAMIC && r->usage != D3D11_USAGE_STAGING))
             return E_INVALIDARG;
         if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED) {
-            const D3dRingSlice *slice =
-                type == D3D11_MAP_WRITE_DISCARD ? D3dContextListDiscard(c, r) : D3dContextListRange(c, r);
-            if (!slice)
-                return type == D3D11_MAP_WRITE_DISCARD ? E_OUTOFMEMORY : E_INVALIDARG;
+            if (type == D3D11_MAP_WRITE_DISCARD) {
+                const D3dRingSlice *slice = D3dContextListDiscard(c, r);
+                if (!slice)
+                    return E_OUTOFMEMORY;
+                if (mapped) {
+                    mapped->pData = slice->mapped;
+                    mapped->RowPitch = mapped->DepthPitch = r->buf.size;
+                }
+                return S_OK;
+            }
+            const D3dRingSlice *slice = D3dContextListRange(c, r);
             if (mapped) {
-                mapped->pData = slice->mapped;
+                mapped->pData = slice ? slice->mapped : r->buf.mapped;
                 mapped->RowPitch = mapped->DepthPitch = r->buf.size;
             }
+            if (!slice)
+                D3dContextUse(c, r);
             return S_OK;
         }
         if (type == D3D11_MAP_WRITE_DISCARD) {

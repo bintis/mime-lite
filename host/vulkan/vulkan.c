@@ -1476,7 +1476,11 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
                 has_vp9 |= !strcmp(video_names[i], VK_KHR_VIDEO_DECODE_VP9_EXTENSION_NAME);
             }
             if (host_has(list, count, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME)) {
-                names[n++] = VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
+                bool dup = false;
+                for (uint32_t i = 0; i < n; i++)
+                    dup |= !strcmp(names[i], VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+                if (!dup)
+                    names[n++] = VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
                 unified = true;
             }
             if (host_has(list, count, VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME)) {
@@ -1590,22 +1594,50 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
         }
         info.enabledExtensionCount = n;
         info.ppEnabledExtensionNames = names;
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *guest_unified = nullptr;
+        for (VkBaseOutStructure *s = (VkBaseOutStructure *)info.pNext; s; s = s->pNext)
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR) {
+                guest_unified = (VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR *)s;
+                break;
+            }
         if (video) {
             vp9_features.pNext = &maintenance_features;
             VkPhysicalDeviceFeatures2 supported = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &vp9_features};
             c->fn.vkGetPhysicalDeviceFeatures2(physical, &supported);
-            unified = unified && unified_features.unifiedImageLayouts && unified_features.unifiedImageLayoutsVideo;
+            bool video_unified =
+                unified && unified_features.unifiedImageLayouts && unified_features.unifiedImageLayoutsVideo;
+            bool keep_unified_ext =
+                video_unified ||
+                (guest_unified && guest_unified->unifiedImageLayouts && unified_features.unifiedImageLayouts);
             independent = independent && maintenance_features.videoMaintenance1;
             for (uint32_t i = 0; i < n; i++)
-                if ((!unified && !strcmp(names[i], VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME)) ||
+                if ((!keep_unified_ext && !strcmp(names[i], VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME)) ||
                     (!independent && !strcmp(names[i], VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME)))
                     names[i--] = names[--n];
-            /* retains only features supported by the GPU. */
-            unified_features.pNext = (void *)info.pNext;
-            maintenance_features.pNext = unified ? (void *)&unified_features : (void *)info.pNext;
+            /* retains only features supported by the GPU without chaining a duplicate pNext entry. */
+            if (guest_unified) {
+                guest_unified->unifiedImageLayouts =
+                    (guest_unified->unifiedImageLayouts || video_unified) && unified_features.unifiedImageLayouts
+                        ? VK_TRUE
+                        : VK_FALSE;
+                guest_unified->unifiedImageLayoutsVideo = video_unified ? VK_TRUE : VK_FALSE;
+                maintenance_features.pNext = (void *)info.pNext;
+            } else {
+                unified_features.pNext = (void *)info.pNext;
+                maintenance_features.pNext = video_unified ? (void *)&unified_features : (void *)info.pNext;
+            }
             vp9_features.pNext = independent ? (void *)&maintenance_features : maintenance_features.pNext;
             info.pNext = has_vp9 ? (void *)&vp9_features : vp9_features.pNext;
             info.enabledExtensionCount = n;
+            unified = video_unified;
+        } else if (guest_unified) {
+            unified_features.pNext = nullptr;
+            VkPhysicalDeviceFeatures2 supported = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &unified_features};
+            c->fn.vkGetPhysicalDeviceFeatures2(physical, &supported);
+            if (!unified_features.unifiedImageLayouts)
+                guest_unified->unifiedImageLayouts = VK_FALSE;
+            if (!unified_features.unifiedImageLayoutsVideo)
+                guest_unified->unifiedImageLayoutsVideo = VK_FALSE;
         }
         result = c->fn.vkCreateDevice(physical, &info, nullptr, &c->device);
         if (result == VK_SUCCESS) {

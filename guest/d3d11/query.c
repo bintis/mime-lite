@@ -286,8 +286,11 @@ void D3dQueryEnd(D3dContext *c, D3dQuery *q)
     q->ended = TRUE;
     q->polls = 0;
     /* deferred context queries are not measured. */
-    if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED)
+    if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED) {
+        retire_slots(device, q);
+        q->serial = 0;
         return;
+    }
     if (q->kinds == 1u << D3D_QUERY_TIMESTAMP) {
         D3dQuerySlot slot;
         VkCommandBuffer cmd = D3dContextCommands(c, FALSE);
@@ -395,14 +398,14 @@ HRESULT D3dQueryGetData(D3dContext *c, D3dQuery *q, void *data, UINT size, UINT 
         *(BOOL *)data = TRUE;
         break;
     case D3D11_QUERY_OCCLUSION:
-        if (q->kinds)
+        if (q->kinds && q->slot_count)
             sum_slots(q, data, 1);
         else
             *(UINT64 *)data = 1;
         break;
     case D3D11_QUERY_OCCLUSION_PREDICATE: {
         UINT64 samples = 1;
-        if (q->kinds)
+        if (q->kinds && q->slot_count)
             sum_slots(q, &samples, 1);
         *(BOOL *)data = samples != 0;
         break;

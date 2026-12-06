@@ -76,6 +76,7 @@
     X(vkCreateImage)                                                                                                   \
     X(vkDestroyImage)                                                                                                  \
     X(vkGetImageMemoryRequirements)                                                                                    \
+    X(vkGetImageMemoryRequirements2)                                                                                   \
     X(vkBindImageMemory)                                                                                               \
     X(vkCreateImageView)                                                                                               \
     X(vkDestroyImageView)                                                                                              \
@@ -695,7 +696,8 @@ struct D3dDevice {
     BOOL has_logic_op, has_depth_bounds, has_geometry, has_tessellation;
     BOOL has_null_descriptor;
     UINT inf_nan_widths;
-    BOOL has_video;
+    BOOL has_video, has_unified_layouts;
+    volatile BOOL has_shared_resources;
     /* features the shared device enables for direct3d 12, whose state shader objects need before every draw. */
     BOOL has_vrs, has_conservative, has_mesh;
 
@@ -825,6 +827,8 @@ void D3dChildRelease(D3dChild *child);
 /* the device's queue and timeline. */
 UINT64 D3dSubmit(D3dDevice *device, VkCommandBuffer cmd, const VkSemaphoreSubmitInfo *wait,
                  const VkSemaphoreSubmitInfo *signal);
+UINT64 D3dSubmit2(D3dDevice *device, VkCommandBuffer cmd0, VkCommandBuffer cmd1,
+                  const VkSemaphoreSubmitInfo *wait, const VkSemaphoreSubmitInfo *signal);
 UINT64 D3dCompleted(D3dDevice *device);
 void D3dQueueWait(D3dDevice *device, VkSemaphore semaphore, UINT64 value);
 void D3dWaitSerial(D3dDevice *device, UINT64 serial);

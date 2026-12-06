@@ -24,7 +24,7 @@ typedef struct MimeVkProfile {
     BOOL has_depth_clip, has_custom_border, has_transform_feedback, has_conditional, has_line_rasterization;
     BOOL has_divisor, has_zero_divisor, has_statistics, has_precise_occlusion, has_so_queries;
     BOOL has_logic_op, has_depth_bounds, has_geometry, has_tessellation;
-    BOOL has_video;
+    BOOL has_video, has_unified_layouts;
     /* descriptors may be null; else direct3d 11 writes zeroed stand-ins into its unbound slots. */
     BOOL has_null_descriptor;
 
