@@ -118,6 +118,7 @@ void MimeSessionProcessExited(PEPROCESS process)
 }
 
 extern void MimeFsRingIrq(void);
+extern void MimeFsRingScheduleDpc(void);
 
 static void irq_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
@@ -152,6 +153,8 @@ static void irq_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 /* interrupt level: the work is deferred to a dpc. */
 void MimeSessionInterrupt(ULONG bits)
 {
+    if (bits & MIME_IRQ_FS_IO)
+        MimeFsRingScheduleDpc();
     __atomic_fetch_or(&g_irq_bits, (LONG)bits, __ATOMIC_ACQ_REL);
     if (g_ready)
         KeInsertQueueDpc(&g_irq_dpc, nullptr, nullptr);

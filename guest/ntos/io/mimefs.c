@@ -356,6 +356,7 @@ static volatile LONG g_async_done_lock;
 static LIST_ENTRY g_async_done_list;
 static KEVENT g_async_done_event;
 static volatile LONG g_async_worker_state;
+static KDPC g_ring_irq_dpc;
 
 FORCEINLINE void mimefs_ring_kick(void)
 {
@@ -619,11 +620,27 @@ static void mimefs_ring_drain_cq(void)
     }
 }
 
-/* called from session irq_dpc on MIME_IRQ_FS_IO. */
+/* called from session irq_dpc or directly from MimeFsRingScheduleDpc on MIME_IRQ_FS_IO. */
 void MimeFsRingIrq(void)
 {
     if (g_ring_ready)
         mimefs_ring_drain_cq();
+}
+
+static void mimefs_ring_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc;
+    (void)context;
+    (void)a1;
+    (void)a2;
+    MimeFsRingIrq();
+}
+
+/* interrupt level: works during early Phase 1 boot before MiSessionInitialize sets g_ready. */
+void MimeFsRingScheduleDpc(void)
+{
+    if (__atomic_load_n(&g_ring_ready, __ATOMIC_ACQUIRE))
+        KeInsertQueueDpc(&g_ring_irq_dpc, nullptr, nullptr);
 }
 
 static void NTAPI mimefs_async_worker(PVOID context)
@@ -709,7 +726,8 @@ static void mimefs_ring_init(void)
         g_ring_reqs[i].InUse = FALSE;
         g_ring_free[i] = (USHORT)(FS_RING_MAX_REQS - 1 - i);
     }
-    g_ring_ready = TRUE;
+    KeInitializeDpc(&g_ring_irq_dpc, mimefs_ring_dpc, nullptr);
+    __atomic_store_n(&g_ring_ready, TRUE, __ATOMIC_RELEASE);
 }
 
 static BOOLEAN mimefs_ring_submit_sync(ULONG op, ULONG64 host_handle, ULONG64 offset, const MimeFsIov *iov,
