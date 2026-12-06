@@ -58,13 +58,33 @@ static BOOLEAN volume_present(ULONG number)
     return name_exists(path);
 }
 
-/* the guid of the volume of a letter, as the \GLOBAL??\Volume{...} links of devlinks.c name it. */
+static void derive_volume_guid(WCHAR letter, GUID *guid)
+{
+    UCHAR b[16];
+    memcpy(b, HalBootInfo->system_uuid, 16);
+    for (ULONG i = 0; i < 16; i++)
+        b[i] ^= (UCHAR)(letter * 37u + i * 17u + 0x5Au);
+    b[6] = (UCHAR)((b[6] & 0x0Fu) | 0x40u);
+    b[8] = (UCHAR)((b[8] & 0x3Fu) | 0x80u);
+    memcpy(guid, b, 16);
+}
+
+/* the guid of the volume of a letter: real host partition UUID for C:/Z:, deterministic from system UUID otherwise. */
 void MountVolumeGuid(WCHAR letter, GUID *guid)
 {
-    memset(guid, 0, sizeof(*guid));
-    guid->Data1 = 0x4d696d65;
-    guid->Data3 = (USHORT)letter;
-    guid->Data4[7] = (UCHAR)letter;
+    if (letter >= L'a' && letter <= L'z')
+        letter = (WCHAR)(letter - L'a' + L'A');
+    if (letter == L'C' && HalBootInfo->drive.has_part_uuid) {
+        memcpy(guid, HalBootInfo->drive.part_uuid, 16);
+        return;
+    }
+    if (letter == L'Z' && HalBootInfo->drive.has_host_part_uuid &&
+        (!HalBootInfo->drive.has_part_uuid ||
+         memcmp(HalBootInfo->drive.host_part_uuid, HalBootInfo->drive.part_uuid, 16) != 0)) {
+        memcpy(guid, HalBootInfo->drive.host_part_uuid, 16);
+        return;
+    }
+    derive_volume_guid(letter, guid);
 }
 
 /* the unique id the volume device answers: the tag of the volume manager and the guid. */
@@ -255,8 +275,11 @@ static NTSTATUS NTAPI MountMgrEntry(PDRIVER_OBJECT driver, PUNICODE_STRING regis
     UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\MountPointManager");
     PDEVICE_OBJECT device;
     NTSTATUS status = IoCreateDevice(driver, 0, &name, 0x4D /* FILE_DEVICE_MOUNTMGR */, 0, FALSE, &device);
-    if (NT_SUCCESS(status))
+    if (NT_SUCCESS(status)) {
         device->Flags &= ~DO_DEVICE_INITIALIZING;
+        UNICODE_STRING link = RTL_CONSTANT_STRING(L"\\GLOBAL??\\MountPointManager");
+        IoCreateSymbolicLink(&link, &name);
+    }
     return status;
 }
 

@@ -15,11 +15,16 @@ static void other_links(ULONG letter, PCWSTR target)
 {
     WCHAR name[80];
     for (ULONG i = 0; i < 2; i++) {
-        if (i == 0)
+        if (i == 0) {
             _snwprintf(name, RTL_NUMBER_OF(name), L"\\GLOBAL??\\HarddiskVolume%u", letter);
-        else
-            _snwprintf(name, RTL_NUMBER_OF(name), L"\\GLOBAL??\\Volume{4d696d65-0000-00%02x-0000-0000000000%02x}",
-                       'A' + letter, 'A' + letter);
+        } else {
+            GUID vg;
+            MountVolumeGuid((WCHAR)('A' + letter), &vg);
+            _snwprintf(name, RTL_NUMBER_OF(name),
+                       L"\\GLOBAL??\\Volume{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", vg.Data1, vg.Data2,
+                       vg.Data3, vg.Data4[0], vg.Data4[1], vg.Data4[2], vg.Data4[3], vg.Data4[4], vg.Data4[5],
+                       vg.Data4[6], vg.Data4[7]);
+        }
         UNICODE_STRING n;
         RtlInitUnicodeString(&n, name);
         if (target) {

@@ -32,8 +32,9 @@ typedef struct MIMEFS_COUNTERS {
 typedef struct MIMEFS_VOLUME {
     ULONG HostVolume;
     ULONG Serial;
-    BOOLEAN Raw; /* the disk device, \\.\PhysicalDrive0, which has the volume's drive behind it. */
-    BOOLEAN Gone; /* a host drive that was unplugged, its letter taken away. */
+    BOOLEAN Raw;     /* the disk device, \\.\PhysicalDrive0, which has the volume's drive behind it. */
+    BOOLEAN Control; /* the \Ntfs file system control device registered with IoRegisterFileSystem. */
+    BOOLEAN Gone;    /* a host drive that was unplugged, its letter taken away. */
     ULONG DriveFlags; /* MIME_FS_DRIVE_* of a host drive. */
     WCHAR Label[33]; /* ntfs takes 32 characters. */
     /* what the volume read and wrote, for each processor, as the statistics of the file system tell. */
@@ -960,6 +961,15 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
         ExFreePool(req);
         return complete(irp, STATUS_DEVICE_NOT_READY, 0);
     }
+    if (vol->Control) {
+        ExFreePool(req);
+        if (chars)
+            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+        if (disposition != FILE_OPEN && disposition != FILE_OPEN_IF)
+            return complete(irp, STATUS_OBJECT_NAME_COLLISION, 0);
+        file->FsContext = nullptr;
+        return complete(irp, STATUS_SUCCESS, FILE_OPENED);
+    }
     /* the volume itself, opened as \\.\C:, has no name under the device: it answers the ioctls of the drive. */
     if (!chars) {
         ExFreePool(req);
@@ -1570,10 +1580,11 @@ static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol
     memcpy(header, "EFI PART", 8);
     put32(header + 8, 0x00010000);
     put32(header + 12, 92);
-    put32(header + 20, 1);
-    put64(header + 24, (ULONG64)(total - 1));
-    put64(header + 32, GPT_FIRST);
-    put64(header + 40, total - GPT_FIRST);
+    put32(header + 20, 0);
+    put64(header + 24, 1);
+    put64(header + 32, (ULONG64)(total - 1));
+    put64(header + 40, GPT_FIRST);
+    put64(header + 48, last);
     gpt_guid(header + 56, 0);
     put64(header + 72, 2);
     put32(header + 80, GPT_ENTRIES);
@@ -1837,6 +1848,9 @@ static NTSTATUS query_links(PFILE_OBJECT file, MIMEFS_FCB *fcb, PUCHAR out, ULON
 
 static NTSTATUS NTAPI mimefs_query_info(PDEVICE_OBJECT device, PIRP irp)
 {
+    MIMEFS_VOLUME *vol = device->DeviceExtension;
+    if (vol->Control)
+        return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     PFILE_OBJECT file = stack->FileObject;
     MIMEFS_FCB *fcb = file->FsContext;
@@ -2756,12 +2770,15 @@ static NTSTATUS NTAPI mimefs_query_volume(PDEVICE_OBJECT device, PIRP irp)
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     PUCHAR out = irp->UserBuffer;
     ULONG length = stack->Parameters.QueryVolume.Length;
+    if (vol->Control && stack->Parameters.QueryVolume.FsInformationClass != FileFsDeviceInformation)
+        return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     switch (stack->Parameters.QueryVolume.FsInformationClass) {
     case FileFsDeviceInformation:
         if (length < sizeof(FILE_FS_DEVICE_INFORMATION))
             return complete(irp, STATUS_INFO_LENGTH_MISMATCH, 0);
-        ((PFILE_FS_DEVICE_INFORMATION)out)->DeviceType = device->DeviceType == FILE_DEVICE_CD_ROM ? FILE_DEVICE_CD_ROM
-                                                                                                  : FILE_DEVICE_DISK;
+        ((PFILE_FS_DEVICE_INFORMATION)out)->DeviceType =
+            vol->Control ? device->DeviceType
+                         : (device->DeviceType == FILE_DEVICE_CD_ROM ? FILE_DEVICE_CD_ROM : FILE_DEVICE_DISK);
         ((PFILE_FS_DEVICE_INFORMATION)out)->Characteristics = device->Characteristics;
         return complete(irp, STATUS_SUCCESS, sizeof(FILE_FS_DEVICE_INFORMATION));
     case FileFsAttributeInformation: {
@@ -2978,79 +2995,683 @@ static NTSTATUS volume_bytes(MIMEFS_VOLUME *vol, ULONGLONG *bytes)
     return status;
 }
 
-/* a serial of the drive, from the uuid of the machine so it keeps. */
 static void drive_serial(PUCHAR out)
 {
-    static const char hex[] = "0123456789abcdef";
-    for (ULONG i = 0; i < 12; i++)
-        out[i] = hex[HalBootInfo->system_uuid[i % 16] & 0xF];
-    out[12] = 0;
+    ULONG n = (ULONG)strlen(HalBootInfo->drive.serial);
+    if (n > 31)
+        n = 31;
+    memcpy(out, HalBootInfo->drive.serial, n);
+    out[n] = 0;
+}
+
+static const char *drive_model(void)
+{
+    return HalBootInfo->drive.model;
+}
+
+static const char *drive_firmware(void)
+{
+    return HalBootInfo->drive.firmware;
+}
+
+static ULONGLONG drive_size_bytes(void)
+{
+    return HalBootInfo->drive.size_bytes;
+}
+
+static ULONG drive_sector_size(void)
+{
+    return HalBootInfo->drive.sector_size ? HalBootInfo->drive.sector_size : 512u;
+}
+
+static UCHAR drive_bus_type(void)
+{
+    return HalBootInfo->drive.is_nvme ? 0x11 : 0x0B; /* Nvme or Sata */
+}
+
+#define SMART_GET_VERSION 0x00074080u
+#define SMART_RCV_DRIVE_DATA 0x0007C088u
+
+#define STORAGE_DEVICE_PROPERTY 0u
+#define STORAGE_ADAPTER_PROPERTY 1u
+#define STORAGE_DEVICE_ID_PROPERTY 2u
+#define STORAGE_DEVICE_WRITE_CACHE_PROPERTY 3u
+#define STORAGE_ACCESS_ALIGNMENT_PROPERTY 6u
+#define STORAGE_DEVICE_SEEK_PENALTY_PROPERTY 7u
+#define STORAGE_DEVICE_TRIM_PROPERTY 8u
+#define STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY 49u
+#define STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY 50u
+
+#define IOCTL_ATA_PASS_THROUGH 0x0004D02Cu
+#define IOCTL_ATA_PASS_THROUGH_DIRECT 0x0004D030u
+#define IOCTL_STORAGE_PROTOCOL_COMMAND 0x002DD3C0u
+#define ATA_FLAGS_DATA_IN 0x02u
+
+#define ATA_CMD_IDENTIFY 0xECu
+#define ATA_CMD_SMART 0xB0u
+#define ATA_CMD_CHECK_POWER 0xE5u
+#define ATA_SUBCMD_SMART_READ_DATA 0xD0u
+#define ATA_SUBCMD_SMART_READ_THRESHOLDS 0xD1u
+#define ATA_SUBCMD_SMART_RETURN_STATUS 0xDAu
+
+#define NVME_OPCODE_GET_LOG_PAGE 0x02u
+#define NVME_OPCODE_IDENTIFY 0x06u
+#define NVME_OPCODE_GET_FEATURES 0x0Au
+#define NVME_CNS_NAMESPACE 0x00u
+#define NVME_CNS_CONTROLLER 0x01u
+#define NVME_LOG_PAGE_SMART_HEALTH 0x02u
+#define NVME_PROTOCOL_TYPE 0x03u
+
+typedef struct MIMEFS_ATA_PASS {
+    USHORT Length;
+    USHORT AtaFlags;
+    UCHAR PathId;
+    UCHAR TargetId;
+    UCHAR Lun;
+    UCHAR ReservedAsUchar;
+    ULONG DataTransferLength;
+    ULONG TimeOutValue;
+    ULONG ReservedAsUlong;
+    ULONG_PTR DataBufferOffset;
+    UCHAR PreviousTaskFile[8];
+    UCHAR CurrentTaskFile[8];
+} MIMEFS_ATA_PASS;
+
+typedef struct MIMEFS_ATA_PASS_DIRECT {
+    USHORT Length;
+    USHORT AtaFlags;
+    UCHAR PathId;
+    UCHAR TargetId;
+    UCHAR Lun;
+    UCHAR ReservedAsUchar;
+    ULONG DataTransferLength;
+    ULONG TimeOutValue;
+    ULONG ReservedAsUlong;
+    PVOID DataBuffer;
+    UCHAR PreviousTaskFile[8];
+    UCHAR CurrentTaskFile[8];
+} MIMEFS_ATA_PASS_DIRECT;
+
+typedef struct MIMEFS_STORAGE_PROPERTY_QUERY {
+    ULONG PropertyId;
+    ULONG QueryType;
+    ULONG AdditionalParameters;
+} MIMEFS_STORAGE_PROPERTY_QUERY;
+
+typedef struct MIMEFS_PROTOCOL_SPECIFIC_DATA {
+    ULONG ProtocolType;
+    ULONG DataType;
+    ULONG RequestValue;
+    ULONG RequestSubValue;
+    ULONG DataOffset;
+    ULONG DataLength;
+    ULONG FixedReturn;
+    ULONG RequestSubValue2;
+    ULONG RequestSubValue3;
+    ULONG RequestSubValue4;
+} MIMEFS_PROTOCOL_SPECIFIC_DATA;
+
+typedef struct MIMEFS_PROTOCOL_DESCRIPTOR {
+    ULONG Version;
+    ULONG Size;
+    MIMEFS_PROTOCOL_SPECIFIC_DATA Data;
+} MIMEFS_PROTOCOL_DESCRIPTOR;
+
+typedef struct MIMEFS_STORAGE_PROTOCOL_CMD {
+    ULONG Version;
+    ULONG Length;
+    ULONG ProtocolType;
+    ULONG Flags;
+    ULONG ReturnStatus;
+    ULONG ErrorCode;
+    ULONG CommandLength;
+    ULONG ErrorInfoLength;
+    ULONG DataToDeviceTransferLength;
+    ULONG DataFromDeviceTransferLength;
+    ULONG TimeOutValue;
+    ULONG ErrorInfoOffset;
+    ULONG DataToDeviceBufferOffset;
+    ULONG DataFromDeviceBufferOffset;
+    ULONG CommandSpecific;
+    ULONG Reserved0;
+    ULONG FixedProtocolReturnData;
+    ULONG FixedProtocolReturnData2;
+    ULONG Reserved1[2];
+    UCHAR Command[1];
+} MIMEFS_STORAGE_PROTOCOL_CMD;
+
+static void copy_padded(PUCHAR dst, ULONG width, const char *src)
+{
+    memset(dst, ' ', width);
+    ULONG n = (ULONG)strlen(src);
+    if (n > width)
+        n = width;
+    memcpy(dst, src, n);
+}
+
+static void copy_ata_string(PUCHAR dst, ULONG width, const char *src)
+{
+    copy_padded(dst, width, src);
+    for (ULONG i = 0; i + 1 < width; i += 2) {
+        UCHAR tmp = dst[i];
+        dst[i] = dst[i + 1];
+        dst[i + 1] = tmp;
+    }
+}
+
+/* standard ATA IDENTIFY DEVICE 512-byte response with word-swapped strings and valid checksum. */
+static void drive_identify(PUCHAR out)
+{
+    char serial[32];
+    drive_serial((PUCHAR)serial);
+    memset(out, 0, 512);
+    *(USHORT *)(out + 0) = 0x0040;
+    copy_ata_string(out + 20, 20, serial);
+    copy_ata_string(out + 46, 8, drive_firmware());
+    copy_ata_string(out + 54, 40, drive_model());
+    *(USHORT *)(out + 98) = 0x0300; /* word 49: DMA + LBA supported */
+    ULONGLONG sectors = drive_size_bytes() / 512ull;
+    *(ULONG *)(out + 120) = sectors > 0x0FFFFFFFull ? 0x0FFFFFFFu : (ULONG)sectors;
+    *(USHORT *)(out + 160) = 0x07FE; /* word 80: ATA/ATAPI-4 through ACS-3 */
+    *(USHORT *)(out + 164) = 0x0001; /* word 82: SMART supported */
+    *(USHORT *)(out + 166) = 0x4400; /* word 83: 48-bit LBA supported */
+    *(USHORT *)(out + 170) = 0x0001; /* word 85: SMART enabled */
+    *(USHORT *)(out + 172) = 0x0400; /* word 86: 48-bit LBA enabled */
+    *(ULONGLONG *)(out + 200) = sectors;
+    *(USHORT *)(out + 212) = 0x4000; /* word 106: sector size valid */
+    if (!HalBootInfo->drive.rotational)
+        *(USHORT *)(out + 434) = 0x0001; /* word 217: non-rotating media */
+    out[510] = 0xA5;
+    UCHAR sum = 0;
+    for (ULONG i = 0; i < 511; i++)
+        sum += out[i];
+    out[511] = (UCHAR)(0 - sum);
+}
+
+static void drive_smart(PUCHAR out)
+{
+    memset(out, 0, 512);
+    *(USHORT *)out = 0x0010; /* data structure revision */
+    UCHAR temp_c = HalBootInfo->drive.temp_kelvin > 273 ? (UCHAR)(HalBootInfo->drive.temp_kelvin - 273) : 0;
+    struct {
+        UCHAR Id, Flags;
+        UCHAR Value, Worst;
+        UCHAR Raw[6];
+    } attributes[] = {
+        {0x01, 0x2F, 100, 100, {0}},
+        {0x05, 0x33, 100, 100, {0}},
+        {0x09, 0x32, 100, 100, {0}},
+        {0x0C, 0x32, 100, 100, {0}},
+        {0xC2, 0x22, temp_c && temp_c < 100 ? (UCHAR)(100 - temp_c) : 100,
+         temp_c && temp_c < 100 ? (UCHAR)(100 - temp_c) : 100, {temp_c, 0, 0, 0, 0, 0}},
+    };
+    for (ULONG i = 0; i < RTL_NUMBER_OF(attributes); i++) {
+        UCHAR *a = out + 2 + i * 12;
+        a[0] = attributes[i].Id;
+        *(USHORT *)(a + 1) = attributes[i].Flags;
+        a[3] = attributes[i].Value;
+        a[4] = attributes[i].Worst;
+        memcpy(a + 5, attributes[i].Raw, 6);
+    }
+    *(USHORT *)(out + 370) = 0x0003; /* smart capability */
+    out[372] = 1;
+    UCHAR sum = 0;
+    for (ULONG i = 0; i < 511; i++)
+        sum += out[i];
+    out[511] = (UCHAR)(0 - sum);
+}
+
+static void drive_smart_thresholds(PUCHAR out)
+{
+    memset(out, 0, 512);
+    *(USHORT *)out = 0x0010;
+    static const struct {
+        UCHAR Id;
+        UCHAR Threshold;
+    } thresholds[] = {{0x01, 0}, {0x05, 10}, {0x09, 0}, {0x0C, 0}, {0xC2, 0}};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(thresholds); i++) {
+        UCHAR *a = out + 2 + i * 12;
+        a[0] = thresholds[i].Id;
+        a[1] = thresholds[i].Threshold;
+    }
+    UCHAR sum = 0;
+    for (ULONG i = 0; i < 511; i++)
+        sum += out[i];
+    out[511] = (UCHAR)(0 - sum);
+}
+
+static void nvme_identify_controller(PUCHAR out)
+{
+    char serial[32];
+    drive_serial((PUCHAR)serial);
+    memset(out, 0, 4096);
+    *(USHORT *)out = HalBootInfo->drive.vendor_id;
+    *(USHORT *)(out + 2) = HalBootInfo->drive.subsystem_vendor_id;
+    copy_padded(out + 4, 20, serial);
+    copy_padded(out + 24, 40, drive_model());
+    copy_padded(out + 64, 8, drive_firmware());
+    if (HalBootInfo->drive.has_eui) {
+        /* NVMe IEEE OUI Identifier (bytes 73..75) is the 24-bit OUI in little-endian order. */
+        out[73] = HalBootInfo->drive.eui[2];
+        out[74] = HalBootInfo->drive.eui[1];
+        out[75] = HalBootInfo->drive.eui[0];
+    }
+    *(USHORT *)(out + 78) = HalBootInfo->drive.cntlid;
+    *(USHORT *)(out + 266) = (USHORT)HalBootInfo->drive.wctemp_kelvin;
+    *(USHORT *)(out + 268) = (USHORT)HalBootInfo->drive.cctemp_kelvin;
+    *(ULONGLONG *)(out + 280) = drive_size_bytes();
+    if (HalBootInfo->drive.subsysnqn[0]) {
+        ULONG n = (ULONG)strlen(HalBootInfo->drive.subsysnqn);
+        if (n > 255)
+            n = 255;
+        memcpy(out + 768, HalBootInfo->drive.subsysnqn, n);
+    }
+}
+
+static void nvme_identify_namespace(PUCHAR out)
+{
+    ULONG sector = drive_sector_size();
+    ULONGLONG blocks = drive_size_bytes() / sector;
+    ULONG lbads = 9;
+    while ((1u << lbads) < sector && lbads < 16)
+        lbads++;
+    memset(out, 0, 4096);
+    *(ULONGLONG *)out = blocks;
+    *(ULONGLONG *)(out + 8) = blocks;
+    *(ULONGLONG *)(out + 16) = HalBootInfo->drive.nuse_blocks;
+    if (HalBootInfo->drive.has_eui)
+        memcpy(out + 120, HalBootInfo->drive.eui, 8);
+    *(ULONG *)(out + 128) = lbads;
+}
+
+static void nvme_smart_log(PUCHAR out)
+{
+    memset(out, 0, 512);
+    if (HalBootInfo->drive.temp_alarm)
+        out[0] |= 0x02;
+    *(USHORT *)(out + 1) = (USHORT)HalBootInfo->drive.temp_kelvin;
+    *(USHORT *)(out + 200) = (USHORT)HalBootInfo->drive.temp_sensor1_kelvin;
+    *(USHORT *)(out + 202) = (USHORT)HalBootInfo->drive.temp_sensor2_kelvin;
+}
+
+static NTSTATUS finish_descriptor(PIRP irp, const void *src, ULONG need, ULONG out_len)
+{
+    if (out_len < 8)
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    ULONG copy = out_len < need ? out_len : need;
+    memcpy(irp->AssociatedIrp.SystemBuffer, src, copy);
+    return complete(irp, STATUS_SUCCESS, copy);
+}
+
+static NTSTATUS nvme_protocol_query(PIRP irp, PIO_STACK_LOCATION stack, ULONG out_len, BOOLEAN compat_version)
+{
+    ULONG in = stack->Parameters.DeviceIoControl.InputBufferLength;
+    PUCHAR raw = (PUCHAR)irp->AssociatedIrp.SystemBuffer;
+    ULONG proto_off = 0;
+    if (in >= 8 + sizeof(MIMEFS_PROTOCOL_SPECIFIC_DATA) && *(ULONG *)(raw + 8) == NVME_PROTOCOL_TYPE)
+        proto_off = 8;
+    else if (in >= 12 + sizeof(MIMEFS_PROTOCOL_SPECIFIC_DATA) && *(ULONG *)(raw + 12) == NVME_PROTOCOL_TYPE)
+        proto_off = 12;
+    else
+        return complete(irp, STATUS_NOT_SUPPORTED, 0);
+
+    MIMEFS_PROTOCOL_SPECIFIC_DATA command;
+    memcpy(&command, raw + proto_off, sizeof(command));
+
+    ULONG length = command.DataLength;
+    UCHAR page[4096];
+    if (command.DataType == 1) {
+        length = 4096;
+        if (command.RequestValue == NVME_CNS_CONTROLLER ||
+            (command.RequestValue == NVME_OPCODE_IDENTIFY && command.RequestSubValue == NVME_CNS_CONTROLLER))
+            nvme_identify_controller(page);
+        else if (command.RequestValue == NVME_CNS_NAMESPACE ||
+                 (command.RequestValue == NVME_OPCODE_IDENTIFY && command.RequestSubValue == NVME_CNS_NAMESPACE))
+            nvme_identify_namespace(page);
+        else
+            memset(page, 0, sizeof(page));
+    } else if (command.DataType == 2) {
+        length = 512;
+        if (command.RequestValue == NVME_LOG_PAGE_SMART_HEALTH &&
+            (command.RequestSubValue == 0 || command.RequestSubValue == NVME_LOG_PAGE_SMART_HEALTH))
+            nvme_smart_log(page);
+        else
+            memset(page, 0, sizeof(page));
+    } else if (command.DataType == 3) {
+        length = 4;
+        memset(page, 0, length);
+    } else {
+        length = length && length <= sizeof(page) ? length : 512;
+        memset(page, 0, length);
+    }
+
+    ULONG need = sizeof(MIMEFS_PROTOCOL_DESCRIPTOR) + length;
+    if (out_len < sizeof(MIMEFS_PROTOCOL_DESCRIPTOR))
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    ULONG copy_data = out_len - sizeof(MIMEFS_PROTOCOL_DESCRIPTOR);
+    if (copy_data > length)
+        copy_data = length;
+    if (compat_version && out_len < need)
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+
+    MIMEFS_PROTOCOL_DESCRIPTOR *descriptor = (MIMEFS_PROTOCOL_DESCRIPTOR *)irp->AssociatedIrp.SystemBuffer;
+    memset(descriptor, 0, sizeof(*descriptor) + copy_data);
+    descriptor->Version = compat_version ? 1u : (ULONG)sizeof(*descriptor);
+    descriptor->Size = sizeof(*descriptor);
+    descriptor->Data = command;
+    descriptor->Data.DataOffset = sizeof(MIMEFS_PROTOCOL_SPECIFIC_DATA);
+    descriptor->Data.DataLength = copy_data;
+    if (copy_data)
+        memcpy((PUCHAR)descriptor + sizeof(*descriptor), page, copy_data);
+    return complete(irp, STATUS_SUCCESS, sizeof(*descriptor) + copy_data);
 }
 
 static NTSTATUS storage_query(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol, ULONG length)
 {
-    /* only the standard queries of the device and the adapter are answered. */
     if (stack->Parameters.DeviceIoControl.InputBufferLength < 8)
         return complete(irp, STATUS_INFO_LENGTH_MISMATCH, 0);
     const ULONG *query = irp->AssociatedIrp.SystemBuffer;
-    if (query[1] != 0)
-        return complete(irp, STATUS_INVALID_PARAMETER, 0);
-    if (query[0] == 1) {
-        if (length < sizeof(MIMEFS_ADAPTER_DESCRIPTOR))
-            return complete(irp, STATUS_BUFFER_TOO_SMALL, sizeof(MIMEFS_ADAPTER_DESCRIPTOR));
-        MIMEFS_ADAPTER_DESCRIPTOR *adapter = (MIMEFS_ADAPTER_DESCRIPTOR *)irp->AssociatedIrp.SystemBuffer;
-        memset(adapter, 0, sizeof(*adapter));
-        adapter->Version = sizeof(*adapter);
-        adapter->Size = sizeof(*adapter);
-        adapter->MaximumTransferLength = 0x100000;
-        adapter->MaximumPhysicalPages = 0x100000 / 4096;
-        adapter->AlignmentMask = 3;
-        adapter->AdapterScansDown = TRUE;
-        adapter->CommandQueueing = TRUE;
-        adapter->AcceleratedTransfer = TRUE;
-        adapter->BusType = 0x11; /* Nvme */
-        adapter->SrbType = 1;    /* Scsi request block. */
-        return complete(irp, STATUS_SUCCESS, sizeof(*adapter));
+    ULONG prop = query[0];
+    ULONG qtype = query[1];
+    (void)vol;
+
+    if (qtype == 1) {
+        switch (prop) {
+        case STORAGE_DEVICE_PROPERTY:
+        case STORAGE_ADAPTER_PROPERTY:
+        case STORAGE_DEVICE_ID_PROPERTY:
+        case STORAGE_DEVICE_WRITE_CACHE_PROPERTY:
+        case STORAGE_ACCESS_ALIGNMENT_PROPERTY:
+        case STORAGE_DEVICE_SEEK_PENALTY_PROPERTY:
+        case STORAGE_DEVICE_TRIM_PROPERTY:
+            return complete(irp, STATUS_SUCCESS, 0);
+        case STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY:
+        case STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY:
+            return complete(irp, HalBootInfo->drive.is_nvme ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED, 0);
+        default:
+            return complete(irp, STATUS_NOT_SUPPORTED, 0);
+        }
     }
-    if (query[0] != 0)
+    if (qtype != 0)
         return complete(irp, STATUS_INVALID_PARAMETER, 0);
 
-    static const char vendor[] = "NVMe    ";
-#if defined(__aarch64__)
-    static const char product[] = "KBG40ZNS1T02 NVMe KIOXIA 1024GB";
-#else
-    static const char product[] = "SAMSUNG MZVL21T0HCLR-00BL2";
-#endif
-    static const char revision[] = "AGXA0101";
-    char serial[16];
-    drive_serial((PUCHAR)serial);
-    ULONG need = sizeof(MIMEFS_DEVICE_DESCRIPTOR) + sizeof(vendor) + sizeof(product) + sizeof(revision) + sizeof(serial);
-    if (length < need)
-        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    if (prop == STORAGE_ADAPTER_PROPERTY) {
+        MIMEFS_ADAPTER_DESCRIPTOR adapter = {};
+        adapter.Version = sizeof(adapter);
+        adapter.Size = sizeof(adapter);
+        adapter.MaximumTransferLength = 0x100000;
+        adapter.MaximumPhysicalPages = 0x100000 / 4096;
+        adapter.AlignmentMask = 3;
+        adapter.AdapterScansDown = TRUE;
+        adapter.CommandQueueing = TRUE;
+        adapter.AcceleratedTransfer = TRUE;
+        adapter.BusType = drive_bus_type();
+        adapter.SrbType = 1;
+        return finish_descriptor(irp, &adapter, sizeof(adapter), length);
+    }
+    if (prop == STORAGE_DEVICE_ID_PROPERTY) {
+        UCHAR buf[128] = {};
+        char serial[32];
+        drive_serial((PUCHAR)serial);
+        ULONG slen = (ULONG)strlen(serial);
+        ULONG count = 0, at = 12;
+        if (HalBootInfo->drive.has_eui) {
+            ULONG rec = 28;
+            *(ULONG *)(buf + at + 0) = 1; /* StorageIdCodeSetBinary */
+            *(ULONG *)(buf + at + 4) = 2; /* StorageIdTypeEUI64 */
+            *(USHORT *)(buf + at + 8) = 8;
+            *(USHORT *)(buf + at + 10) = (USHORT)rec;
+            *(ULONG *)(buf + at + 12) = 0; /* StorageIdAssocDevice */
+            memcpy(buf + at + 16, HalBootInfo->drive.eui, 8);
+            at += rec;
+            count++;
+        }
+        if (slen && at + 16 + slen + 4 <= sizeof(buf)) {
+            ULONG rec = (16 + slen + 3) & ~3u;
+            *(ULONG *)(buf + at + 0) = 2; /* StorageIdCodeSetAscii */
+            *(ULONG *)(buf + at + 4) = 1; /* StorageIdTypeVendorId */
+            *(USHORT *)(buf + at + 8) = (USHORT)slen;
+            *(USHORT *)(buf + at + 10) = (USHORT)rec;
+            *(ULONG *)(buf + at + 12) = 0;
+            memcpy(buf + at + 16, serial, slen);
+            at += rec;
+            count++;
+        }
+        *(ULONG *)(buf + 0) = 12;
+        *(ULONG *)(buf + 4) = at;
+        *(ULONG *)(buf + 8) = count;
+        return finish_descriptor(irp, buf, at, length);
+    }
+    if (prop == STORAGE_DEVICE_WRITE_CACHE_PROPERTY) {
+        ULONG wc[6] = {24, 24, 2, 1, 1, 1};
+        return finish_descriptor(irp, wc, sizeof(wc), length);
+    }
+    if (prop == STORAGE_ACCESS_ALIGNMENT_PROPERTY) {
+        ULONG logical = drive_sector_size();
+        ULONG physical = HalBootInfo->drive.physical_sector_size ? HalBootInfo->drive.physical_sector_size : logical;
+        ULONG align[7] = {28, 28, 0, 0, logical, physical, 0};
+        return finish_descriptor(irp, align, sizeof(align), length);
+    }
+    if (prop == STORAGE_DEVICE_SEEK_PENALTY_PROPERTY) {
+        struct {
+            ULONG Version, Size;
+            BOOLEAN IncursSeekPenalty;
+            UCHAR Pad[3];
+        } sp = {12, 12, HalBootInfo->drive.rotational ? TRUE : FALSE, {0}};
+        return finish_descriptor(irp, &sp, sizeof(sp), length);
+    }
+    if (prop == STORAGE_DEVICE_TRIM_PROPERTY) {
+        struct {
+            ULONG Version, Size;
+            BOOLEAN TrimEnabled;
+            UCHAR Pad[3];
+        } tr = {12, 12, HalBootInfo->drive.trim_supported ? TRUE : FALSE, {0}};
+        return finish_descriptor(irp, &tr, sizeof(tr), length);
+    }
+    if (prop == STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY || prop == STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY)
+        return nvme_protocol_query(irp, stack, length, FALSE);
+    if (prop != STORAGE_DEVICE_PROPERTY)
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
 
-    MIMEFS_DEVICE_DESCRIPTOR *desc = (MIMEFS_DEVICE_DESCRIPTOR *)irp->AssociatedIrp.SystemBuffer;
-    memset(desc, 0, need);
+    const char *vendor = drive_bus_type() == 0x11 ? "NVMe    " : "ATA     ";
+    const char *product = drive_model();
+    const char *revision = drive_firmware();
+    char serial[32];
+    drive_serial((PUCHAR)serial);
+    ULONG vlen = (ULONG)strlen(vendor) + 1;
+    ULONG plen = (ULONG)strlen(product) + 1;
+    ULONG rlen = (ULONG)strlen(revision) + 1;
+    ULONG slen = (ULONG)strlen(serial) + 1;
+    ULONG need = sizeof(MIMEFS_DEVICE_DESCRIPTOR) + vlen + plen + rlen + slen;
+
+    UCHAR buf[256] = {};
+    if (need > sizeof(buf))
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    MIMEFS_DEVICE_DESCRIPTOR *desc = (MIMEFS_DEVICE_DESCRIPTOR *)buf;
     desc->Version = sizeof(*desc);
     desc->Size = need;
-    desc->DeviceType = 0x07; /* disk */
+    desc->DeviceType = 0x00; /* DIRECT_ACCESS_DEVICE */
     desc->RemovableMedia = FALSE;
     desc->CommandQueueing = TRUE;
-    desc->BusType = 0x11; /* Nvme */
+    desc->BusType = drive_bus_type();
     ULONG at = sizeof(*desc);
     desc->VendorIdOffset = at;
-    memcpy((PUCHAR)desc + at, vendor, sizeof(vendor));
-    at += sizeof(vendor);
+    memcpy(buf + at, vendor, vlen);
+    at += vlen;
     desc->ProductIdOffset = at;
-    memcpy((PUCHAR)desc + at, product, sizeof(product));
-    at += sizeof(product);
+    memcpy(buf + at, product, plen);
+    at += plen;
     desc->ProductRevisionOffset = at;
-    memcpy((PUCHAR)desc + at, revision, sizeof(revision));
-    at += sizeof(revision);
+    memcpy(buf + at, revision, rlen);
+    at += rlen;
     desc->SerialNumberOffset = at;
-    memcpy((PUCHAR)desc + at, serial, sizeof(serial));
-    at += sizeof(serial);
-    (void)vol;
+    memcpy(buf + at, serial, slen);
+    return finish_descriptor(irp, buf, need, length);
+}
+
+static NTSTATUS smart_rcv_drive_data(PIRP irp, PIO_STACK_LOCATION stack, ULONG out_len)
+{
+    ULONG in = stack->Parameters.DeviceIoControl.InputBufferLength;
+    if (in < 32)
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    PUCHAR raw = (PUCHAR)irp->AssociatedIrp.SystemBuffer;
+    UCHAR features = raw[4];
+    UCHAR command = raw[10];
+    UCHAR page[512];
+    ULONG payload = 0;
+
+    if (command == ATA_CMD_IDENTIFY) {
+        drive_identify(page);
+        payload = 512;
+    } else if (command == ATA_CMD_SMART && features == ATA_SUBCMD_SMART_READ_DATA) {
+        drive_smart(page);
+        payload = 512;
+    } else if (command == ATA_CMD_SMART && features == ATA_SUBCMD_SMART_READ_THRESHOLDS) {
+        drive_smart_thresholds(page);
+        payload = 512;
+    } else if (command == ATA_CMD_SMART && features == ATA_SUBCMD_SMART_RETURN_STATUS) {
+        memset(page, 0, 8);
+        page[3] = 0x4F;
+        page[4] = 0xC2;
+        payload = 8;
+    } else {
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    }
+
+    ULONG need = 16 + payload;
+    if (out_len < need)
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    memset(raw, 0, need);
+    *(ULONG *)raw = payload;
+    memcpy(raw + 16, page, payload);
     return complete(irp, STATUS_SUCCESS, need);
+}
+
+/* the buffer a pass through carries its data in: inside the request when buffered, an mdl when direct. */
+static PUCHAR ata_data_buffer(PIRP irp, ULONG offset, ULONG length, BOOLEAN direct)
+{
+    if (direct) {
+        if (!irp->MdlAddress || !length)
+            return nullptr;
+        return (PUCHAR)MmMapLockedPagesSpecifyCache(irp->MdlAddress, KernelMode, MmCached, nullptr, TRUE, 16);
+    }
+    ULONG room = IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.OutputBufferLength;
+    if (offset > room || length > room - offset)
+        return nullptr;
+    return (PUCHAR)irp->AssociatedIrp.SystemBuffer + offset;
+}
+
+static NTSTATUS ata_write_data(PIRP irp, PUCHAR data, PVOID direct_buf, BOOLEAN direct, const UCHAR *src, ULONG len)
+{
+    if (!len)
+        return STATUS_SUCCESS;
+    if (data) {
+        memcpy(data, src, len);
+        return STATUS_SUCCESS;
+    }
+    if (direct && direct_buf) {
+        if (KeGetPreviousMode() == UserMode)
+            return KiCopyToUser(direct_buf, src, len);
+        memcpy(direct_buf, src, len);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS ata_pass_through(PIRP irp, PIO_STACK_LOCATION stack, BOOLEAN direct)
+{
+    ULONG in = stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG out = stack->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG need = direct ? sizeof(MIMEFS_ATA_PASS_DIRECT) : sizeof(MIMEFS_ATA_PASS);
+    if (in < need || out < need)
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    MIMEFS_ATA_PASS *pass = (MIMEFS_ATA_PASS *)irp->AssociatedIrp.SystemBuffer;
+    PVOID direct_buf = direct ? ((MIMEFS_ATA_PASS_DIRECT *)pass)->DataBuffer : nullptr;
+    PUCHAR data = ata_data_buffer(irp, direct ? 0 : (ULONG)pass->DataBufferOffset, pass->DataTransferLength, direct);
+    UCHAR command = pass->CurrentTaskFile[6];
+    UCHAR subcommand = pass->CurrentTaskFile[2];
+    UCHAR page[512];
+
+    if (pass->DataTransferLength && !data && !(direct && direct_buf))
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+
+    ULONG copy_len = pass->DataTransferLength < 512 ? pass->DataTransferLength : 512;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (command == ATA_CMD_SMART && subcommand == ATA_SUBCMD_SMART_READ_DATA) {
+        drive_smart(page);
+        status = ata_write_data(irp, data, direct_buf, direct, page, copy_len);
+    } else if (command == ATA_CMD_SMART && subcommand == ATA_SUBCMD_SMART_READ_THRESHOLDS) {
+        drive_smart_thresholds(page);
+        status = ata_write_data(irp, data, direct_buf, direct, page, copy_len);
+    } else if (command == ATA_CMD_SMART && subcommand == ATA_SUBCMD_SMART_RETURN_STATUS) {
+        pass->CurrentTaskFile[3] = 0x4F;
+        pass->CurrentTaskFile[4] = 0xC2;
+    } else if (command == ATA_CMD_IDENTIFY) {
+        drive_identify(page);
+        status = ata_write_data(irp, data, direct_buf, direct, page, copy_len);
+    } else if (command == ATA_CMD_CHECK_POWER) {
+        pass->CurrentTaskFile[0] = 0x50;
+    } else if (copy_len) {
+        memset(page, 0, copy_len);
+        status = ata_write_data(irp, data, direct_buf, direct, page, copy_len);
+    }
+    ULONG info = need;
+    if (!direct && pass->DataTransferLength) {
+        ULONG end = (ULONG)pass->DataBufferOffset + pass->DataTransferLength;
+        if (end > info)
+            info = end;
+    }
+    return complete(irp, status, NT_SUCCESS(status) ? info : 0);
+}
+
+static NTSTATUS storage_protocol_command(PIRP irp, PIO_STACK_LOCATION stack)
+{
+    ULONG in = stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG out = stack->Parameters.DeviceIoControl.OutputBufferLength;
+    PUCHAR raw = (PUCHAR)irp->AssociatedIrp.SystemBuffer;
+    if (in >= 8 && (*(ULONG *)raw == STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY ||
+                    *(ULONG *)raw == STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY))
+        return nvme_protocol_query(irp, stack, out, TRUE);
+    ULONG hdr = offsetof(MIMEFS_STORAGE_PROTOCOL_CMD, Command);
+    if (in < hdr + 64 || out < hdr)
+        return complete(irp, STATUS_INVALID_PARAMETER, 0);
+    MIMEFS_STORAGE_PROTOCOL_CMD *cmd = (MIMEFS_STORAGE_PROTOCOL_CMD *)raw;
+    if (cmd->Version != 1 || cmd->ProtocolType != NVME_PROTOCOL_TYPE || cmd->CommandLength < 64)
+        return complete(irp, STATUS_NOT_SUPPORTED, 0);
+    UCHAR opcode = cmd->Command[0];
+    ULONG cdw10 = *(ULONG *)(cmd->Command + 40);
+    UCHAR page[4096];
+    ULONG payload = 0;
+    if (opcode == NVME_OPCODE_IDENTIFY) {
+        payload = 4096;
+        if ((cdw10 & 0xFFu) == NVME_CNS_CONTROLLER)
+            nvme_identify_controller(page);
+        else if ((cdw10 & 0xFFu) == NVME_CNS_NAMESPACE)
+            nvme_identify_namespace(page);
+        else
+            memset(page, 0, sizeof(page));
+    } else if (opcode == NVME_OPCODE_GET_LOG_PAGE) {
+        payload = 512;
+        if ((cdw10 & 0xFFu) == NVME_LOG_PAGE_SMART_HEALTH)
+            nvme_smart_log(page);
+        else
+            memset(page, 0, sizeof(page));
+    } else {
+        payload = cmd->DataFromDeviceTransferLength <= sizeof(page) ? cmd->DataFromDeviceTransferLength : 512;
+        memset(page, 0, payload);
+    }
+    ULONG off = cmd->DataFromDeviceBufferOffset;
+    ULONG xfer = cmd->DataFromDeviceTransferLength;
+    if (xfer > payload)
+        xfer = payload;
+    if (xfer && (off < hdr || off > out || xfer > out - off))
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, off + xfer);
+    cmd->ReturnStatus = 1; /* STORAGE_PROTOCOL_STATUS_SUCCESS */
+    cmd->ErrorCode = 0;
+    if (xfer)
+        memcpy(raw + off, page, xfer);
+    ULONG info = xfer ? off + xfer : hdr;
+    return complete(irp, STATUS_SUCCESS, info);
 }
 
 static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
@@ -3204,11 +3825,12 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
         MIMEFS_DISK_GEOMETRY *geometry = (MIMEFS_DISK_GEOMETRY *)irp->AssociatedIrp.SystemBuffer;
         memset(geometry, 0, need);
+        ULONG bps = HalBootInfo->drive.sector_size ? HalBootInfo->drive.sector_size : 512;
         geometry->MediaType = 12; /* fixed */
         geometry->TracksPerCylinder = 255;
         geometry->SectorsPerTrack = 63;
-        geometry->BytesPerSector = 512;
-        ULONGLONG sectors = bytes / 512;
+        geometry->BytesPerSector = bps;
+        ULONGLONG sectors = bytes / bps;
         geometry->Cylinders = (LONGLONG)(sectors / (255ull * 63ull));
         if (ex)
             *(ULONGLONG *)((PUCHAR)geometry + sizeof(*geometry)) = bytes;
@@ -3245,6 +3867,25 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         *(ULONGLONG *)irp->AssociatedIrp.SystemBuffer = 0;
         return complete(irp, STATUS_SUCCESS, sizeof(ULONGLONG));
     }
+    case SMART_GET_VERSION: {
+        if (length < 24)
+            return complete(irp, STATUS_BUFFER_TOO_SMALL, 24);
+        UCHAR *out = irp->AssociatedIrp.SystemBuffer;
+        memset(out, 0, 24);
+        out[0] = 1; /* bVersion */
+        out[1] = 1; /* bRevision */
+        out[3] = 1; /* bIDEDeviceMap */
+        *(ULONG *)(out + 4) = 0x07u; /* CAP_ATA_ID_CMD | CAP_ATAPI_ID_CMD | CAP_SMART_CMD */
+        return complete(irp, STATUS_SUCCESS, 24);
+    }
+    case SMART_RCV_DRIVE_DATA:
+        return smart_rcv_drive_data(irp, stack, length);
+    case IOCTL_ATA_PASS_THROUGH:
+        return ata_pass_through(irp, stack, FALSE);
+    case IOCTL_ATA_PASS_THROUGH_DIRECT:
+        return ata_pass_through(irp, stack, TRUE);
+    case IOCTL_STORAGE_PROTOCOL_COMMAND:
+        return storage_protocol_command(irp, stack);
     default:
         /* ntfs sends a control it does not know down the stack of the volume only for the volume itself, a handle of a
          * file or directory gets STATUS_INVALID_PARAMETER. */
@@ -4112,11 +4753,31 @@ static NTSTATUS create_disk(PDRIVER_OBJECT driver, ULONG serial)
     return STATUS_SUCCESS;
 }
 
+/* the file system control device, \Ntfs, registered with IoRegisterFileSystem so FS filters see it. */
+static NTSTATUS create_control(PDRIVER_OBJECT driver)
+{
+    UNICODE_STRING n;
+    RtlInitUnicodeString(&n, L"\\Ntfs");
+    PDEVICE_OBJECT device;
+    NTSTATUS status = IoCreateDevice(driver, sizeof(MIMEFS_VOLUME), &n, FILE_DEVICE_DISK_FILE_SYSTEM, 0, FALSE,
+                                     &device);
+    if (!NT_SUCCESS(status))
+        return status;
+    MIMEFS_VOLUME *vol = device->DeviceExtension;
+    vol->Control = TRUE;
+    device->Flags &= ~DO_DEVICE_INITIALIZING;
+    IoRegisterFileSystem(device);
+    return STATUS_SUCCESS;
+}
+
 static PDRIVER_DISPATCH g_with_host[IRP_MJ_MAXIMUM_FUNCTION + 1];
 
 /* the requests that need the host's handle of the file give a deferred open one first. */
 static NTSTATUS NTAPI mimefs_with_host(PDEVICE_OBJECT device, PIRP irp)
 {
+    MIMEFS_VOLUME *vol = device->DeviceExtension;
+    if (vol->Control)
+        return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     MIMEFS_FCB *fcb = stack->FileObject ? stack->FileObject->FsContext : nullptr;
     if (fcb && !fcb->Rom && fcb->Deferred) {
@@ -4166,5 +4827,7 @@ NTSTATUS MimeFsDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
                                serial * 2654435761u | 1);
     if (NT_SUCCESS(status))
         status = create_disk(driver, serial);
+    if (NT_SUCCESS(status))
+        status = create_control(driver);
     return status;
 }

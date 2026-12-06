@@ -201,54 +201,151 @@ static const IOP_PCI_DEVICE *disk_controller(void)
     return found;
 }
 
+static void widen_ascii(WCHAR *dst, ULONG cap, const char *src)
+{
+    ULONG n = 0;
+    for (; src && src[n] && n + 1 < cap; n++)
+        dst[n] = (UCHAR)src[n];
+    dst[n] = 0;
+}
+
+static void pnp_sanitize(WCHAR *dst, ULONG cap, const char *src, ULONG max_chars)
+{
+    ULONG n = 0;
+    for (ULONG i = 0; src && src[i] && n < max_chars && n + 1 < cap; i++) {
+        UCHAR c = (UCHAR)src[i];
+        if (c <= ' ' || c == '\\' || c == '/')
+            dst[n++] = L'_';
+        else
+            dst[n++] = c;
+    }
+    while (n && dst[n - 1] == L'_')
+        n--;
+    dst[n] = 0;
+}
+
+/* recursively removes stale persisted Enum subkeys before repopulating current host hardware. */
+static void delete_key_tree(PCWSTR path)
+{
+    UNICODE_STRING u;
+    RtlInitUnicodeString(&u, path);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &u, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    HANDLE h = nullptr;
+    if (!NT_SUCCESS(ZwOpenKey(&h, 0x00020019u | DELETE, &oa)))
+        return;
+    UCHAR buf[512];
+    ULONG len = 0;
+    while (NT_SUCCESS(ZwEnumerateKey(h, 0, 0 /* KeyBasicInformation */, buf, sizeof(buf), &len))) {
+        ULONG name_bytes = *(ULONG *)(buf + 12);
+        ULONG chars = name_bytes / sizeof(WCHAR);
+        if (chars > 180)
+            chars = 180;
+        WCHAR child[256] = {};
+        ULONG plen = (ULONG)wcslen(path);
+        if (plen + 1 + chars < RTL_NUMBER_OF(child)) {
+            memcpy(child, path, plen * sizeof(WCHAR));
+            child[plen] = L'\\';
+            memcpy(child + plen + 1, buf + 16, chars * sizeof(WCHAR));
+            child[plen + 1 + chars] = 0;
+            delete_key_tree(child);
+        } else {
+            break;
+        }
+    }
+    ZwDeleteKey(h);
+    ZwClose(h);
+}
+
 /*
- * the disk behind the storage controller, named as its inquiry answers in mimefs.c, and the two volumes the machine
- * boots with. their interfaces open the devices the drive names open.
+ * the disk behind the storage controller, named from HalBootInfo->drive to match mimefs.c inquiry,
+ * and the two volumes the machine boots with. their interfaces open the devices the drive names open.
  */
 static void storage(void)
 {
-#if defined(__aarch64__)
-#define DISK_PRODUCT L"KBG40ZNS1T02_NVM"
-#define DISK_NAME L"KBG40ZNS1T02 NVMe KIOXIA 1024GB"
-#else
-#define DISK_PRODUCT L"SAMSUNG_MZVL21T0"
-#define DISK_NAME L"SAMSUNG MZVL21T0HCLR-00BL2"
-#endif
-    /* the instance follows its controller's, the reference machine's without a bus to read. */
-    const IOP_PCI_DEVICE *controller = disk_controller(), *list;
-    PCWSTR parent = L"PCI\\VEN_144D&DEV_A80A&SUBSYS_00000000&REV_00\\3&11583659&0&1D";
-    WCHAR disk[160] = L"SCSI\\Disk&Ven_NVMe&Prod_" DISK_PRODUCT L"\\", prefix[32] = L"5&2f0c7c9c&0";
+    delete_key_tree(L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\SCSI");
+    delete_key_tree(L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\STORAGE\\Volume");
+    const MimeBootDrive *d = &HalBootInfo->drive;
+    WCHAR friendly[64] = {}, prod[24] = {}, rev4[8] = {}, ven[16] = {}, ven8[12] = {};
+    widen_ascii(friendly, RTL_NUMBER_OF(friendly), d->model);
+    pnp_sanitize(prod, RTL_NUMBER_OF(prod), d->model, 16);
+    pnp_sanitize(rev4, RTL_NUMBER_OF(rev4), d->firmware, 4);
+    if (d->is_nvme) {
+        wcscpy(ven, L"NVMe");
+        wcscpy(ven8, L"NVMe____");
+    } else {
+        wcscpy(ven, L"ATA");
+        wcscpy(ven8, L"ATA_____");
+    }
+    if (!friendly[0])
+        wcscpy(friendly, L"Disk Drive");
+    if (!prod[0])
+        wcscpy(prod, L"Disk");
+    WCHAR prod16[20] = {};
+    ULONG pn = (ULONG)wcslen(prod);
+    for (ULONG i = 0; i < 16; i++)
+        prod16[i] = i < pn ? prod[i] : L'_';
+    prod16[16] = 0;
+    WCHAR rev1[2] = {rev4[0], 0};
+
+    const IOP_PCI_DEVICE *controller = disk_controller();
+    PCWSTR parent = L"ACPI\\PNP0A08\\0";
+    WCHAR prefix[32] = L"5&2f0c7c9c&0";
     if (controller) {
         parent = controller->Instance;
         IopParentIdPrefix(parent, controller->Level, prefix, RTL_NUMBER_OF(prefix));
-    } else if (IopPciDevices(&list)) {
-        parent = L"ACPI\\PNP0A08\\0";
     }
-    wcscat(disk, prefix);
-    wcscat(disk, L"&000000");
-    device(disk, parent, L"Disk drive",
-           L"SCSI\\DiskNVMe____" DISK_PRODUCT L"AGXA\0SCSI\\DiskNVMe____" DISK_PRODUCT L"\0SCSI\\DiskNVMe____\0"
-           L"SCSI\\NVMe____" DISK_PRODUCT L"A\0NVMe____" DISK_PRODUCT L"A\0GenDisk\0",
-           L"SCSI\\Disk\0SCSI\\RAW\0", L"DiskDrive", DISK_CLASS, L"(Standard disk drives)", L"disk", DISK_NAME);
+    WCHAR disk[160] = {};
+    _snwprintf(disk, RTL_NUMBER_OF(disk) - 1, L"SCSI\\Disk&Ven_%ls&Prod_%ls\\%ls&000000", ven, prod, prefix);
+
+    WCHAR hwids[512] = {};
+    ULONG at = 0;
+    if (rev4[0]) {
+        at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"SCSI\\Disk%ls%ls%ls", ven8, prod16, rev4) + 1;
+    }
+    at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"SCSI\\Disk%ls%ls", ven8, prod16) + 1;
+    at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"SCSI\\Disk%ls", ven8) + 1;
+    at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"SCSI\\%ls%ls%ls", ven8, prod16, rev1) + 1;
+    at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"%ls%ls%ls", ven8, prod16, rev1) + 1;
+    at += (ULONG)_snwprintf(hwids + at, RTL_NUMBER_OF(hwids) - at - 2, L"GenDisk") + 1;
+    hwids[at] = 0;
+
+    device(disk, parent, L"Disk drive", hwids, L"SCSI\\Disk\0SCSI\\RAW\0", L"DiskDrive", DISK_CLASS,
+           L"(Standard disk drives)", L"disk", friendly);
     interfaces(disk, L"\\Device\\Harddisk0", IF_DISK, nullptr, nullptr, nullptr);
+    GUID disk_guid;
+    {
+        UCHAR b[16];
+        memcpy(b, HalBootInfo->system_uuid, 16);
+        b[6] = (UCHAR)((b[6] & 0x0Fu) | 0x40u);
+        b[8] = (UCHAR)((b[8] & 0x3Fu) | 0x80u);
+        memcpy(&disk_guid, b, 16);
+    }
     for (ULONG n = 1; n <= 2; n++) {
         WCHAR instance[96] = {}, target[40] = {}, name[80] = {};
         _snwprintf(target, RTL_NUMBER_OF(target) - 1, L"\\Device\\HarddiskVolume%u", n);
         if (!exists(target))
             continue;
         _snwprintf(instance, RTL_NUMBER_OF(instance) - 1,
-                   L"STORAGE\\Volume\\{4d696d65-0000-0000-0000-000000000000}#%016llX", (ULONG64)n << 20);
+                   L"STORAGE\\Volume\\{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}#%016llX", disk_guid.Data1,
+                   disk_guid.Data2, disk_guid.Data3, disk_guid.Data4[0], disk_guid.Data4[1], disk_guid.Data4[2],
+                   disk_guid.Data4[3], disk_guid.Data4[4], disk_guid.Data4[5], disk_guid.Data4[6], disk_guid.Data4[7],
+                   (ULONG64)n << 20);
         device(instance, disk, L"Volume", L"STORAGE\\Volume\0", nullptr, L"Volume", VOLUME_CLASS, L"Microsoft", L"volume",
                nullptr);
         interfaces(instance, target, IF_VOLUME, nullptr, nullptr, nullptr);
-        /* the names of the volume: its number, its partition, and the guid kernelbase makes from its letter. */
+        /* the names of the volume: its number, its partition, and its mount manager guid. */
         _snwprintf(name, RTL_NUMBER_OF(name) - 1, L"\\GLOBAL??\\HarddiskVolume%u", n);
         ObCreateSymbolicLink(name, target);
         _snwprintf(name, RTL_NUMBER_OF(name) - 1, L"\\GLOBAL??\\Harddisk0Partition%u", n);
         ObCreateSymbolicLink(name, target);
-        ULONG letter = n == 1 ? L'C' : L'Z';
-        _snwprintf(name, RTL_NUMBER_OF(name) - 1, L"\\GLOBAL??\\Volume{4d696d65-0000-00%02x-0000-0000000000%02x}", letter,
-                   letter);
+        WCHAR letter = n == 1 ? L'C' : L'Z';
+        GUID vg;
+        MountVolumeGuid(letter, &vg);
+        _snwprintf(name, RTL_NUMBER_OF(name) - 1,
+                   L"\\GLOBAL??\\Volume{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", vg.Data1, vg.Data2,
+                   vg.Data3, vg.Data4[0], vg.Data4[1], vg.Data4[2], vg.Data4[3], vg.Data4[4], vg.Data4[5], vg.Data4[6],
+                   vg.Data4[7]);
         ObCreateSymbolicLink(name, target);
     }
 }

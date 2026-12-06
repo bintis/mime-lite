@@ -643,15 +643,47 @@ WINBASEAPI BOOL WINAPI Thread32Next(HANDLE snapshot, LPTHREADENTRY32 entry)
 
 /* ------------------------------------------------------------------ volumes */
 
-/* windows derives volume guids from the partition, these are made up from the drive letter. */
+/* queries MountPointManager for the volume GUID symlink of a drive letter, matching Windows. */
 #define VOLUME_NAME_CHARS 49
+#define IOCTL_MOUNTMGR_QUERY_POINTS_ 0x006D0008
 
-static void volume_name(WCHAR letter, LPWSTR out)
+static BOOL volume_name(WCHAR letter, LPWSTR out)
 {
-    static const WCHAR hex[] = L"0123456789abcdef";
-    wcscpy(out, L"\\\\?\\Volume{4d696d65-0000-00XX-0000-0000000000XX}\\");
-    out[27] = out[45] = hex[letter >> 4];
-    out[28] = out[46] = hex[letter & 15];
+    WCHAR dos[4] = {letter, L':', 0, 0}, device[64] = {};
+    if (!QueryDosDeviceW(dos, device, RTL_NUMBER_OF(device)))
+        return FALSE;
+    USHORT dev_bytes = (USHORT)(wcslen(device) * sizeof(WCHAR));
+    HANDLE mgr = CreateFileW(L"\\\\.\\MountPointManager", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (mgr == INVALID_HANDLE_VALUE)
+        return FALSE;
+    UCHAR in[24 + 128] = {};
+    *(ULONG *)(in + 16) = 24;
+    *(USHORT *)(in + 20) = dev_bytes;
+    memcpy(in + 24, device, dev_bytes);
+    UCHAR buf[1024] = {};
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(mgr, IOCTL_MOUNTMGR_QUERY_POINTS_, in, 24 + dev_bytes, buf, sizeof(buf), &got, nullptr);
+    CloseHandle(mgr);
+    if (!ok || got < 8)
+        return FALSE;
+    ULONG count = *(ULONG *)(buf + 4);
+    for (ULONG i = 0; i < count && 8 + (i + 1) * 24 <= got; i++) {
+        const UCHAR *pt = buf + 8 + i * 24;
+        ULONG link_off = *(const ULONG *)pt;
+        USHORT link_len = *(const USHORT *)(pt + 4);
+        if (link_len == 48 * sizeof(WCHAR) && link_off + link_len <= got) {
+            const WCHAR *s = (const WCHAR *)(buf + link_off);
+            if (!_wcsnicmp(s, L"\\??\\Volume{", 11)) {
+                memcpy(out, s, link_len);
+                out[1] = L'\\';
+                out[48] = L'\\';
+                out[49] = 0;
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
 }
 
 static DWORD volume_letters(void)
@@ -674,8 +706,7 @@ static WCHAR volume_letter(LPCWSTR name)
     for (int i = 0; i < 26; i++) {
         if (!(mask & (1u << i)))
             continue;
-        volume_name((WCHAR)('A' + i), expected);
-        if (!_wcsnicmp(name, expected, VOLUME_NAME_CHARS - 1))
+        if (volume_name((WCHAR)('A' + i), expected) && !_wcsnicmp(name, expected, VOLUME_NAME_CHARS - 1))
             return (WCHAR)('A' + i);
     }
     return 0;
@@ -704,7 +735,10 @@ WINBASEAPI BOOL WINAPI GetVolumeNameForVolumeMountPointW(LPCWSTR mount_point, LP
         KbSetError(ERROR_FILENAME_EXCED_RANGE);
         return FALSE;
     }
-    volume_name(letter, name);
+    if (!volume_name(letter, name)) {
+        KbSetError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -767,10 +801,14 @@ WINBASEAPI BOOL WINAPI FindNextVolumeW(HANDLE handle, LPWSTR name, DWORD length)
         KbSetError(ERROR_FILENAME_EXCED_RANGE);
         return FALSE;
     }
-    int i = __builtin_ctz(f->Left);
-    f->Left &= f->Left - 1;
-    volume_name((WCHAR)('A' + i), name);
-    return TRUE;
+    while (f->Left) {
+        int i = __builtin_ctz(f->Left);
+        f->Left &= f->Left - 1;
+        if (volume_name((WCHAR)('A' + i), name))
+            return TRUE;
+    }
+    KbSetError(ERROR_NO_MORE_FILES);
+    return FALSE;
 }
 
 WINBASEAPI BOOL WINAPI FindVolumeClose(HANDLE handle)
