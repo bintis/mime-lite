@@ -14,6 +14,7 @@
  * the guest's memory is plain process memory the kernel may swap out, and the half leaves room for a zram swap's own
  * pages and for the desktop's.
  */
+#include "../rom.h"
 #include "../vmm/vmm.h"
 
 #include <errno.h>
@@ -27,6 +28,7 @@
 #include <unistd.h>
 
 #define POLL_MS 1000
+#define QUIET_POLL_MS 3000
 #define REPEAT_MS 4000 /* a host that stays short is asked again this often. */
 
 typedef struct HostMemory {
@@ -34,49 +36,35 @@ typedef struct HostMemory {
     double some, full; /* avg10 of the memory pressure, percent. */
 } HostMemory;
 
-static bool read_host(HostMemory *m)
-{
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (!f)
-        return false;
-    char line[128];
-    unsigned long long total = 0, avail = 0;
-    while (fgets(line, sizeof(line), f)) {
-        sscanf(line, "MemTotal: %llu kB", &total);
-        sscanf(line, "MemAvailable: %llu kB", &avail);
-    }
-    fclose(f);
-    if (!total)
-        return false;
-    m->total_mb = total / 1024;
-    m->available_mb = avail / 1024;
-    m->some = m->full = 0;
-    f = fopen("/proc/pressure/memory", "r");
-    if (f) {
-        while (fgets(line, sizeof(line), f)) {
-            double v;
-            if (sscanf(line, "some avg10=%lf", &v) == 1)
-                m->some = v;
-            else if (sscanf(line, "full avg10=%lf", &v) == 1)
-                m->full = v;
-        }
-        fclose(f);
-    }
-    return true;
-}
-
 static pthread_mutex_t g_grant_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_meminfo = -1;
+static int g_psi_fd = -2;
 static uint64_t g_floor;
+static uint64_t g_cached_avail;
+static uint64_t g_cached_swap;
+static uint64_t g_cached_ms;
+
+static uint64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
 
 uint64_t mime_memory_floor(uint64_t total) { return MIME_MAX(640ull << 20, total / 100 * 6); }
 
 /*
  * MemAvailable in bytes, and SwapFree when swap is asked for. the kernel works them out on each read, so they count
- * what the GPU driver and every other program took.
+ * what the GPU driver and every other program took. g_grant_lock held.
  */
-static uint64_t available_bytes(uint64_t *swap)
+static uint64_t available_bytes_locked(uint64_t *swap, uint64_t *total_out, bool allow_cached)
 {
+    uint64_t now = now_ms();
+    if (allow_cached && !total_out && g_cached_ms && now - g_cached_ms < 250) {
+        if (swap)
+            *swap = g_cached_swap;
+        return g_cached_avail;
+    }
     if (g_meminfo < 0)
         g_meminfo = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
     char text[2048];
@@ -84,24 +72,29 @@ static uint64_t available_bytes(uint64_t *swap)
     if (n <= 0)
         return 0;
     text[n] = 0;
-    unsigned long long total = 0, avail = 0;
+    unsigned long long total = 0, avail = 0, free_swap = 0;
     const char *t = strstr(text, "MemTotal:");
     const char *a = strstr(text, "MemAvailable:");
+    const char *f = strstr(text, "SwapFree:");
     if (t)
         sscanf(t, "MemTotal: %llu kB", &total);
     if (!a || sscanf(a, "MemAvailable: %llu kB", &avail) != 1)
         return 0;
-    if (!g_floor)
+    if (f)
+        sscanf(f, "SwapFree: %llu kB", &free_swap);
+    if (!g_floor && total)
         g_floor = mime_memory_floor((uint64_t)total * 1024);
-    if (swap) {
-        unsigned long long free = 0;
-        const char *f = strstr(text, "SwapFree:");
-        if (f)
-            sscanf(f, "SwapFree: %llu kB", &free);
-        *swap = (uint64_t)free * 1024;
-    }
-    return (uint64_t)avail * 1024;
+    g_cached_avail = (uint64_t)avail * 1024;
+    g_cached_swap = (uint64_t)free_swap * 1024;
+    g_cached_ms = now;
+    if (swap)
+        *swap = g_cached_swap;
+    if (total_out)
+        *total_out = (uint64_t)total * 1024;
+    return g_cached_avail;
 }
+
+static bool read_host_and_publish(MimeVm *vm, HostMemory *m);
 
 /*
  * a machine started in a cgroup with a memory limit, a systemd scope with MemoryMax= or MemoryHigh= for one, gets no
@@ -194,9 +187,9 @@ static uint64_t cgroup_room(void)
 }
 
 /* the lock is held. what the guest was granted and has not touched yet is still counted as free. */
-static uint64_t grantable(MimeVm *vm)
+static uint64_t grantable(MimeVm *vm, bool allow_cached)
 {
-    uint64_t swap = 0, avail = available_bytes(&swap);
+    uint64_t swap = 0, avail = available_bytes_locked(&swap, nullptr, allow_cached);
     avail += swap / 2;
     avail = avail > g_floor ? avail - g_floor : 0;
     avail = MIME_MIN(avail, cgroup_room());
@@ -207,7 +200,7 @@ static uint64_t grantable(MimeVm *vm)
 uint64_t mime_memory_grant(MimeVm *vm, uint64_t want)
 {
     pthread_mutex_lock(&g_grant_lock);
-    uint64_t can = grantable(vm);
+    uint64_t can = grantable(vm, false);
     uint64_t granted = MIME_MIN(want, can);
     __atomic_store_n(&vm->shared->memory_grantable, can - granted, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_grant_lock);
@@ -218,7 +211,7 @@ uint64_t mime_memory_grant(MimeVm *vm, uint64_t want)
 uint64_t mime_memory_room(void)
 {
     pthread_mutex_lock(&g_grant_lock);
-    uint64_t avail = available_bytes(nullptr);
+    uint64_t avail = available_bytes_locked(nullptr, nullptr, false);
     avail = avail > g_floor ? avail - g_floor : 0;
     avail = MIME_MIN(avail, cgroup_room());
     pthread_mutex_unlock(&g_grant_lock);
@@ -228,7 +221,7 @@ uint64_t mime_memory_room(void)
 uint64_t mime_memory_pageable_room(void)
 {
     pthread_mutex_lock(&g_grant_lock);
-    uint64_t swap = 0, avail = available_bytes(&swap) + swap / 2;
+    uint64_t swap = 0, avail = available_bytes_locked(&swap, nullptr, false) + swap / 2;
     avail = avail > g_floor ? avail - g_floor : 0;
     avail = MIME_MIN(avail, cgroup_room());
     pthread_mutex_unlock(&g_grant_lock);
@@ -238,8 +231,42 @@ uint64_t mime_memory_pageable_room(void)
 void mime_memory_publish(MimeVm *vm)
 {
     pthread_mutex_lock(&g_grant_lock);
-    __atomic_store_n(&vm->shared->memory_grantable, grantable(vm), __ATOMIC_RELEASE);
+    __atomic_store_n(&vm->shared->memory_grantable, grantable(vm, false), __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_grant_lock);
+}
+
+static bool read_host_and_publish(MimeVm *vm, HostMemory *m)
+{
+    pthread_mutex_lock(&g_grant_lock);
+    uint64_t swap = 0, total = 0;
+    uint64_t avail = available_bytes_locked(&swap, &total, false);
+    if (total) {
+        uint64_t g = avail + swap / 2;
+        g = g > g_floor ? g - g_floor : 0;
+        g = MIME_MIN(g, cgroup_room());
+        uint64_t credit = __atomic_load_n(&vm->shared->memory_credit, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&vm->shared->memory_grantable, g > credit ? g - credit : 0, __ATOMIC_RELEASE);
+    }
+    if (g_psi_fd == -2)
+        g_psi_fd = open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC);
+    char psi[256];
+    ssize_t pn = g_psi_fd >= 0 ? pread(g_psi_fd, psi, sizeof(psi) - 1, 0) : -1;
+    pthread_mutex_unlock(&g_grant_lock);
+    if (!total)
+        return false;
+    m->total_mb = total >> 20;
+    m->available_mb = avail >> 20;
+    m->some = m->full = 0;
+    if (pn > 0) {
+        psi[pn] = 0;
+        const char *s = strstr(psi, "some avg10=");
+        const char *f = strstr(psi, "full avg10=");
+        if (s)
+            sscanf(s, "some avg10=%lf", &m->some);
+        if (f)
+            sscanf(f, "full avg10=%lf", &m->full);
+    }
+    return true;
 }
 
 static uint64_t resident_mb(void)
@@ -254,13 +281,6 @@ static uint64_t resident_mb(void)
     return resident * (uint64_t)sysconf(_SC_PAGESIZE) >> 20;
 }
 
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
-
 /*
  * file pages the guest touched stay mapped in this process. they are clean copies of the page cache, so dropping the
  * mappings costs the guest a minor fault for each page it reads again, and lets the kernel have the pages.
@@ -269,6 +289,9 @@ static void drop_window_mappings(MimeVm *vm)
 {
     if (vm->window_host)
         madvise(vm->window_host, MIME_WINDOW_SIZE, MADV_DONTNEED);
+    size_t rom_bytes = mime_rom_size();
+    if (rom_bytes)
+        madvise((void *)mime_rom, MIME_ALIGN_UP(rom_bytes, (size_t)MIME_HOST_PAGE), MADV_DONTNEED);
 }
 
 /*
@@ -298,18 +321,22 @@ static void *monitor_main(void *arg)
     mime_set_thread_name("mime-memory");
     uint32_t level = MIME_MEMORY_NORMAL;
     uint64_t asked_ms = 0;
+    uint64_t poll_ms = POLL_MS;
     for (;;) {
-        struct timespec nap = {POLL_MS / 1000, (POLL_MS % 1000) * 1000000l};
+        struct timespec nap = {(time_t)(poll_ms / 1000), (long)(poll_ms % 1000) * 1000000l};
         nanosleep(&nap, nullptr);
         if (vm->stopping)
             return nullptr;
-        mime_memory_publish(vm);
         HostMemory m;
-        if (!read_host(&m))
+        if (!read_host_and_publish(vm, &m))
             continue;
         uint64_t low_mb = MIME_MAX(768, m.total_mb * 12 / 100);
         uint64_t critical_mb = MIME_MAX(384, m.total_mb * 5 / 100);
         uint32_t want = classify(level, &m, low_mb, critical_mb);
+        poll_ms = (want == MIME_MEMORY_NORMAL && level == MIME_MEMORY_NORMAL &&
+                   m.available_mb > low_mb * 2 && m.some < 1.0)
+                      ? QUIET_POLL_MS
+                      : POLL_MS;
         uint64_t now = now_ms();
         bool changed = want != level;
         bool again = want != MIME_MEMORY_NORMAL && now - asked_ms >= REPEAT_MS;

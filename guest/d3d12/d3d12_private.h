@@ -1047,6 +1047,7 @@ VkAccelerationStructureKHR D12AccelerationStructureAt(D12Device *device, D3D12_G
 void D12AccelerationRegionAdd(D12Device *device, D3D12_GPU_VIRTUAL_ADDRESS va, UINT64 size);
 /* drops the acceleration structures in a resource or heap's memory when it goes. */
 void D12AccelerationStructuresForget(D12Device *device, D3D12_GPU_VIRTUAL_ADDRESS va, UINT64 size);
+void D12TexelsForget(D12Device *device, D3D12_GPU_VIRTUAL_ADDRESS va, UINT64 size);
 void D12AccelerationStructuresDestroy(D12Device *device);
 void D12PrebuildInfo(D12Device *device, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS *inputs,
                      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO *info);

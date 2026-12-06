@@ -548,6 +548,8 @@ static LONG op_frame(CAPTURE *c, MIME_CAPTURE_FRAME *f, PUCHAR user, ULONG size)
         RECT area = c->Rect;
         RectOffset(&area, -origin.x, -origin.y);
         ScreenCompose(&area);
+        if (!screen->Bits)
+            return STATUS_NO_MEMORY;
         BOOLEAN first = !c->Delivered;
         diff_frame(c, screen->Bits + (LONG_PTR)area.top * screen->Stride + (LONG_PTR)area.left * 4, screen->Stride);
         if (c->DirtyCount || first) {

@@ -70,12 +70,14 @@ typedef struct MimeFsHandle {
     char *host_path;
     void *dir_entries; /* cached directory listing. */
     uint32_t dir_count;
+    bool dir_loaded;
     uint8_t frozen;        /* MIME_FS_TIME_* this handle no longer updates on its own. */
     bool no_access_update; /* reads leave the access time alone. */
     bool touch_failed;     /* the host refused to set the access time of this file. */
     int64_t touched_ns;    /* when this handle last set the access time. */
     int append_fd;         /* the file opened to append, once an append asked for it. */
     bool append_tried;
+    pthread_mutex_t append_lock;
 } MimeFsHandle;
 
 /* the host page size: guest memory goes back to the host in these units. */
@@ -104,7 +106,7 @@ typedef struct MimeLazyRegion {
 /* guest file handles: chunks of slots made as the guest opens more files at once, up to a million. */
 #define MIME_VMM_FS_CHUNK 4096
 #define MIME_VMM_FS_CHUNKS 256
-#define MIME_VMM_MAX_WINDOWS 1024
+#define MIME_VMM_MAX_WINDOWS 4096
 #define MIME_VMM_INPUT_QUEUE 1024
 
 #ifdef __linux__
@@ -140,7 +142,8 @@ struct MimeVm {
     uint32_t free_slots[MIME_VMM_MAX_WINDOWS];
     uint32_t free_slot_count;
     uint64_t tsc_hz;
-    bool huge_pages; /* RAM is backed by transparent huge pages. */
+    bool huge_pages;      /* RAM is backed by transparent huge pages. */
+    int drive_c_fd_plus1; /* cached O_RDONLY|O_DIRECTORY fd + 1 for openat2 fast path, 0 unopened, <0 unavailable. */
 #endif
     /* the framework fixes the topology once a vCPU runs: every one is created before the first runs. */
     pthread_cond_t vcpu_cond;
@@ -323,6 +326,7 @@ int mime_fs_stat(const char *path, MimeFsStat *out);
 int mime_fs_fstat(int fd, MimeFsStat *out);
 /* the same of a link itself and not of what it points to. */
 int mime_fs_lstat(const char *path, MimeFsStat *out);
+int mime_fs_lstat_at(int dir_fd, const char *name, MimeFsStat *out);
 void mime_fs_times(const char *path, int fd, const MimeFsStat *s, MimeFsTimes *t);
 /* a file made by the guest: the creation time is now, kept apart where the host has no birth time. */
 void mime_fs_times_created(const char *path, int fd, const MimeFsStat *s);

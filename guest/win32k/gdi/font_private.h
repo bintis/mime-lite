@@ -10,6 +10,8 @@ typedef struct FONT_FILE {
     WCHAR Path[MAX_PATH]; /* nt path, empty for memory fonts. */
     PUCHAR Data;
     SIZE_T Size;
+    PVOID WindowRef;  /* host window ref when Data is mapped directly without pool copy. */
+    BOOLEAN Mapped;   /* Data points into ROM or a host file window, never freed with ExFreePool. */
     BOOLEAN Failed;
     BOOLEAN Memory;   /* AddFontMemResourceEx data, owned by the file. */
     BOOLEAN Removed;  /* unregistered, but faces stay alive for realized instances. */

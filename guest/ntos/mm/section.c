@@ -96,6 +96,50 @@ static IMAGE_DATA_DIRECTORY image_directory(const IMAGE_NT_HEADERS64 *nt, ULONG 
 
 static void load_image_page(const UCHAR *file, ULONG64 file_size, const IMAGE_NT_HEADERS64 *nt, ULONG page, PUCHAR out);
 
+/*
+ * returns a direct source physical page when the loaded PE page is byte-for-byte identical to a page-aligned
+ * slice of the read-only source file (even when VirtualAddress != PointerToRawData after a .bss gap), or 0.
+ */
+static ULONG64 direct_image_source_page(PSECTION s, const UCHAR *src, ULONG index)
+{
+    ULONG64 start = (ULONG64)index << PAGE_SHIFT, end = start + PAGE_SIZE;
+    const IMAGE_NT_HEADERS64 *nt = (const void *)(src + ((const IMAGE_DOS_HEADER *)src)->e_lfanew);
+    ULONG64 headers = s->Image.SizeOfHeaders < s->SourceSize ? s->Image.SizeOfHeaders : s->SourceSize;
+    const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+
+    if (end <= headers) {
+        for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            ULONG raw = MiImageRawSize(nt, &sec[i]);
+            if (!raw || !sec[i].PointerToRawData)
+                continue;
+            ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
+            if (hi > start && lo < end)
+                return 0;
+        }
+        return s->SourcePa + start;
+    }
+
+    if (start < headers)
+        return 0;
+
+    ULONG64 direct_pa = 0;
+    for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
+        if (!raw || !sec[i].PointerToRawData)
+            continue;
+        ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
+        if (hi <= start || lo >= end)
+            continue;
+        if (direct_pa || lo > start || end > hi)
+            return 0;
+        ULONG64 raw_off = (ULONG64)sec[i].PointerToRawData + (start - lo);
+        if ((raw_off & (PAGE_SIZE - 1)) != 0 || raw_off + PAGE_SIZE > s->SourceSize)
+            return 0;
+        direct_pa = s->SourcePa + raw_off;
+    }
+    return direct_pa;
+}
+
 /* returns a new ram page or a page of the source. */
 static ULONG64 build_page(PSECTION s, ULONG index)
 {
@@ -107,6 +151,11 @@ static ULONG64 build_page(PSECTION s, ULONG index)
     if (!(s->Flags & SEC_IMAGE) && (s->Flags & (MI_SECTION_SHARE_SOURCE | MI_SECTION_WRITABLE_WINDOW)) &&
         off + PAGE_SIZE <= source_pages)
         return s->SourcePa + off;
+    if (s->Flags & SEC_IMAGE) {
+        ULONG64 direct = direct_image_source_page(s, src, index);
+        if (direct)
+            return direct;
+    }
     ULONG64 pa = MmAllocatePageNoZero();
     if (!pa)
         return 0;
@@ -922,7 +971,6 @@ static const UCHAR g_extension_page[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x02, 0x00, 0x00, 0x98, 0x02,
 };
 
-static PSECTION g_rom_images[64];
 static NTSTATUS create_copied_image(PFILE_OBJECT file, ULONG flags, PSECTION *out);
 
 /*
@@ -1025,22 +1073,59 @@ static NTSTATUS create_source_image(PFILE_OBJECT file, ULONG64 pa, ULONG64 size,
 }
 
 
-static PSECTION g_rom_images[64];
+static PSECTION g_rom_images[1024];
 
 /*
- * weak table of file image sections: a section leaves it when deleted. a section keeps its file window
+ * weak hash table of file image sections: a section leaves it when deleted. a section keeps its file window
  * mapped, so the same address and size mean the same bytes.
  */
-static PSECTION g_file_images[1024];
+#define FILE_IMAGE_BUCKETS 512
+static LIST_ENTRY g_file_image_buckets[FILE_IMAGE_BUCKETS];
+static KSPIN_LOCK g_file_image_lock;
+static BOOLEAN g_file_image_init;
+
+static ULONG file_image_bucket(ULONG64 pa, ULONG64 size)
+{
+    ULONG64 h = (pa >> 16) ^ (pa >> 32) ^ (size * 0x9E3779B97F4A7C15ull);
+    return (ULONG)((h ^ (h >> 9)) & (FILE_IMAGE_BUCKETS - 1));
+}
+
+static void ensure_file_image_buckets(void)
+{
+    if (!g_file_image_init) {
+        for (ULONG i = 0; i < FILE_IMAGE_BUCKETS; i++)
+            InitializeListHead(&g_file_image_buckets[i]);
+        g_file_image_init = TRUE;
+    }
+}
+
+static BOOLEAN try_reference_section(PSECTION s)
+{
+    OBJECT_HEADER *h = OBJECT_TO_HEADER(s);
+    LONG_PTR count = __atomic_load_n(&h->PointerCount, __ATOMIC_RELAXED);
+    while (count > 0) {
+        if (__atomic_compare_exchange_n(&h->PointerCount, &count, count + 1, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            return TRUE;
+    }
+    return FALSE;
+}
 
 static PSECTION find_file_image(ULONG64 pa, ULONG64 size)
 {
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_file_images); i++) {
-        PSECTION s = g_file_images[i];
-        if (s && s->SourcePa == pa && s->SourceSize == size)
-            return s;
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_file_image_lock);
+    PSECTION found = nullptr;
+    if (g_file_image_init) {
+        PLIST_ENTRY head = &g_file_image_buckets[file_image_bucket(pa, size)];
+        for (PLIST_ENTRY e = head->Flink; e != head; e = e->Flink) {
+            PSECTION s = CONTAINING_RECORD(e, SECTION, ImageLinks);
+            if (s->SourcePa == pa && s->SourceSize == size && try_reference_section(s)) {
+                found = s;
+                break;
+            }
+        }
     }
-    return nullptr;
+    KeReleaseSpinLock(&g_file_image_lock, irql);
+    return found;
 }
 
 /*
@@ -1050,29 +1135,41 @@ static PSECTION find_file_image(ULONG64 pa, ULONG64 size)
  */
 static PSECTION find_rom_image(const MimeRomEntry *rom)
 {
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_file_images); i++) {
-        PSECTION s = g_file_images[i];
-        if (s && s->SourceRom == rom)
-            return s;
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_file_image_lock);
+    PSECTION found = nullptr;
+    if (g_file_image_init) {
+        for (ULONG i = 0; i < FILE_IMAGE_BUCKETS && !found; i++) {
+            PLIST_ENTRY head = &g_file_image_buckets[i];
+            for (PLIST_ENTRY e = head->Flink; e != head; e = e->Flink) {
+                PSECTION s = CONTAINING_RECORD(e, SECTION, ImageLinks);
+                if (s->SourceRom == rom && try_reference_section(s)) {
+                    found = s;
+                    break;
+                }
+            }
+        }
     }
-    return nullptr;
+    KeReleaseSpinLock(&g_file_image_lock, irql);
+    return found;
 }
 
 static void remember_file_image(PSECTION s)
 {
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_file_images); i++) {
-        if (!g_file_images[i]) {
-            g_file_images[i] = s;
-            s->ImageSlot = i + 1;
-            return;
-        }
-    }
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_file_image_lock);
+    ensure_file_image_buckets();
+    InsertHeadList(&g_file_image_buckets[file_image_bucket(s->SourcePa, s->SourceSize)], &s->ImageLinks);
+    s->ImageHashed = TRUE;
+    KeReleaseSpinLock(&g_file_image_lock, irql);
 }
 
 static void forget_file_image(PSECTION s)
 {
-    if (s->ImageSlot && g_file_images[s->ImageSlot - 1] == s)
-        g_file_images[s->ImageSlot - 1] = nullptr;
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_file_image_lock);
+    if (s->ImageHashed) {
+        RemoveEntryList(&s->ImageLinks);
+        s->ImageHashed = FALSE;
+    }
+    KeReleaseSpinLock(&g_file_image_lock, irql);
 }
 
 NTSTATUS MiCreateImageSection(PFILE_OBJECT file, PSECTION *out)
@@ -1101,7 +1198,6 @@ NTSTATUS MiCreateImageSectionEx(PFILE_OBJECT file, ULONG flags, PSECTION *out)
     if (rom && index >= RTL_NUMBER_OF(g_rom_images)) {
         PSECTION shared = find_rom_image(rom);
         if (shared) {
-            ObReferenceObject(shared);
             *out = shared;
             return STATUS_SUCCESS;
         }
@@ -1111,7 +1207,6 @@ NTSTATUS MiCreateImageSectionEx(PFILE_OBJECT file, ULONG flags, PSECTION *out)
         PSECTION shared = index >= RTL_NUMBER_OF(g_rom_images) ? find_file_image(pa, size) : nullptr;
         if (shared) {
             IoReleaseFileWindow(ref);
-            ObReferenceObject(shared);
             *out = shared;
             return STATUS_SUCCESS;
         }

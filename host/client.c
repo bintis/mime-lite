@@ -94,7 +94,7 @@ static void print_other_instance(const MimeInstanceHolder *holder)
 static int wait_ready(const MimePaths *paths, pid_t pid, bool quiet)
 {
     MimeIpcStatus status;
-    uint64_t deadline = mime_now_ns() + 30ull * 1000000000ull;
+    uint64_t deadline = mime_now_ns() + 90ull * 1000000000ull;
     while (mime_now_ns() < deadline) {
         int wstatus;
         bool exited = pid > 0 ? waitpid(pid, &wstatus, WNOHANG) == pid : !mime_instance_running(paths, nullptr);

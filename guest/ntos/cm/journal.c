@@ -64,7 +64,7 @@ static NTSTATUS truncate_tail(void)
  * the log holds tens of thousands of records and each read is a host call, so replay reads a block at a time
  * and takes the records out of that.
  */
-#define CM_REPLAY_BLOCK (64 * 1024)
+#define CM_REPLAY_BLOCK (1u << 20)
 static PUCHAR CmpReplayBlock;
 static ULONG64 CmpReplayBlockOffset;
 static ULONG CmpReplayBlockLength;

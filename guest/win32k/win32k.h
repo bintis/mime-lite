@@ -88,11 +88,13 @@ typedef struct REGION {
     ULONG Capacity;
     RECT Extents;
     RECT *Rects;
+    RECT Inline[2];
 } REGION;
 
 void RgnInit(REGION *r);
 void RgnFree(REGION *r);
 void RgnClear(REGION *r);
+void RgnMove(REGION *dst, REGION *src);
 BOOLEAN RgnSetRect(REGION *r, const RECT *rect);
 BOOLEAN RgnCopy(REGION *dst, const REGION *src);
 BOOLEAN RgnCombine(REGION *dst, const REGION *a, const REGION *b, int mode);
@@ -182,6 +184,7 @@ void GdiThreadExitBatch(void);
 #define SURF_RETIRED 0x20     /* replaced window surface, freed when the last DC releases it. */
 #define SURF_FOREIGN 0x40     /* user bits the caller owns, from D3DKMTCreateDCFromMemory. */
 #define SURF_VSCREEN 0x80     /* the screen in the pixels of a program that is not per monitor aware, see screen.c. */
+#define SURF_LAZY_BITS 0x100  /* allocate Bits on first pixel read or write. */
 
 typedef struct SURFACE {
     GDI_OBJECT Header;
@@ -189,7 +192,7 @@ typedef struct SURFACE {
     LONG Height;
     LONG Stride;  /* bytes between rows as displayed, negative for bottom-up dibs. */
     UCHAR Bpp;    /* 1, 4, 8, 16, 24 or 32. */
-    UCHAR Flags;
+    USHORT Flags;
     USHORT ColorCount;
     PUCHAR Bits;  /* first row as displayed, row y is at Bits + y * Stride. */
     RGBQUAD Colors[256];
@@ -215,6 +218,7 @@ typedef struct SURFACE {
 
 SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags);
 SURFACE *SurfaceWrap(LONG width, LONG height, UCHAR bpp, PVOID bits, LONG stride, const BITMAPINFO *info);
+BOOLEAN SurfaceEnsureBits(SURFACE *s);
 void SurfaceDestroy(SURFACE *s);
 void SurfaceSetDirty(SURFACE *s, const RECT *dirty);
 void SurfaceMarkDirty(SURFACE *s, const RECT *r);
@@ -488,6 +492,8 @@ typedef struct GLYPH {
     USHORT Height;
     UCHAR Ready;     /* rendered. */
     UCHAR Gray;      /* the coverage holds the gray levels of GDI, 0 to 15, not 0 to 255. */
+    UCHAR CoverageReady;
+    struct FONT_INSTANCE *Owner;
     UCHAR *Coverage;
     /* ClearType levels from 0 to 6, three for each pixel from left to right, with a box of their own. */
     UCHAR *Subpixel;
@@ -542,6 +548,8 @@ typedef struct FONT_INSTANCE {
     /* by high byte, BMP only, 0 when unknown: glyph index + 1, and from bit 17 the linked font that has it. */
     ULONG *CharPages[256];
     GLYPH *Pages[256]; /* rendered glyphs by glyph index high byte. */
+    struct FONT_FACE *LinkFace[FONT_LINKS];
+    UCHAR LinkFaceTried[FONT_LINKS];
     struct FONT_INSTANCE *Linked[FONT_LINKS]; /* the fonts that draw the characters the face lacks, at its size. */
     UCHAR LinkedTried[FONT_LINKS];
     ULONG Generation; /* of the fonts when the links were looked for. */
@@ -553,6 +561,9 @@ void FontInitialize(void);
 FONT_INSTANCE *FontRealize(const LOGFONTW *lf, UINT dpi);
 const GLYPH *FontGetGlyph(FONT_INSTANCE *fi, ULONG codepoint);
 const GLYPH *FontGetGlyphIndex(FONT_INSTANCE *fi, USHORT index);
+const UCHAR *FontGlyphCoverage(const GLYPH *g);
+LONG FontAdvanceIndex(FONT_INSTANCE *fi, USHORT index);
+LONG FontAdvanceChar(FONT_INSTANCE *fi, ULONG codepoint);
 USHORT FontGlyphIndex(FONT_INSTANCE *fi, ULONG codepoint); /* 0 for missing glyphs. */
 /* the glyph of a character in the font or in the font linked to it that has it, and the font it is in. */
 USHORT FontLinkedGlyph(FONT_INSTANCE *fi, ULONG codepoint, FONT_INSTANCE **owner);
@@ -1354,7 +1365,7 @@ void WndSystemChanged(BOOLEAN theme);
 BOOLEAN FrameThemeColor(BOOLEAN menu, BOOLEAN dark, int part, int state, int prop, COLORREF *out);
 void FrameDrawText(SURFACE *s, const REGION *clip, FONT_INSTANCE *fi, LONG x, LONG baseline, PCWSTR text, ULONG count,
                    LONG max_right, ULONG pixel);
-void FrameBleed(WND *w);
+void FrameBleed(WND *w, RECT *dirty);
 void FrameGetButtonRect(WND *w, int button, RECT *r); /* window relative. */
 BOOLEAN FrameClientOnly(const WND *w);
 void FrameGetVisibleRect(WND *w, RECT *r);              /* window relative. */

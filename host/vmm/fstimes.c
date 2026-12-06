@@ -30,12 +30,16 @@
 #define times_get(path, buf, size) getxattr((path), TIMES_ATTRIBUTE, (buf), (size), 0, 0)
 #define times_fset(fd, buf, size) fsetxattr((fd), TIMES_ATTRIBUTE, (buf), (size), 0, 0)
 #define times_set(path, buf, size) setxattr((path), TIMES_ATTRIBUTE, (buf), (size), 0, 0)
+#define ST_CTIME_SEC(st) ((st)->st_ctimespec.tv_sec)
+#define ST_CTIME_NSEC(st) ((st)->st_ctimespec.tv_nsec)
 #else
 #define TIMES_ATTRIBUTE "user.mime.times"
 #define times_fget(fd, buf, size) fgetxattr((fd), TIMES_ATTRIBUTE, (buf), (size))
 #define times_get(path, buf, size) getxattr((path), TIMES_ATTRIBUTE, (buf), (size))
 #define times_fset(fd, buf, size) fsetxattr((fd), TIMES_ATTRIBUTE, (buf), (size), 0)
 #define times_set(path, buf, size) setxattr((path), TIMES_ATTRIBUTE, (buf), (size), 0)
+#define ST_CTIME_SEC(st) ((st)->st_ctim.tv_sec)
+#define ST_CTIME_NSEC(st) ((st)->st_ctim.tv_nsec)
 #endif
 
 #define EPOCH_TICKS (11644473600ull * 10000000ull)
@@ -120,6 +124,15 @@ int mime_fs_lstat(const char *path, MimeFsStat *out)
     return 0;
 }
 
+int mime_fs_lstat_at(int dir_fd, const char *name, MimeFsStat *out)
+{
+    struct statx x;
+    if (statx(dir_fd, name, AT_SYMLINK_NOFOLLOW | AT_STATX_SYNC_AS_STAT, STATX_WANTED, &x) != 0)
+        return -1;
+    from_statx(&x, out);
+    return 0;
+}
+
 int mime_fs_fstat(int fd, MimeFsStat *out)
 {
     struct statx x;
@@ -148,6 +161,15 @@ int mime_fs_lstat(const char *path, MimeFsStat *out)
 {
     memset(out, 0, sizeof(*out));
     if (lstat(path, &out->st) != 0)
+        return -1;
+    from_stat(out);
+    return 0;
+}
+
+int mime_fs_lstat_at(int dir_fd, const char *name, MimeFsStat *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (fstatat(dir_fd, name, &out->st, AT_SYMLINK_NOFOLLOW) != 0)
         return -1;
     from_stat(out);
     return 0;
@@ -211,8 +233,84 @@ static void memory_save(const struct stat *st, const TimesRecord *record)
     pthread_mutex_unlock(&g_memory_lock);
 }
 
+/*
+ * lock-free seqlock negative cache for files without user.mime.times: any host or guest setxattr updates st_ctim,
+ * and guest record_save / forget also explicitly invalidate the slot.
+ */
+#define NEG_XATTR_SLOTS 4096
+
+typedef struct NegXattrSlot {
+    uint32_t seq;
+    uint32_t pad;
+    uint64_t dev;
+    uint64_t ino;
+    int64_t ctime_sec;
+    int64_t ctime_nsec;
+} NegXattrSlot;
+
+static NegXattrSlot g_neg_xattr[NEG_XATTR_SLOTS];
+
+static inline NegXattrSlot *neg_xattr_slot(dev_t dev, ino_t ino)
+{
+    uint64_t h = ((uint64_t)ino ^ ((uint64_t)dev << 32)) * 0x9E3779B97F4A7C15ull;
+    return &g_neg_xattr[(h >> 52) & (NEG_XATTR_SLOTS - 1)];
+}
+
+static bool neg_xattr_hit(const struct stat *st)
+{
+    if (!st->st_ino)
+        return false;
+    NegXattrSlot *s = neg_xattr_slot(st->st_dev, st->st_ino);
+    uint32_t s1 = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+    if (!s1 || (s1 & 1u))
+        return false;
+    uint64_t dev = __atomic_load_n(&s->dev, __ATOMIC_RELAXED);
+    uint64_t ino = __atomic_load_n(&s->ino, __ATOMIC_RELAXED);
+    int64_t csec = __atomic_load_n(&s->ctime_sec, __ATOMIC_RELAXED);
+    int64_t cnsec = __atomic_load_n(&s->ctime_nsec, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    uint32_t s2 = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+    return s1 == s2 && ino == (uint64_t)st->st_ino && dev == (uint64_t)st->st_dev &&
+           csec == (int64_t)ST_CTIME_SEC(st) && cnsec == (int64_t)ST_CTIME_NSEC(st);
+}
+
+static void neg_xattr_put(const struct stat *st)
+{
+    if (!st->st_ino)
+        return;
+    NegXattrSlot *s = neg_xattr_slot(st->st_dev, st->st_ino);
+    uint32_t cur = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+    if (cur & 1u)
+        return;
+    if (!__atomic_compare_exchange_n(&s->seq, &cur, cur + 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+    __atomic_store_n(&s->dev, (uint64_t)st->st_dev, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->ino, (uint64_t)st->st_ino, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->ctime_sec, (int64_t)ST_CTIME_SEC(st), __ATOMIC_RELAXED);
+    __atomic_store_n(&s->ctime_nsec, (int64_t)ST_CTIME_NSEC(st), __ATOMIC_RELAXED);
+    __atomic_store_n(&s->seq, cur + 2u, __ATOMIC_RELEASE);
+}
+
+static void neg_xattr_forget(const struct stat *st)
+{
+    if (!st || !st->st_ino)
+        return;
+    NegXattrSlot *s = neg_xattr_slot(st->st_dev, st->st_ino);
+    for (;;) {
+        uint32_t cur = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+        if (cur & 1u)
+            continue;
+        if (__atomic_compare_exchange_n(&s->seq, &cur, cur + 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&s->ino, 0, __ATOMIC_RELAXED);
+            __atomic_store_n(&s->seq, cur + 2u, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+}
+
 void mime_fs_times_forget(const struct stat *st)
 {
+    neg_xattr_forget(st);
     if (!g_memory_count)
         return;
     pthread_mutex_lock(&g_memory_lock);
@@ -228,9 +326,17 @@ void mime_fs_times_forget(const struct stat *st)
 
 static bool record_load(const char *path, int fd, const struct stat *st, TimesRecord *record)
 {
+    if (neg_xattr_hit(st))
+        return memory_load(st, record);
     ssize_t n = fd >= 0 ? times_fget(fd, record, sizeof(*record)) : times_get(path, record, sizeof(*record));
     if (n == (ssize_t)sizeof(*record) && record->magic == RECORD_MAGIC)
         return true;
+#ifdef ENOATTR
+    if (n < 0 && (errno == ENODATA || errno == ENOATTR))
+#else
+    if (n < 0 && errno == ENODATA)
+#endif
+        neg_xattr_put(st);
     return memory_load(st, record);
 }
 
@@ -259,12 +365,14 @@ static int attribute_store(const char *path, int fd, const struct stat *st, cons
 static void record_save(const char *path, int fd, const struct stat *st, TimesRecord *record)
 {
     record->magic = RECORD_MAGIC;
+    neg_xattr_forget(st);
     if (path)
         mime_fswatch_self(path, MIME_FSWATCH_MODIFY);
     if (attribute_store(path, fd, st, record) == 0)
         mime_fs_times_forget(st);
     else
         memory_save(st, record);
+    neg_xattr_forget(st);
     if (path)
         mime_fswatch_self(path, MIME_FSWATCH_MODIFY);
 }

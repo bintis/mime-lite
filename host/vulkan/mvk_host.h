@@ -7,6 +7,9 @@
 #include <pthread.h>
 
 #include <mime/mvk_wire.h>
+#ifndef MVK_MIRROR_LAZY
+#define MVK_MIRROR_LAZY 0x80000000u
+#endif
 
 #include "mvk_protocol.h"
 #include "mvk_dispatch.h"
@@ -41,6 +44,7 @@ struct MvkConnection {
     VkPhysicalDevice physical_device;
     MvkDispatch fn;
     bool host_import; /* the device imports guest memory. */
+    bool pageable;    /* the device enabled pageable device-local memory. */
     bool timelines;   /* the device has timeline semaphores, whether the guest asked for them or not. */
     bool hdr_metadata; /* and VK_EXT_hdr_metadata. */
     pthread_mutex_t queue_lock; /* the queues, which the presenting thread submits to as well. */
@@ -73,6 +77,13 @@ struct MvkConnection {
     size_t buffer_pool_size, buffer_pool_used;
 
     /* timeline values the guest waits for, see vulkan.c. */
+    struct {
+        VkSemaphore semaphore;
+        uint64_t target;
+        bool lazy;
+    } mirrors[MVK_MIRRORS];
+    uint32_t mirror_count, mirror_hi;
+    bool mirrors_pending;
     pthread_t watcher;
     bool watching;
     volatile bool watch_stop;
@@ -147,6 +158,7 @@ void mvk_budget_hook(MvkConnection *c);
 void mvk_budget_forget(VkDevice device);
 /* whether size bytes of device local memory fit now, for what the driver allocates itself. */
 bool mvk_budget_fits(MvkConnection *c, VkDeviceSize size);
+VkResult mvk_budget_allocate(MvkConnection *c, const VkMemoryAllocateInfo *info, uint32_t bits, VkDeviceMemory *memory);
 
 /* vkwsi.c: surfaces and swapchains. */
 extern const char *const mvk_wsi_instance_extensions[];

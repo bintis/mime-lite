@@ -737,8 +737,9 @@ static BOOL fence_timeline(VkQueue queue);
 static void fence_submitted(VkFence fence, VkQueue queue, uint64_t value);
 
 /*
- * a fenced submit also signals the queue's timeline semaphore in a last batch of its own, with the next value. its
- * mirror then answers for the fence, see vkWaitForFences. protected batches are left alone.
+ * a fenced submit signals the queue's timeline semaphore instead of a host VkFence, inlined into the last batch
+ * whenever possible. its mirror then answers for the fence without host waits or resets. protected batches stay on
+ * the host fence.
  */
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
 {
@@ -749,22 +750,50 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t count, cons
                 tracked = FALSE;
     tracked = tracked && fence_timeline(queue);
     uint64_t value = tracked ? queue->fence_value + 1 : 0;
+    const VkSubmitInfo *last = count ? &submits[count - 1] : nullptr;
+    BOOL inline_signal = tracked && last && !last->pNext &&
+                         last->waitSemaphoreCount <= 16 && last->signalSemaphoreCount <= 15;
+    uint32_t unmodified = count - (inline_signal ? 1 : 0);
     MvkEncoder *e = mvk_call_begin(MVK_OP_QUEUE_SUBMIT);
     mvk_put_u64(e, queue->obj.id);
-    mvk_put_u32(e, count + (tracked ? 1 : 0));
-    for (uint32_t i = 0; i < count; i++)
+    mvk_put_u32(e, unmodified + (tracked ? 1 : 0));
+    for (uint32_t i = 0; i < unmodified; i++)
         mvk_put_VkSubmitInfo(e, &submits[i]);
     if (tracked) {
         VkSemaphore timeline = (VkSemaphore)queue->fence_timeline;
-        VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 0, nullptr, 1,
-                                                &value};
-        VkSubmitInfo signal = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &values, 0, nullptr, nullptr, 0, nullptr, 1, &timeline};
-        mvk_put_VkSubmitInfo(e, &signal);
+        if (inline_signal) {
+            VkSemaphore signal_sems[16];
+            uint64_t signal_vals[16];
+            uint64_t wait_vals[16] = {0};
+            for (uint32_t i = 0; i < last->signalSemaphoreCount; i++) {
+                signal_sems[i] = last->pSignalSemaphores[i];
+                signal_vals[i] = 0;
+            }
+            signal_sems[last->signalSemaphoreCount] = timeline;
+            signal_vals[last->signalSemaphoreCount] = value;
+            VkTimelineSemaphoreSubmitInfo values = {
+                VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr,
+                last->waitSemaphoreCount, last->waitSemaphoreCount ? wait_vals : nullptr,
+                last->signalSemaphoreCount + 1, signal_vals,
+            };
+            VkSubmitInfo signal = *last;
+            signal.pNext = &values;
+            signal.signalSemaphoreCount = last->signalSemaphoreCount + 1;
+            signal.pSignalSemaphores = signal_sems;
+            mvk_put_VkSubmitInfo(e, &signal);
+        } else {
+            VkTimelineSemaphoreSubmitInfo values = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 0, nullptr,
+                                                    1, &value};
+            VkSubmitInfo signal = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &values, 0, nullptr, nullptr, 0, nullptr, 1, &timeline};
+            mvk_put_VkSubmitInfo(e, &signal);
+        }
     }
-    mvk_put_u64(e, (uint64_t)fence);
+    mvk_put_u64(e, tracked ? 0 : (uint64_t)fence);
     mvk_call_end(e);
     if (tracked)
         fence_submitted(fence, queue, value);
+    else if (fence)
+        mvk_fence_host(fence);
     return VK_SUCCESS;
 }
 
@@ -777,22 +806,38 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t count, con
             tracked = FALSE;
     tracked = tracked && fence_timeline(queue);
     uint64_t value = tracked ? queue->fence_value + 1 : 0;
+    const VkSubmitInfo2 *last = count ? &submits[count - 1] : nullptr;
+    BOOL inline_signal = tracked && last && !last->pNext && last->signalSemaphoreInfoCount <= 15;
+    uint32_t unmodified = count - (inline_signal ? 1 : 0);
     MvkEncoder *e = mvk_call_begin(MVK_OP_QUEUE_SUBMIT2);
     mvk_put_u64(e, queue->obj.id);
-    mvk_put_u32(e, count + (tracked ? 1 : 0));
-    for (uint32_t i = 0; i < count; i++)
+    mvk_put_u32(e, unmodified + (tracked ? 1 : 0));
+    for (uint32_t i = 0; i < unmodified; i++)
         mvk_put_VkSubmitInfo2(e, &submits[i]);
     if (tracked) {
         VkSemaphoreSubmitInfo timeline = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr,
                                           (VkSemaphore)queue->fence_timeline, value,
                                           VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0};
-        VkSubmitInfo2 signal = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, nullptr, 0, 0, nullptr, 0, nullptr, 1, &timeline};
-        mvk_put_VkSubmitInfo2(e, &signal);
+        if (inline_signal) {
+            VkSemaphoreSubmitInfo signal_infos[16];
+            for (uint32_t i = 0; i < last->signalSemaphoreInfoCount; i++)
+                signal_infos[i] = last->pSignalSemaphoreInfos[i];
+            signal_infos[last->signalSemaphoreInfoCount] = timeline;
+            VkSubmitInfo2 signal = *last;
+            signal.signalSemaphoreInfoCount = last->signalSemaphoreInfoCount + 1;
+            signal.pSignalSemaphoreInfos = signal_infos;
+            mvk_put_VkSubmitInfo2(e, &signal);
+        } else {
+            VkSubmitInfo2 signal = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, nullptr, 0, 0, nullptr, 0, nullptr, 1, &timeline};
+            mvk_put_VkSubmitInfo2(e, &signal);
+        }
     }
-    mvk_put_u64(e, (uint64_t)fence);
+    mvk_put_u64(e, tracked ? 0 : (uint64_t)fence);
     mvk_call_end(e);
     if (tracked)
         fence_submitted(fence, queue, value);
+    else if (fence)
+        mvk_fence_host(fence);
     return VK_SUCCESS;
 }
 
@@ -836,6 +881,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueBindSparse(VkQueue queue, uint32_t count, 
         mvk_put_VkBindSparseInfo(e, &info[i]);
     mvk_put_u64(e, (uint64_t)fence);
     mvk_call_end(e);
+    if (fence)
+        mvk_fence_host(fence);
     return VK_SUCCESS;
 }
 
@@ -886,12 +933,14 @@ static int find_mirror(uint64_t semaphore)
 
 /*
  * what the guest knows of a fence. one submitted with its queue's timeline is signaled once that semaphore's mirror
- * reaches the value of the submit, and a fence made signaled stays so until a reset. any other is the host's to answer.
+ * reaches the value of the submit (and never submitted to the host driver as a VkFence), a fence made signaled stays
+ * so until reset, and an unsignaled fence needs no host wait or reset until used by a host-tracked operation.
  */
-enum { FENCE_HOST, FENCE_SIGNALED, FENCE_PENDING };
+enum { FENCE_HOST, FENCE_UNSIGNALED, FENCE_SIGNALED, FENCE_PENDING };
 
 typedef struct Fence {
     int state;
+    BOOL host_dirty;
     int slot;
     uint64_t timeline, value;
 } Fence;
@@ -902,7 +951,7 @@ static SRWLOCK g_fence_lock;
 
 static Fence fence_read(VkFence fence)
 {
-    Fence f = {FENCE_HOST, -1, 0, 0};
+    Fence f = {FENCE_HOST, TRUE, -1, 0, 0};
     AcquireSRWLockShared(&g_fence_lock);
     Fence *r = map_get(&g_fences, (uint64_t)fence);
     if (r)
@@ -920,10 +969,16 @@ static void fence_set(VkFence fence, Fence f)
     ReleaseSRWLockExclusive(&g_fence_lock);
 }
 
+void mvk_fence_host(VkFence fence)
+{
+    if (fence)
+        fence_set(fence, (Fence){FENCE_HOST, TRUE, -1, 0, 0});
+}
+
 static void fence_submitted(VkFence fence, VkQueue queue, uint64_t value)
 {
     queue->fence_value = value;
-    fence_set(fence, (Fence){FENCE_PENDING, queue->fence_slot, queue->fence_timeline, value});
+    fence_set(fence, (Fence){FENCE_PENDING, FALSE, queue->fence_slot, queue->fence_timeline, value});
 }
 
 static BOOL fence_reached(const Fence *f)
@@ -944,30 +999,6 @@ static void fence_idle(VkQueue queue)
     ReleaseSRWLockExclusive(&g_mirror_lock);
 }
 
-/*
- * the host signals a fence just after the timeline semaphore that answered for it, so before a reset or a destroy
- * it waits for those the guest called signaled. that call has no reply and runs ahead of the next one in the ring.
- */
-static void fence_settle(uint32_t count, const VkFence *fences)
-{
-    VkFence pending[64];
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if (fence_read(fences[i]).state == FENCE_PENDING)
-            pending[n++] = fences[i];
-        if (n == 64 || (n && i + 1 == count)) {
-            MvkEncoder *e = mvk_call_begin(MVK_OP_WAIT_FENCES);
-            mvk_put_u32(e, n);
-            for (uint32_t k = 0; k < n; k++)
-                mvk_put_u64(e, (uint64_t)pending[k]);
-            mvk_put_u32(e, VK_TRUE);
-            mvk_put_u64(e, 1000000000ull);
-            mvk_call_end(e);
-            n = 0;
-        }
-    }
-}
-
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreateInfo *info,
                                              const VkAllocationCallbacks *allocator, VkFence *fence)
 {
@@ -975,7 +1006,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice device, const VkFenceCreat
                                (void (*)(MvkEncoder *, const void *))mvk_put_VkFenceCreateInfo, info);
     Fence *f = zalloc(sizeof(*f));
     if (f) {
-        *f = (Fence){(info->flags & VK_FENCE_CREATE_SIGNALED_BIT) ? FENCE_SIGNALED : FENCE_HOST, -1, 0, 0};
+        BOOL signaled = (info->flags & VK_FENCE_CREATE_SIGNALED_BIT) != 0;
+        *f = (Fence){signaled ? FENCE_SIGNALED : FENCE_UNSIGNALED, signaled, -1, 0, 0};
         AcquireSRWLockExclusive(&g_fence_lock);
         map_put(&g_fences, (uint64_t)*fence, f);
         ReleaseSRWLockExclusive(&g_fence_lock);
@@ -987,7 +1019,6 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const 
 {
     if (!fence)
         return;
-    fence_settle(1, &fence);
     AcquireSRWLockExclusive(&g_fence_lock);
     zfree(map_take(&g_fences, (uint64_t)fence));
     ReleaseSRWLockExclusive(&g_fence_lock);
@@ -1019,50 +1050,24 @@ static VkResult wait_fences_now(uint32_t count, const VkFence *fences, VkBool32 
     return result_call(e);
 }
 
-/* fences the guest answers for wait as their timeline semaphores do: on the mirrors, then for the host's events. */
-static BOOL wait_fences_mirrored(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all,
-                                 uint64_t timeout, VkResult *result)
+static VkResult wait_timeout_only(uint64_t timeout, ULONGLONG start)
 {
-    VkSemaphore timelines[64];
-    uint64_t values[64];
-    uint32_t left = 0;
-    if (!count || count > 64)
-        return FALSE;
-    for (uint32_t i = 0; i < count; i++) {
-        Fence f = fence_read(fences[i]);
-        if (f.state == FENCE_HOST)
-            return FALSE;
-        BOOL reached = fence_reached(&f);
-        if (reached && !all) {
-            *result = VK_SUCCESS;
-            return TRUE;
-        }
-        if (!reached) {
-            timelines[left] = (VkSemaphore)f.timeline;
-            values[left++] = f.value;
-        }
+    if (mvk_lost())
+        return VK_ERROR_DEVICE_LOST;
+    if (!timeout)
+        return VK_TIMEOUT;
+    for (;;) {
+        ULONG left = remaining_ms(timeout, start);
+        if (mvk_lost())
+            return VK_ERROR_DEVICE_LOST;
+        if (!left)
+            return VK_TIMEOUT;
+        Sleep(left > 10 ? 10 : left);
     }
-    if (!left)
-        *result = VK_SUCCESS;
-    else if (mvk_lost())
-        *result = VK_ERROR_DEVICE_LOST;
-    else if (!timeout)
-        *result = VK_TIMEOUT;
-    else {
-        VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, all ? 0 : VK_SEMAPHORE_WAIT_ANY_BIT,
-                                    left, timelines, values};
-        *result = vkWaitSemaphores(device, &wait, timeout);
-    }
-    return TRUE;
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all,
-                                               uint64_t timeout)
+static VkResult wait_host_fences(uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout, ULONGLONG start)
 {
-    VkResult mirrored;
-    if (wait_fences_mirrored(device, count, fences, all, timeout, &mirrored))
-        return mirrored;
-    ULONGLONG start = GetTickCount64();
     for (UINT round = 0;; round++) {
         VkResult r = wait_fences_now(count, fences, all);
         if (r != VK_TIMEOUT || !timeout || !remaining_ms(timeout, start))
@@ -1076,10 +1081,130 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, 
     }
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all,
+                                               uint64_t timeout)
+{
+    if (!count)
+        return VK_SUCCESS;
+    ULONGLONG start = GetTickCount64();
+    if (count <= 64) {
+        VkSemaphore timelines[64];
+        uint64_t values[64];
+        int slots[64];
+        VkFence host[64];
+        uint32_t pending = 0, host_count = 0, unsignaled = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            Fence f = fence_read(fences[i]);
+            if (f.state == FENCE_HOST) {
+                host[host_count++] = fences[i];
+                continue;
+            }
+            if (f.state == FENCE_UNSIGNALED) {
+                unsignaled++;
+                continue;
+            }
+            if (fence_reached(&f)) {
+                if (!all)
+                    return VK_SUCCESS;
+                continue;
+            }
+            timelines[pending] = (VkSemaphore)f.timeline;
+            values[pending] = f.value;
+            slots[pending++] = f.slot;
+        }
+        if (all) {
+            if (!pending && !host_count && !unsignaled)
+                return VK_SUCCESS;
+            if (unsignaled)
+                return wait_timeout_only(timeout, start);
+            if (pending) {
+                if (mvk_lost())
+                    return VK_ERROR_DEVICE_LOST;
+                if (!timeout)
+                    return VK_TIMEOUT;
+                VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, pending, timelines,
+                                            values};
+                VkResult r = vkWaitSemaphores(device, &wait, timeout);
+                if (r != VK_SUCCESS || !host_count)
+                    return r;
+            }
+            return wait_host_fences(host_count, host, VK_TRUE, timeout, start);
+        }
+        if (!pending && !host_count)
+            return wait_timeout_only(timeout, start);
+        if (!host_count) {
+            if (mvk_lost())
+                return VK_ERROR_DEVICE_LOST;
+            if (!timeout)
+                return VK_TIMEOUT;
+            VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, VK_SEMAPHORE_WAIT_ANY_BIT,
+                                        pending, timelines, values};
+            return vkWaitSemaphores(device, &wait, timeout);
+        }
+        if (!pending)
+            return wait_host_fences(host_count, host, VK_FALSE, timeout, start);
+        /* mixed wait-any across timeline-mirrored and host-tracked fences. */
+        volatile uint64_t *mirrors = mvk_mirrors();
+        for (UINT round = 0;; round++) {
+            for (uint32_t i = 0; i < pending; i++) {
+                if (__atomic_load_n(&mirrors[slots[i]], __ATOMIC_ACQUIRE) >= values[i] ||
+                    __atomic_load_n(&g_mirrors[slots[i]].signaled, __ATOMIC_ACQUIRE) >= values[i])
+                    return VK_SUCCESS;
+            }
+            VkResult r = wait_fences_now(host_count, host, VK_FALSE);
+            if (r != VK_TIMEOUT || !timeout || !remaining_ms(timeout, start))
+                return r;
+            if (round < 64)
+                YieldProcessor();
+            else if (round < 128)
+                SwitchToThread();
+            else
+                Sleep(1);
+        }
+    }
+    /* rare >64 fence wait: evaluate each fence according to its tracking state. */
+    for (UINT round = 0;; round++) {
+        BOOL all_done = TRUE;
+        for (uint32_t i = 0; i < count; i++) {
+            Fence f = fence_read(fences[i]);
+            BOOL ready = FALSE;
+            if (f.state == FENCE_HOST) {
+                VkResult r = wait_fences_now(1, &fences[i], VK_TRUE);
+                if (r == VK_SUCCESS)
+                    ready = TRUE;
+                else if (r != VK_TIMEOUT)
+                    return r;
+            } else if (f.state != FENCE_UNSIGNALED) {
+                ready = fence_reached(&f);
+            }
+            if (ready && !all)
+                return VK_SUCCESS;
+            if (!ready)
+                all_done = FALSE;
+        }
+        if (all && all_done)
+            return VK_SUCCESS;
+        if (mvk_lost())
+            return VK_ERROR_DEVICE_LOST;
+        if (!timeout || !remaining_ms(timeout, start))
+            return VK_TIMEOUT;
+        if (round < 64)
+            YieldProcessor();
+        else if (round < 128)
+            SwitchToThread();
+        else
+            Sleep(1);
+    }
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
 {
     Fence f = fence_read(fence);
-    if (f.state != FENCE_HOST)
+    if (f.state == FENCE_SIGNALED)
+        return VK_SUCCESS;
+    if (f.state == FENCE_UNSIGNALED)
+        return mvk_lost() ? VK_ERROR_DEVICE_LOST : VK_NOT_READY;
+    if (f.state == FENCE_PENDING)
         return fence_reached(&f) ? VK_SUCCESS : mvk_lost() ? VK_ERROR_DEVICE_LOST : VK_NOT_READY;
     MvkEncoder *e = mvk_call_begin(MVK_OP_FENCE_STATUS);
     mvk_put_u64(e, (uint64_t)fence);
@@ -1088,18 +1213,32 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(VkDevice device, uint32_t count, const VkFence *fences)
 {
-    fence_settle(count, fences);
-    for (uint32_t i = 0; i < count; i++)
-        fence_set(fences[i], (Fence){FENCE_HOST, -1, 0, 0});
-    MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_FENCES);
-    mvk_put_u32(e, count);
-    for (uint32_t i = 0; i < count; i++)
-        mvk_put_u64(e, (uint64_t)fences[i]);
-    mvk_call_end(e);
+    VkFence host_fences[64];
+    uint32_t host_count = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        BOOL dirty = TRUE;
+        AcquireSRWLockExclusive(&g_fence_lock);
+        Fence *r = map_get(&g_fences, (uint64_t)fences[i]);
+        if (r) {
+            dirty = r->host_dirty || r->state == FENCE_HOST;
+            *r = (Fence){FENCE_UNSIGNALED, FALSE, -1, 0, 0};
+        }
+        ReleaseSRWLockExclusive(&g_fence_lock);
+        if (dirty)
+            host_fences[host_count++] = fences[i];
+        if (host_count == 64 || (host_count && i + 1 == count)) {
+            MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_FENCES);
+            mvk_put_u32(e, host_count);
+            for (uint32_t k = 0; k < host_count; k++)
+                mvk_put_u64(e, (uint64_t)host_fences[k]);
+            mvk_call_end(e);
+            host_count = 0;
+        }
+    }
     return VK_SUCCESS;
 }
 
-static void mirror(uint64_t semaphore, uint64_t initial)
+static void mirror(uint64_t semaphore, uint64_t initial, BOOL lazy)
 {
     volatile uint64_t *slots = mvk_mirrors();
     if (!slots)
@@ -1115,7 +1254,7 @@ static void mirror(uint64_t semaphore, uint64_t initial)
         __atomic_store_n(&slots[slot], initial, __ATOMIC_RELEASE);
         MvkEncoder *e = mvk_call_begin(MVK_OP_MIRROR_SEMAPHORE);
         mvk_put_u64(e, semaphore);
-        mvk_put_u32(e, (uint32_t)slot);
+        mvk_put_u32(e, (uint32_t)slot | (lazy ? MVK_MIRROR_LAZY : 0u));
         mvk_call_end(e);
     }
     ReleaseSRWLockExclusive(&g_mirror_lock);
@@ -1129,7 +1268,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext)
         if (p->sType == VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO &&
             ((const VkSemaphoreTypeCreateInfo *)p)->semaphoreType == VK_SEMAPHORE_TYPE_TIMELINE)
-            mirror((uint64_t)*semaphore, ((const VkSemaphoreTypeCreateInfo *)p)->initialValue);
+            mirror((uint64_t)*semaphore, ((const VkSemaphoreTypeCreateInfo *)p)->initialValue, FALSE);
     return r;
 }
 
@@ -1158,7 +1297,9 @@ static BOOL fence_timeline(VkQueue queue)
         VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type, 0};
         VkSemaphore made;
         if (timeline.timelineSemaphore && mvk_mirrors() &&
-            vkCreateSemaphore(queue->device, &info, nullptr, &made) == VK_SUCCESS) {
+            create_object(MVK_OP_CREATE_SEMAPHORE, (uint64_t *)&made,
+                          (void (*)(MvkEncoder *, const void *))mvk_put_VkSemaphoreCreateInfo, &info) == VK_SUCCESS) {
+            mirror((uint64_t)made, 0, TRUE);
             AcquireSRWLockShared(&g_mirror_lock);
             int slot = find_mirror((uint64_t)made);
             ReleaseSRWLockShared(&g_mirror_lock);

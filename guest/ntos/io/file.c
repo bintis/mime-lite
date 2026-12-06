@@ -993,6 +993,80 @@ NTSTATUS NTAPI IoSetInformation(PFILE_OBJECT file, FILE_INFORMATION_CLASS klass,
     return IopSynchronousRequest(file, IRP_MJ_SET_INFORMATION, 0, info, length, &params, &io);
 }
 
+static void fill_attr_from_info(const MimeFsInfo *src, PVOID info, FILE_INFORMATION_CLASS klass)
+{
+    ULONG attrs = src->attributes ? src->attributes : FILE_ATTRIBUTE_NORMAL;
+    if (klass == FileBasicInformation) {
+        PFILE_BASIC_INFORMATION b = info;
+        memset(b, 0, sizeof(*b));
+        b->CreationTime.QuadPart = (LONGLONG)src->creation_time;
+        b->LastAccessTime.QuadPart = (LONGLONG)src->access_time;
+        b->LastWriteTime.QuadPart = (LONGLONG)src->write_time;
+        b->ChangeTime.QuadPart = (LONGLONG)src->change_time;
+        b->FileAttributes = attrs;
+    } else {
+        PFILE_NETWORK_OPEN_INFORMATION n = info;
+        memset(n, 0, sizeof(*n));
+        n->CreationTime.QuadPart = (LONGLONG)src->creation_time;
+        n->LastAccessTime.QuadPart = (LONGLONG)src->access_time;
+        n->LastWriteTime.QuadPart = (LONGLONG)src->write_time;
+        n->ChangeTime.QuadPart = (LONGLONG)src->change_time;
+        n->AllocationSize.QuadPart = (LONGLONG)src->allocation_size;
+        n->EndOfFile.QuadPart = (LONGLONG)src->size;
+        n->FileAttributes = attrs;
+    }
+}
+
+/* fast lookup in ROM and FsAttr cache for canonical \??\C:\... queries without allocating FILE_OBJECT/IRPs. */
+static BOOLEAN try_fast_query_c(const OBJECT_ATTRIBUTES *oa, const UNICODE_STRING *name, PVOID info,
+                                FILE_INFORMATION_CLASS klass, NTSTATUS *status_out)
+{
+    if (oa->RootDirectory || (klass != FileBasicInformation && klass != FileNetworkOpenInformation))
+        return FALSE;
+    ULONG chars = name->Length / sizeof(WCHAR);
+    const WCHAR *buf = name->Buffer;
+    if (chars < 8 || buf[0] != '\\' || buf[1] != '?' || buf[2] != '?' || buf[3] != '\\' ||
+        (buf[4] != 'C' && buf[4] != 'c') || buf[5] != ':' || buf[6] != '\\')
+        return FALSE;
+    const WCHAR *sub = buf + 6;
+    ULONG sub_chars = chars - 6;
+    if (sub[sub_chars - 1] == '\\')
+        return FALSE;
+    for (ULONG i = 0; i < sub_chars; i++) {
+        WCHAR c = sub[i];
+        if (c == '/' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|' || c == '"' || c == ':')
+            return FALSE;
+        if (c == '\\' && i + 1 < sub_chars && (sub[i + 1] == '\\' || sub[i + 1] == '.'))
+            return FALSE;
+    }
+    const MimeRomEntry *rom = HalRomFind(sub, sub_chars);
+    if (rom) {
+        MimeFsInfo ri = {};
+        ri.size = rom->genuine ? rom->genuine_size : rom->size;
+        ri.allocation_size = (ri.size + PAGE_SIZE - 1) & ~(ULONG64)(PAGE_SIZE - 1);
+        ri.creation_time = ri.access_time = ri.write_time = ri.change_time = HalRomFiletime();
+        ri.attributes = FILE_ATTRIBUTE_ARCHIVE;
+        fill_attr_from_info(&ri, info, klass);
+        *status_out = STATUS_SUCCESS;
+        return TRUE;
+    }
+    UNICODE_STRING sub_str = {(USHORT)(sub_chars * sizeof(WCHAR)), (USHORT)(sub_chars * sizeof(WCHAR)), (PWSTR)sub};
+    BOOLEAN missing = FALSE;
+    MimeFsInfo known;
+    if (FsAttrLookup(MIME_FS_VOLUME_SYSTEM, &sub_str, &missing, &known, nullptr, nullptr)) {
+        if (missing) {
+            *status_out = STATUS_OBJECT_NAME_NOT_FOUND;
+            return TRUE;
+        }
+        if (!(known.attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            fill_attr_from_info(&known, info, klass);
+            *status_out = STATUS_SUCCESS;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* opens the named file just long enough to ask its file system. */
 static NTSTATUS query_by_name(POBJECT_ATTRIBUTES attributes, PVOID info, ULONG length, FILE_INFORMATION_CLASS klass)
 {
@@ -1001,6 +1075,14 @@ static NTSTATUS query_by_name(POBJECT_ATTRIBUTES attributes, PVOID info, ULONG l
     NTSTATUS status = ObCaptureObjectAttributes(attributes, &oa, &name);
     if (!NT_SUCCESS(status))
         return status;
+    NTSTATUS fast_status;
+    if (try_fast_query_c(&oa, &name, info, klass, &fast_status)) {
+        if (fast_status != STATUS_OBJECT_NAME_NOT_FOUND || KeGetPreviousMode() != UserMode ||
+            !ExFeatureFileFault(oa.ObjectName, TRUE)) {
+            KiFreeCapturedString(&name);
+            return fast_status;
+        }
+    }
     HANDLE h;
     IO_STATUS_BLOCK io;
     PKTHREAD t = KiCurrentThread();

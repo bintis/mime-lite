@@ -142,8 +142,11 @@ static void flush_local_all(BOOLEAN global)
  * the other processors must flush before they next use translations. those
  * in user mode on this address space are interrupted into the kernel, where
  * they wait for the lock this processor holds and flush before going back.
+ * on x64 without PCID, loading CR3 flushes all non-global TLBs, so processors
+ * currently on a different address space (ActiveAsid != asid) need neither
+ * FlushPending nor an IPI for user-space invalidations.
  */
-static void shootdown(BOOLEAN global)
+static void shootdown(BOOLEAN global, USHORT asid)
 {
     PKPRCB self = KeGetCurrentPrcb();
     /* the boot processor has no thread until the scheduler starts, and no other processor runs yet. */
@@ -154,11 +157,13 @@ static void shootdown(BOOLEAN global)
         PKPRCB p = KiProcessorBlock[i];
         if (!p || p == self)
             continue;
+        if (!global && asid != 0 && __atomic_load_n(&p->ActiveAsid, __ATOMIC_SEQ_CST) != (ULONG)asid)
+            continue;
         PKPCR pcr = CONTAINING_RECORD(p, KPCR, Prcb);
         __atomic_fetch_or(&pcr->FlushPending, global ? KPCR_FLUSH_GLOBAL | KPCR_FLUSH_USER : KPCR_FLUSH_USER,
                           __ATOMIC_SEQ_CST);
         if (!global && __atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) &&
-            p->CurrentThread->ApcStateProcess == process) {
+            (asid ? p->CurrentThread->ApcStateProcess->Asid == asid : p->CurrentThread->ApcStateProcess == process)) {
             targets |= 1ull << i;
         }
     }
@@ -179,7 +184,7 @@ static void shootdown(BOOLEAN global)
 void MiFlushTlbPage(ULONG_PTR va, USHORT asid, BOOLEAN global)
 {
     __asm__ volatile("invlpg (%0)" ::"r"(va) : "memory");
-    shootdown(global);
+    shootdown(global, asid);
 }
 
 /* long runs flush all of the process's translations instead. */
@@ -191,19 +196,19 @@ void MiFlushTlbRange(ULONG_PTR va, SIZE_T pages, USHORT asid)
         for (SIZE_T i = 0; i < pages; i++)
             __asm__ volatile("invlpg (%0)" ::"r"(va + (i << PAGE_SHIFT)) : "memory");
     }
-    shootdown(FALSE);
+    shootdown(FALSE, asid);
 }
 
 void MiFlushTlbAsid(USHORT asid)
 {
     flush_local_all(FALSE);
-    shootdown(FALSE);
+    shootdown(FALSE, asid);
 }
 
 void MiFlushTlbAll(void)
 {
     flush_local_all(TRUE);
-    shootdown(TRUE);
+    shootdown(TRUE, 0);
 }
 
 /* interrupts off. */

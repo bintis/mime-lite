@@ -7,6 +7,7 @@
 
 LIST_ENTRY KiReadyListHead[MAXIMUM_PRIORITY];
 ULONG KiReadySummary;
+ULONG64 KiActiveCpuMask;
 PKPRCB KiProcessorBlock[MAXIMUM_PROCESSORS];
 KI_ALMOSTRO ULONG KeNumberProcessors = 1;
 volatile ULONG KiKernelLock[32] __attribute__((aligned(64))) = {[KI_LOCK_OWNER] = ~0u};
@@ -531,9 +532,14 @@ void KiSwapThread(void)
     /* a busy processor ticks for its quanta, an idle one sleeps until its next timer. */
     if ((old == prcb->IdleThread) != (next == prcb->IdleThread)) {
         if (old == prcb->IdleThread) {
+            if (prcb->Number < 64)
+                KiActiveCpuMask |= 1ull << prcb->Number;
             prcb->TickTime = KiQueryInterruptTime();
             /* an idle wait left in an interrupt: the processor no longer watches its flags, see KiRequestDispatch. */
             prcb->IdleState = KI_IDLE_RUNNING;
+            KiCatchUpClockTick();
+        } else if (prcb->Number < 64) {
+            KiActiveCpuMask &= ~(1ull << prcb->Number);
         }
         KiProgramNextTimer();
     }

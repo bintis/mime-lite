@@ -456,6 +456,22 @@ static NTSTATUS take_reparse(PUNICODE_STRING name, WCHAR *path, ULONG *length, U
     return status;
 }
 
+static BOOLEAN ensure_path_capacity(WCHAR **path, ULONG *cap, WCHAR *local, ULONG current_len, ULONG needed)
+{
+    if (needed <= *cap)
+        return TRUE;
+    WCHAR *heap = ExAllocatePool2(POOL_FLAG_PAGED, 1024 * sizeof(WCHAR), KI_TAG('O', 'b', 'P', 't'));
+    if (!heap)
+        return FALSE;
+    if (current_len)
+        memcpy(heap, *path, current_len * sizeof(WCHAR));
+    if (*path != local)
+        ExFreePool(*path);
+    *path = heap;
+    *cap = 1024;
+    return TRUE;
+}
+
 static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes, POBJECT_TYPE type, KPROCESSOR_MODE mode,
                             PVOID parse_context, PVOID *object, ULONG *reparsed)
 {
@@ -463,9 +479,9 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
     UNICODE_STRING nothing = {};
     if (!name)
         name = &nothing;
-    WCHAR *path = ExAllocatePool2(POOL_FLAG_PAGED, 1024 * sizeof(WCHAR), KI_TAG('O', 'b', 'P', 't'));
-    if (!path)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    WCHAR local_path[256];
+    WCHAR *path = local_path;
+    ULONG path_cap = RTL_NUMBER_OF(local_path);
     ULONG len = 0;
     PVOID current = nullptr;
 
@@ -476,7 +492,8 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
         ACCESS_MASK root_access;
         NTSTATUS status = ObReferenceHandle(root, nullptr, mode, &current, &root_access);
         if (!NT_SUCCESS(status)) {
-            ExFreePool(path);
+            if (path != local_path)
+                ExFreePool(path);
             return status;
         }
         /* parse procedures may rely on the root handle's access, as the registry does to create a key under it. */
@@ -494,29 +511,36 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
                 if (st == STATUS_REPARSE) {
                     /* the name is a whole one, so the lookup is made again without the root. */
                     ULONG n = 0;
+                    if (!ensure_path_capacity(&path, &path_cap, local_path, 0, 1024)) {
+                        ExFreePool(complete.Buffer);
+                        ObDereferenceObject(current);
+                        return STATUS_INSUFFICIENT_RESOURCES;
+                    }
                     st = take_reparse(&complete, path, &n, attributes, reparsed);
                     if (st == STATUS_REPARSE) {
                         UNICODE_STRING again = {(USHORT)(n * 2), (USHORT)(n * 2), path};
                         ObDereferenceObject(current);
                         st = lookup_name(&again, nullptr, attributes, type, mode, parse_context, object, reparsed);
-                        ExFreePool(path);
+                        if (path != local_path)
+                            ExFreePool(path);
                         return st;
                     }
                 }
             }
             ObDereferenceObject(current);
-            ExFreePool(path);
+            if (path != local_path)
+                ExFreePool(path);
             return st;
         }
         /* measured on windows 11 26300: a name under a directory does not begin with a backslash. */
         if (name->Length >= sizeof(WCHAR) && name->Buffer[0] == '\\') {
             ObDereferenceObject(current);
-            ExFreePool(path);
+            if (path != local_path)
+                ExFreePool(path);
             return STATUS_OBJECT_PATH_SYNTAX_BAD;
         }
     } else {
         if (name->Length < sizeof(WCHAR) || name->Buffer[0] != '\\') {
-            ExFreePool(path);
             return STATUS_OBJECT_PATH_SYNTAX_BAD;
         }
         current = ObRootDirectory;
@@ -526,8 +550,11 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
     len = name->Length / sizeof(WCHAR);
     if (len >= 1024) {
         ObDereferenceObject(current);
-        ExFreePool(path);
         return STATUS_NAME_TOO_LONG;
+    }
+    if (!ensure_path_capacity(&path, &path_cap, local_path, 0, len + 1)) {
+        ObDereferenceObject(current);
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
     memcpy(path, name->Buffer, name->Length);
     path[len] = 0;
@@ -545,6 +572,11 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
                                                    object);
             ObDereferenceObject(current);
             if (status == STATUS_REPARSE) {
+                if (!ensure_path_capacity(&path, &path_cap, local_path, 0, 1024)) {
+                    ExFreePool(complete.Buffer);
+                    status = STATUS_INSUFFICIENT_RESOURCES;
+                    break;
+                }
                 status = take_reparse(&complete, path, &len, attributes, reparsed);
                 if (status == STATUS_REPARSE) {
                     pos = 0;
@@ -609,6 +641,11 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
                 ObDereferenceObject(current);
                 break;
             }
+            if (!ensure_path_capacity(&path, &path_cap, local_path, len, tlen + rest + 1)) {
+                status = STATUS_INSUFFICIENT_RESOURCES;
+                ObDereferenceObject(current);
+                break;
+            }
             memmove(path + tlen, path + pos, rest * sizeof(WCHAR));
             memcpy(path, link->Target.Buffer, tlen * sizeof(WCHAR));
             len = tlen + rest;
@@ -624,7 +661,8 @@ static NTSTATUS lookup_name(PUNICODE_STRING name, HANDLE root, ULONG attributes,
             ObReferenceObject(current);
         }
     }
-    ExFreePool(path);
+    if (path != local_path)
+        ExFreePool(path);
     return status;
 }
 

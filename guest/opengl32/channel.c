@@ -357,21 +357,32 @@ static BOOL take(uint64_t size, GlMem *mem)
 
 static BOOL grow(uint64_t size)
 {
-    uint64_t block = 16u << 20;
-    while (block < size)
-        block <<= 1;
-    if (block > MIME_GPU_MAX_BLOCK_SIZE)
+    uint64_t min_block = 16u << 20;
+    while (min_block < size)
+        min_block <<= 1;
+    if (min_block > MIME_GPU_MAX_BLOCK_SIZE)
         return FALSE;
+    uint32_t shift = GlDev.block_count / 4;
+    if (shift > 5)
+        shift = 5;
+    uint64_t block = (uint64_t)(16u << 20) << shift;
+    if (block < min_block)
+        block = min_block;
+    if (block > MIME_GPU_MAX_BLOCK_SIZE)
+        block = MIME_GPU_MAX_BLOCK_SIZE;
     PVOID base = nullptr;
     ULONG index = 0;
-    if (!NT_SUCCESS(NtGdiMimeGpuAddBlock((ULONG)block, &base, &index)) || index >= MIME_GPU_MAX_BLOCKS)
-        return FALSE;
-    GlDev.block_base[index] = base;
-    GlDev.block_size[index] = block;
-    if (index >= GlDev.block_count)
-        GlDev.block_count = index + 1;
-    heap_add_range(index, 0, block);
-    return TRUE;
+    for (; block >= min_block; block >>= 1) {
+        if (NT_SUCCESS(NtGdiMimeGpuAddBlock((ULONG)block, &base, &index)) && index < MIME_GPU_MAX_BLOCKS) {
+            GlDev.block_base[index] = base;
+            GlDev.block_size[index] = block;
+            if (index >= GlDev.block_count)
+                GlDev.block_count = index + 1;
+            heap_add_range(index, 0, block);
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 BOOL gl_heap_alloc(uint64_t size, GlMem *mem)

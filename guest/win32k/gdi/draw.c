@@ -96,6 +96,8 @@ static void fill_span32(SURFACE *s, LONG y, LONG x0, LONG x1, ULONG pixel)
 
 void DrawFillRect(SURFACE *s, const REGION *clip, const RECT *rect, ULONG pixel)
 {
+    if (!s->Bits && !SurfaceEnsureBits(s))
+        return;
     for (ULONG i = 0; i < clip->Count; i++) {
         RECT r;
         if (!RectIntersect(&r, &clip->Rects[i], rect))
@@ -214,6 +216,10 @@ BOOLEAN BltSurface(SURFACE *dst, const REGION *clip, LONG dx, LONG dy, LONG widt
     UCHAR code = (UCHAR)(rop >> 16);
     if (width <= 0 || height <= 0)
         return TRUE;
+    if (!dst->Bits && !SurfaceEnsureBits(dst))
+        return FALSE;
+    if (src && !src->Bits && !SurfaceEnsureBits(src))
+        return FALSE;
     /* clip the source to its bounds by shrinking the destination rectangle. */
     if (src) {
         if (sx < 0) {
@@ -287,10 +293,62 @@ BOOLEAN StretchSurface(SURFACE *dst, const REGION *clip, const RECT *dst_rect, S
     UCHAR code = (UCHAR)(rop >> 16);
     RECT target = {W32Min(dst_rect->left, dst_rect->right), W32Min(dst_rect->top, dst_rect->bottom),
                    W32Max(dst_rect->left, dst_rect->right), W32Max(dst_rect->top, dst_rect->bottom)};
+    BOOLEAN fast32 = dst->Bpp == 32 && src->Bpp == 32 && code == 0xCC && SurfaceEnsureBits(dst) && SurfaceEnsureBits(src);
+    BOOLEAN dst_dev = (dst->Flags & SURF_DEVICE) != 0;
+    BOOLEAN src_dev = (src->Flags & SURF_DEVICE) != 0;
     for (ULONG i = 0; i < clip->Count; i++) {
         RECT r;
         if (!RectIntersect(&r, &clip->Rects[i], &target))
             continue;
+        if (fast32) {
+            for (LONG y = r.top; y < r.bottom; y++) {
+                LONG64 fy = ((LONG64)(2 * (y - dst_rect->top) + 1) * sh) / (2 * (LONG64)dh);
+                LONG syy = src_rect->top + (LONG)fy;
+                if (syy < 0 || syy >= src->Height)
+                    continue;
+                const ULONG *srow = (const ULONG *)(src->Bits + (LONG_PTR)syy * src->Stride);
+                ULONG *drow = (ULONG *)(dst->Bits + (LONG_PTR)y * dst->Stride);
+                if (sw == dw && dw > 0) {
+                    LONG sx0 = src_rect->left + (r.left - dst_rect->left);
+                    LONG x0 = r.left, x1 = r.right;
+                    if (sx0 < 0) {
+                        x0 += -sx0;
+                        sx0 = 0;
+                    }
+                    if (sx0 + (x1 - x0) > src->Width)
+                        x1 = x0 + (src->Width - sx0);
+                    if (x1 > x0) {
+                        memmove(drow + x0, srow + sx0, (SIZE_T)(x1 - x0) * 4);
+                        if (dst_dev || src_dev)
+                            SurfaceCopiedAlpha(dst, x0, y, src, sx0, syy, x1 - x0);
+                    }
+                } else if (!dst_dev && !src_dev) {
+                    for (LONG x = r.left; x < r.right; x++) {
+                        LONG64 fx = ((LONG64)(2 * (x - dst_rect->left) + 1) * sw) / (2 * (LONG64)dw);
+                        LONG sxx = src_rect->left + (LONG)fx;
+                        if (sxx < 0 || sxx >= src->Width)
+                            continue;
+                        drow[x] = srow[sxx];
+                    }
+                } else {
+                    for (LONG x = r.left; x < r.right; x++) {
+                        LONG64 fx = ((LONG64)(2 * (x - dst_rect->left) + 1) * sw) / (2 * (LONG64)dw);
+                        LONG sxx = src_rect->left + (LONG)fx;
+                        if (sxx < 0 || sxx >= src->Width)
+                            continue;
+                        ULONG px = src_dev ? ((srow[sxx] & 0xFFFFFFu) | ((ULONG)SurfaceAlphaAt(src, sxx, syy) << 24))
+                                           : srow[sxx];
+                        if (dst_dev) {
+                            if (dst->Alpha || (px >> 24))
+                                SurfaceSetAlpha(dst, x, y, 1, (UCHAR)(px >> 24));
+                            px |= 0xFF000000u;
+                        }
+                        drow[x] = px;
+                    }
+                }
+            }
+            continue;
+        }
         for (LONG y = r.top; y < r.bottom; y++) {
             /* nearest sample at the destination pixel center; negative extents mirror. */
             LONG64 fy = ((LONG64)(2 * (y - dst_rect->top) + 1) * sh) / (2 * (LONG64)dh);
@@ -332,10 +390,64 @@ BOOLEAN AlphaBlendSurface(SURFACE *dst, const REGION *clip, const RECT *dst_rect
         return FALSE;
     BOOLEAN per_pixel = (blend.AlphaFormat & AC_SRC_ALPHA) && src->Bpp == 32;
     ULONG constant = blend.SourceConstantAlpha;
+    BOOLEAN fast32 = dst->Bpp == 32 && src->Bpp == 32 && SurfaceEnsureBits(dst) && SurfaceEnsureBits(src);
+    BOOLEAN dst_dev = (dst->Flags & SURF_DEVICE) != 0;
+    BOOLEAN src_dev = (src->Flags & SURF_DEVICE) != 0;
     for (ULONG i = 0; i < clip->Count; i++) {
         RECT r;
         if (!RectIntersect(&r, &clip->Rects[i], dst_rect))
             continue;
+        if (fast32 && sw == dw && sh == dh &&
+            src_rect->left + (r.left - dst_rect->left) >= 0 &&
+            src_rect->top + (r.top - dst_rect->top) >= 0 &&
+            src_rect->left + (r.right - dst_rect->left) <= src->Width &&
+            src_rect->top + (r.bottom - dst_rect->top) <= src->Height) {
+            for (LONG y = r.top; y < r.bottom; y++) {
+                LONG syy = src_rect->top + (y - dst_rect->top);
+                const ULONG *srow = (const ULONG *)(src->Bits + (LONG_PTR)syy * src->Stride);
+                ULONG *drow = (ULONG *)(dst->Bits + (LONG_PTR)y * dst->Stride);
+                LONG sxx = src_rect->left + (r.left - dst_rect->left);
+                for (LONG x = r.left; x < r.right; x++, sxx++) {
+                    ULONG s = srow[sxx];
+                    if (src_dev)
+                        s = (s & 0xFFFFFFu) | ((ULONG)SurfaceAlphaAt(src, sxx, syy) << 24);
+                    ULONG sa = per_pixel ? s >> 24 : 255;
+                    if (constant == 255 && sa == 255) {
+                        if (dst_dev)
+                            SurfaceSetAlpha(dst, x, y, 1, 255);
+                        drow[x] = s | 0xFF000000u;
+                        continue;
+                    }
+                    ULONG sb = s & 0xFF, sg = (s >> 8) & 0xFF, sr = (s >> 16) & 0xFF;
+                    if (constant != 255) {
+                        sb = div255(sb * constant);
+                        sg = div255(sg * constant);
+                        sr = div255(sr * constant);
+                        sa = div255(sa * constant);
+                    }
+                    if (sa == 0 && per_pixel)
+                        continue;
+                    ULONG d = drow[x];
+                    ULONG da = dst_dev ? (ULONG)SurfaceAlphaAt(dst, x, y) : (d >> 24);
+                    ULONG inv = 255 - sa;
+                    /* the destination's share is rounded: measured on windows. */
+                    ULONG ob = sb + div255_round((d & 0xFF) * inv);
+                    ULONG og = sg + div255_round(((d >> 8) & 0xFF) * inv);
+                    ULONG orr = sr + div255_round(((d >> 16) & 0xFF) * inv);
+                    ULONG oa = sa + div255_round(da * inv);
+                    if (dst_dev) {
+                        if (dst->Alpha || oa)
+                            SurfaceSetAlpha(dst, x, y, 1, (UCHAR)oa);
+                        drow[x] = 0xFF000000u | ((orr > 255 ? 255u : orr) << 16) |
+                                  ((og > 255 ? 255u : og) << 8) | (ob > 255 ? 255u : ob);
+                    } else {
+                        drow[x] = (oa << 24) | ((orr > 255 ? 255u : orr) << 16) |
+                                  ((og > 255 ? 255u : og) << 8) | (ob > 255 ? 255u : ob);
+                    }
+                }
+            }
+            continue;
+        }
         for (LONG y = r.top; y < r.bottom; y++) {
             LONG syy = src_rect->top + (LONG)(((LONG64)(2 * (y - dst_rect->top) + 1) * sh) / (2 * (LONG64)dh));
             for (LONG x = r.left; x < r.right; x++) {
@@ -507,12 +619,15 @@ void DrawGlyph(SURFACE *s, const REGION *clip, LONG x, LONG y, const GLYPH *g, U
         draw_subpixel(s, clip, x + g->SubLeft, y + g->SubTop, g->Subpixel, g->SubWidth, g->SubHeight, pixel);
         return;
     }
-    if (g->Gray && g->Coverage && g->Width && g->Height) {
-        draw_gray(s, clip, x + g->Left, y + g->Top, g->Coverage, g->Width, g->Height, pixel);
-        return;
+    if (g->Width && g->Height) {
+        const UCHAR *cov = FontGlyphCoverage(g);
+        if (cov) {
+            if (g->Gray)
+                draw_gray(s, clip, x + g->Left, y + g->Top, cov, g->Width, g->Height, pixel);
+            else
+                DrawCoverage(s, clip, x + g->Left, y + g->Top, cov, g->Width, g->Height, g->Width, pixel);
+        }
     }
-    if (g->Coverage && g->Width && g->Height)
-        DrawCoverage(s, clip, x + g->Left, y + g->Top, g->Coverage, g->Width, g->Height, g->Width, pixel);
 }
 
 /* ------------------------------------------------------------------ helpers for services */

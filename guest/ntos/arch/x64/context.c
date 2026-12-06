@@ -48,14 +48,19 @@ extern UCHAR KiDebugTrap[];
 
 void KiSwitchAddressSpace(PKPROCESS process)
 {
-    if (KiReadCr3() == process->DirectoryTableBase)
+    ULONG64 state = KiDisableInterrupts();
+    __atomic_store_n(&KeGetCurrentPrcb()->ActiveAsid, (ULONG)process->Asid, __ATOMIC_SEQ_CST);
+    if (KiReadCr3() == process->DirectoryTableBase) {
+        KiRestoreInterrupts(state);
         return;
+    }
     /* a root without the kernel's half leaves the next fault nowhere to go and the processor resets: stop before. */
     ULONG kernel = (MIME_KVA_KERNEL >> 39) & 0x1FF;
     if (((ULONG64 *)HalPhysmap(process->DirectoryTableBase))[kernel] != MiKernelRoot()[kernel])
         KeBugCheckEx(0x0000001A, process->DirectoryTableBase, (ULONG_PTR)process,
                      (ULONG_PTR)__builtin_return_address(0), 0); /* MEMORY_MANAGEMENT */
     KiWriteCr3(process->DirectoryTableBase);
+    KiRestoreInterrupts(state);
 }
 
 /* the base of fs, read without an exit where rdfsbase is allowed: the msr is only written when it changes. */

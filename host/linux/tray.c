@@ -898,23 +898,28 @@ static void *tray_thread(void *arg)
         }
         uint64_t usec = UINT64_MAX;
         sd_bus_get_timeout(g_bus, &usec);
-        uint64_t timeout_ms = 1000;
+        for (int i = 2; i < n; i++) {
+            uint64_t iu = UINT64_MAX;
+            if (sd_bus_get_timeout(buses[i], &iu) >= 0 && iu < usec)
+                usec = iu;
+        }
+        int timeout_ms = -1;
         if (usec != UINT64_MAX) {
-            uint64_t now_us = now_ms() * 1000;
             /* the bus' timeout is on the monotonic clock in microseconds. */
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
-            now_us = (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
-            timeout_ms = usec > now_us ? (usec - now_us + 999) / 1000 : 0;
+            uint64_t now_us = (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
+            uint64_t d = usec > now_us ? (usec - now_us + 999) / 1000 : 0;
+            timeout_ms = d > INT32_MAX ? INT32_MAX : (int)d;
         }
         if (next != UINT64_MAX) {
-            uint64_t d = next > now_ms() ? next - now_ms() : 0;
-            if (d < timeout_ms)
-                timeout_ms = d;
+            uint64_t now = now_ms();
+            uint64_t d = next > now ? next - now : 0;
+            int dm = d > INT32_MAX ? INT32_MAX : (int)d;
+            if (timeout_ms < 0 || dm < timeout_ms)
+                timeout_ms = dm;
         }
-        if (timeout_ms > 1000)
-            timeout_ms = 1000;
-        poll(fds, (nfds_t)n, (int)timeout_ms);
+        poll(fds, (nfds_t)n, timeout_ms);
         if (fds[0].revents & POLLIN) {
             uint64_t v;
             if (read(g_wake, &v, sizeof(v)) < 0)

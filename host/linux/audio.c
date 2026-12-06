@@ -333,12 +333,14 @@ static bool listed(const MimeAudioDeviceList *list, uint32_t id)
     return false;
 }
 
-/* the lists are compared a few times a second, which also tells of a change of the default device. */
+/* waits for PipeWire device/metadata/stream state changes without idle polling. */
 static void *watcher(void *arg)
 {
-    struct timespec tick = {0, 200000000};
+    (void)arg;
+    mime_set_thread_name("mime-audio-watch");
+    uint64_t seen = 0;
     for (;;) {
-        nanosleep(&tick, nullptr);
+        seen = mime_pipewire_wait_change(seen);
         MimeAudioDeviceList now[2];
         look(false, &now[0]);
         look(true, &now[1]);

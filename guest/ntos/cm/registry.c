@@ -44,8 +44,12 @@ typedef struct CM_PARSE_CONTEXT {
 #define KEY_BACKUP_RIGHTS 0x00020019
 #define KEY_RESTORE_RIGHTS 0x000F0006
 
-static WCHAR upcase(WCHAR c)
+static inline WCHAR upcase(WCHAR c)
 {
+    if (c >= L'a' && c <= L'z')
+        return c - (L'a' - L'A');
+    if (c < 0x80)
+        return c;
     return (WCHAR)towupper(c);
 }
 
@@ -57,6 +61,17 @@ static LONG compare_names(const WCHAR *a, ULONG alen, const WCHAR *b, ULONG blen
             return x < y ? -1 : 1;
     }
     return alen == blen ? 0 : alen < blen ? -1 : 1;
+}
+
+static ULONG hash_name(const WCHAR *name, ULONG chars)
+{
+    ULONG h = 2166136261u;
+    for (ULONG i = 0; i < chars; i++) {
+        WCHAR c = upcase(name[i]);
+        h = (h ^ (c & 0xffu)) * 16777619u;
+        h = (h ^ (c >> 8)) * 16777619u;
+    }
+    return h;
 }
 
 static LARGE_INTEGER now(void)
@@ -77,18 +92,208 @@ static CM_NODE *new_node(CM_NODE *parent, const WCHAR *name, ULONG chars)
     return n;
 }
 
+static inline UCHAR tree_h(const CM_NODE *n)
+{
+    return n ? n->TreeHeight : 0;
+}
+
+static void tree_pull(CM_NODE *n)
+{
+    UCHAR lh = tree_h(n->TreeLeft), rh = tree_h(n->TreeRight);
+    n->TreeHeight = (lh > rh ? lh : rh) + 1;
+    n->TreeCount = 1 + (n->TreeLeft ? n->TreeLeft->TreeCount : 0) + (n->TreeRight ? n->TreeRight->TreeCount : 0);
+    USHORT mx = n->NameLength;
+    if (n->TreeLeft && n->TreeLeft->TreeMaxNameLen > mx)
+        mx = n->TreeLeft->TreeMaxNameLen;
+    if (n->TreeRight && n->TreeRight->TreeMaxNameLen > mx)
+        mx = n->TreeRight->TreeMaxNameLen;
+    n->TreeMaxNameLen = mx;
+}
+
+static CM_NODE *rot_left(CM_NODE *x)
+{
+    CM_NODE *y = x->TreeRight;
+    x->TreeRight = y->TreeLeft;
+    y->TreeLeft = x;
+    tree_pull(x);
+    tree_pull(y);
+    return y;
+}
+
+static CM_NODE *rot_right(CM_NODE *y)
+{
+    CM_NODE *x = y->TreeLeft;
+    y->TreeLeft = x->TreeRight;
+    x->TreeRight = y;
+    tree_pull(y);
+    tree_pull(x);
+    return x;
+}
+
+static CM_NODE *tree_balance(CM_NODE *n)
+{
+    tree_pull(n);
+    int bf = (int)tree_h(n->TreeLeft) - (int)tree_h(n->TreeRight);
+    if (bf > 1) {
+        if (tree_h(n->TreeLeft->TreeRight) > tree_h(n->TreeLeft->TreeLeft))
+            n->TreeLeft = rot_left(n->TreeLeft);
+        return rot_right(n);
+    }
+    if (bf < -1) {
+        if (tree_h(n->TreeRight->TreeLeft) > tree_h(n->TreeRight->TreeRight))
+            n->TreeRight = rot_right(n->TreeRight);
+        return rot_left(n);
+    }
+    return n;
+}
+
+static CM_NODE *find_child_raw(const CM_NODE *node, const WCHAR *name, ULONG chars)
+{
+    CM_NODE *c = node->ChildTree;
+    while (c) {
+        LONG cmp = compare_names(name, chars, c->Name, c->NameLength);
+        if (cmp == 0)
+            return c;
+        c = cmp < 0 ? c->TreeLeft : c->TreeRight;
+    }
+    return nullptr;
+}
+
+static CM_NODE *find_child_at(CM_NODE *tree, ULONG index)
+{
+    CM_NODE *c = tree;
+    while (c) {
+        ULONG left = c->TreeLeft ? c->TreeLeft->TreeCount : 0;
+        if (index < left) {
+            c = c->TreeLeft;
+        } else if (index == left) {
+            return c;
+        } else {
+            index -= left + 1;
+            c = c->TreeRight;
+        }
+    }
+    return nullptr;
+}
+
+static void walk_children_inorder(CM_NODE *root, void (*fn)(PVOID ctx, PCWSTR name, ULONG name_chars), PVOID ctx)
+{
+    CM_NODE *stack[48];
+    int sp = 0;
+    CM_NODE *c = root;
+    while (c || sp > 0) {
+        while (c) {
+            if (sp >= 48)
+                return;
+            stack[sp++] = c;
+            c = c->TreeLeft;
+        }
+        c = stack[--sp];
+        if (!(c->Flags & CM_NODE_DELETED))
+            fn(ctx, c->Name, c->NameLength);
+        c = c->TreeRight;
+    }
+}
+
 static void link_child(CM_NODE *parent, CM_NODE *child)
 {
-    CM_NODE **link = &parent->Child;
-    while (*link && compare_names((*link)->Name, (*link)->NameLength, child->Name, child->NameLength) < 0)
-        link = &(*link)->Next;
-    child->Next = *link;
-    *link = child;
+    child->TreeLeft = nullptr;
+    child->TreeRight = nullptr;
+    child->TreeHeight = 1;
+    child->TreeCount = 1;
+    child->TreeMaxNameLen = child->NameLength;
+
+    CM_NODE *path[48];
+    UCHAR dir[48];
+    int sp = 0;
+    CM_NODE *cur = parent->ChildTree;
+    while (cur) {
+        if (sp >= 48)
+            return;
+        path[sp] = cur;
+        if (compare_names(child->Name, child->NameLength, cur->Name, cur->NameLength) < 0) {
+            dir[sp++] = 0;
+            cur = cur->TreeLeft;
+        } else {
+            dir[sp++] = 1;
+            cur = cur->TreeRight;
+        }
+    }
+    CM_NODE *sub = child;
+    while (sp--) {
+        CM_NODE *p = path[sp];
+        if (dir[sp] == 0)
+            p->TreeLeft = sub;
+        else
+            p->TreeRight = sub;
+        sub = tree_balance(p);
+    }
+    parent->ChildTree = sub;
+}
+
+static void unlink_child(CM_NODE *parent, CM_NODE *target)
+{
+    CM_NODE *path[48];
+    UCHAR dir[48];
+    int sp = 0;
+    CM_NODE *cur = parent->ChildTree;
+    while (cur && cur != target) {
+        if (sp >= 48)
+            return;
+        path[sp] = cur;
+        if (compare_names(target->Name, target->NameLength, cur->Name, cur->NameLength) < 0) {
+            dir[sp++] = 0;
+            cur = cur->TreeLeft;
+        } else {
+            dir[sp++] = 1;
+            cur = cur->TreeRight;
+        }
+    }
+    if (!cur)
+        return;
+
+    CM_NODE *sub;
+    if (!cur->TreeLeft || !cur->TreeRight) {
+        sub = cur->TreeLeft ? cur->TreeLeft : cur->TreeRight;
+    } else {
+        int mark = sp;
+        if (sp >= 48)
+            return;
+        path[sp] = cur;
+        dir[sp++] = 1;
+        CM_NODE *succ = cur->TreeRight;
+        while (succ->TreeLeft) {
+            if (sp >= 48)
+                return;
+            path[sp] = succ;
+            dir[sp++] = 0;
+            succ = succ->TreeLeft;
+        }
+        CM_NODE *succ_right = succ->TreeRight;
+        path[mark] = succ;
+        succ->TreeLeft = cur->TreeLeft;
+        succ->TreeRight = cur->TreeRight;
+        sub = succ_right;
+    }
+
+    while (sp--) {
+        CM_NODE *p = path[sp];
+        if (dir[sp] == 0)
+            p->TreeLeft = sub;
+        else
+            p->TreeRight = sub;
+        sub = tree_balance(p);
+    }
+    parent->ChildTree = sub;
+    target->TreeLeft = nullptr;
+    target->TreeRight = nullptr;
+    target->TreeHeight = 0;
+    target->TreeCount = 0;
+    target->TreeMaxNameLen = 0;
 }
 
 typedef struct LOAD_CONTEXT {
     CM_NODE *Parent;
-    CM_NODE **Tail;
     CM_HIVE_KEY Key;
 } LOAD_CONTEXT;
 
@@ -98,6 +303,9 @@ static NTSTATUS load_child(PVOID context, ULONG cell)
     NTSTATUS status = CmpReadKey(c->Parent->Hive, cell, &c->Key);
     if (!NT_SUCCESS(status))
         return status;
+    /* Keys replayed earlier from the journal take precedence over the hive entry. */
+    if (find_child_raw(c->Parent, c->Key.Name, c->Key.NameLength))
+        return STATUS_SUCCESS;
     CM_NODE *n = new_node(c->Parent, c->Key.Name, c->Key.NameLength);
     if (!n)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -107,17 +315,7 @@ static NTSTATUS load_child(PVOID context, ULONG cell)
     n->LastWrite = c->Key.LastWrite;
     if (c->Key.Flags & CM_HIVE_KEY_LINK)
         n->Flags |= CM_NODE_LINK;
-    /* the hive keeps subkeys sorted; keys created earlier are merged in order. */
-    while (*c->Tail && compare_names((*c->Tail)->Name, (*c->Tail)->NameLength, n->Name, n->NameLength) < 0)
-        c->Tail = &(*c->Tail)->Next;
-    if (*c->Tail && compare_names((*c->Tail)->Name, (*c->Tail)->NameLength, n->Name, n->NameLength) == 0) {
-        ExFreePool(n);
-        c->Tail = &(*c->Tail)->Next;
-        return STATUS_SUCCESS;
-    }
-    n->Next = *c->Tail;
-    *c->Tail = n;
-    c->Tail = &n->Next;
+    link_child(c->Parent, n);
     return STATUS_SUCCESS;
 }
 
@@ -133,7 +331,6 @@ NTSTATUS CmpLoadChildren(CM_NODE *node)
     if (!c)
         return STATUS_INSUFFICIENT_RESOURCES;
     c->Parent = node;
-    c->Tail = &node->Child;
     NTSTATUS status = CmpReadKey(node->Hive, node->Cell, &c->Key);
     if (NT_SUCCESS(status)) {
         CM_HIVE_KEY key = c->Key;
@@ -147,14 +344,64 @@ NTSTATUS CmpLoadChildren(CM_NODE *node)
     return status;
 }
 
+#define CM_VALUE_TOMBSTONE ((CM_VALUE *)(ULONG_PTR)1)
+
 static CM_VALUE *new_value(const WCHAR *name, ULONG chars)
 {
     CM_VALUE *v = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(CM_VALUE) + chars * sizeof(WCHAR), KI_TAG('C', 'm', 'V', 'l'));
     if (!v)
         return nullptr;
     v->NameLength = (USHORT)chars;
+    v->NameHash = hash_name(name, chars);
     memcpy(v->Name, name, chars * sizeof(WCHAR));
     return v;
+}
+
+static void insert_value_bucket(CM_VALUE **buckets, ULONG mask, CM_VALUE *v)
+{
+    ULONG slot = v->NameHash & mask;
+    while (buckets[slot] && buckets[slot] != CM_VALUE_TOMBSTONE)
+        slot = (slot + 1) & mask;
+    buckets[slot] = v;
+}
+
+static void rehash_values(CM_NODE *node, ULONG capacity)
+{
+    CM_VALUE **buckets = ExAllocatePool2(POOL_FLAG_NON_PAGED, capacity * sizeof(CM_VALUE *), KI_TAG('C', 'm', 'V', 'h'));
+    if (!buckets)
+        return;
+    ULONG mask = capacity - 1;
+    for (CM_VALUE *v = node->Values; v; v = v->Next)
+        insert_value_bucket(buckets, mask, v);
+    if (node->ValueBuckets)
+        ExFreePool(node->ValueBuckets);
+    node->ValueBuckets = buckets;
+    node->ValueMask = mask;
+    node->ValueTombstones = 0;
+}
+
+static void link_value(CM_NODE *node, CM_VALUE *v)
+{
+    v->Next = nullptr;
+    if (node->ValueTail)
+        node->ValueTail->Next = v;
+    else
+        node->Values = v;
+    node->ValueTail = v;
+    node->ValueCount++;
+
+    if (node->ValueBuckets) {
+        if ((node->ValueCount + node->ValueTombstones) * 2 >= node->ValueMask + 1) {
+            ULONG cap = node->ValueMask + 1;
+            if (node->ValueCount * 4 > cap)
+                cap *= 2;
+            rehash_values(node, cap);
+        } else {
+            insert_value_bucket(node->ValueBuckets, node->ValueMask, v);
+        }
+    } else if (node->ValueCount >= 16) {
+        rehash_values(node, 64);
+    }
 }
 
 NTSTATUS CmpLoadValues(CM_NODE *node)
@@ -170,9 +417,6 @@ NTSTATUS CmpLoadValues(CM_NODE *node)
         return STATUS_INSUFFICIENT_RESOURCES;
     PWCHAR name = (PWCHAR)(key + 1);
     NTSTATUS status = CmpReadKey(node->Hive, node->Cell, key);
-    CM_VALUE **tail = &node->Values;
-    while (*tail)
-        tail = &(*tail)->Next;
     for (ULONG i = 0; NT_SUCCESS(status) && i < key->ValueCount; i++) {
         USHORT chars;
         ULONG type, length;
@@ -193,8 +437,7 @@ NTSTATUS CmpLoadValues(CM_NODE *node)
         v->Type = type;
         v->Data = data;
         v->DataLength = length;
-        *tail = v;
-        tail = &v->Next;
+        link_value(node, v);
     }
     ExFreePool(key);
     if (!NT_SUCCESS(status))
@@ -207,10 +450,7 @@ NTSTATUS CmpLoadValues(CM_NODE *node)
 CM_NODE *CmpFindChild(CM_NODE *node, const WCHAR *name, ULONG chars)
 {
     CmpLoadChildren(node);
-    for (CM_NODE *c = node->Child; c; c = c->Next)
-        if (compare_names(c->Name, c->NameLength, name, chars) == 0)
-            return c;
-    return nullptr;
+    return find_child_raw(node, name, chars);
 }
 
 static NTSTATUS create_child(CM_NODE *node, const WCHAR *name, ULONG chars, ULONG flags, CM_NODE **out)
@@ -259,6 +499,19 @@ CM_NODE *CmpMount(CM_NODE *node, PCWSTR name, CM_HIVE *hive)
 
 CM_VALUE *CmpFindValue(CM_NODE *node, const WCHAR *name, ULONG chars)
 {
+    if (node->ValueBuckets) {
+        ULONG h = hash_name(name, chars);
+        ULONG slot = h & node->ValueMask;
+        for (;;) {
+            CM_VALUE *v = node->ValueBuckets[slot];
+            if (!v)
+                return nullptr;
+            if (v != CM_VALUE_TOMBSTONE && v->NameHash == h && v->NameLength == chars &&
+                compare_names(v->Name, v->NameLength, name, chars) == 0)
+                return v;
+            slot = (slot + 1) & node->ValueMask;
+        }
+    }
     for (CM_VALUE *v = node->Values; v; v = v->Next)
         if (compare_names(v->Name, v->NameLength, name, chars) == 0)
             return v;
@@ -297,19 +550,16 @@ NTSTATUS CmpSetValue(CM_NODE *node, const WCHAR *name, ULONG chars, ULONG type, 
         ExFreePool(copy);
         return status;
     }
-    if (created) {
-        CM_VALUE **tail = &node->Values;
-        while (*tail)
-            tail = &(*tail)->Next;
-        *tail = v;
-    } else {
+    if (created)
+        link_value(node, v);
+    else
         ExFreePool(v->Data);
-    }
     v->Type = type;
     v->Data = copy;
     v->DataLength = length;
     v->Written = TRUE;
     node->LastWrite = changed;
+    __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
     CmpNotifyChange(node, REG_NOTIFY_CHANGE_LAST_SET);
     return STATUS_SUCCESS;
 }
@@ -319,7 +569,8 @@ NTSTATUS CmpDeleteValue(CM_NODE *node, const WCHAR *name, ULONG chars)
     NTSTATUS status = CmpLoadValues(node);
     if (!NT_SUCCESS(status))
         return status;
-    for (CM_VALUE **link = &node->Values; *link; link = &(*link)->Next) {
+    CM_VALUE *prev = nullptr;
+    for (CM_VALUE **link = &node->Values; *link; prev = *link, link = &(*link)->Next) {
         CM_VALUE *v = *link;
         if (compare_names(v->Name, v->NameLength, name, chars) == 0) {
             LARGE_INTEGER changed = now();
@@ -327,9 +578,24 @@ NTSTATUS CmpDeleteValue(CM_NODE *node, const WCHAR *name, ULONG chars)
             if (!NT_SUCCESS(status))
                 return status;
             *link = v->Next;
+            if (node->ValueTail == v)
+                node->ValueTail = prev;
+            node->ValueCount--;
+            if (node->ValueBuckets) {
+                ULONG slot = v->NameHash & node->ValueMask;
+                while (node->ValueBuckets[slot]) {
+                    if (node->ValueBuckets[slot] == v) {
+                        node->ValueBuckets[slot] = CM_VALUE_TOMBSTONE;
+                        node->ValueTombstones++;
+                        break;
+                    }
+                    slot = (slot + 1) & node->ValueMask;
+                }
+            }
             ExFreePool(v->Data);
             ExFreePool(v);
             node->LastWrite = changed;
+            __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
             CmpNotifyChange(node, REG_NOTIFY_CHANGE_LAST_SET);
             return STATUS_SUCCESS;
         }
@@ -460,10 +726,10 @@ static NTSTATUS store_sd(CM_NODE *node, SD_BLOB *sd)
 }
 
 /*
- * follows links. path is a writable buffer of MAX_PATH_CHARS characters. lock held.
+ * follows links. path is a writable buffer of cap characters; if a link needs more room it spills to a MAX_PATH_CHARS heap buffer. lock held.
  */
-static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
-                     CM_NODE **out)
+static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
+                          CM_NODE **out, PWCHAR *heap_out)
 {
     /* creating a key directly under a handle's key depends on the handle's access. */
     CM_NODE *node = start;
@@ -558,8 +824,21 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
             ULONG rest = len - pos;
             if (target_chars - p + rest >= MAX_PATH_CHARS)
                 return STATUS_NAME_TOO_LONG;
-            memmove(path + target_chars - p, path + pos, rest * sizeof(WCHAR));
-            memcpy(path, target + p, (target_chars - p) * sizeof(WCHAR));
+            if (target_chars - p + rest >= cap) {
+                PWCHAR bigger = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
+                if (!bigger)
+                    return STATUS_INSUFFICIENT_RESOURCES;
+                memcpy(bigger + target_chars - p, path + pos, rest * sizeof(WCHAR));
+                memcpy(bigger, target + p, (target_chars - p) * sizeof(WCHAR));
+                if (*heap_out)
+                    ExFreePool(*heap_out);
+                *heap_out = bigger;
+                path = bigger;
+                cap = MAX_PATH_CHARS;
+            } else {
+                memmove(path + target_chars - p, path + pos, rest * sizeof(WCHAR));
+                memcpy(path, target + p, (target_chars - p) * sizeof(WCHAR));
+            }
             len = target_chars - p + rest;
             pos = 0;
             node = CmpRoot;
@@ -573,21 +852,40 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
+                     CM_NODE **out)
+{
+    PWCHAR heap = nullptr;
+    NTSTATUS status = walk_impl(start, path, cap, len, attributes, create, out, &heap);
+    if (heap)
+        ExFreePool(heap);
+    return status;
+}
+
+volatile ULONG64 CmpWriteGeneration = 1;
+
 CM_NODE *CmpOpenPath(PCWSTR path, BOOLEAN create)
 {
     static const WCHAR prefix[] = L"\\REGISTRY";
     ULONG len = (ULONG)wcslen(path), p = RTL_NUMBER_OF(prefix) - 1;
     if (len < p || compare_names(path, p, prefix, p) != 0 || len >= MAX_PATH_CHARS)
         return nullptr;
-    PWCHAR buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
+    WCHAR local[256];
+    ULONG sub_len = len - p;
+    ULONG cap = sub_len < RTL_NUMBER_OF(local) ? RTL_NUMBER_OF(local) : sub_len + 1;
+    PWCHAR buffer = sub_len < RTL_NUMBER_OF(local)
+                        ? local
+                        : ExAllocatePool2(POOL_FLAG_NON_PAGED, cap * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
     if (!buffer)
         return nullptr;
-    memcpy(buffer, path + p, (len - p) * sizeof(WCHAR));
+    memcpy(buffer, path + p, sub_len * sizeof(WCHAR));
+    buffer[sub_len] = 0;
     CM_PARSE_CONTEXT ctx = {create, TRUE, 0, 0};
     CM_NODE *node = nullptr;
-    if (!NT_SUCCESS(walk(CmpRoot, buffer, len - p, 0, &ctx, &node)))
+    if (!NT_SUCCESS(walk(CmpRoot, buffer, cap, sub_len, 0, &ctx, &node)))
         node = nullptr;
-    ExFreePool(buffer);
+    if (buffer != local)
+        ExFreePool(buffer);
     return node;
 }
 
@@ -617,10 +915,15 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ULONG len = remaining->Length / sizeof(WCHAR);
     if (len >= MAX_PATH_CHARS)
         return STATUS_NAME_TOO_LONG;
-    PWCHAR path = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
+    WCHAR local_path[256];
+    ULONG path_cap = len + 32 < RTL_NUMBER_OF(local_path) ? RTL_NUMBER_OF(local_path) : MAX_PATH_CHARS;
+    PWCHAR path = path_cap == RTL_NUMBER_OF(local_path)
+                      ? local_path
+                      : ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'P', 't'));
     if (!path)
         return STATUS_INSUFFICIENT_RESOURCES;
     memcpy(path, remaining->Buffer, len * sizeof(WCHAR));
+    path[len] = 0;
     CM_NODE *node;
     CM_PARSE_CONTEXT *ctx = context;
     ExAcquireFastMutex(&CmpLock);
@@ -639,10 +942,10 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
          */
         if (!view)
             view = 64;
-        status = CmpMapRegistryView(root, view, path, &len, MAX_PATH_CHARS, &start, &physical, &ctx->ViewContainer);
+        status = CmpMapRegistryView(root, view, path, &len, path_cap, &start, &physical, &ctx->ViewContainer);
     }
     if (NT_SUCCESS(status))
-        status = walk(start, path, len, attributes, context, &node);
+        status = walk(start, path, path_cap, len, attributes, context, &node);
     /*
      * an existing key is checked against its descriptor; a key the program just made is its own. one opened for backup
      * or restore gets what the privileges held give whatever is asked and whatever the descriptor says, and is refused
@@ -675,7 +978,8 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             ctx->Checked = TRUE;
     }
     CmpUnlock();
-    ExFreePool(path);
+    if (path != local_path)
+        ExFreePool(path);
     if (NT_SUCCESS(status)) {
         status = new_body(node, found);
         if (NT_SUCCESS(status)) {
@@ -856,10 +1160,9 @@ static void key_stats(CM_NODE *node, KEY_STATS *s)
     memset(s, 0, sizeof(*s));
     CmpLoadChildren(node);
     CmpLoadValues(node);
-    for (CM_NODE *c = node->Child; c; c = c->Next) {
-        s->SubKeys++;
-        if (c->NameLength * sizeof(WCHAR) > s->MaxNameLen)
-            s->MaxNameLen = c->NameLength * sizeof(WCHAR);
+    if (node->ChildTree) {
+        s->SubKeys = node->ChildTree->TreeCount;
+        s->MaxNameLen = node->ChildTree->TreeMaxNameLen * sizeof(WCHAR);
     }
     for (CM_VALUE *v = node->Values; v; v = v->Next) {
         s->Values++;
@@ -1168,9 +1471,7 @@ NTSTATUS NTAPI NtEnumerateKey(HANDLE key, ULONG index, ULONG klass, PVOID info, 
     if (!NT_SUCCESS(status))
         return status;
     CmpLoadChildren(node);
-    CM_NODE *child = node->Child;
-    for (ULONG i = 0; child && i < index; i++)
-        child = child->Next;
+    CM_NODE *child = find_child_at(node->ChildTree, index);
     OUT_BUFFER o;
     ULONG fixed;
     /* the flags are told of an open key only. */
@@ -1414,19 +1715,23 @@ static NTSTATUS delete_key(CM_NODE *node)
     NTSTATUS status = CmpLoadChildren(node);
     if (!NT_SUCCESS(status))
         return status;
-    if (node->Child || !node->Parent || (node->Hive && node->Cell == node->Hive->RootCell)) {
+    if (node->ChildTree || !node->Parent || (node->Hive && node->Cell == node->Hive->RootCell)) {
         status = STATUS_CANNOT_DELETE;
     } else {
         LARGE_INTEGER changed = now();
         status = CmpJournalAppend(node, CM_JOURNAL_DELETE_KEY, 0, nullptr, 0, nullptr, 0, changed);
         if (!NT_SUCCESS(status))
             return status;
-        CM_NODE **link = &node->Parent->Child;
-        while (*link != node)
-            link = &(*link)->Next;
-        *link = node->Next;
+        unlink_child(node->Parent, node);
+        if (node->ValueBuckets) {
+            ExFreePool(node->ValueBuckets);
+            node->ValueBuckets = nullptr;
+            node->ValueMask = 0;
+            node->ValueTombstones = 0;
+        }
         node->Flags |= CM_NODE_DELETED;
         node->Parent->LastWrite = changed;
+        __atomic_add_fetch(&CmpWriteGeneration, 1, __ATOMIC_RELEASE);
         CmpNotifyChange(node->Parent, REG_NOTIFY_CHANGE_NAME);
         CmpNotifyKeyDeleted(node);
     }
@@ -1442,8 +1747,8 @@ static NTSTATUS delete_tree(CM_NODE *node)
     for (;;) {
         CM_NODE *leaf = node;
         NTSTATUS status = CmpLoadChildren(leaf);
-        while (NT_SUCCESS(status) && leaf->Child) {
-            leaf = leaf->Child;
+        while (NT_SUCCESS(status) && leaf->ChildTree) {
+            leaf = leaf->ChildTree;
             status = CmpLoadChildren(leaf);
         }
         if (NT_SUCCESS(status))
@@ -1470,7 +1775,7 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
     BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
                        record->operation == CM_JOURNAL_SET_SECURITY;
     CM_NODE *node;
-    NTSTATUS status = walk(CmpRoot, path, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node);
+    NTSTATUS status = walk(CmpRoot, path, MAX_PATH_CHARS, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node);
     if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
         return STATUS_SUCCESS;
     /* Records under a volatile parent (for example an old user SID after machine.ini is recreated) cannot be replayed;
@@ -1726,9 +2031,7 @@ NTSTATUS CmEnumerateSubkeys(PCWSTR key_path, void (*fn)(PVOID ctx, PCWSTR name, 
     ExAcquireFastMutex(&CmpLock);
     CM_NODE *node = CmpOpenPath(key_path, FALSE);
     if (node && NT_SUCCESS(CmpLoadChildren(node)))
-        for (CM_NODE *c = node->Child; c; c = c->Next)
-            if (!(c->Flags & CM_NODE_DELETED))
-                fn(ctx, c->Name, c->NameLength);
+        walk_children_inorder(node->ChildTree, fn, ctx);
     CmpUnlock();
     return node ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
 }

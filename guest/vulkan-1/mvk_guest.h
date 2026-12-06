@@ -117,6 +117,7 @@ void *mvk_block_alloc(SIZE_T size, ULONG64 *pa);
 void mvk_block_free(void *base);
 void mvk_block_free_after(void *base, uint64_t serial);
 void mvk_log(const char *fmt, ...);
+void mvk_fence_host(VkFence fence);
 
 /* input chains are encoded, output chains are described then filled. */
 void mvk_put_chain(MvkEncoder *e, const void *next);

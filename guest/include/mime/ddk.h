@@ -1494,6 +1494,8 @@ NTKERNELAPI NTSTATUS NTAPI MimeCopyFromUser(void *dst, const void *user_src, SIZ
 NTKERNELAPI USHORT NTAPI MimeFindGlobalAtom(PCWSTR name);
 NTKERNELAPI USHORT NTAPI MimeAddGlobalAtom(PCWSTR name);
 NTKERNELAPI void NTAPI MimeRandomBytes(PVOID out, ULONG length);
+NTKERNELAPI BOOLEAN NTAPI MimeMapReadOnlyFile(HANDLE handle, const void **data, SIZE_T *size, PVOID *ref);
+NTKERNELAPI void NTAPI MimeUnmapReadOnlyFile(PVOID ref);
 NTKERNELAPI NTSTATUS NTAPI MimeCopyToUser(void *user_dst, const void *src, SIZE_T length);
 NTKERNELAPI const void *NTAPI HalMimeGetBootInfo(void);
 NTKERNELAPI PVOID NTAPI MmAllocateContiguousPages(SIZE_T bytes);

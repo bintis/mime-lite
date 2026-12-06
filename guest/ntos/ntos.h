@@ -415,6 +415,7 @@ typedef struct _KPRCB {
     ULONG64 HaltedSince;  /* counter value at the start of the idle wait that halted, 0 once an interrupt ended it. */
     ULONG DispatcherDepth;        /* times this processor took the dispatcher lock and has not let go. */
     UCHAR UnlockWork;             /* KI_UNLOCK_*: exits to the host put off until the dispatcher lock is let go. */
+    volatile ULONG ActiveAsid;    /* ASID currently loaded in CR3 on this processor (0 for system/idle). */
 } KPRCB, *PKPRCB;
 MIME_STATIC_ASSERT(offsetof(KPRCB, LegacyNumber) == 0x4, "LegacyNumber");
 MIME_STATIC_ASSERT(offsetof(KPRCB, CurrentThread) == 0x8, "CurrentThread");
@@ -453,6 +454,7 @@ typedef struct _KPRCB {
     ULONG64 HaltedSince;  /* counter value at the start of the idle wait that halted, 0 once an interrupt ended it. */
     ULONG DispatcherDepth;        /* times this processor took the dispatcher lock and has not let go. */
     UCHAR UnlockWork;             /* KI_UNLOCK_*: exits to the host put off until the dispatcher lock is let go. */
+    volatile ULONG ActiveAsid;    /* ASID currently loaded in CR3 on this processor (0 for system/idle). */
 } KPRCB, *PKPRCB;
 #endif
 
@@ -718,8 +720,10 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
                        BOOLEAN alertable, PLARGE_INTEGER timeout, PKWAIT_BLOCK blocks);
 void KiSignalWaiters(PDISPATCHER_HEADER object, KPRIORITY increment);
 void KiUnwaitThread(PKTHREAD thread, LONG_PTR status);
+extern ULONG64 KiActiveCpuMask;
 void KiInitializeTimers(void);
 void KiClockInterrupt(PKTRAP_FRAME frame);
+void KiCatchUpClockTick(void);
 ULONG64 KiQueryInterruptTime(void);
 ULONG64 KiQueryTickSystemTime(void);
 ULONG64 KiQpcFrequency(void);
@@ -1124,7 +1128,8 @@ typedef struct _SECTION {
     ULONG BaseRange; /* one plus the range of dll bases BaseSlot counts in, 0 when the base holds no slots. */
     ULONG BaseSlot;
     ULONG BaseSlots;
-    ULONG ImageSlot;       /* file images: one plus the slot in the table of images processes share. */
+    LIST_ENTRY ImageLinks; /* file images: hash bucket chain of images processes share. */
+    BOOLEAN ImageHashed;
     ULONG ExtensionRva;    /* a guard-cf image: the rva of the stub page the kernel maps after it, 0 when none. */
     ULONG64 *PageHash;     /* MI_SECTION_WRITE_BACK: a hash of each page as the file has it. */
     LIST_ENTRY WriteBackLinks; /* MI_SECTION_WRITE_BACK: among the sections reads and writes of their file look at. */
@@ -1252,6 +1257,7 @@ PVOID NTAPI MmAllocateMappingAddress(SIZE_T bytes, ULONG tag);
 PVOID MmAllocateKernelStack(SIZE_T size, SIZE_T reserve, PVOID *limit, PVOID *top);
 BOOLEAN MmGrowKernelStack(PKTHREAD thread, SIZE_T bytes);
 void MmFreeKernelStack(PVOID allocation, PVOID limit, SIZE_T reserve);
+void MmDrainKernelStackCache(void);
 
 void ExInitializePool(void);
 SIZE_T ExQueryPoolUsage(void);
@@ -2119,6 +2125,7 @@ NTSTATUS PspAdaptEnvironment(USHORT machine, const WCHAR *in, SIZE_T in_bytes, P
 
 /* cm, the configuration manager. */
 extern POBJECT_TYPE CmKeyType;
+extern volatile ULONG64 CmpWriteGeneration;
 ULONG CmQueryKeyObjectName(PVOID key, PWCHAR out, ULONG capacity);
 void CmInitSystem1(void);
 /* answers the thread's pending registry notifications with the clean up status. */
@@ -2140,6 +2147,7 @@ NTSTATUS CmEnumerateSubkeys(PCWSTR key_path, void (*fn)(PVOID ctx, PCWSTR name, 
 typedef struct _MIMEFS_CACHE MIMEFS_CACHE;
 void FsCacheInitialize(void);
 ULONG FsCacheAge(ULONG64 now_100ns); /* closes the windows of big files idle for a while, returns how many. */
+BOOLEAN FsCacheHasBigIdle(void);
 ULONG FsCacheTrim(ULONG keep); /* closes the idle file windows down to keep entries, returns how many. */
 MIMEFS_CACHE *FsCacheOpen(ULONG volume, const MimeFsInfo *info);
 void FsCacheClose(MIMEFS_CACHE *cache);

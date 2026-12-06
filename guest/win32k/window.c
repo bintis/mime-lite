@@ -745,8 +745,14 @@ static WND *find_paint(WND *w, W32THREAD *t)
         if (!(w->Style & WS_VISIBLE) || (w->Flags & WNDF_DESTROYING))
             continue;
         /* a transparent window waits for the siblings beneath it, which it draws over. */
-        if ((w->ExStyle & WS_EX_TRANSPARENT) && w->Next && find_paint(w->Next, t))
-            continue;
+        if ((w->ExStyle & WS_EX_TRANSPARENT) && w->Next) {
+            WND *under = find_paint(w->Next, t);
+            if (under)
+                return under;
+            if (w->Thread == t && needs_paint(w))
+                return w;
+            return find_paint(w->FirstChild, t);
+        }
         if (w->Thread == t && needs_paint(w))
             return w;
         WND *c = find_paint(w->FirstChild, t);
@@ -1405,8 +1411,12 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             *WndEdit(w, Flags) |= WNDF_SURFACE_GONE;
         if (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             w->ShownInactive = (pos.flags & SWP_SHOWWINDOW) && (pos.flags & SWP_NOACTIVATE) && InputForeground != w;
-        if (visible && !(w->Style & WS_MINIMIZE))
+        if (visible && !(w->Style & WS_MINIMIZE)) {
             WndEnsureSurfaceShown(w);
+        } else if (w->Present) {
+            PaintRetireSurface(w->Present);
+            w->Present = nullptr;
+        }
         if (visible && !(w->Style & WS_MINIMIZE) && !(pos.flags & SWP_SHOWWINDOW))
             client_bits(w, &old_screen, &old_client_screen, pos.flags);
         if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {

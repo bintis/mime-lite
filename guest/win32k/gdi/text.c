@@ -47,8 +47,8 @@ static LONG text_positions(DC *dc, FONT_INSTANCE *fi, PCWSTR text, ULONG count, 
     ULONG i = 0;
     while (i < count) {
         ULONG start = i, c = indices ? text[i++] : next_char(text, count, &i);
-        const GLYPH *g = indices ? FontGetGlyphIndex(fi, (USHORT)c) : FontGetGlyph(fi, c);
-        at += (LONG64)((g ? g->Advance : 0) + st->TextCharExtra) * 16;
+        LONG adv = indices ? FontAdvanceIndex(fi, (USHORT)c) : FontAdvanceChar(fi, c);
+        at += (LONG64)(adv + st->TextCharExtra) * 16;
         if (c == brk)
             at += share;
         for (ULONG k = start; pos && k < i; k++)
@@ -429,8 +429,8 @@ BOOL NTAPI NtGdiGetCharWidthW(HDC hdc, UINT first, UINT count, PWCHAR user_chars
             LONG overhang = (flags & MIME_GCW_OVERHANG) ? fi->Metrics.tmOverhang : 0;
             for (UINT i = 0; i < count; i++) {
                 ULONG c = chars ? chars[i] : first + i;
-                const GLYPH *g = (flags & MIME_GCW_INDICES) ? FontGetGlyphIndex(fi, (USHORT)c) : FontGetGlyph(fi, c);
-                LONG w = (g ? g->Advance : 0) + overhang;
+                LONG adv = (flags & MIME_GCW_INDICES) ? FontAdvanceIndex(fi, (USHORT)c) : FontAdvanceChar(fi, c);
+                LONG w = adv + overhang;
                 /*
                  * win32kfull's GrepGetCharWidthW scales the 28.4 advance by 1/16 and then by a device to world
                  * factor that holds another 1/16, so GetCharWidthFloat gives a sixteenth of the width.

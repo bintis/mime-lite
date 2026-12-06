@@ -581,7 +581,8 @@ void mvk_video_create(MvkCall *call)
             VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr,
                                           reqs[i].memoryRequirements.size, type};
             result = type == ~0u ? VK_ERROR_OUT_OF_DEVICE_MEMORY
-                                 : c->fn.vkAllocateMemory(c->device, &alloc, nullptr, &s->memories[i]);
+                                 : mvk_budget_allocate(c, &alloc, reqs[i].memoryRequirements.memoryTypeBits,
+                                                       &s->memories[i]);
             if (result == VK_SUCCESS) {
                 s->memory_count = i + 1;
                 binds[i] = (VkBindVideoSessionMemoryInfoKHR){VK_STRUCTURE_TYPE_BIND_VIDEO_SESSION_MEMORY_INFO_KHR,
@@ -772,7 +773,7 @@ bool video_mirror(MvkConnection *c, VideoSession *s, VideoPicture *p)
     VkImageViewUsageCreateInfo usage = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr,
                                         VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR};
     view.pNext = &usage;
-    if (type == ~0u || c->fn.vkAllocateMemory(c->device, &alloc, nullptr, &p->mirror_memory) != VK_SUCCESS ||
+    if (type == ~0u || mvk_budget_allocate(c, &alloc, req.memoryTypeBits, &p->mirror_memory) != VK_SUCCESS ||
         c->fn.vkBindImageMemory(c->device, p->mirror_image, p->mirror_memory, 0) != VK_SUCCESS ||
         c->fn.vkCreateImageView(c->device, &view, nullptr, &p->mirror_view) != VK_SUCCESS) {
         free_mirror(c, p);

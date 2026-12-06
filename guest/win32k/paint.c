@@ -501,15 +501,8 @@ void PaintPresent(WND *top)
     RECT client = top->ClientRect;
     RectOffset(&client, -top->WindowRect.left, -top->WindowRect.top);
     if (dirty.left <= client.left || dirty.right >= client.right || dirty.top <= client.top ||
-        dirty.bottom >= client.bottom) {
-        FrameBleed(top);
-        RECT vis;
-        FrameGetVisibleRect(top, &vis);
-        dirty.left = W32Min(dirty.left, vis.left);
-        dirty.top = W32Min(dirty.top, vis.top);
-        dirty.right = W32Max(dirty.right, vis.right);
-        dirty.bottom = W32Max(dirty.bottom, vis.bottom);
-    }
+        dirty.bottom >= client.bottom)
+        FrameBleed(top, &dirty);
     if (ScreenHeldCount)
         ScreenHeldFlush(top);
     HostPresent(top, &dirty);

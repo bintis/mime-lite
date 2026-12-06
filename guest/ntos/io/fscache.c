@@ -141,6 +141,21 @@ ULONG FsCacheAge(ULONG64 now_100ns)
     return closed;
 }
 
+BOOLEAN FsCacheHasBigIdle(void)
+{
+    BOOLEAN any = FALSE;
+    ExAcquireFastMutex(&g_lock);
+    for (PLIST_ENTRY e = g_lru.Flink; e != &g_lru; e = e->Flink) {
+        MIMEFS_CACHE *c = CONTAINING_RECORD(e, MIMEFS_CACHE, Lru);
+        if (c->References == 0 && c->Window && (c->Size >= CACHE_BIG_FILE || c->Volume >= MIME_FS_VOLUME_DRIVE)) {
+            any = TRUE;
+            break;
+        }
+    }
+    ExReleaseFastMutex(&g_lock);
+    return any;
+}
+
 MIMEFS_CACHE *FsCacheOpen(ULONG volume, const MimeFsInfo *info)
 {
     if (info->size == 0 || info->file_id == DETACHED)
@@ -178,14 +193,19 @@ MIMEFS_CACHE *FsCacheOpen(ULONG volume, const MimeFsInfo *info)
 
 void FsCacheClose(MIMEFS_CACHE *c)
 {
+    BOOLEAN wake_trim = FALSE;
     ExAcquireFastMutex(&g_lock);
     if (--c->References == 0) {
-        if (c->FileId == DETACHED)
+        if (c->FileId == DETACHED) {
             release(c);
-        else
+        } else {
             c->IdleSince = KeQueryInterruptTime();
+            wake_trim = c->Window != 0 && (c->Size >= CACHE_BIG_FILE || c->Volume >= MIME_FS_VOLUME_DRIVE);
+        }
     }
     ExReleaseFastMutex(&g_lock);
+    if (wake_trim)
+        MmTrimInterrupt();
 }
 
 void FsCacheInvalidate(ULONG volume, ULONG64 file_id)
