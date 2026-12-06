@@ -113,6 +113,7 @@ typedef struct MimeLazyRegion {
 
 #ifdef __linux__
 #define MIME_KVM_SLOT_WINDOW 2
+#define MIME_KVM_SLOT_GDI 3
 
 /* a host file mapped into the guest from the page cache, inside the pre-registered window range. */
 typedef struct MimeFileWindow {
@@ -143,6 +144,10 @@ struct MimeVm {
     int kvm_fd;
     int vm_fd;
     int irq_fd; /* eventfd raising the host interrupt through KVM's irqfd. */
+    int ram_fd; /* memfd backing guest RAM, or -1 if anonymous fallback. */
+    int gdi_fd; /* memfd backing SLOT_GDI zero-copy Wayland wl_shm_pool, or -1. */
+    uint8_t *gdi_host;
+    uint64_t gdi_size;
     uint64_t tsc_hz;
     bool huge_pages;      /* RAM is backed by transparent huge pages. */
     int drive_c_fd_plus1; /* cached O_RDONLY|O_DIRECTORY fd + 1 for openat2 fast path, 0 unopened, <0 unavailable. */

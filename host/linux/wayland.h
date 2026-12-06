@@ -199,4 +199,36 @@ void mime_wl_window_stale(MimeWlWindow *w);
 /* a commit of the surface with no new buffer, for the state of its subsurfaces. */
 void mime_wl_window_commit_state(MimeWlWindow *w);
 
+/* zero-copy GDI wl_shm_pool backed by SLOT_GDI memfd. */
+void mime_wl_set_gdi_fd(int fd, void *base, size_t size);
+bool mime_wl_window_attach_gdi(MimeWlWindow *w, uint32_t offset, int width, int height, int stride, bool opaque,
+                               const MimeRect *damage, volatile uint32_t *busy_word);
+
+/* zero-copy Vulkan WSI direct scanout: zwp_linux_dmabuf_v1 + wp_linux_drm_syncobj_v1 + wp_tearing_control_v1. */
+struct wl_buffer;
+struct wp_linux_drm_syncobj_surface_v1;
+struct wp_linux_drm_syncobj_timeline_v1;
+struct wp_tearing_control_v1;
+
+bool mime_wl_has_dmabuf(void);
+bool mime_wl_has_drm_syncobj(void);
+bool mime_wl_has_tearing(void);
+/* copies compositor-advertised DRM format modifiers for a fourcc; returns count (up to max_mods). */
+uint32_t mime_wl_dmabuf_modifiers(uint32_t drm_format, uint64_t *mods, uint32_t max_mods);
+/* creates an immediate wl_buffer over 1..4 DMA-BUF planes; caller keeps ownership of fds (callee does not close). */
+struct wl_buffer *mime_wl_dmabuf_create_buffer(uint32_t width, uint32_t height, uint32_t drm_format, uint64_t modifier,
+                                               uint32_t plane_count, const int *fds, const uint32_t *offsets,
+                                               const uint32_t *strides);
+struct wp_linux_drm_syncobj_surface_v1 *mime_wl_syncobj_surface(struct wl_surface *surface);
+struct wp_linux_drm_syncobj_timeline_v1 *mime_wl_syncobj_import(int syncobj_fd);
+void mime_wl_syncobj_set_acquire(struct wp_linux_drm_syncobj_surface_v1 *s,
+                                 struct wp_linux_drm_syncobj_timeline_v1 *t, uint64_t point);
+void mime_wl_syncobj_set_release(struct wp_linux_drm_syncobj_surface_v1 *s,
+                                 struct wp_linux_drm_syncobj_timeline_v1 *t, uint64_t point);
+void mime_wl_syncobj_surface_destroy(struct wp_linux_drm_syncobj_surface_v1 *s);
+void mime_wl_syncobj_timeline_destroy(struct wp_linux_drm_syncobj_timeline_v1 *t);
+struct wp_tearing_control_v1 *mime_wl_tearing_surface(struct wl_surface *surface);
+void mime_wl_tearing_set_async(struct wp_tearing_control_v1 *tc, bool async);
+void mime_wl_tearing_destroy(struct wp_tearing_control_v1 *tc);
+
 #endif

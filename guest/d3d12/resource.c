@@ -1507,9 +1507,26 @@ HRESULT D12CreateSwapchainResource(D12Device *device, VkImage image, const D3D12
     resource->mips = resource->layers = resource->samples = 1;
     resource->usage = D12ImageUsage(desc->Flags, resource->fmt);
     resource->heap_props.Type = D3D12_HEAP_TYPE_DEFAULT;
+    resource->heap_props.CreationNodeMask = 1;
+    resource->heap_props.VisibleNodeMask = 1;
+    resource->initial_state = D3D12_RESOURCE_STATE_PRESENT;
     D12ChildInit(&resource->child, device);
     *out = resource;
     return S_OK;
+}
+
+/* destroys views of a swap chain's image before the swap chain itself goes, even if a caller leaked a ref. */
+void D12DetachSwapchainResource(D12Resource *resource)
+{
+    if (!resource || !resource->swapchain)
+        return;
+    D12Device *device = resource->child.device;
+    AcquireSRWLockExclusive(&resource->views_lock);
+    D12ImageView *views = resource->views;
+    resource->views = nullptr;
+    ReleaseSRWLockExclusive(&resource->views_lock);
+    destroy_views(device, views);
+    resource->image = VK_NULL_HANDLE;
 }
 
 /* ------------------------------------------------------------------ reserved resources */

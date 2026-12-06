@@ -11,8 +11,9 @@
  */
 #include "d3d11_private.h"
 #include <mime/vblank.h>
+#include <mime/mvk_wire.h>
 
-#define MAX_IMAGES 8
+#define MAX_IMAGES D3D_MAX_SWAPCHAIN_IMAGES
 #define SEMAPHORES 16
 
 #define MAX_LISTENERS 4
@@ -42,12 +43,18 @@ typedef struct D3dSwapChain {
 
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;
+    BOOL direct_flip;
+    BOOL has_wanted_mode;
+    VkPresentModeKHR wanted_mode;
     BOOL premultiplied; /* the vulkan swap chain composes by alpha. */
     VkFormat format;
     VkExtent2D extent;
     VkPresentModeKHR mode;
     UINT image_count;
+    UINT current_image;
+    UINT acquire_count;
     VkImage images[MAX_IMAGES];
+    BOOL image_presented[MAX_IMAGES];
     VkSemaphore present[MAX_IMAGES];
     VkSemaphore acquire[SEMAPHORES];
     UINT64 acquire_serial[SEMAPHORES];
@@ -96,16 +103,22 @@ static D3dSwapChain *media_impl(IDXGISwapChainMedia *iface) { return CONTAINING_
 
 static void destroy_swapchain(D3dSwapChain *sc)
 {
-    D3dVk *vk = &sc->device->vk;
+    D3dDevice *device = sc->device;
+    D3dVk *vk = &device->vk;
     if (!sc->swapchain)
         return;
-    D3dContextFlush(sc->device->immediate);
+    D3dContextFlush(device->immediate);
+    UINT64 serial = D3dSubmit(device, VK_NULL_HANDLE, nullptr, nullptr);
     vk->vkDeviceWaitIdle(vk->device);
+    D3dWaitSerial(device, serial);
+    if (sc->back && sc->back->swapchain_direct)
+        D3dResourceResetSwapchainImages(sc->back);
     for (UINT i = 0; i < sc->image_count; i++)
         vk->vkDestroySemaphore(vk->device, sc->present[i], nullptr);
     vk->vkDestroySwapchainKHR(vk->device, sc->swapchain, nullptr);
     sc->swapchain = VK_NULL_HANDLE;
     sc->image_count = 0;
+    memset(sc->image_presented, 0, sizeof(sc->image_presented));
 }
 
 static BOOL find_format(const VkSurfaceFormatKHR *formats, UINT count, VkFormat format, VkColorSpaceKHR space)
@@ -209,6 +222,37 @@ static BOOL composed_by_alpha(const D3dSwapChain *sc)
     return top && (GetPropW(top, L"DwmBlurBehind") || GetPropW(top, L"DwmMarginsLR") || GetPropW(top, L"DwmMarginsTB"));
 }
 
+static UINT format_list(VkFormat format, VkFormat out[2])
+{
+    if (format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB) {
+        out[0] = VK_FORMAT_B8G8R8A8_UNORM;
+        out[1] = VK_FORMAT_B8G8R8A8_SRGB;
+        return 2;
+    }
+    if (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB) {
+        out[0] = VK_FORMAT_R8G8B8A8_UNORM;
+        out[1] = VK_FORMAT_R8G8B8A8_SRGB;
+        return 2;
+    }
+    out[0] = format;
+    return 1;
+}
+
+static BOOL is_direct_flip(D3dSwapChain *sc)
+{
+    if (sc->composition || !sc->surface)
+        return FALSE;
+    BOOL flip = sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ||
+                sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    if (!flip || sc->desc.SampleDesc.Count > 1 || sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
+        return FALSE;
+    const D3dFormat *f = D3dGetFormat(sc->desc.Format);
+    if (f->vk == VK_FORMAT_UNDEFINED)
+        return FALSE;
+    VkColorSpaceKHR space;
+    return choose_format(sc, &space) == f->vk;
+}
+
 /* VK_NOT_READY when the window has no area to show anything in. */
 static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
 {
@@ -218,7 +262,7 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
     VkResult r = vk->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk->physical, sc->surface, &caps);
     if (r != VK_SUCCESS)
         return r;
-    if (!caps.currentExtent.width || !caps.currentExtent.height)
+    if (!sc->direct_flip && (!caps.currentExtent.width || !caps.currentExtent.height))
         return VK_NOT_READY;
     VkPresentModeKHR modes[8];
     UINT count = RTL_NUMBER_OF(modes);
@@ -231,18 +275,16 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
         for (UINT i = 0; i < count; i++)
             if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
                 chosen = VK_PRESENT_MODE_MAILBOX_KHR;
-    sc->format = choose_format(sc, &sc->space);
+    VkColorSpaceKHR space;
+    VkFormat format = choose_format(sc, &space);
+    VkFormat view_formats[2];
+    MvkPresentCrop crop = {MVK_STRUCTURE_TYPE_PRESENT_CROP, nullptr, 0, 0};
+    VkImageFormatListCreateInfo fmt_list = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, &crop, 0, view_formats};
     VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = sc->surface;
-    /* the host copies a presented image out at once, so two are enough to draw one while the other shows. */
-    info.minImageCount = D3D_MAX(caps.minImageCount, 2);
-    if (caps.maxImageCount)
-        info.minImageCount = D3D_MIN(info.minImageCount, caps.maxImageCount);
-    info.imageFormat = sc->format;
-    info.imageColorSpace = sc->space;
-    info.imageExtent = caps.currentExtent;
+    info.imageFormat = format;
+    info.imageColorSpace = space;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     BOOL premultiplied = composed_by_alpha(sc);
@@ -250,6 +292,24 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
     info.presentMode = chosen;
     info.clipped = TRUE;
     info.oldSwapchain = sc->swapchain;
+    if (sc->direct_flip) {
+        info.flags = VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
+        fmt_list.viewFormatCount = format_list(format, view_formats);
+        info.pNext = &fmt_list;
+        info.minImageCount = sc->desc.BufferCount;
+        info.imageExtent = (VkExtent2D){sc->desc.Width, sc->desc.Height};
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
+            info.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    } else {
+        /* the host copies a presented image out at once, so two are enough to draw one while the other shows. */
+        info.minImageCount = D3D_MAX(caps.minImageCount, 2);
+        if (caps.maxImageCount)
+            info.minImageCount = D3D_MIN(info.minImageCount, caps.maxImageCount);
+        info.imageExtent = caps.currentExtent;
+        info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    }
     VkSwapchainKHR swapchain;
     r = vk->vkCreateSwapchainKHR(vk->device, &info, nullptr, &swapchain);
     /* the old one may be what keeps the new one from fitting. */
@@ -262,17 +322,91 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
         return r;
     destroy_swapchain(sc);
     sc->swapchain = swapchain;
+    sc->format = format;
+    sc->space = space;
     sc->premultiplied = premultiplied;
-    sc->extent = caps.currentExtent;
+    sc->extent = info.imageExtent;
     sc->mode = mode;
     UINT images = MAX_IMAGES;
     vk->vkGetSwapchainImagesKHR(vk->device, swapchain, &images, sc->images);
     sc->image_count = images;
+    memset(sc->image_presented, 0, sizeof(sc->image_presented));
     VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (UINT i = 0; i < images; i++)
         vk->vkCreateSemaphore(vk->device, &sem, nullptr, &sc->present[i]);
     if (sc->has_metadata)
         send_metadata(sc);
+    return VK_SUCCESS;
+}
+
+/* acquires the next direct-flip WSI image and transitions it to GENERAL on the immediate queue. */
+static VkResult acquire_next_direct(D3dSwapChain *sc, UINT *out_index)
+{
+    D3dDevice *device = sc->device;
+    D3dVk *vk = &device->vk;
+    D3dContext *c = device->immediate;
+    UINT slot = sc->acquire_count % SEMAPHORES;
+    D3dWaitSerial(device, sc->acquire_serial[slot]);
+    if (!sc->acquire[slot]) {
+        VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkResult sr = vk->vkCreateSemaphore(vk->device, &sem, nullptr, &sc->acquire[slot]);
+        if (sr != VK_SUCCESS)
+            return sr;
+    }
+    UINT index = 0;
+    VkResult r = vk->vkAcquireNextImageKHR(vk->device, sc->swapchain, UINT64_MAX, sc->acquire[slot], VK_NULL_HANDLE,
+                                           &index);
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+        return r;
+    if (index >= sc->image_count)
+        return VK_ERROR_SURFACE_LOST_KHR;
+
+    D3dContextFlush(c);
+    VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
+    if (!cmd)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.oldLayout = sc->image_presented[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = sc->images[index];
+    barrier.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    if (!sc->image_presented[index]) {
+        /* match D3D11 textures: first acquisition starts zeroed. */
+        VkClearColorValue zero = {{0}};
+        vk->vkCmdClearColorImage(cmd, sc->images[index], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &barrier.subresourceRange);
+    }
+    VkSemaphoreSubmitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait.semaphore = sc->acquire[slot];
+    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    UINT64 serial = D3dContextSubmit(c, &wait, nullptr);
+    sc->acquire_serial[slot] = serial;
+    sc->acquire_count++;
+    sc->current_image = index;
+    if (out_index)
+        *out_index = index;
+    return VK_SUCCESS;
+}
+
+static VkResult recreate_direct_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
+{
+    VkResult r = create_swapchain(sc, mode);
+    if (r != VK_SUCCESS)
+        return r;
+    UINT index = 0;
+    r = acquire_next_direct(sc, &index);
+    if (r != VK_SUCCESS)
+        return r;
+    if (sc->back && sc->back->swapchain_direct)
+        D3dResourceSetSwapchainImages(sc->back, sc->images, sc->image_count, index);
     return VK_SUCCESS;
 }
 
@@ -306,6 +440,31 @@ static HRESULT create_back_buffer(D3dSwapChain *sc)
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
         desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+
+    sc->direct_flip = is_direct_flip(sc);
+    if (sc->direct_flip) {
+        VkPresentModeKHR mode =
+            sc->has_wanted_mode
+                ? sc->wanted_mode
+                : ((sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                                         : VK_PRESENT_MODE_FIFO_KHR);
+        EnterCriticalSection(&sc->device->immediate->lock);
+        VkResult r = create_swapchain(sc, mode);
+        UINT initial = 0;
+        if (r == VK_SUCCESS)
+            r = acquire_next_direct(sc, &initial);
+        if (r == VK_SUCCESS) {
+            HRESULT hr = D3dCreateSwapchainTexture(sc->device, &desc, sc->images, sc->image_count, initial, &sc->back);
+            if (FAILED(hr))
+                destroy_swapchain(sc);
+            LeaveCriticalSection(&sc->device->immediate->lock);
+            return hr;
+        }
+        destroy_swapchain(sc);
+        LeaveCriticalSection(&sc->device->immediate->lock);
+        sc->direct_flip = FALSE;
+    }
+
     HRESULT hr = D3dCreateTexture(sc->device, D3D11_RESOURCE_DIMENSION_TEXTURE2D, &desc, nullptr, &sc->back);
     if (SUCCEEDED(hr))
         sc->back->swapchain = TRUE;
@@ -313,6 +472,80 @@ static HRESULT create_back_buffer(D3dSwapChain *sc)
 }
 
 /* ------------------------------------------------------------------ presenting */
+
+static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
+{
+    D3dDevice *device = sc->device;
+    D3dVk *vk = &device->vk;
+    D3dContext *c = device->immediate;
+    if (!sc->swapchain) {
+        VkResult made = recreate_direct_swapchain(sc, mode);
+        if (made != VK_SUCCESS)
+            return present_failed(sc, made);
+    }
+    UINT present_idx = sc->current_image;
+    VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
+    if (!cmd)
+        return E_OUTOFMEMORY;
+    VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = sc->images[present_idx];
+    barrier.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    D3dContextUse(c, sc->back);
+
+    VkSemaphoreSubmitInfo signal = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = sc->present[present_idx];
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    UINT64 serial = D3dContextSubmit(c, nullptr, &signal);
+
+    MvkPresentCrop crop = {MVK_STRUCTURE_TYPE_PRESENT_CROP, nullptr, sc->source_width, sc->source_height};
+    VkPresentInfoKHR info = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &crop};
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &sc->present[present_idx];
+    info.swapchainCount = 1;
+    info.pSwapchains = &sc->swapchain;
+    info.pImageIndices = &present_idx;
+    AcquireSRWLockExclusive(device->queue_lock);
+    VkResult presented = vk->vkQueuePresentKHR(device->queue, &info);
+    ReleaseSRWLockExclusive(device->queue_lock);
+    if (presented == VK_ERROR_DEVICE_LOST)
+        return D3dCheckResult(device, presented);
+    sc->image_presented[present_idx] = TRUE;
+
+    /* keep the gpu at most the latency's worth of frames behind. */
+    UINT latency = sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT ? sc->max_latency
+                                                                                        : device->max_frame_latency;
+    sc->frame_serials[sc->present_count % 16] = serial;
+    sc->present_count++;
+    latency = D3D_MAX(1, D3D_MIN(latency, 15));
+    if (sc->present_count > latency)
+        D3dWaitSerial(device, sc->frame_serials[(sc->present_count - latency - 1) % 16]);
+    if (sc->latency)
+        ReleaseSemaphore(sc->latency, 1, nullptr);
+
+    if (sc->mode != mode || sc->premultiplied != composed_by_alpha(sc)) {
+        VkResult made = recreate_direct_swapchain(sc, mode);
+        if (made != VK_SUCCESS)
+            return present_failed(sc, made);
+    } else {
+        UINT next_idx = 0;
+        VkResult r = acquire_next_direct(sc, &next_idx);
+        if (r != VK_SUCCESS)
+            return present_failed(sc, r);
+        D3dResourceSetSwapchainImage(sc->back, next_idx);
+    }
+    return device->removed != S_OK ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+}
 
 static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
 {
@@ -328,6 +561,10 @@ static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
     VkPresentModeKHR mode = interval ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
+    sc->wanted_mode = mode;
+    sc->has_wanted_mode = TRUE;
+    if (sc->direct_flip)
+        return present_direct(sc, mode);
     VkResult made = VK_SUCCESS;
     if ((!sc->swapchain || sc->mode != mode || sc->premultiplied != composed_by_alpha(sc)) &&
         (made = create_swapchain(sc, mode)) != VK_SUCCESS)
@@ -392,7 +629,9 @@ static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
     }
     VkImageBlit blit = {};
     blit.srcSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.srcOffsets[1] = (VkOffset3D){sc->back->tex.width, sc->back->tex.height, 1};
+    UINT src_w = sc->source_width ? sc->source_width : sc->back->tex.width;
+    UINT src_h = sc->source_height ? sc->source_height : sc->back->tex.height;
+    blit.srcOffsets[1] = (VkOffset3D){(INT)src_w, (INT)src_h, 1};
     blit.dstSubresource = blit.srcSubresource;
     blit.dstOffsets[1] = (VkOffset3D){sc->extent.width, sc->extent.height, 1};
     vk->vkCmdBlitImage(cmd, source, VK_IMAGE_LAYOUT_GENERAL, sc->images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -653,7 +892,9 @@ static ULONG STDMETHODCALLTYPE sc_release(IDXGISwapChain4 *iface)
     D3dDevice *device = sc->device;
     if (sc->fullscreen_state)
         leave_fullscreen(sc);
+    EnterCriticalSection(&device->immediate->lock);
     destroy_swapchain(sc);
+    LeaveCriticalSection(&device->immediate->lock);
     D3dVk *vk = &device->vk;
     for (UINT i = 0; i < SEMAPHORES; i++)
         if (sc->acquire[i])
@@ -884,11 +1125,17 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
     if (sc->composition && (!width || !height))
         return DXGI_ERROR_INVALID_CALL;
     /* what the context still binds of the back buffer goes first: only what the program holds keeps the buffers. */
+    EnterCriticalSection(&sc->device->immediate->lock);
     if (sc->back)
         D3dContextUnbindResource(sc->device->immediate, sc->back);
     D3dContextFlush(sc->device->immediate);
-    if (sc->back && sc->back->child.refs > 1)
+    if (sc->back && sc->back->child.refs > 1) {
+        LeaveCriticalSection(&sc->device->immediate->lock);
         return DXGI_ERROR_INVALID_CALL;
+    }
+    DXGI_SWAP_CHAIN_DESC1 old_desc = sc->desc;
+    DXGI_COLOR_SPACE_TYPE old_space = sc->color_space;
+    BOOL old_direct = sc->direct_flip;
     if (count)
         sc->desc.BufferCount = count;
     if (format != DXGI_FORMAT_UNKNOWN)
@@ -896,11 +1143,29 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
     sc->desc.Width = width;
     sc->desc.Height = height;
     sc->desc.Flags = flags;
-    D3dResource *old = sc->back;
-    sc->back = nullptr;
+    if (!space_supported(sc, sc->color_space))
+        sc->color_space = default_space(sc->desc.Format);
+    D3dResource *old = nullptr;
+    if (old_direct) {
+        destroy_swapchain(sc);
+        if (sc->back) {
+            D3dResourceRelease(sc->back);
+            sc->back = nullptr;
+        }
+    } else {
+        old = sc->back;
+        sc->back = nullptr;
+    }
     HRESULT hr = create_back_buffer(sc);
     if (FAILED(hr)) {
-        sc->back = old;
+        if (old) {
+            sc->back = old;
+        } else {
+            sc->desc = old_desc;
+            sc->color_space = old_space;
+            create_back_buffer(sc);
+        }
+        LeaveCriticalSection(&sc->device->immediate->lock);
         return hr;
     }
     if (old)
@@ -910,14 +1175,17 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
         sc->resolved = nullptr;
     }
     sc->source_width = sc->source_height = 0;
-    if (!space_supported(sc, sc->color_space))
-        sc->color_space = default_space(sc->desc.Format);
-    VkColorSpaceKHR space;
-    if (sc->swapchain && (choose_format(sc, &space) != sc->format || space != sc->space)) {
-        VkResult r = create_swapchain(sc, sc->mode);
-        if (r != VK_SUCCESS && r != VK_NOT_READY)
-            return D3dCheckResult(sc->device, r);
+    if (!sc->direct_flip) {
+        VkColorSpaceKHR space;
+        if (sc->swapchain && (choose_format(sc, &space) != sc->format || space != sc->space)) {
+            VkResult r = create_swapchain(sc, sc->mode);
+            if (r != VK_SUCCESS && r != VK_NOT_READY) {
+                LeaveCriticalSection(&sc->device->immediate->lock);
+                return D3dCheckResult(sc->device, r);
+            }
+        }
     }
+    LeaveCriticalSection(&sc->device->immediate->lock);
     return S_OK;
 }
 
@@ -1147,6 +1415,8 @@ static HRESULT STDMETHODCALLTYPE sc_get_matrix_transform(IDXGISwapChain4 *iface,
 static UINT STDMETHODCALLTYPE sc_get_current_back_buffer_index(IDXGISwapChain4 *iface)
 {
     D3dSwapChain *sc = impl(iface);
+    if (sc->direct_flip)
+        return sc->current_image;
     return sc->desc.BufferCount ? sc->present_count % sc->desc.BufferCount : 0;
 }
 
@@ -1167,8 +1437,13 @@ static HRESULT STDMETHODCALLTYPE sc_set_color_space1(IDXGISwapChain4 *iface, DXG
     if (sc->color_space == space)
         return S_OK;
     sc->color_space = space;
-    if (sc->swapchain)
+    if (sc->direct_flip) {
+        EnterCriticalSection(&sc->device->immediate->lock);
+        recreate_direct_swapchain(sc, sc->mode);
+        LeaveCriticalSection(&sc->device->immediate->lock);
+    } else if (sc->swapchain) {
         create_swapchain(sc, sc->mode);
+    }
     return S_OK;
 }
 
@@ -1423,18 +1698,24 @@ HRESULT D3dCreateSwapChain(D3dDevice *device, IDXGIFactory *factory, HWND window
     sc->max_latency = 1;
     sc->color_space = default_space(sc->desc.Format);
     sc->rotation = DXGI_MODE_ROTATION_IDENTITY;
-    HRESULT hr = create_back_buffer(sc);
-    if (FAILED(hr)) {
-        HeapFree(GetProcessHeap(), 0, sc);
-        return hr;
-    }
     VkWin32SurfaceCreateInfoKHR surface = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     surface.hinstance = GetModuleHandleW(nullptr);
     surface.hwnd = window;
     if (device->vk.vkCreateWin32SurfaceKHR(device->vk.instance, &surface, nullptr, &sc->surface) != VK_SUCCESS) {
-        D3dResourceRelease(sc->back);
         HeapFree(GetProcessHeap(), 0, sc);
         return DXGI_ERROR_UNSUPPORTED;
+    }
+    HRESULT hr = create_back_buffer(sc);
+    if (FAILED(hr)) {
+        EnterCriticalSection(&device->immediate->lock);
+        destroy_swapchain(sc);
+        LeaveCriticalSection(&device->immediate->lock);
+        for (UINT i = 0; i < SEMAPHORES; i++)
+            if (sc->acquire[i])
+                device->vk.vkDestroySemaphore(device->vk.device, sc->acquire[i], nullptr);
+        device->vk.vkDestroySurfaceKHR(device->vk.instance, sc->surface, nullptr);
+        HeapFree(GetProcessHeap(), 0, sc);
+        return hr;
     }
     if (desc->Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
         sc->latency = CreateSemaphoreW(nullptr, sc->max_latency, 16, nullptr);

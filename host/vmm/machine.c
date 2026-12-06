@@ -28,6 +28,10 @@ const void *mime_vm_phys_ro(MimeVm *vm, uint64_t gpa, size_t len)
     if (rom_size && gpa >= MIME_ROM_BASE && end - MIME_ROM_BASE <= (uint64_t)rom_size)
         return mime_rom + (gpa - MIME_ROM_BASE);
 #ifdef __linux__
+#ifdef __x86_64__
+    if (vm->gdi_host && gpa >= MIME_GDI_BASE && end - MIME_GDI_BASE <= vm->gdi_size)
+        return vm->gdi_host + (gpa - MIME_GDI_BASE);
+#endif
     if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
         const void *ptr = nullptr;
         pthread_mutex_lock(&vm->window_lock);
@@ -61,6 +65,10 @@ void *mime_vm_phys_rw(MimeVm *vm, uint64_t gpa, size_t len)
     if (vm->ram && gpa >= MIME_RAM_BASE && end - MIME_RAM_BASE <= vm->ram_size)
         return vm->ram + (gpa - MIME_RAM_BASE);
 #ifdef __linux__
+#ifdef __x86_64__
+    if (vm->gdi_host && gpa >= MIME_GDI_BASE && end - MIME_GDI_BASE <= vm->gdi_size)
+        return vm->gdi_host + (gpa - MIME_GDI_BASE);
+#endif
     if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
         void *ptr = nullptr;
         pthread_mutex_lock(&vm->window_lock);
@@ -105,9 +113,13 @@ void *mime_vm_phys(MimeVm *vm, uint64_t pa, uint64_t len)
     if (!vm)
         return nullptr;
     if (len == 0) {
-        if (!vm->ram || pa < MIME_RAM_BASE || pa - MIME_RAM_BASE > vm->ram_size)
-            return nullptr;
-        return vm->ram + (pa - MIME_RAM_BASE);
+        if (vm->ram && pa >= MIME_RAM_BASE && pa - MIME_RAM_BASE <= vm->ram_size)
+            return vm->ram + (pa - MIME_RAM_BASE);
+#if defined(__linux__) && defined(__x86_64__)
+        if (vm->gdi_host && pa >= MIME_GDI_BASE && pa - MIME_GDI_BASE <= vm->gdi_size)
+            return vm->gdi_host + (pa - MIME_GDI_BASE);
+#endif
+        return nullptr;
     }
     if (len > SIZE_MAX)
         return nullptr;

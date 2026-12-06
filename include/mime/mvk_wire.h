@@ -40,6 +40,18 @@ size_t strlen(const char *s);
 /* set on the slot of MVK_OP_MIRROR_SEMAPHORE for internal queue fence timelines watched lazily. */
 #define MVK_MIRROR_LAZY 0x80000000u
 
+/* extra flags passed in MVK_OP_CREATE_SWAPCHAIN (after compositeAlpha). */
+#define MVK_SWAPCHAIN_FLAG_MUTABLE_FORMAT (1u << 0)
+#define MVK_SWAPCHAIN_FLAG_VIEWPORT_SCALE (1u << 1)
+/* guest pNext on VkPresentInfoKHR to pass DXGI SetSourceSize crop (src_width x src_height) without blitting. */
+#define MVK_STRUCTURE_TYPE_PRESENT_CROP ((VkStructureType)0x7FFF0001u)
+typedef struct MvkPresentCrop {
+    VkStructureType sType;
+    const void *pNext;
+    uint32_t width;
+    uint32_t height;
+} MvkPresentCrop;
+
 typedef struct MvkHeader {
     /* written by the guest. */
     volatile uint64_t put;         /* bytes written to the ring since creation. */

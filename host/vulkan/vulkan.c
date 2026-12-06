@@ -675,7 +675,7 @@ static HostInstance *instance_make(VkInstanceCreateInfo info, MvkDecoder *d, VkR
     enumerate(nullptr, &count, nullptr);
     VkExtensionProperties *list = calloc(count ? count : 1, sizeof(*list));
     enumerate(nullptr, &count, list);
-    const char **names = mvk_alloc(d, sizeof(char *) * (info.enabledExtensionCount + 12));
+    const char **names = mvk_alloc(d, sizeof(char *) * (info.enabledExtensionCount + 16));
     if (!names) {
         dlclose(b->library);
         free(list);
@@ -1143,7 +1143,7 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
         c->fn.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
         VkExtensionProperties *list = calloc(count ? count : 1, sizeof(*list));
         c->fn.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, list);
-        const char **names = mvk_alloc(d, sizeof(char *) * (info.enabledExtensionCount + 25));
+        const char **names = mvk_alloc(d, sizeof(char *) * (info.enabledExtensionCount + 48));
         if (!names) {
             free(list);
             return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -1217,11 +1217,13 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
         c->host_import = host_has(list, count, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
         if (c->host_import)
             names[n++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
-        /* memory and semaphores that cross to other processes' devices, whether the guest asked or not. */
-        if (host_has(list, count, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
-            host_has(list, count, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME)) {
-            names[n++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-            names[n++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
+        /* host WSI zero-copy DMA-BUF + explicit sync + cross-process sharing extensions (deduplicated). */
+        for (const char *const *x = mvk_wsi_host_device_extensions; *x; x++) {
+            bool dup = false;
+            for (uint32_t i = 0; i < n; i++)
+                dup |= !strcmp(names[i], *x);
+            if (!dup && host_has(list, count, *x))
+                names[n++] = *x;
         }
 #ifdef __APPLE__
         /* on macOS they cross as Metal textures and shared events, see vkshare.c. */
@@ -3593,9 +3595,9 @@ bool mvk_internal_instance(MvkConnection *c, uint32_t api)
     enumerate(nullptr, &count, nullptr);
     VkExtensionProperties *list = calloc(count ? count : 1, sizeof(*list));
     enumerate(nullptr, &count, list);
-    const char *names[12];
+    const char *names[16];
     uint32_t n = 0;
-    for (const char *const *x = mvk_wsi_instance_extensions; *x && n < 8; x++)
+    for (const char *const *x = mvk_wsi_instance_extensions; *x && n < 12; x++)
         if (host_has(list, count, *x))
             names[n++] = *x;
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "mime", 1, "mime", 1, api};

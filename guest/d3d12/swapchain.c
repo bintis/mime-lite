@@ -4,6 +4,7 @@
  * the queue after the program's work, then presents it. sync interval 0 presents immediately, others use fifo.
  */
 #include "d3d12_private.h"
+#include <mime/mvk_wire.h>
 
 #define MAX_IMAGES 8
 #define SLOTS 16
@@ -28,17 +29,25 @@ typedef struct D12SwapChain {
 
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;
+    BOOL direct_flip;
+    BOOL buffers_exposed;
+    BOOL has_wanted_mode;
+    VkPresentModeKHR wanted_mode;
     VkFormat format;
     VkExtent2D extent;
     VkPresentModeKHR mode;
     UINT image_count;
     VkImage images[MAX_IMAGES];
+    BOOL image_presented[MAX_IMAGES];
     VkSemaphore present[MAX_IMAGES];
     /* per frame in flight: acquire semaphore, commands and the serial that used them. */
     VkCommandPool pool;
     VkSemaphore acquire[SLOTS];
     VkCommandBuffer commands[SLOTS];
     UINT64 slot_serial[SLOTS];
+    VkCommandBuffer acquire_cmd[SLOTS];
+    UINT64 acquire_serial[SLOTS];
+    UINT acquire_count;
 
     UINT present_count;
     UINT current;
@@ -79,6 +88,7 @@ static void destroy_swapchain(D12SwapChain *sc)
     vk->vkDestroySwapchainKHR(vk->device, sc->swapchain, nullptr);
     sc->swapchain = VK_NULL_HANDLE;
     sc->image_count = 0;
+    memset(sc->image_presented, 0, sizeof(sc->image_presented));
 }
 
 static BOOL find_format(const VkSurfaceFormatKHR *formats, UINT count, VkFormat format, VkColorSpaceKHR space)
@@ -167,13 +177,44 @@ static void send_metadata(D12SwapChain *sc)
         vk->vkSetHdrMetadataEXT(vk->device, 1, &sc->swapchain, &sc->metadata);
 }
 
+static UINT format_list(VkFormat format, VkFormat out[2])
+{
+    if (format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB) {
+        out[0] = VK_FORMAT_B8G8R8A8_UNORM;
+        out[1] = VK_FORMAT_B8G8R8A8_SRGB;
+        return 2;
+    }
+    if (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB) {
+        out[0] = VK_FORMAT_R8G8B8A8_UNORM;
+        out[1] = VK_FORMAT_R8G8B8A8_SRGB;
+        return 2;
+    }
+    out[0] = format;
+    return 1;
+}
+
+static BOOL is_direct_flip(D12SwapChain *sc)
+{
+    if (!sc->surface)
+        return FALSE;
+    BOOL flip = sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ||
+                sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    if (!flip || sc->desc.SampleDesc.Count > 1 || sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
+        return FALSE;
+    const D3dFormat *f = D3dGetFormat(sc->desc.Format);
+    if (f->vk == VK_FORMAT_UNDEFINED)
+        return FALSE;
+    VkColorSpaceKHR space;
+    return choose_format(sc, &space) == f->vk;
+}
+
 static BOOL create_swapchain(D12SwapChain *sc, VkPresentModeKHR mode)
 {
     D12Vk *vk = &sc->device->vk;
     VkSurfaceCapabilitiesKHR caps;
     if (vk->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk->physical, sc->surface, &caps) != VK_SUCCESS)
         return FALSE;
-    if (!caps.currentExtent.width || !caps.currentExtent.height)
+    if (!sc->direct_flip && (!caps.currentExtent.width || !caps.currentExtent.height))
         return FALSE;
     VkPresentModeKHR modes[8];
     UINT count = RTL_NUMBER_OF(modes);
@@ -186,33 +227,52 @@ static BOOL create_swapchain(D12SwapChain *sc, VkPresentModeKHR mode)
         for (UINT i = 0; i < count; i++)
             if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
                 chosen = VK_PRESENT_MODE_MAILBOX_KHR;
-    sc->format = choose_format(sc, &sc->space);
+    VkColorSpaceKHR space;
+    VkFormat format = choose_format(sc, &space);
+    VkFormat view_formats[2];
+    MvkPresentCrop crop = {MVK_STRUCTURE_TYPE_PRESENT_CROP, nullptr, 0, 0};
+    VkImageFormatListCreateInfo fmt_list = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, &crop, 0, view_formats};
     VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = sc->surface;
-    info.minImageCount = D12_MAX(caps.minImageCount, 3u);
-    if (caps.maxImageCount)
-        info.minImageCount = D12_MIN(info.minImageCount, caps.maxImageCount);
-    info.imageFormat = sc->format;
-    info.imageColorSpace = sc->space;
-    info.imageExtent = caps.currentExtent;
+    info.imageFormat = format;
+    info.imageColorSpace = space;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     info.presentMode = chosen;
     info.clipped = TRUE;
     info.oldSwapchain = sc->swapchain;
+    if (sc->direct_flip) {
+        info.flags = VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
+        fmt_list.viewFormatCount = format_list(format, view_formats);
+        info.pNext = &fmt_list;
+        info.minImageCount = sc->desc.BufferCount;
+        info.imageExtent = (VkExtent2D){sc->desc.Width, sc->desc.Height};
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
+            info.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    } else {
+        info.minImageCount = D12_MAX(caps.minImageCount, 3u);
+        if (caps.maxImageCount)
+            info.minImageCount = D12_MIN(info.minImageCount, caps.maxImageCount);
+        info.imageExtent = caps.currentExtent;
+        info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    }
     VkSwapchainKHR swapchain;
     if (vk->vkCreateSwapchainKHR(vk->device, &info, nullptr, &swapchain) != VK_SUCCESS)
         return FALSE;
     destroy_swapchain(sc);
     sc->swapchain = swapchain;
-    sc->extent = caps.currentExtent;
+    sc->format = format;
+    sc->space = space;
+    sc->extent = info.imageExtent;
     sc->mode = mode;
     UINT images = MAX_IMAGES;
     vk->vkGetSwapchainImagesKHR(vk->device, swapchain, &images, sc->images);
     sc->image_count = images;
+    memset(sc->image_presented, 0, sizeof(sc->image_presented));
     VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (UINT i = 0; i < images; i++)
         vk->vkCreateSemaphore(vk->device, &sem, nullptr, &sc->present[i]);
@@ -221,7 +281,70 @@ static BOOL create_swapchain(D12SwapChain *sc, VkPresentModeKHR mode)
     return TRUE;
 }
 
-/* committed render targets per the description, which shaders may also read. */
+static BOOL acquire_next_direct(D12SwapChain *sc)
+{
+    D12Vk *vk = &sc->device->vk;
+    UINT slot = sc->acquire_count % SLOTS;
+    wait_serial(sc, sc->acquire_serial[slot]);
+    if (!sc->acquire[slot]) {
+        VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (vk->vkCreateSemaphore(vk->device, &sem, nullptr, &sc->acquire[slot]) != VK_SUCCESS)
+            return FALSE;
+    }
+    if (!sc->acquire_cmd[slot]) {
+        VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        alloc.commandPool = sc->pool;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc.commandBufferCount = 1;
+        if (vk->vkAllocateCommandBuffers(vk->device, &alloc, &sc->acquire_cmd[slot]) != VK_SUCCESS)
+            return FALSE;
+    }
+    UINT index = 0;
+    VkResult r = vk->vkAcquireNextImageKHR(vk->device, sc->swapchain, UINT64_MAX, sc->acquire[slot], VK_NULL_HANDLE,
+                                           &index);
+    if ((r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) || index >= sc->desc.BufferCount)
+        return FALSE;
+
+    VkCommandBuffer cmd = sc->acquire_cmd[slot];
+    vk->vkResetCommandBuffer(cmd, 0);
+    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vk->vkBeginCommandBuffer(cmd, &begin);
+    VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.oldLayout = sc->image_presented[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = sc->images[index];
+    barrier.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    if (!sc->image_presented[index]) {
+        /* match committed D3D12 render targets: first acquisition starts zeroed. */
+        VkClearColorValue zero = {};
+        vk->vkCmdClearColorImage(cmd, sc->images[index], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &barrier.subresourceRange);
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        vk->vkCmdPipelineBarrier2(cmd, &dep);
+    }
+    vk->vkEndCommandBuffer(cmd);
+
+    VkSemaphoreSubmitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait.semaphore = sc->acquire[slot];
+    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    sc->acquire_serial[slot] = D12QueueSubmit(sc->queue, &cmd, 1, &wait, 1, nullptr, 0);
+    sc->acquire_count++;
+    sc->current = index;
+    return TRUE;
+}
+
+static void release_buffers(D12SwapChain *sc);
+
+/* direct-flip wraps WSI swapchain images directly; otherwise committed render targets that Present blits. */
 static HRESULT create_buffers(D12SwapChain *sc)
 {
     RECT client;
@@ -241,6 +364,35 @@ static HRESULT create_buffers(D12SwapChain *sc)
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
         desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+    sc->buffers_exposed = FALSE;
+    sc->direct_flip = is_direct_flip(sc);
+    if (sc->direct_flip) {
+        VkPresentModeKHR mode =
+            sc->has_wanted_mode
+                ? sc->wanted_mode
+                : ((sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                                         : VK_PRESENT_MODE_FIFO_KHR);
+        if (create_swapchain(sc, mode)) {
+            HRESULT hr = S_OK;
+            if (sc->image_count == sc->desc.BufferCount) {
+                for (UINT i = 0; i < sc->desc.BufferCount; i++) {
+                    hr = D12CreateSwapchainResource(sc->device, sc->images[i], &desc, &sc->buffers[i]);
+                    if (FAILED(hr))
+                        break;
+                }
+                if (SUCCEEDED(hr) && acquire_next_direct(sc))
+                    return S_OK;
+            }
+            D12QueueWaitIdle(sc->queue);
+            release_buffers(sc);
+            destroy_swapchain(sc);
+            if (FAILED(hr))
+                return hr;
+        }
+        sc->direct_flip = FALSE;
+    }
+
     D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
     for (UINT i = 0; i < sc->desc.BufferCount; i++) {
         HRESULT hr = D12CreateResource(sc->device, &heap, D3D12_HEAP_FLAG_NONE, &desc, nullptr, 0,
@@ -262,6 +414,79 @@ static void release_buffers(D12SwapChain *sc)
 
 /* ------------------------------------------------------------------ presenting */
 
+static HRESULT present_direct(D12SwapChain *sc, VkPresentModeKHR mode)
+{
+    D12Vk *vk = &sc->device->vk;
+    UINT present_idx = sc->current;
+    UINT slot = sc->present_count % SLOTS;
+    wait_serial(sc, sc->slot_serial[slot]);
+    if (!sc->commands[slot]) {
+        VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        alloc.commandPool = sc->pool;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc.commandBufferCount = 1;
+        if (vk->vkAllocateCommandBuffers(vk->device, &alloc, &sc->commands[slot]) != VK_SUCCESS)
+            return E_OUTOFMEMORY;
+    }
+    VkCommandBuffer cmd = sc->commands[slot];
+    vk->vkResetCommandBuffer(cmd, 0);
+    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vk->vkBeginCommandBuffer(cmd, &begin);
+    VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = sc->images[present_idx];
+    barrier.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    vk->vkEndCommandBuffer(cmd);
+
+    VkSemaphoreSubmitInfo signal = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = sc->present[present_idx];
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    UINT64 serial = D12QueueSubmit(sc->queue, &cmd, 1, nullptr, 0, &signal, 1);
+    sc->slot_serial[slot] = serial;
+
+    MvkPresentCrop crop = {MVK_STRUCTURE_TYPE_PRESENT_CROP, nullptr, sc->source_width, sc->source_height};
+    VkPresentInfoKHR info = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &crop};
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &sc->present[present_idx];
+    info.swapchainCount = 1;
+    info.pSwapchains = &sc->swapchain;
+    info.pImageIndices = &present_idx;
+    AcquireSRWLockExclusive(sc->queue->queue_lock);
+    vk->vkQueuePresentKHR(sc->queue->queue, &info);
+    ReleaseSRWLockExclusive(sc->queue->queue_lock);
+    sc->image_presented[present_idx] = TRUE;
+
+    if (!sc->buffers_exposed && sc->mode != mode) {
+        D12QueueWaitIdle(sc->queue);
+        release_buffers(sc);
+        destroy_swapchain(sc);
+        create_buffers(sc);
+    } else {
+        acquire_next_direct(sc);
+    }
+
+    /* no more frames ahead of the gpu than the latency allows, 3 by default like dxgi. */
+    sc->present_count++;
+    UINT latency = sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT ? sc->max_latency : 3;
+    latency = D12_MAX(1u, D12_MIN(latency, (UINT)SLOTS - 1));
+    if (sc->present_count > latency)
+        wait_serial(sc, sc->slot_serial[(sc->present_count - latency - 1) % SLOTS]);
+    if (sc->latency)
+        ReleaseSemaphore(sc->latency, 1, nullptr);
+    return S_OK;
+}
+
 static HRESULT present(D12SwapChain *sc, UINT interval, UINT flags)
 {
     D12Device *device = sc->device;
@@ -272,9 +497,13 @@ static HRESULT present(D12SwapChain *sc, UINT interval, UINT flags)
         return DXGI_STATUS_OCCLUDED;
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
+    VkPresentModeKHR mode = interval ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
+    sc->wanted_mode = mode;
+    sc->has_wanted_mode = TRUE;
+    if (sc->direct_flip)
+        return present_direct(sc, mode);
     D12Resource *back = sc->buffers[sc->current];
     sc->current = (sc->current + 1) % sc->desc.BufferCount;
-    VkPresentModeKHR mode = interval ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
     if ((!sc->swapchain || sc->mode != mode) && !create_swapchain(sc, mode))
         return S_OK;
 
@@ -409,6 +638,10 @@ static ULONG STDMETHODCALLTYPE sc_release(IDXGISwapChain4 *iface)
     if (sc->fullscreen_state)
         leave_fullscreen(sc);
     D12QueueWaitIdle(sc->queue);
+    for (UINT i = 0; i < DXGI_MAX_SWAP_CHAIN_BUFFERS; i++)
+        if (sc->buffers[i])
+            D12DetachSwapchainResource(sc->buffers[i]);
+    release_buffers(sc);
     destroy_swapchain(sc);
     for (UINT i = 0; i < SLOTS; i++)
         if (sc->acquire[i])
@@ -416,7 +649,6 @@ static ULONG STDMETHODCALLTYPE sc_release(IDXGISwapChain4 *iface)
     vk->vkDestroyCommandPool(vk->device, sc->pool, nullptr);
     if (sc->surface)
         vk->vkDestroySurfaceKHR(vk->instance, sc->surface, nullptr);
-    release_buffers(sc);
     if (sc->latency)
         CloseHandle(sc->latency);
     MimePrivateClear(&sc->data);
@@ -469,7 +701,10 @@ static HRESULT STDMETHODCALLTYPE sc_get_buffer(IDXGISwapChain4 *iface, UINT inde
     *surface = nullptr;
     if (index >= sc->desc.BufferCount || !sc->buffers[index])
         return DXGI_ERROR_INVALID_CALL;
-    return sc->buffers[index]->iface.lpVtbl->QueryInterface(&sc->buffers[index]->iface, riid, surface);
+    HRESULT hr = sc->buffers[index]->iface.lpVtbl->QueryInterface(&sc->buffers[index]->iface, riid, surface);
+    if (SUCCEEDED(hr))
+        sc->buffers_exposed = TRUE;
+    return hr;
 }
 
 static BOOL fullscreen_style(LONG style, LONG ex_style)
@@ -614,6 +849,8 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
         return DXGI_ERROR_INVALID_CALL;
     D12QueueWaitIdle(sc->queue);
     DXGI_SWAP_CHAIN_DESC1 old = sc->desc;
+    DXGI_COLOR_SPACE_TYPE old_space = sc->color_space;
+    BOOL old_direct = sc->direct_flip;
     if (count)
         sc->desc.BufferCount = count;
     if (format != DXGI_FORMAT_UNKNOWN)
@@ -621,20 +858,28 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
     sc->desc.Width = width;
     sc->desc.Height = height;
     sc->desc.Flags = flags;
+    if (!space_supported(sc, sc->color_space))
+        sc->color_space = default_space(sc->desc.Format);
     release_buffers(sc);
+    if (old_direct)
+        destroy_swapchain(sc);
     HRESULT hr = create_buffers(sc);
     if (FAILED(hr)) {
         release_buffers(sc);
+        if (sc->direct_flip)
+            destroy_swapchain(sc);
         sc->desc = old;
+        sc->color_space = old_space;
         create_buffers(sc);
         return hr;
     }
-    sc->current = 0;
-    if (!space_supported(sc, sc->color_space))
-        sc->color_space = default_space(sc->desc.Format);
-    VkColorSpaceKHR space;
-    if (sc->swapchain && (choose_format(sc, &space) != sc->format || space != sc->space))
-        create_swapchain(sc, sc->mode);
+    sc->source_width = sc->source_height = 0;
+    if (!sc->direct_flip) {
+        sc->current = 0;
+        VkColorSpaceKHR space;
+        if (sc->swapchain && (choose_format(sc, &space) != sc->format || space != sc->space))
+            create_swapchain(sc, sc->mode);
+    }
     return S_OK;
 }
 
@@ -822,8 +1067,16 @@ static HRESULT STDMETHODCALLTYPE sc_set_color_space1(IDXGISwapChain4 *iface, DXG
     if (sc->color_space == space)
         return S_OK;
     sc->color_space = space;
-    if (sc->swapchain)
+    if (sc->direct_flip) {
+        if (!sc->buffers_exposed) {
+            D12QueueWaitIdle(sc->queue);
+            release_buffers(sc);
+            destroy_swapchain(sc);
+            create_buffers(sc);
+        }
+    } else if (sc->swapchain) {
         create_swapchain(sc, sc->mode);
+    }
     return S_OK;
 }
 
@@ -940,7 +1193,7 @@ HRESULT D12CreateSwapChain(D12Queue *queue, IDXGIFactory *factory, HWND window, 
     pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pool.queueFamilyIndex = queue->family;
     HRESULT hr = device->vk.vkCreateCommandPool(device->vk.device, &pool, nullptr, &sc->pool) == VK_SUCCESS
-                     ? create_buffers(sc)
+                     ? S_OK
                      : E_OUTOFMEMORY;
     VkWin32SurfaceCreateInfoKHR surface = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     surface.hinstance = GetModuleHandleW(nullptr);
@@ -948,8 +1201,17 @@ HRESULT D12CreateSwapChain(D12Queue *queue, IDXGIFactory *factory, HWND window, 
     if (SUCCEEDED(hr) &&
         device->vk.vkCreateWin32SurfaceKHR(device->vk.instance, &surface, nullptr, &sc->surface) != VK_SUCCESS)
         hr = DXGI_ERROR_UNSUPPORTED;
+    if (SUCCEEDED(hr))
+        hr = create_buffers(sc);
     if (FAILED(hr)) {
+        D12QueueWaitIdle(sc->queue);
         release_buffers(sc);
+        destroy_swapchain(sc);
+        for (UINT i = 0; i < SLOTS; i++)
+            if (sc->acquire[i])
+                device->vk.vkDestroySemaphore(device->vk.device, sc->acquire[i], nullptr);
+        if (sc->surface)
+            device->vk.vkDestroySurfaceKHR(device->vk.instance, sc->surface, nullptr);
         if (sc->pool)
             device->vk.vkDestroyCommandPool(device->vk.device, sc->pool, nullptr);
         HeapFree(GetProcessHeap(), 0, sc);

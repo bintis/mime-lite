@@ -218,7 +218,7 @@ bool mime_vm_load_kernel(MimeVm *vm)
      * KUSER_SHARED_DATA, kernel, system VA), leaving unused kernel PML4 slots unmapped as on Windows.
      */
     uint64_t tables = MIME_ALIGN_UP(kernel_phys + span, 1ull << 21);
-    uint64_t table_pages = 1 + 16 + (vm->ram_size >> 30) + 2 + (boot->rom_size >> 21) + 2 + (span >> 21) + 10;
+    uint64_t table_pages = 1 + 16 + (vm->ram_size >> 30) + 2 + (boot->rom_size >> 21) + 2 + (span >> 21) + 12;
     TableAlloc ta = {vm, tables, tables + table_pages * MIME_PAGE_SIZE};
     uint64_t root = alloc_table(&ta);
     uint64_t *root_table = table_ptr(&ta, root);
@@ -228,6 +228,7 @@ bool mime_vm_load_kernel(MimeVm *vm)
     /* slot 493 (0x1ED) is the recursive self-map PML4 entry (PTE_BASE = 0xFFFFF68000000000), as on Windows. */
     root_table[493] = root | PTE_P | PTE_RW | PTE_A | PTE_D | PTE_NX;
     map_physmap(&ta, root, boot->ram_base, boot->ram_size);
+    map_physmap(&ta, root, MIME_GDI_BASE, MIME_GDI_SIZE);
     map_rom(&ta, root, boot->rom_phys, MIME_ALIGN_UP(boot->rom_size, MIME_PAGE_SIZE));
     map_windows(&ta, root);
     /* the local apic registers, for a guest the host leaves in xapic mode. */

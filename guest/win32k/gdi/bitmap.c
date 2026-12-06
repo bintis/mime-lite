@@ -7,6 +7,228 @@
 
 static const RGBQUAD g_mono[2] = {{0, 0, 0, 0}, {255, 255, 255, 0}};
 
+#ifdef MIME_GDI_BASE
+/*
+ * zero-copy SLOT_GDI surface allocator over [MIME_GDI_BASE + MIME_GDI_HEADER_SIZE, MIME_GDI_BASE + MIME_GDI_SIZE).
+ * the first 4 KiB page holds volatile ULONG gdi_busy[MIME_GDI_MAX_SLOTS] shared with the host compositor; each
+ * allocation reserves a 4 KiB metadata prefix page right before its 4 KiB-aligned pixel buffer so the host can
+ * identify the slot index and opacity flag directly from the surface physical address in O(1).
+ */
+#define GDI_META_MAGIC  0x47444931u /* "GDI1" */
+#define GDI_META_OPAQUE 1u
+#define GDI_META_SIZE   4096ull
+#define GDI_POOL_START  MIME_GDI_HEADER_SIZE
+#define GDI_POOL_SIZE   (MIME_GDI_SIZE - MIME_GDI_HEADER_SIZE)
+
+typedef struct GDI_SLOT_ENTRY {
+    ULONG Offset;
+    ULONG Size;
+    UCHAR State; /* 0 = free, 1 = live, 2 = retired (waiting for host busy word == 0). */
+} GDI_SLOT_ENTRY;
+
+typedef struct GDI_FREE_EXTENT {
+    ULONG Offset;
+    ULONG Size;
+} GDI_FREE_EXTENT;
+
+static volatile LONG g_gdi_lock;
+static BOOLEAN g_gdi_init;
+static GDI_SLOT_ENTRY g_gdi_slots[MIME_GDI_MAX_SLOTS];
+static GDI_FREE_EXTENT g_gdi_free[MIME_GDI_MAX_SLOTS];
+static ULONG g_gdi_free_count;
+static ULONG g_gdi_retired_count;
+
+static inline volatile ULONG *gdi_busy_table(void)
+{
+    return (volatile ULONG *)(ULONG_PTR)(MIME_KVA_PHYSMAP + MIME_GDI_BASE);
+}
+
+static inline ULONG *gdi_meta_at(ULONG offset)
+{
+    return (ULONG *)(ULONG_PTR)(MIME_KVA_PHYSMAP + MIME_GDI_BASE + (ULONG64)offset);
+}
+
+static inline void gdi_lock_acquire(void)
+{
+    while (__atomic_exchange_n(&g_gdi_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause" ::: "memory");
+}
+
+static inline void gdi_lock_release(void)
+{
+    __atomic_store_n(&g_gdi_lock, 0, __ATOMIC_RELEASE);
+}
+
+static void gdi_free_extent_locked(ULONG offset, ULONG size)
+{
+    ULONG i = 0;
+    while (i < g_gdi_free_count && g_gdi_free[i].Offset < offset)
+        i++;
+    BOOLEAN merge_left = i > 0 && g_gdi_free[i - 1].Offset + g_gdi_free[i - 1].Size == offset;
+    BOOLEAN merge_right = i < g_gdi_free_count && offset + size == g_gdi_free[i].Offset;
+    if (merge_left && merge_right) {
+        g_gdi_free[i - 1].Size += size + g_gdi_free[i].Size;
+        for (ULONG j = i + 1; j < g_gdi_free_count; j++)
+            g_gdi_free[j - 1] = g_gdi_free[j];
+        g_gdi_free_count--;
+    } else if (merge_left) {
+        g_gdi_free[i - 1].Size += size;
+    } else if (merge_right) {
+        g_gdi_free[i].Offset = offset;
+        g_gdi_free[i].Size += size;
+    } else if (g_gdi_free_count < MIME_GDI_MAX_SLOTS) {
+        for (ULONG j = g_gdi_free_count; j > i; j--)
+            g_gdi_free[j] = g_gdi_free[j - 1];
+        g_gdi_free[i].Offset = offset;
+        g_gdi_free[i].Size = size;
+        g_gdi_free_count++;
+    }
+}
+
+static void gdi_reclaim_retired_locked(void)
+{
+    if (!g_gdi_retired_count)
+        return;
+    volatile ULONG *busy = gdi_busy_table();
+    for (ULONG slot = 1; slot < MIME_GDI_MAX_SLOTS && g_gdi_retired_count; slot++) {
+        if (g_gdi_slots[slot].State != 2)
+            continue;
+        if (__atomic_load_n(&busy[slot], __ATOMIC_ACQUIRE) != 0)
+            continue;
+        ULONG *meta = gdi_meta_at(g_gdi_slots[slot].Offset);
+        meta[0] = 0;
+        meta[1] = 0;
+        meta[2] = 0;
+        gdi_free_extent_locked(g_gdi_slots[slot].Offset, g_gdi_slots[slot].Size);
+        g_gdi_slots[slot].Offset = 0;
+        g_gdi_slots[slot].Size = 0;
+        g_gdi_slots[slot].State = 0;
+        g_gdi_retired_count--;
+    }
+}
+
+static PUCHAR gdi_alloc(SIZE_T pixel_bytes, USHORT *slot_out)
+{
+    SIZE_T aligned_pixels = (pixel_bytes + 4095ull) & ~4095ull;
+    if (!pixel_bytes || aligned_pixels < pixel_bytes || aligned_pixels > GDI_POOL_SIZE - GDI_META_SIZE)
+        return nullptr;
+    ULONG total = (ULONG)(GDI_META_SIZE + aligned_pixels);
+
+    gdi_lock_acquire();
+    if (!g_gdi_init) {
+        volatile ULONG *busy = gdi_busy_table();
+        for (ULONG i = 0; i < MIME_GDI_MAX_SLOTS; i++)
+            __atomic_store_n(&busy[i], 0u, __ATOMIC_RELAXED);
+        g_gdi_free[0].Offset = (ULONG)GDI_POOL_START;
+        g_gdi_free[0].Size = (ULONG)GDI_POOL_SIZE;
+        g_gdi_free_count = 1;
+        g_gdi_init = TRUE;
+    }
+    gdi_reclaim_retired_locked();
+
+    ULONG slot = 0;
+    for (ULONG i = 1; i < MIME_GDI_MAX_SLOTS; i++) {
+        if (g_gdi_slots[i].State == 0) {
+            slot = i;
+            break;
+        }
+    }
+    ULONG best = g_gdi_free_count;
+    if (slot) {
+        for (ULONG i = 0; i < g_gdi_free_count; i++) {
+            if (g_gdi_free[i].Size >= total &&
+                (best == g_gdi_free_count || g_gdi_free[i].Size < g_gdi_free[best].Size))
+                best = i;
+        }
+    }
+    if (!slot || best == g_gdi_free_count) {
+        gdi_lock_release();
+        return nullptr;
+    }
+    ULONG offset = g_gdi_free[best].Offset;
+    if (g_gdi_free[best].Size == total) {
+        for (ULONG j = best + 1; j < g_gdi_free_count; j++)
+            g_gdi_free[j - 1] = g_gdi_free[j];
+        g_gdi_free_count--;
+    } else {
+        g_gdi_free[best].Offset += total;
+        g_gdi_free[best].Size -= total;
+    }
+    g_gdi_slots[slot].Offset = offset;
+    g_gdi_slots[slot].Size = total;
+    g_gdi_slots[slot].State = 1;
+    __atomic_store_n(&gdi_busy_table()[slot], 0u, __ATOMIC_RELEASE);
+    gdi_lock_release();
+
+    ULONG *meta = gdi_meta_at(offset);
+    meta[0] = GDI_META_MAGIC;
+    meta[1] = slot;
+    meta[2] = 0;
+    *slot_out = (USHORT)slot;
+    return (PUCHAR)(ULONG_PTR)(MIME_KVA_PHYSMAP + MIME_GDI_BASE + (ULONG64)offset + GDI_META_SIZE);
+}
+
+static void gdi_free(USHORT slot)
+{
+    if (!slot || slot >= MIME_GDI_MAX_SLOTS)
+        return;
+    gdi_lock_acquire();
+    if (g_gdi_slots[slot].State == 1) {
+        if (__atomic_load_n(&gdi_busy_table()[slot], __ATOMIC_ACQUIRE) != 0) {
+            g_gdi_slots[slot].State = 2;
+            g_gdi_retired_count++;
+        } else {
+            ULONG *meta = gdi_meta_at(g_gdi_slots[slot].Offset);
+            meta[0] = 0;
+            meta[1] = 0;
+            meta[2] = 0;
+            gdi_free_extent_locked(g_gdi_slots[slot].Offset, g_gdi_slots[slot].Size);
+            g_gdi_slots[slot].Offset = 0;
+            g_gdi_slots[slot].Size = 0;
+            g_gdi_slots[slot].State = 0;
+        }
+    }
+    gdi_reclaim_retired_locked();
+    gdi_lock_release();
+}
+#endif
+
+BOOLEAN SurfaceGdiBusy(const SURFACE *s)
+{
+#ifdef MIME_GDI_BASE
+    if (!s || !s->GdiSlot || s->GdiSlot >= MIME_GDI_MAX_SLOTS)
+        return FALSE;
+    return __atomic_load_n(&gdi_busy_table()[s->GdiSlot], __ATOMIC_ACQUIRE) != 0;
+#else
+    (void)s;
+    return FALSE;
+#endif
+}
+
+void SurfaceGdiMarkBusy(SURFACE *s)
+{
+#ifdef MIME_GDI_BASE
+    if (!s || !s->GdiSlot || s->GdiSlot >= MIME_GDI_MAX_SLOTS)
+        return;
+    __atomic_store_n(&gdi_busy_table()[s->GdiSlot], 1u, __ATOMIC_RELEASE);
+#else
+    (void)s;
+#endif
+}
+
+void SurfaceGdiSetOpaque(SURFACE *s, BOOLEAN opaque)
+{
+#ifdef MIME_GDI_BASE
+    if (!s || !s->GdiSlot || s->GdiSlot >= MIME_GDI_MAX_SLOTS || !s->Bits)
+        return;
+    ULONG *meta = (ULONG *)(s->Bits - GDI_META_SIZE);
+    __atomic_store_n(&meta[2], opaque ? GDI_META_OPAQUE : 0u, __ATOMIC_RELEASE);
+#else
+    (void)s;
+    (void)opaque;
+#endif
+}
+
 static LONG dib_stride(LONG width, UCHAR bpp)
 {
     return ((width * bpp + 31) / 32) * 4;
@@ -47,11 +269,23 @@ SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags)
         s->Stride = width * 4;
     SIZE_T size = (SIZE_T)s->Stride * (SIZE_T)height;
     if (flags & SURF_CONTIGUOUS) {
-        PHYSICAL_ADDRESS highest;
-        highest.QuadPart = -1;
-        s->Bits = MmAllocateContiguousMemory(size, highest);
-        if (s->Bits)
-            memset(s->Bits, 0, size);
+#ifdef MIME_GDI_BASE
+        if (bpp == 32) {
+            USHORT slot = 0;
+            s->Bits = gdi_alloc(size, &slot);
+            if (s->Bits) {
+                s->GdiSlot = slot;
+                memset(s->Bits, 0, size);
+            }
+        }
+#endif
+        if (!s->Bits) {
+            PHYSICAL_ADDRESS highest;
+            highest.QuadPart = -1;
+            s->Bits = MmAllocateContiguousMemory(size, highest);
+            if (s->Bits)
+                memset(s->Bits, 0, size);
+        }
     } else if (!(flags & SURF_LAZY_BITS)) {
         s->Bits = W32Alloc(size);
     }
@@ -122,6 +356,12 @@ void SurfaceDestroy(SURFACE *s)
         RemoveEntryList(&s->Waits);
     SurfaceForgetWindow(s);
     if ((s->Flags & SURF_OWNS_BITS) && s->Bits) {
+#ifdef MIME_GDI_BASE
+        if (s->GdiSlot) {
+            gdi_free(s->GdiSlot);
+            s->GdiSlot = 0;
+        } else
+#endif
         if (s->Flags & SURF_CONTIGUOUS)
             MmFreeContiguousMemory(s->Bits);
         else

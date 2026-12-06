@@ -163,6 +163,7 @@ VkResult mvk_budget_allocate(MvkConnection *c, const VkMemoryAllocateInfo *info,
 
 /* vkwsi.c: surfaces and swapchains. */
 extern const char *const mvk_wsi_instance_extensions[];
+extern const char *const mvk_wsi_host_device_extensions[];
 bool mvk_wsi_device_extension(const char *name);
 void mvk_wsi_create_swapchain(MvkCall *call);
 void mvk_wsi_destroy_swapchain(MvkCall *call);

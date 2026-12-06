@@ -48,17 +48,33 @@ static ULONG STDMETHODCALLTYPE view_add_ref(void *iface) { return InterlockedInc
 static void view_destroy(D3dView *view)
 {
     D3dDevice *device = view->child.device;
-    UINT64 serial = D3D_MAX(view->resource->last_use, device->next_serial);
-    D3dDefer(device, serial, D3D_GARBAGE_IMAGE_VIEW, (UINT64)view->image_view);
+    D3dResource *r = view->resource;
+    UINT64 serial = D3D_MAX(r->last_use, device->next_serial);
+    if (view->swapchain_linked) {
+        AcquireSRWLockExclusive(&r->swapchain_views_lock);
+        for (D3dView **link = &r->swapchain_views; *link; link = &(*link)->swapchain_next)
+            if (*link == view) {
+                *link = view->swapchain_next;
+                break;
+            }
+        ReleaseSRWLockExclusive(&r->swapchain_views_lock);
+        for (UINT i = 0; i < D3D_MAX_SWAPCHAIN_IMAGES; i++) {
+            D3dDefer(device, serial, D3D_GARBAGE_IMAGE_VIEW, (UINT64)view->swapchain_views[i]);
+            if (view->swapchain_heap_indices[i])
+                D3dHeapFree(device, view->heap_kind, view->swapchain_heap_indices[i]);
+        }
+    } else {
+        D3dDefer(device, serial, D3D_GARBAGE_IMAGE_VIEW, (UINT64)view->image_view);
+        if (view->heap_index)
+            D3dHeapFree(device, view->heap_kind, view->heap_index);
+    }
     D3dDefer(device, serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)view->buffer_view);
-    if (view->heap_index)
-        D3dHeapFree(device, view->heap_kind, view->heap_index);
     if (view->counter.block) {
         D3dDefer(device, serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)view->counter_view);
         D3dHeapFree(device, D3D_HEAP_STORAGE_TEXEL, view->counter_index);
         D3dDeferFree(device, serial, &view->counter);
     }
-    D3dResourceRelease(view->resource);
+    D3dResourceRelease(r);
     D3dChildRelease(&view->child);
     HeapFree(GetProcessHeap(), 0, view);
 }
@@ -311,22 +327,126 @@ static BOOL view_format(const D3dResource *r, DXGI_FORMAT format, BOOL attachmen
     return TRUE;
 }
 
-static VkResult image_view(D3dDevice *device, D3dView *view, VkImageViewType type, VkFormat format,
-                           VkComponentMapping swizzle, VkImageUsageFlags usage)
+static VkResult create_vk_image_view(D3dDevice *device, VkImage image, VkImageViewType type, VkFormat format,
+                                     VkComponentMapping swizzle, VkImageSubresourceRange range,
+                                     VkImageUsageFlags usage, VkImageView *out)
 {
-    /* a view that is not one to read the texture with means the texture is more than texels to draw with. */
-    if (FAILED(D3dTextureRealize(view->resource)))
-        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkImageViewUsageCreateInfo usage_info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     usage_info.usage = usage;
     VkImageViewCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &usage_info};
-    info.image = view->resource->tex.image;
+    info.image = image;
     info.viewType = type;
     info.format = format;
     info.components = swizzle;
-    info.subresourceRange = view->range;
+    info.subresourceRange = range;
+    return device->vk.vkCreateImageView(device->vk.device, &info, nullptr, out);
+}
+
+static VkResult image_view(D3dDevice *device, D3dView *view, VkImageViewType type, VkFormat format,
+                           VkComponentMapping swizzle, VkImageUsageFlags usage)
+{
+    view->image_type = type;
+    view->mapping = swizzle;
     view->format = format;
-    return device->vk.vkCreateImageView(device->vk.device, &info, nullptr, &view->image_view);
+    view->image_usage = usage;
+    /* a view that is not one to read the texture with means the texture is more than texels to draw with. */
+    if (FAILED(D3dTextureRealize(view->resource)))
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    return create_vk_image_view(device, view->resource->tex.image, type, format, swizzle, view->range, usage,
+                                &view->image_view);
+}
+
+/* lazily creates and caches per-WSI-image VkImageView + descriptor heap slot on a direct-flip swapchain view. */
+static void view_select_swapchain_image(D3dView *v, D3dResource *r, UINT index)
+{
+    D3dDevice *device = v->child.device;
+    if (v->swapchain_generation != r->swapchain_generation) {
+        UINT64 serial = D3D_MAX(r->last_use, device->next_serial);
+        for (UINT i = 0; i < D3D_MAX_SWAPCHAIN_IMAGES; i++) {
+            if (v->swapchain_views[i]) {
+                D3dDefer(device, serial, D3D_GARBAGE_IMAGE_VIEW, (UINT64)v->swapchain_views[i]);
+                v->swapchain_views[i] = VK_NULL_HANDLE;
+            }
+            if (v->swapchain_heap_indices[i]) {
+                D3dHeapFree(device, v->heap_kind, v->swapchain_heap_indices[i]);
+                v->swapchain_heap_indices[i] = 0;
+            }
+        }
+        v->swapchain_generation = r->swapchain_generation;
+    }
+    if (!v->swapchain_views[index] && r->swapchain_images[index]) {
+        if (create_vk_image_view(device, r->swapchain_images[index], v->image_type, v->format, v->mapping, v->range,
+                                 v->image_usage, &v->swapchain_views[index]) == VK_SUCCESS) {
+            if (v->kind == D3D_VIEW_SRV || v->kind == D3D_VIEW_UAV) {
+                UINT slot = D3dHeapAlloc(device, v->heap_kind);
+                if (slot) {
+                    D3dHeapWriteImage(device, v->heap_kind, slot, v->swapchain_views[index]);
+                    v->swapchain_heap_indices[index] = slot;
+                }
+            }
+        }
+    }
+    v->image_view = v->swapchain_views[index];
+    if (v->kind == D3D_VIEW_SRV || v->kind == D3D_VIEW_UAV)
+        v->heap_index = v->swapchain_heap_indices[index];
+}
+
+void D3dResourceSetSwapchainImage(D3dResource *r, UINT index)
+{
+    if (!r || !r->swapchain_direct || index >= r->swapchain_count)
+        return;
+    AcquireSRWLockExclusive(&r->swapchain_views_lock);
+    r->swapchain_index = index;
+    r->tex.image = r->swapchain_images[index];
+    for (D3dView *v = r->swapchain_views; v; v = v->swapchain_next)
+        view_select_swapchain_image(v, r, index);
+    ReleaseSRWLockExclusive(&r->swapchain_views_lock);
+}
+
+/* called only after vkDeviceWaitIdle and before vkDestroySwapchainKHR. */
+void D3dResourceResetSwapchainImages(D3dResource *r)
+{
+    if (!r || !r->swapchain_direct)
+        return;
+    D3dDevice *device = r->child.device;
+    AcquireSRWLockExclusive(&r->swapchain_views_lock);
+    for (D3dView *v = r->swapchain_views; v; v = v->swapchain_next) {
+        for (UINT i = 0; i < D3D_MAX_SWAPCHAIN_IMAGES; i++) {
+            if (v->swapchain_views[i]) {
+                device->vk.vkDestroyImageView(device->vk.device, v->swapchain_views[i], nullptr);
+                v->swapchain_views[i] = VK_NULL_HANDLE;
+            }
+            if (v->swapchain_heap_indices[i]) {
+                D3dHeapFree(device, v->heap_kind, v->swapchain_heap_indices[i]);
+                v->swapchain_heap_indices[i] = 0;
+            }
+        }
+        v->image_view = VK_NULL_HANDLE;
+        if (v->kind == D3D_VIEW_SRV || v->kind == D3D_VIEW_UAV)
+            v->heap_index = 0;
+    }
+    memset(r->swapchain_images, 0, sizeof(r->swapchain_images));
+    r->swapchain_count = 0;
+    r->swapchain_index = 0;
+    r->tex.image = VK_NULL_HANDLE;
+    r->swapchain_generation++;
+    ReleaseSRWLockExclusive(&r->swapchain_views_lock);
+}
+
+void D3dResourceSetSwapchainImages(D3dResource *r, const VkImage *images, UINT count, UINT index)
+{
+    if (!r || !r->swapchain_direct || !count || count > D3D_MAX_SWAPCHAIN_IMAGES || index >= count)
+        return;
+    AcquireSRWLockExclusive(&r->swapchain_views_lock);
+    memset(r->swapchain_images, 0, sizeof(r->swapchain_images));
+    memcpy(r->swapchain_images, images, count * sizeof(VkImage));
+    r->swapchain_count = count;
+    r->swapchain_index = index;
+    r->tex.image = images[index];
+    r->swapchain_generation++;
+    for (D3dView *v = r->swapchain_views; v; v = v->swapchain_next)
+        view_select_swapchain_image(v, r, index);
+    ReleaseSRWLockExclusive(&r->swapchain_views_lock);
 }
 
 /* writes the texel view of the buffer's current range to the view's own heap index. */
@@ -810,6 +930,19 @@ HRESULT D3dCreateView(D3dDevice *device, D3dViewKind kind, ID3D11Resource *resou
     if (FAILED(hr)) {
         view_destroy(view);
         return hr;
+    }
+    if (r->swapchain_direct) {
+        AcquireSRWLockExclusive(&r->swapchain_views_lock);
+        UINT idx = r->swapchain_index;
+        view->swapchain_generation = r->swapchain_generation;
+        if (idx < D3D_MAX_SWAPCHAIN_IMAGES) {
+            view->swapchain_views[idx] = view->image_view;
+            view->swapchain_heap_indices[idx] = view->heap_index;
+        }
+        view->swapchain_next = r->swapchain_views;
+        r->swapchain_views = view;
+        view->swapchain_linked = TRUE;
+        ReleaseSRWLockExclusive(&r->swapchain_views_lock);
     }
     *out = view;
     return S_OK;

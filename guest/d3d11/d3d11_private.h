@@ -303,6 +303,8 @@ void D3dHeapWriteBuffer(D3dDevice *device, UINT index, VkBuffer buffer, VkDevice
 void D3dHeapWriteBuffers(D3dDevice *device, UINT index, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize stride,
                          VkDeviceSize range, UINT count);
 
+#define D3D_MAX_SWAPCHAIN_IMAGES 8
+
 struct D3dResource {
     ID3D11Resource *iface; /* a buffer or texture interface. */
     IDXGIResource1 dxgi;
@@ -370,6 +372,14 @@ struct D3dResource {
         ID3D11Texture3D1 texture3d;
     } u;
     BOOL swapchain;
+    /* direct-flip swapchain backing: WSI images rotated into tex.image on each Present. */
+    BOOL swapchain_direct;
+    UINT swapchain_count;
+    UINT swapchain_index;
+    UINT swapchain_generation;
+    VkImage swapchain_images[D3D_MAX_SWAPCHAIN_IMAGES];
+    SRWLOCK swapchain_views_lock;
+    D3dView *swapchain_views;
     D3d10Iface d3d10;
     /*
      * sharing: the description a shared texture was made with, the kernel object once it has or came from a
@@ -387,6 +397,11 @@ HRESULT D3dCreateBuffer(D3dDevice *device, const D3D11_BUFFER_DESC *desc, const 
                         D3dResource **out);
 HRESULT D3dCreateTexture(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimension, const void *desc,
                          const D3D11_SUBRESOURCE_DATA *data, D3dResource **out);
+HRESULT D3dCreateSwapchainTexture(D3dDevice *device, const D3D11_TEXTURE2D_DESC1 *desc, const VkImage *images,
+                                  UINT count, UINT index, D3dResource **out);
+void D3dResourceSetSwapchainImage(D3dResource *resource, UINT index);
+void D3dResourceSetSwapchainImages(D3dResource *resource, const VkImage *images, UINT count, UINT index);
+void D3dResourceResetSwapchainImages(D3dResource *resource);
 /* share.c: shared textures and their handles, keyed mutexes and fences. */
 #define D3D_SHARE_MISC (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE)
 HRESULT D3dShareCheck(D3D11_RESOURCE_DIMENSION dimension, UINT usage, UINT misc, UINT mips, UINT samples);
@@ -441,9 +456,15 @@ struct D3dView {
         D3D11_UNORDERED_ACCESS_VIEW_DESC1 uav;
     } desc;
     VkImageView image_view;
-    /* what the image view of a shader resource view is made with, once its texture has an image. */
+    /* what the image view is made with, once its texture has an image or rotates swapchain images. */
     VkImageViewType image_type;
     VkComponentMapping mapping;
+    VkImageUsageFlags image_usage;
+    BOOL swapchain_linked;
+    struct D3dView *swapchain_next;
+    UINT swapchain_generation;
+    VkImageView swapchain_views[D3D_MAX_SWAPCHAIN_IMAGES];
+    UINT swapchain_heap_indices[D3D_MAX_SWAPCHAIN_IMAGES];
     VkBufferView buffer_view;
     /* the buffer version the buffer view was made for. */
     UINT buffer_version;

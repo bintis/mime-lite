@@ -900,6 +900,10 @@ void WndEnsureSurface(WND *w)
         }
         RgnFree(&grown);
         PaintRetireSurface(old);
+        if (w->PresentBack) {
+            PaintRetireSurface(w->PresentBack);
+            w->PresentBack = nullptr;
+        }
     } else {
         start_surface(w, s);
     }
@@ -1413,9 +1417,15 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             w->ShownInactive = (pos.flags & SWP_SHOWWINDOW) && (pos.flags & SWP_NOACTIVATE) && InputForeground != w;
         if (visible && !(w->Style & WS_MINIMIZE)) {
             WndEnsureSurfaceShown(w);
-        } else if (w->Present) {
-            PaintRetireSurface(w->Present);
-            w->Present = nullptr;
+        } else {
+            if (w->Present) {
+                PaintRetireSurface(w->Present);
+                w->Present = nullptr;
+            }
+            if (w->PresentBack) {
+                PaintRetireSurface(w->PresentBack);
+                w->PresentBack = nullptr;
+            }
         }
         if (visible && !(w->Style & WS_MINIMIZE) && !(pos.flags & SWP_SHOWWINDOW))
             client_bits(w, &old_screen, &old_client_screen, pos.flags);
@@ -4015,6 +4025,14 @@ HWND NTAPI NtUserSetParent(HWND hwnd, HWND parent_h)
             *WndEdit(w, Flags) &= ~WNDF_HOST_WINDOW;
             PaintRetireSurface(w->Surface);
             w->Surface = nullptr;
+            if (w->Present) {
+                PaintRetireSurface(w->Present);
+                w->Present = nullptr;
+            }
+            if (w->PresentBack) {
+                PaintRetireSurface(w->PresentBack);
+                w->PresentBack = nullptr;
+            }
         }
         link_window(p, w, HWND_TOP);
         w->HostOwner = p == g_desktop && old_parent != g_desktop ? WndTopLevel(old_parent) : nullptr;
@@ -5156,6 +5174,14 @@ BOOL NTAPI NtUserSetShellWindowEx(HWND hwnd, HWND list_view)
         if (w->Surface) {
             PaintRetireSurface(w->Surface);
             w->Surface = nullptr;
+        }
+        if (w->Present) {
+            PaintRetireSurface(w->Present);
+            w->Present = nullptr;
+        }
+        if (w->PresentBack) {
+            PaintRetireSurface(w->PresentBack);
+            w->PresentBack = nullptr;
         }
         WndSetPos(w, (WND *)HWND_BOTTOM, 0, 0, 0, 0,
                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);

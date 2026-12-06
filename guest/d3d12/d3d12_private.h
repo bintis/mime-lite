@@ -416,6 +416,7 @@ HRESULT D12CreateResource(D12Device *device, const D3D12_HEAP_PROPERTIES *props,
                           D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear, D12Resource **out);
 HRESULT D12CreateSwapchainResource(D12Device *device, VkImage image, const D3D12_RESOURCE_DESC1 *desc,
                                    D12Resource **out);
+void D12DetachSwapchainResource(D12Resource *resource);
 D3D12_RESOURCE_ALLOCATION_INFO D12AllocationInfo(D12Device *device, const D3D12_RESOURCE_DESC1 *desc);
 UINT D12SubresourceCount(const D12Resource *resource);
 void D12SubresourceDecompose(const D12Resource *resource, UINT index, UINT *mip, UINT *layer, UINT *plane);

@@ -23,6 +23,10 @@
  * x64 reserves the first 4 GiB for system files and the KVM APIC page at 0xfee00000, so guest RAM never has to split around it.
  */
 #define MIME_ROM_BASE 0x10000000ull /* the system files, read only, below RAM. */
+#define MIME_GDI_BASE 0xC0000000ull /* 256 MiB zero-copy Wayland wl_shm_pool for guest win32k window surfaces. */
+#define MIME_GDI_SIZE (256ull << 20)
+#define MIME_GDI_HEADER_SIZE 4096ull
+#define MIME_GDI_MAX_SLOTS 1024u
 #define MIME_RAM_BASE 0x100000000ull
 #define MIME_APIC_BASE 0xFEE00000ull /* the local apic registers, also mapped at physmap + this. */
 /*

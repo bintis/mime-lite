@@ -194,6 +194,7 @@ typedef struct SURFACE {
     UCHAR Bpp;    /* 1, 4, 8, 16, 24 or 32. */
     USHORT Flags;
     USHORT ColorCount;
+    USHORT GdiSlot; /* 0 = not in SLOT_GDI, 1..MIME_GDI_MAX_SLOTS-1 = index in shared busy page. */
     PUCHAR Bits;  /* first row as displayed, row y is at Bits + y * Stride. */
     RGBQUAD Colors[256];
     DWORD Masks[3]; /* 16 and 32 bpp bitfields. */
@@ -220,6 +221,9 @@ SURFACE *SurfaceCreate(LONG width, LONG height, UCHAR bpp, ULONG flags);
 SURFACE *SurfaceWrap(LONG width, LONG height, UCHAR bpp, PVOID bits, LONG stride, const BITMAPINFO *info);
 BOOLEAN SurfaceEnsureBits(SURFACE *s);
 void SurfaceDestroy(SURFACE *s);
+BOOLEAN SurfaceGdiBusy(const SURFACE *s);
+void SurfaceGdiMarkBusy(SURFACE *s);
+void SurfaceGdiSetOpaque(SURFACE *s, BOOLEAN opaque);
 void SurfaceSetDirty(SURFACE *s, const RECT *dirty);
 void SurfaceMarkDirty(SURFACE *s, const RECT *r);
 void SurfaceMarkDrawn(SURFACE *s, const RECT *r, const REGION *clip);
@@ -1207,7 +1211,8 @@ typedef struct WND {
     const ULONG LayerFlags; /* LWA_* for SetLayeredWindowAttributes, MIME_LAYER_UPDATE for UpdateLayeredWindow. */
     COLORREF LayerKey;
     BYTE LayerAlpha;
-    SURFACE *Present;  /* composed copy shown to the host when the surface needs alpha or a shape. */
+    SURFACE *Present;     /* composed copy shown to the host when the surface needs alpha or a shape. */
+    SURFACE *PresentBack; /* double-buffer in SLOT_GDI while the Wayland compositor scans out the front buffer. */
     RECT LayerShown;   /* where the host was told the layer of a window that presents is, see hold_area. */
     ULONG TouchFlags;
     ULONG DisplayAffinity; /* WDA_*, how captures show the window. */

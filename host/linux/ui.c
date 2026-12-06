@@ -15,31 +15,21 @@
 
 #define MAX_WINDOWS 256
 #define MAX_VK_LAYERS 8
+#define GDI_META_MAGIC 0x47444931u
+#define GDI_META_OPAQUE 1u
+#ifndef MIME_GDI_HEADER_SIZE
+#define MIME_GDI_HEADER_SIZE 4096ull
+#endif
+#ifndef MIME_GDI_MAX_SLOTS
+#define MIME_GDI_MAX_SLOTS 1024u
+#endif
 
-/* where the guest says a window that presents lies, in the screen pixels of the guest relative to its window. */
-typedef struct LayerPlace {
-    bool set;
-    MimeRect client, visible;
-    uint32_t order, stamp;
-    /* what of the visible part other windows of the guest cover, and the count of the notice that told it. */
-    uint32_t hidden_count, hidden_stamp;
-    MimeRect hidden[MIME_LAYER_HIDDEN_MAX];
-} LayerPlace;
-
-/* a frame of a layer under its window, an axis at a time, in the same pixels. */
-typedef struct LayerFrame {
-    int32_t off[2];   /* the image's origin from the surface's. */
-    int32_t lit[2];   /* where the surface starts to hold what the window shows, clear before it. */
-    int32_t reach[2]; /* how far from its origin the surface holds what the window shows. */
-    int32_t ext[2];   /* its size. */
-} LayerFrame;
+extern void mime_wl_get_gdi_region(void **base, size_t *size);
 
 /*
- * a surface for each window of the guest that presents, stacked by the guest's paint order. the one of a top level
- * window lies over the window. the one of a child lies under the window, whose own pixels are drawn clear where the
- * child shows: the edge of the child is then part of the same frame as what the guest painted around it, as it is on
- * Windows, where both are pixels of one surface. a layer over the window is cut by its own size, which is the state
- * of another surface and lands a frame of the display apart from the window's pixels.
+ * a surface for each window of the guest that presents, stacked above the window's zero-copy GDI surface in the
+ * guest's paint order. while the window shrinks faster than a swapchain can resize, its viewport is cut at the window
+ * edge until the next frame lands.
  */
 typedef struct VkLayer {
     bool used;
@@ -51,37 +41,18 @@ typedef struct VkLayer {
     struct wp_viewport *viewport;
     MimeRect place; /* where the subsurface is, in surface coordinates. */
     uint32_t frames;
-    bool top;   /* of the top level window itself, always over the window. */
-    /*
-     * of a layer over the window, with the window's lock. on Windows a swapchain is copied into the surface of its
-     * window (dxgi takes it with DwmpDxGetWindowSharedSurface and clamps where it copies to its size), so nothing of
-     * it ever shows past the window. here the image is a surface of its own, which keeps the size of its last frame
-     * while the window gets smaller: until the next frame comes it is cut where the window ends.
-     */
+    /* under the window's lock: viewport state for cutting the layer at the window edge while resizing. */
     int32_t next_at[2], next_size[2], next_pixels[2]; /* of the frame that was sized last, in surface coordinates and in pixels. */
+    uint32_t next_buf[2], next_src[2];                /* optional DMA-BUF pixel dimensions & source crop (0 = legacy). */
     int32_t have_at[2], have_size[2], have_pixels[2]; /* of the frame the display has. */
+    uint32_t have_buf[2], have_src[2];                /* DMA-BUF dimensions & source crop of the frame the display has. */
     int32_t cut_size[2];   /* what the frame the display has is cut to, 0 while it shows whole. */
-    bool under; /* lies under the window. what follows is of such a layer, under the window's lock. */
-    bool gone;  /* its presenter left: it goes once the window closed over it. */
-    LayerPlace told, shown; /* the last place the guest told, and the one the window's pixels on screen go with. */
-    bool waits;             /* the place told waits for the pixels of the window that were painted around it. */
-    uint64_t told_ms;
-    int32_t at[2];          /* where the surface starts as of the window's last frame. */
-    int32_t cut[2];         /* how far from there a frame of the window that may be on screen is clear. */
-    int32_t cut_next[2];
-    uint64_t closed_ms;     /* when the window last closed over it. */
-    LayerFrame framed, covered; /* the frame the presenter last sized, and the last one the display has. */
-    uint32_t framed_serial;
-    int32_t dest[2];        /* the size last given to the viewport, in surface coordinates. */
 } VkLayer;
 
 typedef struct UiWindow {
     uint32_t id;
     bool used;
     MimeWlWindow *window;
-    uint64_t draw_key; /* what the frame on screen was laid out by, see draw. */
-    uint64_t opaque_key; /* what the opaque region of the surface was made of, 0 with none. */
-    bool clear_drawn; /* a pixel drawn since the last whole frame shows what is behind the window. */
     MimeWinConfig config;
     bool configured;
     bool shown;
@@ -113,8 +84,16 @@ typedef struct UiWindow {
     double motion_x, motion_y; /* fractions of guest pixels moved, kept for the next motion. */
 
     pthread_mutex_t lock;
-    uint8_t *pixels; /* the latest guest surface, copied by the presenting vCPU. */
-    size_t pixels_room; /* its bytes. a window that is dragged to a size takes a new size with each move of the pointer. */
+    /* zero-copy SLOT_GDI surface metadata (fast path: scanned out directly via Wayland wl_shm_pool). */
+    bool gdi_valid;
+    bool gdi_opaque;
+    bool gdi_attached;
+    bool gdi_full_damage;
+    uint32_t gdi_offset, gdi_stride, gdi_slot;
+    volatile uint32_t *gdi_busy;
+    /* fallback copy buffer used only when a guest surface lies outside SLOT_GDI. */
+    uint8_t *pixels;
+    size_t pixels_room;
     bool content_due;   /* the guest took a size while a border is dragged, its pixels of that size are to come. */
     uint32_t drag_edge; /* the WMSZ_* edge the pointer drags, as the guest asked. */
     bool size_answered; /* the guest gave the window a size since it was last told one. */
@@ -129,7 +108,6 @@ typedef struct UiWindow {
     MimeRect dirty;
     bool has_dirty;
     bool present_queued;
-    bool reap; /* a layer that is gone has nothing on screen left, see present_main. */
     MimeWinConfig pending_config;
     bool config_queued;
     MimeRect text_area; /* window-relative guest pixels from MIME_HC_IME_AREA. */
@@ -224,13 +202,6 @@ static UiWindow *ui_of(const MimeWlWindow *window)
 static bool rect_empty(MimeRect r)
 {
     return r.right <= r.left || r.bottom <= r.top;
-}
-
-static MimeRect rect_and(MimeRect a, MimeRect b)
-{
-    MimeRect r = {MIME_MAX(a.left, b.left), MIME_MAX(a.top, b.top), MIME_MIN(a.right, b.right),
-                  MIME_MIN(a.bottom, b.bottom)};
-    return rect_empty(r) ? (MimeRect){} : r;
 }
 
 /* visible rectangle relative to the guest window. */
@@ -1070,6 +1041,15 @@ static bool has_open_popup(const UiWindow *w)
     return false;
 }
 
+/* releases an unattached SLOT_GDI busy claim so the guest allocator can reclaim the slot; call with w->lock held. */
+static void release_unattached_gdi(UiWindow *w)
+{
+    if (w->gdi_valid && !w->gdi_attached && w->gdi_busy) {
+        __atomic_store_n(w->gdi_busy, 0u, __ATOMIC_RELEASE);
+        w->gdi_attached = true;
+    }
+}
+
 static void destroy_host_window(UiWindow *w)
 {
     if (w->vk) {
@@ -1087,8 +1067,10 @@ static void destroy_host_window(UiWindow *w)
     if (window)
         mime_wl_window_destroy(window);
     mime_gpu_teardown_leave();
+    pthread_mutex_lock(&w->lock);
+    release_unattached_gdi(w);
+    pthread_mutex_unlock(&w->lock);
     w->display = 0;
-    w->draw_key = 0;
 }
 
 /* where a popup goes in its owner's host window, which shows the owner through its fit. */
@@ -1222,7 +1204,6 @@ static bool create_host_window(UiWindow *w, const MimeWinConfig *cfg, UiWindow *
     w->popup = popup;
     w->says_maximized = g_says_maximized && !popup;
     w->owner = popup ? owner->id : cfg->owner_id;
-    w->draw_key = 0;
     update_pixel_size(w);
     UiWindow *parent = !popup && cfg->owner_id ? find_window(cfg->owner_id) : nullptr;
     if (parent && parent->window)
@@ -1235,199 +1216,13 @@ static void mark_dirty(UiWindow *w)
 {
     pthread_mutex_lock(&w->lock);
     w->dirty = (MimeRect){0, 0, (int32_t)w->width, (int32_t)w->height};
-    w->has_dirty = w->pixels != nullptr;
+    w->has_dirty = w->gdi_valid || w->pixels != nullptr;
+    if (w->gdi_valid)
+        w->gdi_full_damage = true;
     pthread_mutex_unlock(&w->lock);
 }
 
-#define MAX_HOLES (MAX_VK_LAYERS * 4 * MIME_LAYER_HIDDEN_MAX)
-
-static int settle_layers(UiWindow *w, MimeRect *holes, bool *again);
 static void cut_layers(UiWindow *w);
-static void layers_drawn(UiWindow *w);
-static void reap_layers(UiWindow *w);
-static void present_main(void *arg);
-
-/* how long a layer waits for something that should come with a frame of the window before one is drawn without. */
-#define REDRAW_MS 50
-
-/* where the pixels of the guest's surface go in the buffer of the host window, in pixels of each. */
-typedef struct Blit {
-    const uint8_t *src;
-    int src_w, src_h;
-    double u0, v0, step_u, step_v; /* the surface pixel under the centre of a buffer pixel is u0 + x * step_u. */
-    MimeRect dst;                  /* the buffer pixels the surface covers. */
-    bool linear, graded;
-    uint8_t table[3][256];
-    uint32_t back; /* around the surface. */
-} Blit;
-
-static uint64_t mix(uint64_t h, const void *data, size_t size)
-{
-    const uint8_t *p = data;
-    for (size_t i = 0; i < size; i++)
-        h = (h ^ p[i]) * 1099511628211ull;
-    return h;
-}
-
-static inline uint32_t sample(const Blit *b, int x, int y)
-{
-    x = x < 0 ? 0 : x >= b->src_w ? b->src_w - 1 : x;
-    y = y < 0 ? 0 : y >= b->src_h ? b->src_h - 1 : y;
-    uint32_t p;
-    memcpy(&p, b->src + ((size_t)y * b->src_w + x) * 4, 4);
-    return p;
-}
-
-static inline uint32_t blend(uint32_t a, uint32_t b, uint32_t t)
-{
-    uint32_t rb = ((a & 0xFF00FF) * (256 - t) + (b & 0xFF00FF) * t) >> 8 & 0xFF00FF;
-    uint32_t ag = ((a >> 8 & 0xFF00FF) * (256 - t) + (b >> 8 & 0xFF00FF) * t) & 0xFF00FF00;
-    return rb | ag;
-}
-
-/* through the display's ramp when it has one, blue, green, red then alpha in memory. */
-static inline uint32_t grade(const Blit *b, uint32_t p)
-{
-    if (!b->graded)
-        return p;
-    return (p & 0xFF000000) | (uint32_t)b->table[0][p >> 16 & 0xFF] << 16 | (uint32_t)b->table[1][p >> 8 & 0xFF] << 8 |
-           b->table[2][p & 0xFF];
-}
-
-/* draws a part of the buffer: the surface where it lies, stretched as the fit has it, and the ground around it. */
-static void blit(const Blit *b, const MimeWlFrame *f, MimeRect part)
-{
-    bool same = fabs(b->step_u - 1.0) < 1e-6 && fabs(b->step_v - 1.0) < 1e-6 && fabs(b->u0 - 0.5 - round(b->u0 - 0.5)) < 1e-3 &&
-                fabs(b->v0 - 0.5 - round(b->v0 - 0.5)) < 1e-3;
-    int shift_x = (int)lround(b->u0 - 0.5), shift_y = (int)lround(b->v0 - 0.5);
-    for (int y = part.top; y < part.bottom; y++) {
-        uint32_t *row = (uint32_t *)(void *)(f->pixels + (size_t)y * f->stride);
-        bool inside = y >= b->dst.top && y < b->dst.bottom;
-        int left = inside ? MIME_MAX(part.left, b->dst.left) : part.right;
-        int right = inside ? MIME_MIN(part.right, b->dst.right) : part.right;
-        left = MIME_MIN(left, part.right);
-        right = MIME_MAX(right, left);
-        for (int x = part.left; x < left; x++)
-            row[x] = b->back;
-        for (int x = right; x < part.right; x++)
-            row[x] = b->back;
-        if (left >= right)
-            continue;
-        if (same) {
-            /* a pixel for a pixel, the usual case. */
-            int sy = y + shift_y;
-            int from = MIME_MAX(left, -shift_x), to = MIME_MIN(right, b->src_w - shift_x);
-            if (sy < 0 || sy >= b->src_h || from >= to) {
-                for (int x = left; x < right; x++)
-                    row[x] = grade(b, sample(b, x + shift_x, sy));
-                continue;
-            }
-            for (int x = left; x < from; x++)
-                row[x] = grade(b, sample(b, x + shift_x, sy));
-            for (int x = to; x < right; x++)
-                row[x] = grade(b, sample(b, x + shift_x, sy));
-            const uint8_t *in = b->src + ((size_t)sy * b->src_w + (size_t)(from + shift_x)) * 4;
-            if (!b->graded) {
-                memcpy(row + from, in, (size_t)(to - from) * 4);
-            } else {
-                uint8_t *out = (uint8_t *)(row + from);
-                for (int x = from; x < to; x++, in += 4, out += 4) {
-                    out[0] = b->table[2][in[0]];
-                    out[1] = b->table[1][in[1]];
-                    out[2] = b->table[0][in[2]];
-                    out[3] = in[3];
-                }
-            }
-            continue;
-        }
-        double v = b->v0 + y * b->step_v;
-        for (int x = left; x < right; x++) {
-            double u = b->u0 + x * b->step_u;
-            uint32_t p;
-            if (!b->linear) {
-                p = sample(b, (int)floor(u), (int)floor(v));
-            } else {
-                double fu = u - 0.5, fv = v - 0.5;
-                int ix = (int)floor(fu), iy = (int)floor(fv);
-                uint32_t tx = (uint32_t)((fu - ix) * 256), ty = (uint32_t)((fv - iy) * 256);
-                p = blend(blend(sample(b, ix, iy), sample(b, ix + 1, iy), tx),
-                          blend(sample(b, ix, iy + 1), sample(b, ix + 1, iy + 1), tx), ty);
-            }
-            row[x] = grade(b, p);
-        }
-    }
-}
-
-/* an argb color with its alpha applied, as the buffers of the compositor have it. */
-static uint32_t premultiplied(uint32_t c)
-{
-    uint32_t a = c >> 24;
-    return a << 24 | ((c >> 16 & 0xFF) * a / 255) << 16 | ((c >> 8 & 0xFF) * a / 255) << 8 | (c & 0xFF) * a / 255;
-}
-
-/* the share of pixel x, y inside the circle of radius r around cx, cy, out of 16, from 4 by 4 samples. */
-static int disk_cover(int x, int y, double cx, double cy, double r)
-{
-    int n = 0;
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) {
-            double dx = x + (i + 0.5) / 4 - cx, dy = y + (j + 0.5) / 4 - cy;
-            n += dx * dx + dy * dy <= r * r;
-        }
-    return n;
-}
-
-/* whether every pixel of part inside r hides what is behind it. */
-static bool solid(const MimeWlFrame *f, MimeRect r, MimeRect part)
-{
-    r = rect_and(r, part);
-    for (int y = r.top; y < r.bottom; y++) {
-        const uint32_t *row = (const uint32_t *)(const void *)(f->pixels + (size_t)y * f->stride);
-        uint32_t all = 0xFF000000;
-        for (int x = r.left; x < r.right; x++)
-            all &= row[x];
-        if (all != 0xFF000000)
-            return false;
-    }
-    return true;
-}
-
-/*
- * the corners of r rounded by radius: what lies out of the round is clear, and the border, premultiplied, is the ring
- * of a pixel along it.
- */
-static void round_corners(const MimeWlFrame *f, MimeRect r, MimeRect part, int radius, uint32_t border)
-{
-    for (int k = 0; k < 4; k++) {
-        bool right = k & 1, bottom = k & 2;
-        MimeRect box = {right ? r.right - radius : r.left, bottom ? r.bottom - radius : r.top,
-                        right ? r.right : r.left + radius, bottom ? r.bottom : r.top + radius};
-        double cx = right ? r.right - radius : r.left + radius, cy = bottom ? r.bottom - radius : r.top + radius;
-        box = rect_and(box, part);
-        for (int y = box.top; y < box.bottom; y++) {
-            uint32_t *row = (uint32_t *)(void *)(f->pixels + (size_t)y * f->stride);
-            for (int x = box.left; x < box.right; x++) {
-                int outer = disk_cover(x, y, cx, cy, radius), inner = border ? disk_cover(x, y, cx, cy, radius - 1) : outer;
-                uint32_t p = row[x], out = 0;
-                for (int shift = 0; shift < 32; shift += 8) {
-                    uint32_t c = ((p >> shift & 0xFF) * inner + (border >> shift & 0xFF) * (outer - inner) + 8) / 16;
-                    out |= (c > 255 ? 255 : c) << shift;
-                }
-                row[x] = out;
-            }
-        }
-    }
-}
-
-static void fill(const MimeWlFrame *f, MimeRect r, MimeRect part, uint32_t color)
-{
-    r = rect_and(r, part);
-    for (int y = r.top; y < r.bottom; y++) {
-        uint32_t *row = (uint32_t *)(void *)(f->pixels + (size_t)y * f->stride);
-        for (int x = r.left; x < r.right; x++)
-            row[x] = color;
-    }
-}
 
 /*
  * whether the pixels of the guest are of the size the guest told for the window, with the window's lock. the pixels
@@ -1437,7 +1232,8 @@ static bool pixels_fit(const UiWindow *w)
 {
     const MimeWinConfig *c = &w->config;
     double stretch = surface_stretch(c);
-    return w->pixels && labs(lround((c->rect.right - c->rect.left) / stretch) - (long)w->width) <= 1 &&
+    return (w->gdi_valid || w->pixels) &&
+           labs(lround((c->rect.right - c->rect.left) / stretch) - (long)w->width) <= 1 &&
            labs(lround((c->rect.bottom - c->rect.top) / stretch) - (long)w->height) <= 1;
 }
 
@@ -1469,7 +1265,7 @@ static void hold_main(void *arg)
 /* how long a frame waits for the guest to have drawn itself at the size of a border that is dragged. */
 #define HOLD_MS 100
 
-/* draws the visible surface inside the host window, leaving the resize border clear. */
+/* submits the guest window surface directly from SLOT_GDI (zero-copy) or via the fallback copy buffer. */
 static void draw(UiWindow *w)
 {
     if (!w->window || w->bogus_size)
@@ -1480,7 +1276,8 @@ static void draw(UiWindow *w)
         return;
     MimeWlFrame frame;
     pthread_mutex_lock(&w->lock);
-    bool drawn = w->pixels != nullptr;
+    bool drawn = w->gdi_valid || w->pixels != nullptr;
+    bool fallback = !w->gdi_valid && w->pixels != nullptr;
     /*
      * while a border is dragged a frame of a new size waits for the guest to have taken that size and drawn itself
      * at it, as windows holds the frame of a window between GreWindowResizeStarted and GreWindowResizeComplete of
@@ -1500,145 +1297,158 @@ static void draw(UiWindow *w)
         return;
     }
     w->commit_ms = now_ms();
-    /* a buffer of a new size takes its time, which a processor of the guest that presents would wait out. */
-    if (drawn)
+    /* only pre-allocate fallback SHM buffers when a surface lies outside SLOT_GDI. */
+    if (fallback)
         mime_wl_window_ready(w->window);
     pthread_mutex_lock(&w->lock);
     w->present_queued = false;
-    if (!w->pixels) {
+    if (!w->gdi_valid && !w->pixels) {
         pthread_mutex_unlock(&w->lock);
         /* a window the guest draws nothing in, such as a popup its GPU process fills, is clear, not black. */
         if (!mime_wl_window_attached(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
             memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
-            if (w->opaque_key)
-                mime_wl_window_opaque(w->window, &frame, nullptr, nullptr, 0);
-            w->opaque_key = 0;
+            mime_wl_window_opaque(w->window, &frame, nullptr, nullptr, 0);
             mime_wl_window_commit(w->window, &frame, nullptr);
         } else {
             mime_wl_window_commit_state(w->window);
         }
         return;
     }
-    double density = w->logical_width > 0 ? (double)w->pixel_width / w->logical_width : 1.0;
-    MimeRect vis = visible_part(&w->config), host = host_part(&w->config);
+    MimeRect host = host_part(&w->config), vis = visible_part(&w->config);
     double stretch = surface_stretch(&w->config);
-    /* the buffer is in pixels, the fit in surface coordinates. */
-    Fit fit = window_fit(w);
-    fit.scale *= density;
-    fit.x *= density;
-    fit.y *= density;
-    double left = fit.x + (vis.left - host.left) * fit.scale, top = fit.y + (vis.top - host.top) * fit.scale;
-    double width = (vis.right - vis.left) * fit.scale, height = (vis.bottom - vis.top) * fit.scale;
-    Blit b = {.src = w->pixels, .src_w = (int)w->width, .src_h = (int)w->height};
-    b.dst = (MimeRect){(int32_t)ceil(left - 0.5), (int32_t)ceil(top - 0.5), (int32_t)ceil(left + width - 0.5),
-                       (int32_t)ceil(top + height - 0.5)};
-    b.step_u = width > 0 ? (vis.right - vis.left) / stretch / width : 1.0;
-    b.step_v = height > 0 ? (vis.bottom - vis.top) / stretch / height : 1.0;
-    b.u0 = vis.left / stretch + (0.5 - left) * b.step_u;
-    b.v0 = vis.top / stretch + (0.5 - top) * b.step_v;
-    /* whole multiples repeat pixels, any other stretch blends them, like the compositor does. */
-    b.linear = stretch != floor(stretch);
-    /* around a window the fit leaves smaller than the screen, black as a monitor's border. */
-    b.back = w->fullscreen ? 0xFF000000 : 0;
-    /* what the guest painted since the last frame, in the pixels of the buffer. */
-    MimeRect damage = {};
-    if (w->has_dirty) {
-        MimeRect d = w->dirty;
-        int margin = b.linear || fabs(b.step_u - 1.0) > 1e-6 ? 2 : 0;
-        damage = (MimeRect){(int32_t)floor(left + (d.left * stretch - vis.left) * fit.scale) - margin,
-                            (int32_t)floor(top + (d.top * stretch - vis.top) * fit.scale) - margin,
-                            (int32_t)ceil(left + (d.right * stretch - vis.left) * fit.scale) + margin,
-                            (int32_t)ceil(top + (d.bottom * stretch - vis.top) * fit.scale) + margin};
+    int32_t src_x = (int32_t)floor(host.left / stretch);
+    int32_t src_y = (int32_t)floor(host.top / stretch);
+    int32_t src_r = (int32_t)ceil(host.right / stretch);
+    int32_t src_b = (int32_t)ceil(host.bottom / stretch);
+    if (src_x < 0)
+        src_x = 0;
+    if (src_y < 0)
+        src_y = 0;
+    if (src_r > (int32_t)w->width)
+        src_r = (int32_t)w->width;
+    if (src_b > (int32_t)w->height)
+        src_b = (int32_t)w->height;
+    int32_t src_w = src_r - src_x;
+    int32_t src_h = src_b - src_y;
+    if (src_w <= 0 || src_h <= 0) {
+        src_x = 0;
+        src_y = 0;
+        src_w = (int32_t)w->width;
+        src_h = (int32_t)w->height;
     }
-    if (!mime_wl_window_frame(w->window, &damage, &frame)) {
-        /* no buffer yet, or none free: what is dirty stays so for the frame that comes then. */
+    if (w->gdi_valid) {
+        bool need_attach = !w->gdi_attached || w->gdi_full_damage || !mime_wl_window_attached(w->window);
+        if (!need_attach && !w->has_dirty) {
+            if (w->vk)
+                cut_layers(w);
+            pthread_mutex_unlock(&w->lock);
+            mime_wl_window_commit_state(w->window);
+            return;
+        }
+        void *gdi_base = nullptr;
+        size_t gdi_size = 0;
+        mime_wl_get_gdi_region(&gdi_base, &gdi_size);
+        if (!gdi_base || w->gdi_offset < MIME_GDI_HEADER_SIZE ||
+            (uint64_t)w->gdi_offset + (uint64_t)(w->height - 1u) * (uint64_t)w->gdi_stride +
+                    (uint64_t)w->width * 4u >
+                gdi_size) {
+            w->gdi_valid = false;
+            w->gdi_attached = false;
+            w->gdi_busy = nullptr;
+            w->gdi_slot = 0;
+            pthread_mutex_unlock(&w->lock);
+            mime_wl_window_commit_state(w->window);
+            return;
+        }
+        uint32_t prev_busy = 1u;
+        if (w->gdi_slot && w->gdi_busy) {
+            prev_busy = __atomic_exchange_n(w->gdi_busy, 1u, __ATOMIC_ACQ_REL);
+            const volatile uint32_t *meta =
+                (const volatile uint32_t *)(const void *)((const uint8_t *)gdi_base + w->gdi_offset - 4096u);
+            if (__atomic_load_n(&meta[0], __ATOMIC_ACQUIRE) != GDI_META_MAGIC ||
+                __atomic_load_n(&meta[1], __ATOMIC_RELAXED) != w->gdi_slot) {
+                if (!prev_busy)
+                    __atomic_store_n(w->gdi_busy, 0u, __ATOMIC_RELEASE);
+                w->gdi_valid = false;
+                w->gdi_attached = false;
+                w->gdi_busy = nullptr;
+                w->gdi_slot = 0;
+                pthread_mutex_unlock(&w->lock);
+                mime_wl_window_commit_state(w->window);
+                return;
+            }
+        }
+        uint32_t sub_offset = w->gdi_offset + (uint32_t)src_y * w->gdi_stride + (uint32_t)src_x * 4u;
+        bool has_border = vis.left > host.left || vis.top > host.top || vis.right < host.right || vis.bottom < host.bottom;
+        bool opaque = w->gdi_opaque && !has_border;
+        MimeRect dmg = {};
+        if (w->has_dirty)
+            dmg = (MimeRect){MIME_MAX(w->dirty.left - src_x, 0), MIME_MAX(w->dirty.top - src_y, 0),
+                             MIME_MIN(w->dirty.right - src_x, src_w), MIME_MIN(w->dirty.bottom - src_y, src_h)};
+        bool full = w->gdi_full_damage || !mime_wl_window_attached(w->window) || !w->has_dirty || rect_empty(dmg);
+        if (w->vk)
+            cut_layers(w);
+        bool ok = mime_wl_window_attach_gdi(w->window, sub_offset, src_w, src_h, (int)w->gdi_stride, opaque,
+                                            full ? nullptr : &dmg, w->gdi_busy);
+        if (ok) {
+            w->gdi_attached = true;
+            w->has_dirty = false;
+            w->gdi_full_damage = false;
+        } else if (!prev_busy && w->gdi_attached && w->gdi_busy) {
+            __atomic_store_n(w->gdi_busy, 0u, __ATOMIC_RELEASE);
+        }
         pthread_mutex_unlock(&w->lock);
         return;
     }
-    MimeRect whole = {0, 0, frame.width, frame.height};
-    damage = rect_and(damage, whole);
-    /* with the pixels that were just taken, so the places of the layers under them are the ones they go with. */
-    MimeRect holes[MAX_HOLES];
-    bool again = false;
-    int hole_count = w->vk ? settle_layers(w, holes, &again) : 0;
-    if (w->vk)
-        cut_layers(w);
-    b.graded = mime_gamma_table(b.table);
-    /* a frame that lies otherwise than the one before is drawn whole. */
-    uint64_t key = 1469598103934665603ull;
-    key = mix(key, &b.dst, sizeof(b.dst));
-    key = mix(key, &b.u0, 4 * sizeof(double));
-    key = mix(key, &b.src_w, 2 * sizeof(int));
-    key = mix(key, &b.back, sizeof(b.back));
-    key = mix(key, &w->config.border_color, sizeof(w->config.border_color));
-    key = mix(key, &whole, sizeof(whole));
-    key = mix(key, holes, (size_t)hole_count * sizeof(MimeRect));
-    MimeRect part = frame.stale;
-    bool all = key != w->draw_key || !mime_wl_window_attached(w->window);
-    if (all) {
-        mime_wl_window_stale(w->window);
-        part = whole;
-    }
-    if (!all && rect_empty(damage)) {
-        /* nothing of the pixels changed: the state of the layers lands alone. */
+    /* fallback copy path for surfaces outside SLOT_GDI. */
+    if (!w->has_dirty && mime_wl_window_attached(w->window)) {
+        if (w->vk)
+            cut_layers(w);
         pthread_mutex_unlock(&w->lock);
         mime_wl_window_commit_state(w->window);
-        if (w->vk)
-            layers_drawn(w);
-        if (again)
-            mime_wl_timer(REDRAW_MS, present_main, (void *)(uintptr_t)w->id);
         return;
     }
-    w->draw_key = key;
-    w->has_dirty = false;
-    blit(&b, &frame, part);
-    pthread_mutex_unlock(&w->lock);
-    /* the pixels of the guest may show what is behind them anywhere, a layered window's do. */
-    bool clear = !solid(&frame, b.dst, part);
-    w->clear_drawn = clear || (!all && w->clear_drawn);
-    /* clear where a layer under the window shows. */
-    MimeRect cuts[MAX_HOLES + 4];
-    int cut_count = 0;
-    for (int i = 0; i < hole_count; i++) {
-        MimeRect hole = {(int32_t)round(fit.x + (holes[i].left - host.left) * fit.scale),
-                         (int32_t)round(fit.y + (holes[i].top - host.top) * fit.scale),
-                         (int32_t)round(fit.x + (holes[i].right - host.left) * fit.scale),
-                         (int32_t)round(fit.y + (holes[i].bottom - host.top) * fit.scale)};
-        fill(&frame, hole, part, 0);
-        cuts[cut_count++] = hole;
+    MimeRect dmg = {};
+    if (w->has_dirty)
+        dmg = (MimeRect){MIME_MAX(w->dirty.left - src_x, 0), MIME_MAX(w->dirty.top - src_y, 0),
+                         MIME_MIN(w->dirty.right - src_x, src_w), MIME_MIN(w->dirty.bottom - src_y, src_h)};
+    bool all = !mime_wl_window_attached(w->window) || !w->has_dirty || rect_empty(dmg);
+    if (!mime_wl_window_frame(w->window, all ? nullptr : &dmg, &frame)) {
+        pthread_mutex_unlock(&w->lock);
+        return;
     }
-    /* the corners of a window of windows 11 are round, its border follows them. */
-    int radius = w->fullscreen ? 0 : (int)lround(w->config.corner_radius * fit.scale);
-    MimeRect r = b.dst;
-    radius = MIME_MIN(radius, MIME_MIN((r.right - r.left) / 2, (r.bottom - r.top) / 2));
-    uint32_t border = premultiplied(w->config.border_color);
-    if (border) {
-        fill(&frame, (MimeRect){r.left + radius, r.top, r.right - radius, r.top + 1}, part, border);
-        fill(&frame, (MimeRect){r.left + radius, r.bottom - 1, r.right - radius, r.bottom}, part, border);
-        fill(&frame, (MimeRect){r.left, r.top + radius, r.left + 1, r.bottom - radius}, part, border);
-        fill(&frame, (MimeRect){r.right - 1, r.top + radius, r.right, r.bottom - radius}, part, border);
-    }
-    if (radius > 0)
-        round_corners(&frame, r, part, radius, border);
-    for (int k = 0; radius > 0 && k < 4; k++)
-        cuts[cut_count++] = (MimeRect){k & 1 ? r.right - radius : r.left, k & 2 ? r.bottom - radius : r.top,
-                                       k & 1 ? r.right : r.left + radius, k & 2 ? r.bottom : r.top + radius};
-    /* a border that is not solid lets the edge show through. */
-    MimeRect inside = border && border >> 24 != 0xFF ? (MimeRect){r.left + 1, r.top + 1, r.right - 1, r.bottom - 1} : r;
-    uint64_t opaque_key = 0;
-    if (!w->clear_drawn) {
-        opaque_key = mix(1469598103934665603ull, &inside, sizeof(inside));
-        opaque_key = mix(opaque_key, cuts, (size_t)cut_count * sizeof(MimeRect));
-        opaque_key = mix(opaque_key, &whole, sizeof(whole)) | 1;
-    }
-    if (opaque_key != w->opaque_key)
-        mime_wl_window_opaque(w->window, &frame, opaque_key ? &inside : nullptr, cuts, cut_count);
-    w->opaque_key = opaque_key;
-    mime_wl_window_commit(w->window, &frame, all ? nullptr : &damage);
     if (w->vk)
-        layers_drawn(w);
-    if (again)
-        mime_wl_timer(REDRAW_MS, present_main, (void *)(uintptr_t)w->id);
+        cut_layers(w);
+    MimeRect part = frame.stale;
+    if (all) {
+        mime_wl_window_stale(w->window);
+        part = (MimeRect){0, 0, frame.width, frame.height};
+    }
+    if (src_w == frame.width && src_h == frame.height && src_x + src_w <= (int32_t)w->width &&
+        src_y + src_h <= (int32_t)w->height) {
+        int y0 = MIME_MAX(part.top, 0), y1 = MIME_MIN(part.bottom, frame.height);
+        int x0 = MIME_MAX(part.left, 0), x1 = MIME_MIN(part.right, frame.width);
+        for (int y = y0; y < y1 && x0 < x1; y++)
+            memcpy(frame.pixels + (size_t)y * (size_t)frame.stride + (size_t)x0 * 4u,
+                   w->pixels + ((size_t)(src_y + y) * (size_t)w->width + (size_t)(src_x + x0)) * 4u,
+                   (size_t)(x1 - x0) * 4u);
+    } else {
+        for (int y = 0; y < frame.height; y++) {
+            int sy = src_y + (int)((int64_t)y * src_h / MIME_MAX(frame.height, 1));
+            sy = MIME_MIN(MIME_MAX(sy, 0), (int)w->height - 1);
+            uint32_t *dst = (uint32_t *)(void *)(frame.pixels + (size_t)y * (size_t)frame.stride);
+            const uint32_t *src_row = (const uint32_t *)(const void *)(w->pixels + (size_t)sy * (size_t)w->width * 4u);
+            for (int x = 0; x < frame.width; x++) {
+                int sx = src_x + (int)((int64_t)x * src_w / MIME_MAX(frame.width, 1));
+                sx = MIME_MIN(MIME_MAX(sx, 0), (int)w->width - 1);
+                dst[x] = src_row[sx];
+            }
+        }
+        all = true;
+    }
+    w->has_dirty = false;
+    pthread_mutex_unlock(&w->lock);
+    mime_wl_window_commit(w->window, &frame, all ? nullptr : &part);
 }
 
 /*
@@ -1671,8 +1481,6 @@ static void present_main(void *arg)
     if (w && w->shown) {
         content_sync(w);
         draw(w);
-        if (w->reap)
-            reap_layers(w);
     }
 }
 
@@ -1858,6 +1666,9 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
             }
         } else {
             mime_wl_window_hide(w->window);
+            pthread_mutex_lock(&w->lock);
+            release_unattached_gdi(w);
+            pthread_mutex_unlock(&w->lock);
         }
         w->shown = (cfg->flags & MIME_WIN_VISIBLE) != 0;
         mime_vk_window_hidden(w->id);
@@ -1883,6 +1694,9 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
         w->shown = true;
     } else if (w->shown) {
         mime_wl_window_hide(w->window);
+        pthread_mutex_lock(&w->lock);
+        release_unattached_gdi(w);
+        pthread_mutex_unlock(&w->lock);
         w->shown = false;
         /* the window that shows again is a new one to the compositor. */
         if (w->says_maximized)
@@ -2125,6 +1939,11 @@ static void destroy_main(void *arg)
     if (g_text_area_window == w->id)
         g_text_area_window = 0;
     pthread_mutex_lock(&w->lock);
+    release_unattached_gdi(w);
+    w->gdi_valid = false;
+    w->gdi_attached = false;
+    w->gdi_busy = nullptr;
+    w->gdi_slot = 0;
     free(w->pixels);
     w->pixels = nullptr;
     w->pixels_room = 0;
@@ -2180,20 +1999,105 @@ void mime_ui_window_icon(uint32_t id, const void *pixels, uint32_t width, uint32
     on_main(icon_main, icon);
 }
 
-/* copies the dirty part into the window's staging buffer; the main thread uploads it. */
+/* zero-copy SLOT_GDI present fast path, with staging-buffer fallback for surfaces outside SLOT_GDI. */
 void mime_ui_window_present(uint32_t id, const void *pixels, uint32_t width, uint32_t height, uint32_t stride,
                             MimeRect dirty)
 {
-    if (!g_video)
+    if (!pixels || !width || !height || stride < width * 4u)
         return;
+    void *gdi_base = nullptr;
+    size_t gdi_size = 0;
+    mime_wl_get_gdi_region(&gdi_base, &gdi_size);
+    bool in_gdi = false;
+    uint32_t gdi_offset = 0;
+    uint32_t gdi_slot = 0;
+    bool gdi_opaque = false;
+    volatile uint32_t *busy_word = nullptr;
+    if (gdi_base && gdi_size > MIME_GDI_HEADER_SIZE) {
+        uintptr_t base_addr = (uintptr_t)gdi_base;
+        uintptr_t ptr_addr = (uintptr_t)pixels;
+        uint64_t bytes = (uint64_t)(height - 1u) * (uint64_t)stride + (uint64_t)width * 4u;
+        if (ptr_addr >= base_addr + MIME_GDI_HEADER_SIZE && ptr_addr < base_addr + gdi_size &&
+            (uint64_t)(ptr_addr - base_addr) + bytes <= gdi_size) {
+            in_gdi = true;
+            gdi_offset = (uint32_t)(ptr_addr - base_addr);
+            if (gdi_offset >= MIME_GDI_HEADER_SIZE + 4096u) {
+                const volatile uint32_t *meta =
+                    (const volatile uint32_t *)(const void *)((const uint8_t *)gdi_base + gdi_offset - 4096u);
+                if (__atomic_load_n(&meta[0], __ATOMIC_ACQUIRE) == GDI_META_MAGIC) {
+                    uint32_t slot = __atomic_load_n(&meta[1], __ATOMIC_RELAXED);
+                    uint32_t flags = __atomic_load_n(&meta[2], __ATOMIC_RELAXED);
+                    if (slot > 0 && slot < MIME_GDI_MAX_SLOTS) {
+                        gdi_slot = slot;
+                        busy_word = ((volatile uint32_t *)gdi_base) + slot;
+                        gdi_opaque = (flags & GDI_META_OPAQUE) != 0;
+                    }
+                }
+            }
+        }
+    }
+    if (!g_video) {
+        if (busy_word)
+            __atomic_store_n(busy_word, 0u, __ATOMIC_RELEASE);
+        return;
+    }
     pthread_mutex_lock(&g_windows_lock);
     UiWindow *w = find_window(id);
     if (!w) {
         pthread_mutex_unlock(&g_windows_lock);
+        if (busy_word)
+            __atomic_store_n(busy_word, 0u, __ATOMIC_RELEASE);
         return;
     }
     pthread_mutex_lock(&w->lock);
     pthread_mutex_unlock(&g_windows_lock);
+    int32_t left = MIME_MAX(dirty.left, 0), top = MIME_MAX(dirty.top, 0);
+    int32_t right = MIME_MIN(dirty.right, (int32_t)width), bottom = MIME_MIN(dirty.bottom, (int32_t)height);
+    if (in_gdi) {
+        if (w->pixels) {
+            free(w->pixels);
+            w->pixels = nullptr;
+            w->pixels_room = 0;
+        }
+        if (w->gdi_valid && !w->gdi_attached && w->gdi_busy && w->gdi_busy != busy_word)
+            __atomic_store_n(w->gdi_busy, 0u, __ATOMIC_RELEASE);
+        bool changed = !w->gdi_valid || w->gdi_offset != gdi_offset || w->gdi_stride != stride ||
+                       w->width != width || w->height != height || w->gdi_opaque != gdi_opaque;
+        w->gdi_valid = true;
+        w->gdi_offset = gdi_offset;
+        w->gdi_stride = stride;
+        w->gdi_opaque = gdi_opaque;
+        w->gdi_slot = gdi_slot;
+        w->gdi_busy = busy_word;
+        w->gdi_attached = false;
+        w->width = width;
+        w->height = height;
+        if (busy_word)
+            __atomic_store_n(busy_word, 1u, __ATOMIC_RELEASE);
+        if (changed) {
+            w->gdi_full_damage = true;
+            w->dirty = (MimeRect){0, 0, (int32_t)width, (int32_t)height};
+            w->has_dirty = true;
+        } else if (left < right && top < bottom) {
+            if (w->has_dirty)
+                w->dirty = (MimeRect){MIME_MIN(w->dirty.left, left), MIME_MIN(w->dirty.top, top),
+                                      MIME_MAX(w->dirty.right, right), MIME_MAX(w->dirty.bottom, bottom)};
+            else
+                w->dirty = (MimeRect){left, top, right, bottom};
+            w->has_dirty = true;
+        }
+        bool queue = !w->present_queued;
+        w->present_queued = true;
+        pthread_mutex_unlock(&w->lock);
+        if (queue)
+            on_main(present_main, (void *)(uintptr_t)id);
+        return;
+    }
+    release_unattached_gdi(w);
+    w->gdi_valid = false;
+    w->gdi_attached = false;
+    w->gdi_busy = nullptr;
+    w->gdi_slot = 0;
     if (!w->pixels || w->width != width || w->height != height) {
         size_t need = (size_t)width * height * 4;
         if (!w->pixels || need > w->pixels_room || need < w->pixels_room / 2) {
@@ -2203,15 +2107,16 @@ void mime_ui_window_present(uint32_t id, const void *pixels, uint32_t width, uin
         }
         w->width = width;
         w->height = height;
-        dirty = (MimeRect){0, 0, (int32_t)width, (int32_t)height};
+        left = 0;
+        top = 0;
+        right = (int32_t)width;
+        bottom = (int32_t)height;
         w->has_dirty = false;
     }
     if (!w->pixels) {
         pthread_mutex_unlock(&w->lock);
         return;
     }
-    int32_t left = MIME_MAX(dirty.left, 0), top = MIME_MAX(dirty.top, 0);
-    int32_t right = MIME_MIN(dirty.right, (int32_t)width), bottom = MIME_MIN(dirty.bottom, (int32_t)height);
     for (int32_t y = top; y < bottom && left < right; y++)
         memcpy(w->pixels + ((size_t)y * width + (size_t)left) * 4,
                (const uint8_t *)pixels + (size_t)y * stride + (size_t)left * 4, (size_t)(right - left) * 4);
@@ -2223,12 +2128,6 @@ void mime_ui_window_present(uint32_t id, const void *pixels, uint32_t width, uin
             w->dirty = (MimeRect){left, top, right, bottom};
         w->has_dirty = true;
     }
-    /* these are the pixels a layer under the window waited for: its place lands with them, in one frame. */
-    for (int i = 0; i < MAX_VK_LAYERS; i++)
-        if (w->vk_layers[i].used && w->vk_layers[i].waits) {
-            w->vk_layers[i].shown = w->vk_layers[i].told;
-            w->vk_layers[i].waits = false;
-        }
     bool queue = !w->present_queued;
     w->present_queued = true;
     pthread_mutex_unlock(&w->lock);
@@ -2321,34 +2220,28 @@ static void commit_parent(UiWindow *w)
         mime_wl_window_commit_state(w->window);
 }
 
-/*
- * the layers over the window's own pixels from the back of the guest's paint order to the front, and the ones under
- * them from the front to the back.
- */
+/* stacks all Vulkan layers above the window surface from back of the guest's paint order to front. */
 static void restack_layers(UiWindow *w)
 {
     struct wl_surface *parent = parent_surface(w);
-    for (int under = 0; parent && under < 2; under++) {
-        struct wl_surface *next = parent;
-        bool done[MAX_VK_LAYERS] = {};
-        for (int n = 0; n < MAX_VK_LAYERS; n++) {
-            int best = -1;
-            for (int k = 0; k < MAX_VK_LAYERS; k++) {
-                const VkLayer *l = &w->vk_layers[k];
-                if (!l->used || !l->subsurface || done[k] || l->under != (under != 0))
-                    continue;
-                if (best < 0 || (under ? l->order > w->vk_layers[best].order : l->order < w->vk_layers[best].order))
-                    best = k;
-            }
-            if (best < 0)
-                break;
-            done[best] = true;
-            if (under)
-                wl_subsurface_place_below(w->vk_layers[best].subsurface, next);
-            else
-                wl_subsurface_place_above(w->vk_layers[best].subsurface, next);
-            next = w->vk_layers[best].surface;
+    if (!parent)
+        return;
+    struct wl_surface *next = parent;
+    bool done[MAX_VK_LAYERS] = {};
+    for (int n = 0; n < MAX_VK_LAYERS; n++) {
+        int best = -1;
+        for (int k = 0; k < MAX_VK_LAYERS; k++) {
+            const VkLayer *l = &w->vk_layers[k];
+            if (!l->used || !l->subsurface || done[k])
+                continue;
+            if (best < 0 || l->order < w->vk_layers[best].order)
+                best = k;
         }
+        if (best < 0)
+            break;
+        done[best] = true;
+        wl_subsurface_place_above(w->vk_layers[best].subsurface, next);
+        next = w->vk_layers[best].surface;
     }
 }
 
@@ -2394,89 +2287,6 @@ static void place_layer(UiWindow *w, VkLayer *l, MimeRect area, uint32_t order)
 }
 
 /*
- * the layers of children lie under a window that has pixels of its own to cut them with. one of the top level window
- * covers those pixels, and the layers of its children then lie over it.
- */
-static bool under_wanted(const UiWindow *w)
-{
-    if (!w->pixels || !w->window)
-        return false;
-    for (int i = 0; i < MAX_VK_LAYERS; i++)
-        if (w->vk_layers[i].used && w->vk_layers[i].top)
-            return false;
-    return true;
-}
-
-/*
- * a subsurface lies on whole surface coordinates, which are several screen pixels of the guest on a display that
- * is scaled: the count of them, or 1 where that is no whole number.
- */
-static int32_t layer_step(Fit fit)
-{
-    double s = 1.0 / fit.scale;
-    bool whole = s >= 1.5 && fabs(s - round(s)) < 1e-6 && fit.x == floor(fit.x) && fit.y == floor(fit.y);
-    return whole ? (int32_t)lround(s) : 1;
-}
-
-/* where the surface of a layer that shows from lo on starts: on a whole coordinate, inside what the window shows. */
-static int32_t layer_start(int32_t lo, int32_t base, int32_t edge, int32_t step)
-{
-    int32_t from = base + (lo - base) / step * step;
-    return from < edge ? from + step : from;
-}
-
-static bool layer_fits(const int32_t at[2], const LayerFrame *f, MimeRect vis)
-{
-    return at[0] >= vis.left && at[1] >= vis.top && at[0] + f->ext[0] <= vis.right && at[1] + f->ext[1] <= vis.bottom;
-}
-
-/*
- * moves a layer under the window or over it, with the window's lock. it shows again with its next frame, and keeps its
- * subsurface: the driver may wait for the display to take a frame, which one that is not on screen never does.
- */
-static void set_under(VkLayer *l, bool under)
-{
-    l->under = under;
-    l->framed = l->covered = (LayerFrame){};
-    l->framed_serial = 0;
-    l->cut[0] = l->cut[1] = l->cut_next[0] = l->cut_next[1] = 0;
-    l->dest[0] = l->dest[1] = 0;
-    l->waits = false;
-    l->place = (MimeRect){};
-    l->order = ~l->order;
-}
-
-/*
- * the layers under the window for the frame of it that is about to be drawn, with the window's lock: where each lies,
- * which is state of the window and lands with the frame, and the parts of the window to draw clear over them. a layer
- * shows through no further than the frame the display has of it reaches, so the window's own pixels show where its
- * frame is late, and the frame that comes next is no smaller than what is clear, see frame_under.
- */
-/* takes a rectangle out of a list of them, a piece that would not fit staying whole. returns the new count. */
-static int rect_cut(MimeRect *list, int count, int capacity, MimeRect out)
-{
-    for (int i = count - 1; i >= 0; i--) {
-        MimeRect r = list[i], in = rect_and(r, out);
-        if (rect_empty(in))
-            continue;
-        MimeRect parts[4] = {{r.left, r.top, r.right, in.top},
-                             {r.left, in.bottom, r.right, r.bottom},
-                             {r.left, in.top, in.left, in.bottom},
-                             {in.right, in.top, r.right, in.bottom}};
-        int made = 0;
-        for (int k = 0; k < 4; k++)
-            made += !rect_empty(parts[k]);
-        if (count - 1 + made > capacity)
-            continue;
-        list[i] = list[--count];
-        for (int k = 0; k < 4; k++)
-            if (!rect_empty(parts[k]))
-                list[count++] = parts[k];
-    }
-    return count;
-}
-
-/*
  * cuts the layers over the window where the frame of it that is about to be drawn ends, with the window's lock. the
  * surface of a layer is the driver's, and a commit of ours among those of a frame it hands over would end the
  * connection: the presenter holds the window's lock for as long as that takes, see mime_ui_vk_landing.
@@ -2507,10 +2317,57 @@ static bool layer_cut(const UiWindow *w, int32_t left, int32_t top, const int32_
     return want[0] != size[0] || want[1] != size[1];
 }
 
+/*
+ * sets wp_viewport source/destination for a Vulkan layer. when DMA-BUF dimensions (buf[0..1]) are known, strictly
+ * clamps source coordinates to <= buf so shrinking a window never triggers WP_VIEWPORT_ERROR_OUT_OF_BUFFER.
+ */
+static void apply_layer_viewport(struct wp_viewport *viewport, const int32_t size[2], const int32_t want[2], bool cut,
+                                 const int32_t pixels[2], const uint32_t buf[2], const uint32_t src[2])
+{
+    if (buf[0] > 0 && buf[1] > 0) {
+        double max_w = (double)buf[0], max_h = (double)buf[1];
+        double base_w = (src[0] > 0 && src[0] <= buf[0]) ? (double)src[0] : max_w;
+        double base_h = (src[1] > 0 && src[1] <= buf[1]) ? (double)src[1] : max_h;
+        if (cut) {
+            double sw = base_w * want[0] / size[0];
+            double sh = base_h * want[1] / size[1];
+            if (sw > max_w)
+                sw = max_w;
+            if (sh > max_h)
+                sh = max_h;
+            if (sw < 1.0 / 256.0)
+                sw = 1.0 / 256.0;
+            if (sh < 1.0 / 256.0)
+                sh = 1.0 / 256.0;
+            mime_wl_viewport_part(viewport, sw, sh, want[0], want[1]);
+        } else if (base_w < max_w || base_h < max_h) {
+            mime_wl_viewport_part(viewport, base_w, base_h, size[0], size[1]);
+        } else {
+            mime_wl_viewport_whole(viewport, size[0], size[1]);
+        }
+        return;
+    }
+    if (cut) {
+        double sw = (double)pixels[0] * want[0] / size[0];
+        double sh = (double)pixels[1] * want[1] / size[1];
+        if (sw > (double)pixels[0])
+            sw = (double)pixels[0];
+        if (sh > (double)pixels[1])
+            sh = (double)pixels[1];
+        if (sw < 1.0 / 256.0)
+            sw = 1.0 / 256.0;
+        if (sh < 1.0 / 256.0)
+            sh = 1.0 / 256.0;
+        mime_wl_viewport_part(viewport, sw, sh, want[0], want[1]);
+    } else {
+        mime_wl_viewport_whole(viewport, size[0], size[1]);
+    }
+}
+
 static bool layer_cuts(const VkLayer *l)
 {
-    return !l->under && !l->gone && l->subsurface && l->viewport && l->have_size[0] > 0 && l->have_size[1] > 0 &&
-           l->have_pixels[0] > 0 && l->have_pixels[1] > 0;
+    return l->subsurface && l->viewport && l->have_size[0] > 0 && l->have_size[1] > 0 &&
+           ((l->have_buf[0] > 0 && l->have_buf[1] > 0) || (l->have_pixels[0] > 0 && l->have_pixels[1] > 0));
 }
 
 static void cut_layers(UiWindow *w)
@@ -2520,138 +2377,16 @@ static void cut_layers(UiWindow *w)
         if (!l->used || !layer_cuts(l))
             continue;
         int32_t want[2], now[2];
-        bool whole = !layer_cut(w, l->have_at[0], l->have_at[1], l->have_size, want);
+        bool cut = layer_cut(w, l->have_at[0], l->have_at[1], l->have_size, want);
         for (int k = 0; k < 2; k++)
             now[k] = l->cut_size[0] ? l->cut_size[k] : l->have_size[k];
         if (want[0] == now[0] && want[1] == now[1])
             continue;
-        if (whole) {
-            mime_wl_viewport_whole(l->viewport, want[0], want[1]);
-            l->cut_size[0] = l->cut_size[1] = 0;
-        } else {
-            mime_wl_viewport_part(l->viewport, (double)l->have_pixels[0] * want[0] / l->have_size[0],
-                                  (double)l->have_pixels[1] * want[1] / l->have_size[1], want[0], want[1]);
-            memcpy(l->cut_size, want, sizeof(want));
-        }
+        apply_layer_viewport(l->viewport, l->have_size, want, cut, l->have_pixels, l->have_buf, l->have_src);
+        l->cut_size[0] = cut ? want[0] : 0;
+        l->cut_size[1] = cut ? want[1] : 0;
         wl_surface_commit(l->surface);
     }
-}
-
-static int settle_layers(UiWindow *w, MimeRect *holes, bool *again)
-{
-    bool under = under_wanted(w), restack = false;
-    int count = 0;
-    MimeRect vis = visible_part(&w->config), host = host_part(&w->config);
-    Fit fit = window_fit(w);
-    uint64_t now = now_ms();
-    struct wl_surface *parent = parent_surface(w);
-    for (int i = 0; i < MAX_VK_LAYERS; i++) {
-        VkLayer *l = &w->vk_layers[i];
-        if (!l->used || l->top)
-            continue;
-        if (l->under != under) {
-            set_under(l, under);
-            restack = true;
-        }
-        if (!l->under)
-            continue;
-        /* the pixels a place waited for never came. */
-        if (l->waits && now - l->told_ms + 5 >= REDRAW_MS) {
-            l->shown = l->told;
-            l->waits = false;
-        }
-        const LayerFrame *c = &l->covered;
-        bool has = l->shown.set && c->ext[0] > 0 && c->ext[1] > 0, showing = !rect_empty(l->shown.visible);
-        if (has) {
-            /*
-             * where the frame the display has puts its image over the client area. a surface that would reach out of
-             * the window there stays where it is: nothing covers it past the window, and its next frame fits.
-             */
-            int32_t want[2] = {l->shown.client.left - c->off[0], l->shown.client.top - c->off[1]};
-            if (!l->subsurface || layer_fits(want, c, vis) || !layer_fits(l->at, c, vis))
-                memcpy(l->at, want, sizeof(want));
-        }
-        /* one that shows nothing is unmapped once the frame that closed the window over it is on screen for sure. */
-        bool closed = !showing && l->shown.set && !l->cut[0] && now - l->closed_ms >= REDRAW_MS;
-        bool fresh = false;
-        if (l->subsurface && closed) {
-            drop_subsurface(l);
-        } else if (!l->subsurface && showing && has && parent && layer_fits(l->at, c, vis)) {
-            l->subsurface = wl_subcompositor_get_subsurface(mime_wl_subcompositor(), l->surface, parent);
-            if (l->subsurface)
-                wl_subsurface_set_desync(l->subsurface);
-            fresh = restack = l->subsurface != nullptr;
-        }
-        MimeRect hole = {};
-        if (l->subsurface) {
-            int32_t x = (int32_t)lround(fit.x + (l->at[0] - host.left) * fit.scale);
-            int32_t y = (int32_t)lround(fit.y + (l->at[1] - host.top) * fit.scale);
-            if (fresh || x != l->place.left || y != l->place.top)
-                wl_subsurface_set_position(l->subsurface, x, y);
-            l->place = (MimeRect){x, y, x + l->dest[0], y + l->dest[1]};
-            if (l->shown.set && l->order != l->shown.order) {
-                l->order = l->shown.order;
-                restack = true;
-            }
-            if (has)
-                hole = rect_and(rect_and(l->shown.visible, vis),
-                                (MimeRect){l->at[0] + MIME_MAX(c->lit[0], l->framed.lit[0]),
-                                           l->at[1] + MIME_MAX(c->lit[1], l->framed.lit[1]),
-                                           l->at[0] + MIME_MIN(c->reach[0], l->framed.reach[0]),
-                                           l->at[1] + MIME_MIN(c->reach[1], l->framed.reach[1])});
-        }
-        bool open = !rect_empty(hole);
-        if (l->cut[0] && !open)
-            l->closed_ms = now;
-        l->cut_next[0] = open ? hole.right - l->at[0] : 0;
-        l->cut_next[1] = open ? hole.bottom - l->at[1] : 0;
-        l->cut[0] = MIME_MAX(l->cut[0], l->cut_next[0]);
-        l->cut[1] = MIME_MAX(l->cut[1], l->cut_next[1]);
-        if (open && count < MAX_HOLES) {
-            /* the window stays closed where another window of the guest covers the layer. */
-            int first = count;
-            holes[count++] = hole;
-            for (uint32_t h = 0; h < l->shown.hidden_count; h++)
-                count = first + rect_cut(holes + first, count - first, MAX_HOLES - first, l->shown.hidden[h]);
-        }
-        if (l->gone && !l->subsurface)
-            w->reap = true;
-        else if (l->waits || l->gone || (l->subsurface && !showing && l->shown.set))
-            *again = true;
-    }
-    if (restack)
-        restack_layers(w);
-    return count;
-}
-
-/* the frame of the window that was drawn is the one that shows from now on. */
-static void layers_drawn(UiWindow *w)
-{
-    pthread_mutex_lock(&w->lock);
-    for (int i = 0; i < MAX_VK_LAYERS; i++) {
-        VkLayer *l = &w->vk_layers[i];
-        if (l->used && l->under)
-            memcpy(l->cut, l->cut_next, sizeof(l->cut));
-    }
-    pthread_mutex_unlock(&w->lock);
-}
-
-/* the layers whose presenter left and that have nothing on screen left go. */
-static void reap_layers(UiWindow *w)
-{
-    pthread_mutex_lock(&g_windows_lock);
-    w->reap = false;
-    bool any = false;
-    for (int i = 0; i < MAX_VK_LAYERS; i++) {
-        VkLayer *l = &w->vk_layers[i];
-        if (l->used && l->gone && !l->subsurface) {
-            destroy_layer(w, l);
-            any = true;
-        }
-    }
-    if (any && w->vk && !has_layers(w))
-        w->vk = false;
-    pthread_mutex_unlock(&g_windows_lock);
 }
 
 static VkLayer *make_layer(UiWindow *w, struct wl_surface *parent, uint32_t source, MimeRect area, uint32_t order)
@@ -2676,31 +2411,11 @@ static VkLayer *make_layer(UiWindow *w, struct wl_surface *parent, uint32_t sour
     wl_surface_set_input_region(surface, empty);
     wl_region_destroy(empty);
     pthread_mutex_lock(&w->lock);
-    *l = (VkLayer){.used = true, .source = source, .surface = surface, .subsurface = subsurface, .top = !order};
+    *l = (VkLayer){.used = true, .source = source, .surface = surface, .subsurface = subsurface, .order = ~order};
     l->viewport = mime_wl_viewport(l->surface);
     wl_surface_commit(l->surface);
-    l->under = !l->top && under_wanted(w);
-    l->order = l->under ? order : ~order;
-    if (l->under) {
-        /* it starts where it will show, under pixels of the window that are not clear yet. */
-        MimeRect vis = visible_part(&w->config), host = host_part(&w->config);
-        MimeRect r = rect_and(physical_rect(w, area), vis);
-        Fit fit = window_fit(w);
-        int32_t step = layer_step(fit);
-        l->at[0] = layer_start(rect_empty(r) ? vis.left : r.left, host.left, vis.left, step);
-        l->at[1] = layer_start(rect_empty(r) ? vis.top : r.top, host.top, vis.top, step);
-        int32_t x = (int32_t)lround(fit.x + (l->at[0] - host.left) * fit.scale);
-        int32_t y = (int32_t)lround(fit.y + (l->at[1] - host.top) * fit.scale);
-        wl_subsurface_set_position(l->subsurface, x, y);
-        l->place = (MimeRect){x, y, x, y};
-    }
     pthread_mutex_unlock(&w->lock);
-    if (l->under) {
-        restack_layers(w);
-        commit_parent(w);
-    } else {
-        place_layer(w, l, area, order);
-    }
+    place_layer(w, l, area, order);
     return l;
 }
 
@@ -2866,18 +2581,10 @@ static void attach_main(void *arg)
             VkLayer *layer = nullptr;
             if (parent && mime_wl_subcompositor() &&
                 ((layer = find_layer(w, a->source)) || (layer = make_layer(w, parent, a->source, a->area, a->order)))) {
-                /* one that was about to go shows again with the first frame of its new presenter. */
-                pthread_mutex_lock(&w->lock);
-                if (layer->gone) {
-                    layer->gone = false;
-                    layer->framed = layer->covered = (LayerFrame){};
-                    layer->framed_serial = 0;
-                    layer->dest[0] = layer->dest[1] = 0;
-                }
-                pthread_mutex_unlock(&w->lock);
                 layer->users++;
                 a->native.display = mime_wl_display();
                 a->native.surface = layer->surface;
+                a->native.viewport = layer->viewport;
                 a->native.subsurface = true;
                 a->ok = true;
             }
@@ -2955,42 +2662,18 @@ static void detach_main(void *arg)
             free(d);
             return;
         }
-        /*
-         * a layer under the window goes once a frame of the window that is closed over it is on screen, or the desktop
-         * would show through the window meanwhile.
-         */
-        bool later = layer && layer->under && layer->subsurface && w->shown && w->window && w->pixels &&
-                     mime_wl_window_attached(w->window) &&
-                     !w->bogus_size;
-        if (later) {
-            pthread_mutex_lock(&w->lock);
-            layer->users = 0;
-            layer->gone = true;
-            layer->waits = false;
-            layer->told.set = layer->shown.set = true;
-            layer->told.visible = layer->shown.visible = (MimeRect){};
-            pthread_mutex_unlock(&w->lock);
-        } else if (layer) {
+        if (layer)
             destroy_layer(w, layer);
-        }
-        /* the window stays under the presenters while a layer is left. */
-        if (later) {
-        } else if (!has_layers(w)) {
+        if (!has_layers(w)) {
             w->vk = false;
-            pthread_mutex_lock(&w->lock);
-            w->dirty = (MimeRect){0, 0, (int32_t)w->width, (int32_t)w->height};
-            w->has_dirty = w->pixels != nullptr;
-            pthread_mutex_unlock(&w->lock);
+            mark_dirty(w);
         } else {
             restack_layers(w);
         }
     }
     pthread_mutex_unlock(&g_windows_lock);
-    if (w && w->shown) {
+    if (w && w->shown)
         draw(w);
-        if (w->reap)
-            reap_layers(w);
-    }
     free(d);
 }
 
@@ -3014,128 +2697,10 @@ static void place_main(void *arg)
     pthread_mutex_lock(&g_windows_lock);
     UiWindow *w = find_window(p->id);
     VkLayer *layer = w && w->vk ? find_layer(w, p->source) : nullptr;
-    if (layer && !layer->under)
+    if (layer)
         place_layer(w, layer, p->area, p->order);
     pthread_mutex_unlock(&g_windows_lock);
     free(p);
-}
-
-/*
- * takes a place the guest told for a layer under its window, with the window's lock, and returns whether the window
- * is to be drawn for it. a place that says the pixels of the window follow lands with them, see
- * mime_ui_window_present: the guest tells of a child that changed size right before the pixels it painted around it.
- */
-static bool tell_layer(UiWindow *w, VkLayer *l, const MimeUiPlace *place)
-{
-    LayerPlace p = {.set = true,
-                    .client = physical_rect(w, place->client),
-                    .visible = physical_rect(w, place->visible),
-                    .order = place->order,
-                    .stamp = place->stamp};
-    if (rect_empty(p.visible))
-        p.visible = (MimeRect){};
-    /* only a notice tells what is covered. a frame keeps what the last one told, and so does a notice older than it. */
-    const LayerPlace *t = &l->told;
-    bool covers = place->hidden && (!t->hidden_stamp || !p.stamp || (int32_t)(p.stamp - t->hidden_stamp) >= 0);
-    if (covers) {
-        p.hidden_stamp = p.stamp;
-        p.hidden_count = MIME_MIN(place->hidden_count, MIME_LAYER_HIDDEN_MAX);
-        for (uint32_t i = 0; i < p.hidden_count; i++)
-            p.hidden[i] = physical_rect(w, place->hidden[i]);
-    } else {
-        p.hidden_stamp = t->hidden_stamp;
-        p.hidden_count = t->hidden_count;
-        memcpy(p.hidden, t->hidden, sizeof(p.hidden));
-    }
-    bool hides = p.hidden_count == t->hidden_count && !memcmp(p.hidden, t->hidden, p.hidden_count * sizeof(MimeRect));
-    /* a frame comes with the place its window had when the guest made it, which a notice may have overtaken. */
-    if (l->told.set && p.stamp && l->told.stamp && (int32_t)(p.stamp - l->told.stamp) < 0) {
-        if (hides)
-            return false;
-        /* the notice a frame overtook still tells what is covered. */
-        LayerPlace *to[2] = {&l->told, l->waits ? nullptr : &l->shown};
-        for (int i = 0; i < 2; i++) {
-            if (!to[i])
-                continue;
-            to[i]->hidden_stamp = p.hidden_stamp;
-            to[i]->hidden_count = p.hidden_count;
-            memcpy(to[i]->hidden, p.hidden, sizeof(p.hidden));
-        }
-        return !l->waits;
-    }
-    bool same = l->told.set && !memcmp(&p.client, &l->told.client, sizeof(p.client)) &&
-                !memcmp(&p.visible, &l->told.visible, sizeof(p.visible)) && p.order == l->told.order && hides;
-    l->told = p;
-    if (same)
-        return false;
-    if (place->follows && !l->waits) {
-        l->waits = true;
-        l->told_ms = now_ms();
-    }
-    if (l->waits)
-        return false;
-    l->shown = p;
-    return true;
-}
-
-/*
- * sizes the next frame of a layer under its window, with the window's lock. the surface takes the client area and
- * what the window shows of the layer past it, inside the window. it starts where that starts, and the image lies in
- * it where the client area is, at its own size: a frame that is late for a change of size is cut or shows its edge
- * past its end, where Windows leaves the pixels of the frame before. the surface is no smaller than what a frame of
- * the window that may be on screen is clear over, or the desktop would show through. one that would reach out of the
- * window from where it is to start keeps its start, the image moving inside it instead.
- */
-static void frame_under(UiWindow *w, VkLayer *l, MimeRect image, Fit fit, double density, MimeUiFrame *frame)
-{
-    MimeRect vis = visible_part(&w->config), host = host_part(&w->config);
-    const LayerPlace *p = &l->told;
-    frame->client = image;
-    frame->area = (MimeRect){};
-    frame->pixel_width = frame->pixel_height = 0;
-    if (rect_empty(p->visible))
-        return;
-    MimeRect want = rect_and((MimeRect){MIME_MIN(p->client.left, p->visible.left), MIME_MIN(p->client.top, p->visible.top),
-                                        MIME_MAX(p->client.right, p->visible.right),
-                                        MIME_MAX(p->client.bottom, p->visible.bottom)},
-                             vis);
-    if (rect_empty(want))
-        return;
-    int32_t step = layer_step(fit), start[2];
-    bool placed = l->subsurface != nullptr;
-    LayerFrame f = {};
-    for (int i = 0; i < 2; i++) {
-        int32_t lo = i ? want.top : want.left, hi = i ? want.bottom : want.right;
-        int32_t edge = i ? vis.top : vis.left, end = i ? vis.bottom : vis.right, base = i ? host.top : host.left;
-        int32_t at = l->at[i], cut = placed ? l->cut[i] : 0;
-        int32_t from = layer_start(lo, base, edge, step);
-        int32_t size = MIME_MAX(hi - from, cut);
-        if (placed && from > at && from + size > end) {
-            from = at;
-            size = MIME_MAX(hi - from, cut);
-        }
-        size = (size + step - 1) / step * step;
-        size = MIME_MIN(size, (end - (placed ? MIME_MAX(from, at) : from)) / step * step);
-        if (size <= 0 || hi <= from)
-            return;
-        start[i] = from;
-        f.ext[i] = size;
-        f.reach[i] = MIME_MIN(hi - from, size);
-        f.off[i] = (i ? image.top : image.left) - from;
-        f.lit[i] = MIME_MAX(lo - from, 0);
-    }
-    frame->opaque = want;
-    int32_t width = MIME_MAX((int32_t)lround(f.ext[0] * fit.scale), 1), height = MIME_MAX((int32_t)lround(f.ext[1] * fit.scale), 1);
-    frame->area = (MimeRect){start[0], start[1], start[0] + f.ext[0], start[1] + f.ext[1]};
-    frame->pixel_width = (uint32_t)MIME_MAX(lround(width * density), 1);
-    frame->pixel_height = (uint32_t)MIME_MAX(lround(height * density), 1);
-    /* the size the display shows the buffer at is state of the surface, and lands with the buffer of that size. */
-    if (l->viewport && (width != l->dest[0] || height != l->dest[1]))
-        mime_wl_viewport_size(l->viewport, width, height);
-    l->dest[0] = width;
-    l->dest[1] = height;
-    l->framed = f;
-    l->framed_serial = frame->serial;
 }
 
 /* the area of a layer over the window: what shows of it. */
@@ -3146,6 +2711,7 @@ static MimeRect area_over(const MimeUiPlace *place)
 
 bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, MimeRect image, MimeUiFrame *frame)
 {
+    (void)image;
     pthread_mutex_lock(&g_windows_lock);
     UiWindow *w = find_window(id);
     if (!w || !w->vk) {
@@ -3163,46 +2729,37 @@ bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, Mi
     frame->scale = fit.scale * density;
     frame->origin_x = fit.x * density;
     frame->origin_y = fit.y * density;
-    frame->surface_width = w->pixels ? w->width : 0;
-    frame->surface_height = w->pixels ? w->height : 0;
+    frame->surface_width = (w->gdi_valid || w->pixels) ? w->width : 0;
+    frame->surface_height = (w->gdi_valid || w->pixels) ? w->height : 0;
     frame->shown = w->shown && !(w->config.flags & MIME_WIN_MINIMIZED);
     frame->subsurface = true;
     MimeRect area = area_over(place);
     frame->client = physical_rect(w, place->client);
     frame->area = physical_rect(w, area);
-    bool moved = false, redraw = false;
-    if (frame->subsurface) {
-        VkLayer *layer = find_layer(w, source);
-        if (!layer || layer->gone) {
-            pthread_mutex_unlock(&w->lock);
-            return false;
-        }
-        frame->serial = ++layer->frames;
-        if (layer->under) {
-            redraw = tell_layer(w, layer, place) && !w->present_queued;
-            if (redraw)
-                w->present_queued = true;
-            frame_under(w, layer, physical_rect(w, image), fit, density, frame);
-        } else {
-            /* the layer's area at the window's density. */
-            MimeRect r = client_in_window(w, area);
-            frame->pixel_width = (uint32_t)MIME_MAX(lround((r.right - r.left) * density), 0);
-            frame->pixel_height = (uint32_t)MIME_MAX(lround((r.bottom - r.top) * density), 0);
-            moved = memcmp(&r, &layer->place, sizeof(r)) != 0 || layer->order != place->order;
-            /* the size the display shows the buffer at is state of the surface, and lands with the buffer. */
-            if (layer->viewport && frame->pixel_width && frame->pixel_height) {
-                layer->next_at[0] = r.left;
-                layer->next_at[1] = r.top;
-                layer->next_size[0] = r.right - r.left;
-                layer->next_size[1] = r.bottom - r.top;
-                layer->next_pixels[0] = (int32_t)frame->pixel_width;
-                layer->next_pixels[1] = (int32_t)frame->pixel_height;
-                frame->landing = w;
-            }
-        }
-    } else {
-        frame->pixel_width = w->pixel_width;
-        frame->pixel_height = w->pixel_height;
+    VkLayer *layer = find_layer(w, source);
+    if (!layer) {
+        pthread_mutex_unlock(&w->lock);
+        return false;
+    }
+    frame->serial = ++layer->frames;
+    /* the layer's area at the window's density. */
+    MimeRect r = client_in_window(w, area);
+    frame->pixel_width = (uint32_t)MIME_MAX(lround((r.right - r.left) * density), 0);
+    frame->pixel_height = (uint32_t)MIME_MAX(lround((r.bottom - r.top) * density), 0);
+    bool moved = memcmp(&r, &layer->place, sizeof(r)) != 0 || layer->order != place->order;
+    /* the size the display shows the buffer at is state of the surface, and lands with the buffer. */
+    if (layer->viewport && frame->pixel_width && frame->pixel_height && r.right > r.left && r.bottom > r.top) {
+        layer->next_at[0] = r.left;
+        layer->next_at[1] = r.top;
+        layer->next_size[0] = r.right - r.left;
+        layer->next_size[1] = r.bottom - r.top;
+        layer->next_pixels[0] = (int32_t)frame->pixel_width;
+        layer->next_pixels[1] = (int32_t)frame->pixel_height;
+        layer->next_buf[0] = place->buf_width;
+        layer->next_buf[1] = place->buf_height;
+        layer->next_src[0] = place->src_width;
+        layer->next_src[1] = place->src_height;
+        frame->landing = w;
     }
     pthread_mutex_unlock(&w->lock);
     if (moved) {
@@ -3212,8 +2769,6 @@ bool mime_ui_vk_frame(uint32_t id, uint32_t source, const MimeUiPlace *place, Mi
             on_main(place_main, p);
         }
     }
-    if (redraw)
-        on_main(present_main, (void *)(uintptr_t)id);
     return true;
 }
 
@@ -3231,14 +2786,14 @@ void mime_ui_vk_place(uint32_t id, uint32_t source, const MimeUiPlace *place)
     pthread_mutex_unlock(&g_windows_lock);
     VkLayer *l = find_layer(w, source);
     MimeRect area = area_over(place);
-    bool moved = false, redraw = false, wait = false;
-    if (l && l->under && !l->gone) {
-        bool waited = l->waits;
-        redraw = tell_layer(w, l, place) && !w->present_queued;
-        if (redraw)
-            w->present_queued = true;
-        wait = l->waits && !waited;
-    } else if (l && !l->gone) {
+    bool moved = false;
+    if (l) {
+        if (place->buf_width > 0 && place->buf_height > 0) {
+            l->next_buf[0] = place->buf_width;
+            l->next_buf[1] = place->buf_height;
+            l->next_src[0] = place->src_width;
+            l->next_src[1] = place->src_height;
+        }
         MimeRect r = client_in_window(w, area);
         moved = memcmp(&r, &l->place, sizeof(r)) != 0 || l->order != place->order;
     }
@@ -3250,11 +2805,6 @@ void mime_ui_vk_place(uint32_t id, uint32_t source, const MimeUiPlace *place)
             on_main(place_main, p);
         }
     }
-    if (redraw)
-        on_main(present_main, (void *)(uintptr_t)id);
-    /* should the pixels that were said to follow not come. */
-    if (wait)
-        mime_wl_timer(REDRAW_MS, present_main, (void *)(uintptr_t)id);
 }
 
 /*
@@ -3268,20 +2818,18 @@ bool mime_ui_vk_landing(const MimeUiFrame *frame, uint32_t source)
         return false;
     pthread_mutex_lock(&w->lock);
     VkLayer *l = w->vk ? find_layer(w, source) : nullptr;
-    if (!l || l->under || l->gone || !l->viewport || frame->serial != l->frames) {
+    if (!l || !l->viewport || frame->serial != l->frames) {
         pthread_mutex_unlock(&w->lock);
         return false;
     }
     int32_t want[2];
     bool cut = layer_cut(w, l->next_at[0], l->next_at[1], l->next_size, want);
-    if (cut)
-        mime_wl_viewport_part(l->viewport, (double)l->next_pixels[0] * want[0] / l->next_size[0],
-                              (double)l->next_pixels[1] * want[1] / l->next_size[1], want[0], want[1]);
-    else
-        mime_wl_viewport_whole(l->viewport, l->next_size[0], l->next_size[1]);
+    apply_layer_viewport(l->viewport, l->next_size, want, cut, l->next_pixels, l->next_buf, l->next_src);
     memcpy(l->have_at, l->next_at, sizeof(l->have_at));
     memcpy(l->have_size, l->next_size, sizeof(l->have_size));
     memcpy(l->have_pixels, l->next_pixels, sizeof(l->have_pixels));
+    memcpy(l->have_buf, l->next_buf, sizeof(l->have_buf));
+    memcpy(l->have_src, l->next_src, sizeof(l->have_src));
     l->cut_size[0] = cut ? want[0] : 0;
     l->cut_size[1] = cut ? want[1] : 0;
     return true;
@@ -3295,30 +2843,10 @@ void mime_ui_vk_landed(const MimeUiFrame *frame)
 
 void mime_ui_vk_shown(uint32_t id, uint32_t source, uint32_t serial, bool shown)
 {
-    pthread_mutex_lock(&g_windows_lock);
-    UiWindow *w = find_window(id);
-    if (!w) {
-        pthread_mutex_unlock(&g_windows_lock);
-        return;
-    }
-    pthread_mutex_lock(&w->lock);
-    pthread_mutex_unlock(&g_windows_lock);
-    VkLayer *l = w->vk ? find_layer(w, source) : nullptr;
-    bool redraw = false;
-    if (l && l->under && serial == l->framed_serial) {
-        if (!shown) {
-            l->framed = l->covered;
-        } else if (memcmp(&l->covered, &l->framed, sizeof(l->covered))) {
-            /* the window is clear over what the layer newly covers, and the layer moves to where this frame goes. */
-            l->covered = l->framed;
-            redraw = !w->present_queued;
-            if (redraw)
-                w->present_queued = true;
-        }
-    }
-    pthread_mutex_unlock(&w->lock);
-    if (redraw)
-        on_main(present_main, (void *)(uintptr_t)id);
+    (void)id;
+    (void)source;
+    (void)serial;
+    (void)shown;
 }
 
 /* a window always presents through layers here, so none draws the frame of its window itself. */
@@ -3464,7 +2992,7 @@ static void regrade_main(void *arg)
 {
     for (int i = 0; i < MAX_WINDOWS; i++) {
         UiWindow *w = &g_windows[i];
-        if (!w->used || !w->window || !w->pixels || !w->shown)
+        if (!w->used || !w->window || (!w->gdi_valid && !w->pixels) || !w->shown)
             continue;
         mark_dirty(w);
         draw(w);

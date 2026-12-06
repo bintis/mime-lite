@@ -51,20 +51,75 @@ SURFACE *LayerPrepare(WND *w, const RECT *dirty)
             PaintRetireSurface(w->Present);
             w->Present = nullptr;
         }
+        if (!s)
+            return nullptr;
+        BOOLEAN opaque = !(w->ExStyle & WS_EX_LAYERED) && !w->Shape && !FrameComposesAlpha(w) &&
+                         (!s->Unpainted || RgnIsEmpty(s->Unpainted)) && (s->Flags & SURF_DEVICE) != 0;
+        /* if the Wayland compositor is still scanning out s, present from a free SLOT_GDI backbuffer to avoid tearing. */
+        if (s->GdiSlot && SurfaceGdiBusy(s)) {
+            SURFACE *back = w->PresentBack;
+            if (back && (back->Width != s->Width || back->Height != s->Height || SurfaceGdiBusy(back))) {
+                PaintRetireSurface(back);
+                w->PresentBack = back = nullptr;
+            }
+            if (!back) {
+                back = SurfaceCreate(s->Width, s->Height, 32, SURF_CONTIGUOUS | SURF_TOPDOWN);
+                w->PresentBack = back;
+            }
+            if (back) {
+                if (back->Stride == s->Stride) {
+                    memcpy(back->Bits, s->Bits, (SIZE_T)s->Stride * (SIZE_T)s->Height);
+                } else {
+                    for (LONG y = 0; y < s->Height; y++)
+                        memcpy(back->Bits + (LONG_PTR)y * back->Stride, s->Bits + (LONG_PTR)y * s->Stride,
+                               (SIZE_T)s->Width * 4);
+                }
+                SurfaceGdiSetOpaque(back, opaque);
+                SurfaceGdiMarkBusy(back);
+                return back;
+            }
+        }
+        SurfaceGdiSetOpaque(s, opaque);
+        SurfaceGdiMarkBusy(s);
         return s;
     }
-    if (!w->Present || w->Present->Width != s->Width || w->Present->Height != s->Height) {
+    if (w->Present && (w->Present->Width != s->Width || w->Present->Height != s->Height)) {
+        PaintRetireSurface(w->Present);
+        w->Present = nullptr;
+    }
+    if (w->Present && SurfaceGdiBusy(w->Present)) {
+        /* swap to a free backbuffer before overwriting pixels so compositor scanout never tears. */
+        SURFACE *old_front = w->Present;
+        SURFACE *next = w->PresentBack;
+        w->PresentBack = nullptr;
+        if (next && (next->Width != s->Width || next->Height != s->Height || SurfaceGdiBusy(next))) {
+            PaintRetireSurface(next);
+            next = nullptr;
+        }
+        if (!next)
+            next = SurfaceCreate(s->Width, s->Height, 32, SURF_CONTIGUOUS | SURF_TOPDOWN);
+        if (next) {
+            w->Present = next;
+            w->PresentBack = old_front;
+            dirty = nullptr;
+        }
+    }
+    if (!w->Present) {
         SURFACE *p = SurfaceCreate(s->Width, s->Height, 32, SURF_CONTIGUOUS | SURF_TOPDOWN);
-        if (!p)
+        if (!p) {
+            SurfaceGdiSetOpaque(s, FALSE);
+            SurfaceGdiMarkBusy(s);
             return s;
-        if (w->Present)
-            PaintRetireSurface(w->Present);
+        }
         w->Present = p;
         dirty = nullptr;
     }
     RECT bounds = {0, 0, s->Width, s->Height}, r = bounds;
-    if (dirty && !RectIntersect(&r, dirty, &bounds))
+    if (dirty && !RectIntersect(&r, dirty, &bounds)) {
+        SurfaceGdiSetOpaque(w->Present, FALSE);
+        SurfaceGdiMarkBusy(w->Present);
         return w->Present;
+    }
     BOOLEAN layered = (w->LayerFlags & (LWA_ALPHA | LWA_COLORKEY)) && !(w->LayerFlags & MIME_LAYER_UPDATE);
     ULONG alpha = layered && (w->LayerFlags & LWA_ALPHA) ? w->LayerAlpha : 255;
     BOOLEAN keyed = layered && (w->LayerFlags & LWA_COLORKEY);
@@ -101,6 +156,8 @@ SURFACE *LayerPrepare(WND *w, const RECT *dirty)
         }
         RgnFree(&outside);
     }
+    SurfaceGdiSetOpaque(w->Present, FALSE);
+    SurfaceGdiMarkBusy(w->Present);
     return w->Present;
 }
 
@@ -109,6 +166,10 @@ void LayerWindowDestroyed(WND *w)
     if (w->Present) {
         PaintRetireSurface(w->Present);
         w->Present = nullptr;
+    }
+    if (w->PresentBack) {
+        PaintRetireSurface(w->PresentBack);
+        w->PresentBack = nullptr;
     }
     if (w->Shape) {
         RgnFree(w->Shape);
@@ -146,6 +207,10 @@ void LayerStyleChanged(WND *w)
     if (w->Present) {
         PaintRetireSurface(w->Present);
         w->Present = nullptr;
+    }
+    if (w->PresentBack) {
+        PaintRetireSurface(w->PresentBack);
+        w->PresentBack = nullptr;
     }
     WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -296,6 +361,30 @@ BOOL NTAPI NtUserUpdateLayeredWindow(HWND hwnd, HDC hdst, POINT *user_dst_pos, S
                 if (!RectIntersect(&clipped, &area, &dirty))
                     clipped = (RECT){0, 0, 0, 0};
                 area = clipped;
+            }
+            /* ping-pong double-buffer when the compositor is still scanning out w->Surface. */
+            if (SurfaceGdiBusy(w->Surface) && !w->Surface->Header.SelectCount) {
+                SURFACE *old = w->Surface;
+                SURFACE *next = w->PresentBack;
+                w->PresentBack = nullptr;
+                if (next && (next->Width != old->Width || next->Height != old->Height || SurfaceGdiBusy(next))) {
+                    PaintRetireSurface(next);
+                    next = nullptr;
+                }
+                if (!next)
+                    next = SurfaceCreate(old->Width, old->Height, 32,
+                                         (old->Flags & SURF_DEVICE) | SURF_CONTIGUOUS | SURF_TOPDOWN);
+                if (next) {
+                    BOOLEAN partial = area.left > 0 || area.top > 0 || area.right < old->Width ||
+                                      area.bottom < old->Height;
+                    if (partial)
+                        memcpy(next->Bits, old->Bits, (SIZE_T)old->Stride * (SIZE_T)old->Height);
+                    SurfaceSetDirty(old, &(RECT){0, 0, 0, 0});
+                    old->Window = nullptr;
+                    next->Window = w;
+                    w->Surface = next;
+                    w->PresentBack = old;
+                }
             }
             copy_layer(w, src, src_pos, &area, key, user_blend ? &blend : nullptr, flags);
             SurfaceMarkDirty(w->Surface, &area);

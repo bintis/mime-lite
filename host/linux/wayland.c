@@ -1,5 +1,6 @@
 #include "wayland.h"
 
+#include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -22,8 +23,11 @@
 #include "cursor-shape-v1.h"
 #include "ext-background-effect-v1.h"
 #include "fractional-scale-v1.h"
+#include "linux-dmabuf-v1.h"
+#include "linux-drm-syncobj-v1.h"
 #include "pointer-constraints-unstable-v1.h"
 #include "relative-pointer-unstable-v1.h"
+#include "tearing-control-v1.h"
 #include "text-input-unstable-v3.h"
 #include "viewporter.h"
 #include "xdg-output-unstable-v1.h"
@@ -49,6 +53,30 @@ typedef struct Buffer {
     bool busy, whole;
     MimeRect stale;
 } Buffer;
+
+typedef struct GdiBuffer {
+    struct wl_buffer *buffer;
+    MimeWlWindow *window; /* null once detached, unmapped, or superseded. */
+    uint32_t offset;
+    int width, height, stride;
+    bool opaque;
+    bool busy;
+    bool superseded;
+    volatile uint32_t *busy_word;
+} GdiBuffer;
+
+typedef struct DmabufFmtEntry {
+    uint32_t format;
+    uint32_t pad;
+    uint64_t modifier;
+} DmabufFmtEntry;
+
+_Static_assert(sizeof(DmabufFmtEntry) == 16, "zwp_linux_dmabuf_feedback_v1 format table entry must be 16 bytes");
+
+typedef struct DmabufMod {
+    uint32_t format;
+    uint64_t modifier;
+} DmabufMod;
 
 typedef struct Output {
     struct Output *next;
@@ -107,6 +135,9 @@ struct MimeWlWindow {
     uint32_t entered_count;
     uint32_t output;
     Buffer *buffers[MAX_BUFFERS];
+    GdiBuffer *gdi_bufs[MAX_BUFFERS];
+    bool gdi_opaque_known, gdi_opaque;
+    int gdi_opaque_w, gdi_opaque_h;
     bool starved;
     int attached_w, attached_h; /* the size of the buffer on the surface, 0 with none. */
     struct zwp_locked_pointer_v1 *locked;
@@ -151,6 +182,23 @@ static struct {
     struct wp_cursor_shape_manager_v1 *shapes;
     struct xdg_toplevel_icon_manager_v1 *icons;
     struct zxdg_output_manager_v1 *xdg_outputs;
+    struct zwp_linux_dmabuf_v1 *dmabuf;
+    struct zwp_linux_dmabuf_feedback_v1 *dmabuf_feedback;
+    uint32_t dmabuf_version;
+    DmabufFmtEntry *dmabuf_table;
+    size_t dmabuf_table_size;
+    uint32_t dmabuf_table_count;
+    pthread_mutex_t dmabuf_lock;
+    DmabufMod *dmabuf_mods;
+    uint32_t dmabuf_mod_count, dmabuf_mod_cap;
+    DmabufMod *dmabuf_pending;
+    uint32_t dmabuf_pending_count, dmabuf_pending_cap;
+    struct wp_linux_drm_syncobj_manager_v1 *syncobj;
+    struct wp_tearing_control_manager_v1 *tearing;
+    int gdi_fd;
+    void *gdi_base;
+    size_t gdi_size;
+    struct wl_shm_pool *gdi_pool;
     struct wl_proxy *order;
     char primary[32];
     bool order_first;
@@ -206,7 +254,12 @@ static struct {
     int wake;
     pthread_mutex_t lock;
     Call *calls, *calls_tail, *timers;
-} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = -1, .repeat_rate = 25, .repeat_delay = 400};
+} g = {.lock = PTHREAD_MUTEX_INITIALIZER,
+       .dmabuf_lock = PTHREAD_MUTEX_INITIALIZER,
+       .gdi_fd = -1,
+       .wake = -1,
+       .repeat_rate = 25,
+       .repeat_delay = 400};
 
 static uint64_t now_ms(void)
 {
@@ -569,13 +622,42 @@ static void buffer_drop(Buffer *b)
         buffer_free(b);
 }
 
+static void gdi_buffer_release(void *data, struct wl_buffer *buffer)
+{
+    GdiBuffer *gb = data;
+    gb->busy = false;
+    if (gb->busy_word)
+        __atomic_store_n(gb->busy_word, 0u, __ATOMIC_RELEASE);
+    if (!gb->window || gb->superseded) {
+        wl_buffer_destroy(gb->buffer);
+        free(gb);
+    }
+}
+
+static const struct wl_buffer_listener gdi_buffer_listener = {gdi_buffer_release};
+
+static void gdi_buffer_drop(GdiBuffer *gb)
+{
+    if (gb->busy) {
+        gb->window = nullptr;
+        gb->superseded = true;
+    } else {
+        wl_buffer_destroy(gb->buffer);
+        free(gb);
+    }
+}
+
 static void drop_buffers(MimeWlWindow *w)
 {
     for (int i = 0; i < MAX_BUFFERS; i++) {
         if (w->buffers[i])
             buffer_drop(w->buffers[i]);
         w->buffers[i] = nullptr;
+        if (w->gdi_bufs[i])
+            gdi_buffer_drop(w->gdi_bufs[i]);
+        w->gdi_bufs[i] = nullptr;
     }
+    w->gdi_opaque_known = false;
     w->starved = false;
     w->attached_w = w->attached_h = 0;
 }
@@ -692,6 +774,8 @@ bool mime_wl_window_frame(MimeWlWindow *w, const MimeRect *damage, MimeWlFrame *
 static void apply_viewport(MimeWlWindow *w, int width)
 {
     if (w->viewport) {
+        wp_viewport_set_source(w->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1),
+                               wl_fixed_from_int(-1));
         wp_viewport_set_destination(w->viewport, drawn_w(w), drawn_h(w));
     } else {
         /* whole scales alone without a viewport. */
@@ -742,6 +826,7 @@ void mime_wl_window_opaque(MimeWlWindow *w, const MimeWlFrame *frame, const Mime
     }
     wl_surface_set_opaque_region(w->surface, region);
     wl_region_destroy(region);
+    w->gdi_opaque_known = false;
 }
 
 bool mime_wl_window_attached(const MimeWlWindow *w)
@@ -769,6 +854,166 @@ void mime_wl_window_commit_state(MimeWlWindow *w)
     }
     wl_surface_commit(w->surface);
     wl_display_flush(g.display);
+}
+
+/* ------------------------------------------------------------------ zero-copy GDI wl_shm_pool. */
+
+static struct wl_shm_pool *ensure_gdi_pool(void)
+{
+    if (!g.gdi_pool && g.shm && g.gdi_fd >= 0 && g.gdi_size > 0)
+        g.gdi_pool = wl_shm_create_pool(g.shm, g.gdi_fd, (int32_t)g.gdi_size);
+    return g.gdi_pool;
+}
+
+void mime_wl_set_gdi_fd(int fd, void *base, size_t size)
+{
+    if (g.gdi_pool) {
+        wl_shm_pool_destroy(g.gdi_pool);
+        g.gdi_pool = nullptr;
+    }
+    g.gdi_fd = fd;
+    g.gdi_base = base;
+    g.gdi_size = size;
+    if (g.shm && fd >= 0 && size > 0)
+        g.gdi_pool = wl_shm_create_pool(g.shm, fd, (int32_t)size);
+}
+
+void mime_wl_get_gdi_region(void **base, size_t *size);
+
+void mime_wl_get_gdi_region(void **base, size_t *size)
+{
+    if (base)
+        *base = g.gdi_base;
+    if (size)
+        *size = g.gdi_size;
+}
+
+bool mime_wl_window_attach_gdi(MimeWlWindow *w, uint32_t offset, int width, int height, int stride, bool opaque,
+                               const MimeRect *damage, volatile uint32_t *busy_word)
+{
+    if (!w || width <= 0 || height <= 0 || stride < width * 4)
+        return false;
+    /* a popup the compositor took away is mapped again by its next frame. */
+    if (w->shown && !w->xdg && w->kind != MIME_WL_BARE)
+        map(w);
+    if (!w->shown || !w->configured || !w->surface)
+        return false;
+    struct wl_shm_pool *pool = ensure_gdi_pool();
+    if (!pool)
+        return false;
+    if ((uint64_t)offset + (uint64_t)(height - 1) * (uint64_t)stride + (uint64_t)width * 4u > g.gdi_size)
+        return false;
+
+    GdiBuffer *pick = nullptr;
+    int empty_slot = -1;
+    int evict_slot = -1;
+    for (int i = 0; i < MAX_BUFFERS; i++) {
+        GdiBuffer *gb = w->gdi_bufs[i];
+        if (!gb) {
+            if (empty_slot < 0)
+                empty_slot = i;
+            continue;
+        }
+        if (gb->busy && busy_word && gb->busy_word == busy_word) {
+            /* same slot re-presented before prior release arrived: detach old busy_word so stale release won't clear it. */
+            gb->busy_word = nullptr;
+            gb->superseded = true;
+            gb->window = nullptr;
+            w->gdi_bufs[i] = nullptr;
+            if (empty_slot < 0)
+                empty_slot = i;
+            continue;
+        }
+        if (!gb->busy && gb->offset == offset && gb->width == width && gb->height == height &&
+            gb->stride == stride && gb->opaque == opaque) {
+            if (!pick)
+                pick = gb;
+            continue;
+        }
+        if (!gb->busy && (gb->width != width || gb->height != height || gb->opaque != opaque)) {
+            wl_buffer_destroy(gb->buffer);
+            free(gb);
+            w->gdi_bufs[i] = nullptr;
+            if (empty_slot < 0)
+                empty_slot = i;
+            continue;
+        }
+        if (evict_slot < 0 || !gb->busy)
+            evict_slot = i;
+    }
+    if (!pick) {
+        uint32_t fmt = opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
+        struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, (int32_t)offset, width, height, stride, fmt);
+        if (!buf)
+            return false;
+        pick = calloc(1, sizeof(*pick));
+        if (!pick) {
+            wl_buffer_destroy(buf);
+            return false;
+        }
+        pick->buffer = buf;
+        pick->window = w;
+        pick->offset = offset;
+        pick->width = width;
+        pick->height = height;
+        pick->stride = stride;
+        pick->opaque = opaque;
+        wl_buffer_add_listener(pick->buffer, &gdi_buffer_listener, pick);
+        int slot = empty_slot >= 0 ? empty_slot : evict_slot;
+        if (slot >= 0) {
+            if (w->gdi_bufs[slot])
+                gdi_buffer_drop(w->gdi_bufs[slot]);
+            w->gdi_bufs[slot] = pick;
+        } else {
+            pick->superseded = true;
+            pick->window = nullptr;
+        }
+    }
+
+    pick->busy = true;
+    pick->busy_word = busy_word;
+    if (busy_word)
+        __atomic_store_n(busy_word, 1u, __ATOMIC_RELEASE);
+
+    int dw = drawn_w(w), dh = drawn_h(w);
+    if (!w->gdi_opaque_known || w->gdi_opaque != opaque || w->gdi_opaque_w != dw || w->gdi_opaque_h != dh) {
+        struct wl_region *region = wl_compositor_create_region(g.compositor);
+        if (opaque && dw > 0 && dh > 0)
+            wl_region_add(region, 0, 0, dw, dh);
+        wl_surface_set_opaque_region(w->surface, region);
+        wl_region_destroy(region);
+        w->gdi_opaque_known = true;
+        w->gdi_opaque = opaque;
+        w->gdi_opaque_w = dw;
+        w->gdi_opaque_h = dh;
+    }
+
+    wl_surface_attach(w->surface, pick->buffer, 0, 0);
+    mime_wl_window_get_pixels(w, &w->attached_w, &w->attached_h);
+    if (damage && damage->right > damage->left && damage->bottom > damage->top) {
+        int dl = MIME_MAX(damage->left, 0), dt = MIME_MAX(damage->top, 0);
+        int dr = MIME_MIN(damage->right, width), db = MIME_MIN(damage->bottom, height);
+        if (dr > dl && db > dt)
+            wl_surface_damage_buffer(w->surface, dl, dt, dr - dl, db - dt);
+        else
+            wl_surface_damage_buffer(w->surface, 0, 0, width, height);
+    } else {
+        wl_surface_damage_buffer(w->surface, 0, 0, width, height);
+    }
+    if (w->viewport) {
+        wp_viewport_set_source(w->viewport, wl_fixed_from_int(0), wl_fixed_from_int(0), wl_fixed_from_int(width),
+                               wl_fixed_from_int(height));
+        wp_viewport_set_destination(w->viewport, dw, dh);
+    } else {
+        int scale = MIME_MAX(1, width / MIME_MAX(dw, 1));
+        wl_surface_set_buffer_scale(w->surface, scale);
+    }
+    if (w->ack_owed && w->xdg)
+        xdg_surface_ack_configure(w->xdg, w->ack_serial);
+    w->ack_owed = w->frame_owed = false;
+    wl_surface_commit(w->surface);
+    wl_display_flush(g.display);
+    return true;
 }
 
 /* ------------------------------------------------------------------ windows. */
@@ -2272,6 +2517,221 @@ static void base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
 
 static const struct xdg_wm_base_listener base_listener = {base_ping};
 
+/* ------------------------------------------------------------------ dmabuf / syncobj / tearing. */
+
+static void dmabuf_append_mod(DmabufMod **arr, uint32_t *count, uint32_t *cap, uint32_t format, uint64_t modifier)
+{
+    for (uint32_t i = 0; i < *count; i++)
+        if ((*arr)[i].format == format && (*arr)[i].modifier == modifier)
+            return;
+    if (*count >= *cap) {
+        uint32_t next = *cap ? *cap * 2 : 64;
+        DmabufMod *grown = realloc(*arr, (size_t)next * sizeof(*grown));
+        if (!grown)
+            return;
+        *arr = grown;
+        *cap = next;
+    }
+    (*arr)[(*count)++] = (DmabufMod){.format = format, .modifier = modifier};
+}
+
+static void dmabuf_format(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format)
+{
+    if (g.dmabuf_version >= ZWP_LINUX_DMABUF_V1_MODIFIER_SINCE_VERSION)
+        return;
+    pthread_mutex_lock(&g.dmabuf_lock);
+    dmabuf_append_mod(&g.dmabuf_mods, &g.dmabuf_mod_count, &g.dmabuf_mod_cap, format, DRM_FORMAT_MOD_INVALID);
+    pthread_mutex_unlock(&g.dmabuf_lock);
+}
+
+static void dmabuf_modifier(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format, uint32_t modifier_hi,
+                            uint32_t modifier_lo)
+{
+    uint64_t mod = ((uint64_t)modifier_hi << 32) | modifier_lo;
+    pthread_mutex_lock(&g.dmabuf_lock);
+    dmabuf_append_mod(&g.dmabuf_mods, &g.dmabuf_mod_count, &g.dmabuf_mod_cap, format, mod);
+    pthread_mutex_unlock(&g.dmabuf_lock);
+}
+
+static const struct zwp_linux_dmabuf_v1_listener dmabuf_listener = {dmabuf_format, dmabuf_modifier};
+
+static void fb_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb)
+{
+    pthread_mutex_lock(&g.dmabuf_lock);
+    free(g.dmabuf_mods);
+    g.dmabuf_mods = g.dmabuf_pending;
+    g.dmabuf_mod_count = g.dmabuf_pending_count;
+    g.dmabuf_mod_cap = g.dmabuf_pending_cap;
+    g.dmabuf_pending = nullptr;
+    g.dmabuf_pending_count = g.dmabuf_pending_cap = 0;
+    pthread_mutex_unlock(&g.dmabuf_lock);
+}
+
+static void fb_format_table(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb, int32_t fd, uint32_t size)
+{
+    if (g.dmabuf_table) {
+        munmap(g.dmabuf_table, g.dmabuf_table_size);
+        g.dmabuf_table = nullptr;
+        g.dmabuf_table_size = 0;
+        g.dmabuf_table_count = 0;
+    }
+    if (fd < 0)
+        return;
+    if (size >= sizeof(DmabufFmtEntry)) {
+        void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (map != MAP_FAILED) {
+            g.dmabuf_table = map;
+            g.dmabuf_table_size = size;
+            g.dmabuf_table_count = size / (uint32_t)sizeof(DmabufFmtEntry);
+        }
+    }
+    close(fd);
+}
+
+static void fb_main_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb, struct wl_array *device)
+{
+}
+
+static void fb_tranche_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb)
+{
+}
+
+static void fb_tranche_target_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb, struct wl_array *device)
+{
+}
+
+static void fb_tranche_formats(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb, struct wl_array *indices)
+{
+    if (!g.dmabuf_table || !indices)
+        return;
+    const uint16_t *idx = indices->data;
+    size_t n = indices->size / sizeof(uint16_t);
+    for (size_t i = 0; i < n; i++) {
+        if (idx[i] < g.dmabuf_table_count) {
+            DmabufFmtEntry e = g.dmabuf_table[idx[i]];
+            dmabuf_append_mod(&g.dmabuf_pending, &g.dmabuf_pending_count, &g.dmabuf_pending_cap, e.format, e.modifier);
+        }
+    }
+}
+
+static void fb_tranche_flags(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb, uint32_t flags)
+{
+}
+
+static const struct zwp_linux_dmabuf_feedback_v1_listener dmabuf_feedback_listener = {
+    fb_done, fb_format_table, fb_main_device, fb_tranche_done, fb_tranche_target_device, fb_tranche_formats,
+    fb_tranche_flags};
+
+bool mime_wl_has_dmabuf(void)
+{
+    return g.dmabuf != nullptr && g.dmabuf_version >= ZWP_LINUX_BUFFER_PARAMS_V1_CREATE_IMMED_SINCE_VERSION;
+}
+
+bool mime_wl_has_drm_syncobj(void)
+{
+    return g.syncobj != nullptr;
+}
+
+bool mime_wl_has_tearing(void)
+{
+    return g.tearing != nullptr;
+}
+
+uint32_t mime_wl_dmabuf_modifiers(uint32_t drm_format, uint64_t *mods, uint32_t max_mods)
+{
+    uint32_t count = 0;
+    pthread_mutex_lock(&g.dmabuf_lock);
+    for (uint32_t i = 0; i < g.dmabuf_mod_count; i++) {
+        if (g.dmabuf_mods[i].format != drm_format)
+            continue;
+        if (mods) {
+            if (count >= max_mods)
+                break;
+            mods[count] = g.dmabuf_mods[i].modifier;
+        }
+        count++;
+    }
+    pthread_mutex_unlock(&g.dmabuf_lock);
+    return count;
+}
+
+struct wl_buffer *mime_wl_dmabuf_create_buffer(uint32_t width, uint32_t height, uint32_t drm_format, uint64_t modifier,
+                                               uint32_t plane_count, const int *fds, const uint32_t *offsets,
+                                               const uint32_t *strides)
+{
+    if (!mime_wl_has_dmabuf() || !width || !height || !plane_count || plane_count > 4 || !fds || !offsets || !strides)
+        return nullptr;
+    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(g.dmabuf);
+    if (!params)
+        return nullptr;
+    uint32_t mod_hi = (uint32_t)(modifier >> 32);
+    uint32_t mod_lo = (uint32_t)(modifier & 0xFFFFFFFFu);
+    for (uint32_t i = 0; i < plane_count; i++)
+        zwp_linux_buffer_params_v1_add(params, fds[i], i, offsets[i], strides[i], mod_hi, mod_lo);
+    struct wl_buffer *buf =
+        zwp_linux_buffer_params_v1_create_immed(params, (int32_t)width, (int32_t)height, drm_format, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    return buf;
+}
+
+struct wp_linux_drm_syncobj_surface_v1 *mime_wl_syncobj_surface(struct wl_surface *surface)
+{
+    return g.syncobj && surface ? wp_linux_drm_syncobj_manager_v1_get_surface(g.syncobj, surface) : nullptr;
+}
+
+struct wp_linux_drm_syncobj_timeline_v1 *mime_wl_syncobj_import(int syncobj_fd)
+{
+    /* caller retains ownership of syncobj_fd; do not close it here. */
+    return g.syncobj && syncobj_fd >= 0 ? wp_linux_drm_syncobj_manager_v1_import_timeline(g.syncobj, syncobj_fd)
+                                        : nullptr;
+}
+
+void mime_wl_syncobj_set_acquire(struct wp_linux_drm_syncobj_surface_v1 *s,
+                                 struct wp_linux_drm_syncobj_timeline_v1 *t, uint64_t point)
+{
+    if (s && t)
+        wp_linux_drm_syncobj_surface_v1_set_acquire_point(s, t, (uint32_t)(point >> 32),
+                                                          (uint32_t)(point & 0xFFFFFFFFu));
+}
+
+void mime_wl_syncobj_set_release(struct wp_linux_drm_syncobj_surface_v1 *s,
+                                 struct wp_linux_drm_syncobj_timeline_v1 *t, uint64_t point)
+{
+    if (s && t)
+        wp_linux_drm_syncobj_surface_v1_set_release_point(s, t, (uint32_t)(point >> 32),
+                                                          (uint32_t)(point & 0xFFFFFFFFu));
+}
+
+void mime_wl_syncobj_surface_destroy(struct wp_linux_drm_syncobj_surface_v1 *s)
+{
+    if (s)
+        wp_linux_drm_syncobj_surface_v1_destroy(s);
+}
+
+void mime_wl_syncobj_timeline_destroy(struct wp_linux_drm_syncobj_timeline_v1 *t)
+{
+    if (t)
+        wp_linux_drm_syncobj_timeline_v1_destroy(t);
+}
+
+struct wp_tearing_control_v1 *mime_wl_tearing_surface(struct wl_surface *surface)
+{
+    return g.tearing && surface ? wp_tearing_control_manager_v1_get_tearing_control(g.tearing, surface) : nullptr;
+}
+
+void mime_wl_tearing_set_async(struct wp_tearing_control_v1 *tc, bool async)
+{
+    if (tc)
+        wp_tearing_control_v1_set_presentation_hint(
+            tc, async ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC);
+}
+
+void mime_wl_tearing_destroy(struct wp_tearing_control_v1 *tc)
+{
+    if (tc)
+        wp_tearing_control_v1_destroy(tc);
+}
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface,
                             uint32_t version)
 {
@@ -2305,6 +2765,19 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         g.shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
     } else if (!strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name)) {
         g.icons = wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+    } else if (!strcmp(interface, zwp_linux_dmabuf_v1_interface.name) && !g.dmabuf) {
+        g.dmabuf_version = MIME_MIN(version, 5u);
+        g.dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, g.dmabuf_version);
+        if (g.dmabuf_version >= ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION) {
+            g.dmabuf_feedback = zwp_linux_dmabuf_v1_get_default_feedback(g.dmabuf);
+            zwp_linux_dmabuf_feedback_v1_add_listener(g.dmabuf_feedback, &dmabuf_feedback_listener, nullptr);
+        } else {
+            zwp_linux_dmabuf_v1_add_listener(g.dmabuf, &dmabuf_listener, nullptr);
+        }
+    } else if (!strcmp(interface, wp_linux_drm_syncobj_manager_v1_interface.name) && !g.syncobj) {
+        g.syncobj = wl_registry_bind(registry, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
+    } else if (!strcmp(interface, wp_tearing_control_manager_v1_interface.name) && !g.tearing) {
+        g.tearing = wl_registry_bind(registry, name, &wp_tearing_control_manager_v1_interface, 1);
     } else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
         g.xdg_outputs = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, MIME_MIN(version, 3u));
         for (Output *o = g.outputs; o; o = o->next)
@@ -2459,6 +2932,7 @@ bool mime_wl_init(const MimeWlHandlers *handlers)
         g.display = nullptr;
         return false;
     }
+    ensure_gdi_pool();
     if (g.seat && g.text_manager) {
         g.text_input = zwp_text_input_manager_v3_get_text_input(g.text_manager, g.seat);
         zwp_text_input_v3_add_listener(g.text_input, &text_listener, nullptr);
@@ -2492,6 +2966,39 @@ void mime_wl_quit(void)
         return;
     while (g.windows)
         mime_wl_window_destroy(g.windows);
+    if (g.gdi_pool) {
+        wl_shm_pool_destroy(g.gdi_pool);
+        g.gdi_pool = nullptr;
+    }
+    if (g.dmabuf_feedback) {
+        zwp_linux_dmabuf_feedback_v1_destroy(g.dmabuf_feedback);
+        g.dmabuf_feedback = nullptr;
+    }
+    if (g.dmabuf_table) {
+        munmap(g.dmabuf_table, g.dmabuf_table_size);
+        g.dmabuf_table = nullptr;
+        g.dmabuf_table_size = 0;
+        g.dmabuf_table_count = 0;
+    }
+    pthread_mutex_lock(&g.dmabuf_lock);
+    free(g.dmabuf_mods);
+    free(g.dmabuf_pending);
+    g.dmabuf_mods = g.dmabuf_pending = nullptr;
+    g.dmabuf_mod_count = g.dmabuf_mod_cap = 0;
+    g.dmabuf_pending_count = g.dmabuf_pending_cap = 0;
+    pthread_mutex_unlock(&g.dmabuf_lock);
+    if (g.dmabuf) {
+        zwp_linux_dmabuf_v1_destroy(g.dmabuf);
+        g.dmabuf = nullptr;
+    }
+    if (g.syncobj) {
+        wp_linux_drm_syncobj_manager_v1_destroy(g.syncobj);
+        g.syncobj = nullptr;
+    }
+    if (g.tearing) {
+        wp_tearing_control_manager_v1_destroy(g.tearing);
+        g.tearing = nullptr;
+    }
     wl_display_flush(g.display);
     wl_display_disconnect(g.display);
     g.display = nullptr;

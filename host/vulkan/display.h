@@ -11,6 +11,7 @@ typedef struct MimeUiNative {
     bool subsurface; /* a surface over the client area alone, the frame drawn by the window system around it. */
     void *display;
     void *surface;   /* the wl_surface, or the CAMetalLayer. */
+    void *viewport;  /* wp_viewport owned by ui.c VkLayer (do NOT recreate on surface). */
     uint64_t window; /* the X11 window. */
 } MimeUiNative;
 
@@ -24,6 +25,9 @@ typedef struct MimeUiPlace {
     /* what of the visible part other windows cover, which only a notice of the guest tells: none with a frame. */
     const MimeRect *hidden;
     uint32_t hidden_count;
+    /* zero-copy DMA-BUF buffer dimensions & optional crop (0 = legacy host pixel_width/height). */
+    uint32_t buf_width, buf_height;
+    uint32_t src_width, src_height;
 } MimeUiPlace;
 
 typedef struct MimeUiFrame {

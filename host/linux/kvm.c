@@ -12,10 +12,12 @@
 #include "../gpu/gpu.h"
 #include "../identity.h"
 #include "../microcode.h"
+#include "wayland.h"
 
 #include <errno.h>
 #include <sched.h>
 #include <fcntl.h>
+#include <linux/falloc.h>
 #include <linux/futex.h>
 #include <linux/kvm.h>
 #include <poll.h>
@@ -57,6 +59,7 @@ enum {
     SLOT_RAM = 0,
     SLOT_ROM = 1,
     SLOT_WINDOW = MIME_KVM_SLOT_WINDOW,
+    SLOT_GDI = MIME_KVM_SLOT_GDI,
 };
 
 static int g_vcpu_mmap_size;
@@ -315,6 +318,10 @@ static bool load_cpuid(MimeVm *vm)
             e->ecx &= ~((1u << 6) | (1u << 7) | (1u << 22)); /* sse4a, misalignsse, topology extensions. */
             e->edx &= ~((1u << 22) | (1u << 30) | (1u << 31));                      /* mmxext, 3dnowext, 3dnow. */
         }
+        if (e->function == 0x80000007) {
+            host_cpuid(0x80000007, 0, host);
+            e->edx |= host[3] & (1u << 8); /* Invariant TSC. */
+        }
         if (intel && e->function == 0x80000008) {
             /* kvm adds the guest's address width and amd's names of the speculation controls, which no intel
                processor reports. */
@@ -327,13 +334,18 @@ static bool load_cpuid(MimeVm *vm)
     g_cpuid->nent = out;
     /* kvm leaves the topology leaf empty. the host's levels stand: the apic id of a guest processor is its index,
        and the thread and core widths of the host split those the way they split the host's own. */
-    if (intel)
-        for (uint32_t level = 0; level < 4; level++) {
-            host_cpuid(0xB, level, host);
-            set_leaf(0xB, level, true, host[0], host[1], host[2], 0);
-            if (!(host[1] & 0xFFFF))
-                break;
+    host_cpuid(0, 0, host);
+    if (host[0] >= 0xB) {
+        host_cpuid(0xB, 0, host);
+        if (host[1] & 0xFFFF) {
+            for (uint32_t level = 0; level < 4; level++) {
+                host_cpuid(0xB, level, host);
+                set_leaf(0xB, level, true, host[0], host[1], host[2], 0);
+                if (!(host[1] & 0xFFFF))
+                    break;
+            }
         }
+    }
     brand_leaves();
     return true;
 }
@@ -385,7 +397,7 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     vm->paths = paths;
     vm->ram_size = ram_size;
     vm->vcpu_count = host_cpu_count();
-    vm->kvm_fd = vm->vm_fd = vm->irq_fd = -1;
+    vm->kvm_fd = vm->vm_fd = vm->irq_fd = vm->ram_fd = vm->gdi_fd = -1;
     for (uint32_t i = 0; i < MIME_VMM_MAX_VCPUS; i++)
         vm->vcpus[i].fd = -1;
     __atomic_store_n(&g_active_vcpus, 0ull, __ATOMIC_RELEASE);
@@ -466,20 +478,48 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     }
 
     /*
-     * reserves uncommitted RAM aligned to 2 MiB, using huge pages where available so guest blocks align with host
-     * pages.
+     * reserves uncommitted RAM aligned to 2 MiB, backed by a memfd so guest memory can be shared zero-copy with
+     * host subsystems and reclaimed via fallocate hole punching; falls back to anonymous MAP_PRIVATE if memfd fails.
      */
     uint64_t align = 2ull << 20;
-    uint8_t *raw = mmap(nullptr, ram_size + align, PROT_READ | PROT_WRITE,
+    uint8_t *raw = mmap(nullptr, ram_size + align, PROT_NONE,
                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (raw == MAP_FAILED) {
         mime_error("cannot reserve %llu bytes of guest memory", (unsigned long long)ram_size);
         return false;
     }
-    vm->ram = (uint8_t *)MIME_ALIGN_UP((uintptr_t)raw, (uintptr_t)align);
-    if (vm->ram != raw)
-        munmap(raw, (size_t)(vm->ram - raw));
-    munmap(vm->ram + ram_size, (size_t)(raw + align - vm->ram));
+    uint8_t *aligned = (uint8_t *)MIME_ALIGN_UP((uintptr_t)raw, (uintptr_t)align);
+    if (aligned != raw)
+        munmap(raw, (size_t)(aligned - raw));
+    size_t tail = (size_t)((raw + ram_size + align) - (aligned + ram_size));
+    if (tail)
+        munmap(aligned + ram_size, tail);
+
+    vm->ram_fd = memfd_create("mime-ram", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (vm->ram_fd >= 0 && ftruncate(vm->ram_fd, (off_t)ram_size) != 0) {
+        close(vm->ram_fd);
+        vm->ram_fd = -1;
+    }
+    if (vm->ram_fd >= 0)
+        fcntl(vm->ram_fd, F_ADD_SEALS, F_SEAL_SHRINK);
+    void *mapped = MAP_FAILED;
+    if (vm->ram_fd >= 0) {
+        mapped = mmap(aligned, ram_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_NORESERVE | MAP_FIXED, vm->ram_fd, 0);
+        if (mapped == MAP_FAILED) {
+            close(vm->ram_fd);
+            vm->ram_fd = -1;
+        }
+    }
+    if (mapped == MAP_FAILED) {
+        mapped = mmap(aligned, ram_size, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        if (mapped == MAP_FAILED) {
+            munmap(aligned, ram_size);
+            mime_error("cannot map %llu bytes of guest memory", (unsigned long long)ram_size);
+            return false;
+        }
+    }
+    vm->ram = mapped;
     vm->huge_pages = madvise(vm->ram, ram_size, MADV_HUGEPAGE) == 0;
     /* guest memory stays out of core dumps, a crash would otherwise write gigabytes. */
     madvise(vm->ram, ram_size, MADV_DONTDUMP);
@@ -497,6 +537,24 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
         mime_error("cannot reserve the file window address space");
         return false;
     }
+    /* dedicated 256 MiB memfd backing SLOT_GDI for zero-copy guest win32k -> Wayland wl_shm_pool scanout. */
+    vm->gdi_fd = memfd_create("mime-gdi", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (vm->gdi_fd < 0 || ftruncate(vm->gdi_fd, (off_t)MIME_GDI_SIZE) != 0) {
+        mime_error("cannot create SLOT_GDI memfd (%llu bytes): %s", (unsigned long long)MIME_GDI_SIZE, strerror(errno));
+        return false;
+    }
+    fcntl(vm->gdi_fd, F_ADD_SEALS, F_SEAL_SHRINK);
+    void *gdi_map = mmap(nullptr, MIME_GDI_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, vm->gdi_fd, 0);
+    if (gdi_map == MAP_FAILED) {
+        mime_error("cannot map SLOT_GDI memfd: %s", strerror(errno));
+        return false;
+    }
+    madvise(gdi_map, MIME_GDI_SIZE, MADV_DONTDUMP);
+    vm->gdi_host = gdi_map;
+    vm->gdi_size = MIME_GDI_SIZE;
+    if (!set_slot(vm, SLOT_GDI, MIME_GDI_BASE, MIME_GDI_SIZE, vm->gdi_host, false))
+        return false;
+    mime_wl_set_gdi_fd(vm->gdi_fd, vm->gdi_host, vm->gdi_size);
     if (!create_irq(vm))
         return false;
 
@@ -518,7 +576,17 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
  */
 void mime_vm_discard(MimeVm *vm, uint64_t pa, uint64_t len)
 {
-    if (madvise(vm->ram + (pa - MIME_RAM_BASE), len, MADV_DONTNEED) != 0)
+    uint64_t offset = pa - MIME_RAM_BASE;
+    if (vm->ram_fd >= 0) {
+        int r;
+        do {
+            r = fallocate(vm->ram_fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)offset, (off_t)len);
+        } while (r < 0 && errno == EINTR);
+        if (r != 0)
+            mime_error("cannot discard guest memory at 0x%llx: %s", (unsigned long long)pa, strerror(errno));
+        return;
+    }
+    if (madvise(vm->ram + offset, len, MADV_DONTNEED) != 0)
         mime_error("cannot discard guest memory at 0x%llx", (unsigned long long)pa);
 }
 
@@ -582,8 +650,23 @@ void mime_vm_destroy(MimeVm *vm)
         munmap(vm->window_host, MIME_WINDOW_SIZE);
         vm->window_host = nullptr;
     }
-    if (vm->ram)
+    if (vm->gdi_host) {
+        munmap(vm->gdi_host, vm->gdi_size);
+        vm->gdi_host = nullptr;
+        vm->gdi_size = 0;
+    }
+    if (vm->gdi_fd >= 0) {
+        close(vm->gdi_fd);
+        vm->gdi_fd = -1;
+    }
+    if (vm->ram) {
         munmap(vm->ram, vm->ram_size);
+        vm->ram = nullptr;
+    }
+    if (vm->ram_fd >= 0) {
+        close(vm->ram_fd);
+        vm->ram_fd = -1;
+    }
     mime_pci_destroy(vm);
 }
 
@@ -687,9 +770,16 @@ static bool setup_vcpu(MimeVcpu *vcpu)
             e->ebx = (e->ebx & 0x00FFFFFF) | vcpu->index << 24;
         if (e->function == 0xB || e->function == 0x1F)
             e->edx = vcpu->index;
-        /* one thread a core: the core id is the apic id. */
-        if (e->function == 0x8000001E)
-            e->eax = e->ebx = vcpu->index;
+        if (e->function == 0x8000001E) {
+            uint32_t max_leaf[4], topo[4] = {};
+            host_cpuid(0, 0, max_leaf);
+            if (max_leaf[0] >= 0xB)
+                host_cpuid(0xB, 0, topo);
+            uint32_t thread_width = topo[0] & 0x1Fu;
+            uint32_t threads_per_core = (topo[1] & 0xFFFFu) ? (topo[1] & 0xFFFFu) : 1u;
+            e->eax = vcpu->index;
+            e->ebx = ((threads_per_core - 1u) << 8) | ((vcpu->index >> thread_width) & 0xFFu);
+        }
     }
     int r = ioctl(vcpu->fd, KVM_SET_CPUID2, cpuid);
     free(cpuid);

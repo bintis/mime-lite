@@ -67,8 +67,10 @@ static void destroy(D3dResource *r)
         D3dCbUnpin(device, r->buf.cb_chunk, serial);
         free_spares(r);
     } else {
-        D3dDefer(device, serial, D3D_GARBAGE_IMAGE, (UINT64)r->tex.image);
-        D3dDeferFree(device, serial, &r->tex.alloc);
+        if (!r->swapchain_direct) {
+            D3dDefer(device, serial, D3D_GARBAGE_IMAGE, (UINT64)r->tex.image);
+            D3dDeferFree(device, serial, &r->tex.alloc);
+        }
         D3dDeferFree(device, serial, &r->tex.staging);
         D3dShareDestroy(r);
         HeapFree(GetProcessHeap(), 0, r->tex.kept);
@@ -1207,4 +1209,44 @@ HRESULT D3dCreateTextureImported(D3dDevice *device, const D3D11_TEXTURE2D_DESC1 
                                  D3dResource **out)
 {
     return create_texture(device, D3D11_RESOURCE_DIMENSION_TEXTURE2D, desc, nullptr, import, out);
+}
+
+/* wraps WSI swapchain images directly as a single D3D11 back buffer texture rotated on Present. */
+HRESULT D3dCreateSwapchainTexture(D3dDevice *device, const D3D11_TEXTURE2D_DESC1 *desc, const VkImage *images,
+                                  UINT count, UINT index, D3dResource **out)
+{
+    const D3dFormat *f = D3dGetFormat(desc->Format);
+    if (!desc->Width || !desc->Height || f->vk == VK_FORMAT_UNDEFINED || !count ||
+        count > D3D_MAX_SWAPCHAIN_IMAGES || index >= count)
+        return E_INVALIDARG;
+    D3dResource *r = new_resource(device, D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+    if (!r)
+        return E_OUTOFMEMORY;
+    r->iface = (ID3D11Resource *)&r->u.texture2d;
+    r->u.texture2d.lpVtbl = &texture2d_vtbl;
+    r->desc.texture2d = *desc;
+    r->desc.texture2d.MipLevels = 1;
+    r->usage = desc->Usage;
+    r->bind = desc->BindFlags;
+    r->cpu_access = desc->CPUAccessFlags;
+    r->misc = desc->MiscFlags;
+    r->tex.format = desc->Format;
+    r->tex.fmt = f;
+    r->tex.width = desc->Width;
+    r->tex.height = desc->Height;
+    r->tex.depth = 1;
+    r->tex.mips = 1;
+    r->tex.layers = 1;
+    r->tex.samples = 1;
+    r->tex.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    r->swapchain = TRUE;
+    r->swapchain_direct = TRUE;
+    r->swapchain_count = count;
+    r->swapchain_index = index;
+    r->swapchain_generation = 1;
+    memcpy(r->swapchain_images, images, count * sizeof(VkImage));
+    r->tex.image = images[index];
+    InitializeSRWLock(&r->swapchain_views_lock);
+    *out = r;
+    return S_OK;
 }

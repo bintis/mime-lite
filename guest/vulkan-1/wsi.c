@@ -23,6 +23,7 @@ typedef struct MvkSwapchain {
     uint64_t id;
     HWND hwnd;
     VkExtent2D extent;
+    BOOL viewport_scale;
     uint32_t count;
     uint32_t next;
     SRWLOCK lock;
@@ -239,9 +240,20 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwa
     for (uint32_t i = 0; i < s->count; i++)
         s->images[i] = mvk_new_id();
     const VkImageFormatListCreateInfo *list = nullptr;
-    for (const VkBaseInStructure *x = info->pNext; x; x = x->pNext)
+    BOOL has_crop = FALSE;
+    for (const VkBaseInStructure *x = info->pNext; x; x = x->pNext) {
         if (x->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO)
             list = (const VkImageFormatListCreateInfo *)x;
+        else if (x->sType == MVK_STRUCTURE_TYPE_PRESENT_CROP)
+            has_crop = TRUE;
+    }
+    uint32_t create_flags = 0;
+    if ((info->flags & VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR) || (list && list->viewFormatCount > 0))
+        create_flags |= MVK_SWAPCHAIN_FLAG_MUTABLE_FORMAT;
+    if (has_crop) {
+        s->viewport_scale = TRUE;
+        create_flags |= MVK_SWAPCHAIN_FLAG_VIEWPORT_SCALE;
+    }
 
     MvkEncoder *e = mvk_call_begin(MVK_OP_CREATE_SWAPCHAIN);
     mvk_put_u64(e, device->obj.id);
@@ -267,6 +279,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwa
     for (uint32_t i = 0; i < s->count; i++)
         mvk_put_u64(e, s->images[i]);
     mvk_put_u32(e, info->compositeAlpha);
+    mvk_put_u32(e, create_flags);
     MvkDecoder *d = mvk_call_wait(e);
     VkResult r = d ? (VkResult)mvk_get_u32(d) : VK_ERROR_DEVICE_LOST;
     mvk_call_done(d);
@@ -313,39 +326,86 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetSwapchainImagesKHR(VkDevice device, VkSwapch
 
 static BOOL out_of_date(MvkSwapchain *s)
 {
+    if (s->viewport_scale)
+        return FALSE;
     VkExtent2D now = client_extent(s->hwnd);
     return now.width && (now.width != s->extent.width || now.height != s->extent.height);
+}
+
+static uint64_t ns_to_qpc(uint64_t ns, uint64_t freq)
+{
+    uint64_t sec = ns / 1000000000ull;
+    uint64_t rem = ns % 1000000000ull;
+    if (sec > UINT64_MAX / freq)
+        return UINT64_MAX;
+    uint64_t ticks = sec * freq;
+    uint64_t frac = freq <= UINT64_MAX / 1000000000ull ? (rem * freq + 999999999ull) / 1000000000ull
+                                                       : (rem / 1000ull) * (freq / 1000000ull);
+    return ticks > UINT64_MAX - frac ? UINT64_MAX : ticks + frac;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
                                                      VkSemaphore semaphore, VkFence fence, uint32_t *index)
 {
     MvkSwapchain *s = swapchain_of(swapchain);
-    if (out_of_date(s))
-        return VK_ERROR_OUT_OF_DATE_KHR;
-    AcquireSRWLockExclusive(&s->lock);
-    uint32_t i = s->next, n = 0;
-    while (n < s->count && s->acquired[i]) {
-        i = (i + 1) % s->count;
-        n++;
-    }
-    if (n == s->count) {
+    LARGE_INTEGER freq = {};
+    BOOL timing = FALSE;
+    uint64_t deadline = 0;
+    for (UINT round = 0;; round++) {
+        if (out_of_date(s))
+            return VK_ERROR_OUT_OF_DATE_KHR;
+        AcquireSRWLockExclusive(&s->lock);
+        uint32_t i = s->next, n = 0;
+        while (n < s->count && s->acquired[i]) {
+            i = (i + 1) % s->count;
+            n++;
+        }
+        if (n < s->count) {
+            s->acquired[i] = TRUE;
+            s->next = (i + 1) % s->count;
+            MvkEncoder *e = mvk_call_begin(MVK_OP_ACQUIRE_IMAGE);
+            mvk_put_u64(e, s->id);
+            mvk_put_u32(e, i);
+            mvk_put_u64(e, (uint64_t)semaphore);
+            mvk_put_u64(e, (uint64_t)fence);
+            mvk_call_end(e);
+            if (fence)
+                mvk_fence_host(fence);
+            ReleaseSRWLockExclusive(&s->lock);
+            *index = i;
+            return VK_SUCCESS;
+        }
         ReleaseSRWLockExclusive(&s->lock);
-        return timeout ? VK_TIMEOUT : VK_NOT_READY;
+        if (mvk_lost())
+            return VK_ERROR_DEVICE_LOST;
+        if (!timeout)
+            return VK_NOT_READY;
+        if (timeout != UINT64_MAX) {
+            if (!timing) {
+                LARGE_INTEGER start = {};
+                QueryPerformanceFrequency(&freq);
+                QueryPerformanceCounter(&start);
+                timing = TRUE;
+                if (freq.QuadPart > 0) {
+                    uint64_t ticks = ns_to_qpc(timeout, (uint64_t)freq.QuadPart);
+                    uint64_t base = (uint64_t)start.QuadPart;
+                    deadline = base > UINT64_MAX - ticks ? UINT64_MAX : base + ticks;
+                }
+            }
+            if (freq.QuadPart <= 0)
+                return VK_TIMEOUT;
+            LARGE_INTEGER now = {};
+            QueryPerformanceCounter(&now);
+            if ((uint64_t)now.QuadPart >= deadline)
+                return VK_TIMEOUT;
+        }
+        if (round < 32)
+            YieldProcessor();
+        else if (round < 64)
+            SwitchToThread();
+        else
+            Sleep(1);
     }
-    s->acquired[i] = TRUE;
-    s->next = (i + 1) % s->count;
-    MvkEncoder *e = mvk_call_begin(MVK_OP_ACQUIRE_IMAGE);
-    mvk_put_u64(e, s->id);
-    mvk_put_u32(e, i);
-    mvk_put_u64(e, (uint64_t)semaphore);
-    mvk_put_u64(e, (uint64_t)fence);
-    mvk_call_end(e);
-    if (fence)
-        mvk_fence_host(fence);
-    ReleaseSRWLockExclusive(&s->lock);
-    *index = i;
-    return VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *info,
@@ -363,6 +423,12 @@ static void target(HWND hwnd, MIME_PRESENT_LAYER *layer)
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *info)
 {
+    const MvkPresentCrop *crop = nullptr;
+    for (const VkBaseInStructure *x = info->pNext; x; x = x->pNext)
+        if (x->sType == MVK_STRUCTURE_TYPE_PRESENT_CROP)
+            crop = (const MvkPresentCrop *)x;
+    uint32_t src_w = crop ? crop->width : 0;
+    uint32_t src_h = crop ? crop->height : 0;
     MvkEncoder *e = mvk_call_begin(MVK_OP_PRESENT);
     mvk_put_u64(e, queue->obj.id);
     mvk_put_u32(e, info->waitSemaphoreCount);
@@ -389,6 +455,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentI
         mvk_put_u32(e, (uint32_t)layer.Visible.right);
         mvk_put_u32(e, (uint32_t)layer.Visible.bottom);
         mvk_put_u32(e, layer.Stamp);
+        mvk_put_u32(e, src_w);
+        mvk_put_u32(e, src_h);
         AcquireSRWLockExclusive(&s->lock);
         if (index < s->count)
             s->acquired[index] = FALSE;
