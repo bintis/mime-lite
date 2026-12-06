@@ -1,11 +1,11 @@
-/* machine lifecycle commands: up, run, down, status and config. */
-#include "identity.h"
+#include "cli_ui.h"
 #include "firmware.h"
+#include "identity.h"
 #include "instance.h"
 #include "invoker.h"
 #include "ipc.h"
-#include "pagefile.h"
 #include "mime_cli.h"
+#include "pagefile.h"
 #include "vmm/pci.h"
 
 #include <mime/abi.h>
@@ -24,6 +24,18 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#define MIME_START_CMD "mime up"
+#else
+#define MIME_START_CMD "sudo mime up"
+#endif
+
+static bool is_help_flag(int argc, char **argv)
+{
+  return argc == 1 && (strcmp(argv[0], "--help") == 0 ||
+                       strcmp(argv[0], "-h") == 0);
+}
 
 static bool query_status(const MimePaths *paths, MimeIpcStatus *status)
 {
@@ -73,365 +85,733 @@ static pid_t read_pid(const MimePaths *paths)
 
 static void print_log_tail(const MimePaths *paths)
 {
-    size_t size;
-    char *log = mime_read_file(paths->logfile, &size);
-    if (!log)
-        return;
-    size_t start = size > 4000 ? size - 4000 : 0;
-    while (start > 0 && log[start - 1] != '\n')
-        start++;
-    fprintf(stderr, "--- last lines of %s ---\n%s", paths->logfile, log + start);
-    free(log);
+  size_t size;
+  char *log = mime_read_file(paths->logfile, &size);
+  if (!log)
+    return;
+
+  size_t start = size > 4000 ? size - 4000 : 0;
+  while (start > 0 && log[start - 1] != '\n')
+    start++;
+
+  char short_path[MIME_PATH_MAX];
+  mime_ui_shorten_path(paths->logfile, short_path, sizeof(short_path));
+  bool c = mime_ui_color_stderr();
+
+  if (c) {
+    fprintf(stderr, "\n%s// last lines of %s%s\n%s%s%s", MIME_ANSI_MUTED,
+            short_path, MIME_ANSI_RESET, MIME_ANSI_DIM, log + start,
+            MIME_ANSI_RESET);
+  }
+  else {
+    fprintf(stderr, "--- last lines of %s ---\n%s", paths->logfile,
+            log + start);
+  }
+
+  free(log);
 }
 
 static void print_other_instance(const MimeInstanceHolder *holder)
 {
-    mime_error("another Mime machine is already running (pid %d, socket %s), stop it first", (int)holder->pid,
-               holder->socket[0] ? holder->socket : "unknown");
+  mime_ui_error("Another Mime machine is already running, pid %d.",
+                (int)holder->pid);
+  mime_ui_hint("Socket:", "%s", holder->socket[0] ? holder->socket : "unknown");
+  mime_ui_hint("Stop it first:", "mime down");
 }
 
-/* waits until the machine answers as ready, or its process exits. */
-static int wait_ready(const MimePaths *paths, pid_t pid, bool quiet)
+static int wait_ready(const MimePaths *paths, pid_t pid, bool quiet,
+                      const char *label)
 {
-    MimeIpcStatus status;
-    uint64_t deadline = mime_now_ns() + 30ull * 1000000000ull;
-    while (mime_now_ns() < deadline) {
-        int wstatus;
-        bool exited = pid > 0 ? waitpid(pid, &wstatus, WNOHANG) == pid : !mime_instance_running(paths, nullptr);
-        if (exited) {
-            mime_error("the machine exited during boot");
-            print_log_tail(paths);
-            return 1;
-        }
-        if (query_status(paths, &status) && status.ready) {
-            if (!quiet)
-                printf("Mime machine is up (pid %u).\n", status.pid);
-            return 0;
-        }
-        usleep(2000);
+  MimeSpinner sp = {};
+  uint64_t start_ns = mime_now_ns();
+
+  if (!quiet)
+    mime_spinner_init(&sp, label ? label : "Starting Windows environment...");
+
+  MimeIpcStatus status;
+  uint64_t deadline = start_ns + 30ull * 1000000000ull;
+
+  while (mime_now_ns() < deadline) {
+    int wstatus;
+    bool exited = pid > 0 ? waitpid(pid, &wstatus, WNOHANG) == pid
+                          : !mime_instance_running(paths, nullptr);
+
+    if (exited) {
+      if (!quiet)
+        mime_spinner_fail(&sp, "Mime stopped unexpectedly while starting.");
+      else
+        mime_ui_error("Mime stopped unexpectedly while starting.");
+
+      print_log_tail(paths);
+      return 1;
     }
-    mime_error("timed out waiting for the machine to boot");
-    print_log_tail(paths);
-    return 1;
+
+    if (query_status(paths, &status) && status.ready) {
+      if (!quiet) {
+        char dur[32];
+        uint64_t elapsed_ms = (mime_now_ns() - start_ns) / 1000000ull;
+        mime_ui_format_duration(elapsed_ms, dur, sizeof(dur));
+        mime_spinner_done(&sp, "Mime is running, pid %u, booted in %s.",
+                          status.pid, dur);
+
+        if (mime_ui_stdout_tty())
+          mime_ui_tip("Try:", "mime run notepad");
+      }
+
+      return 0;
+    }
+
+    if (!quiet)
+      mime_spinner_tick(&sp);
+
+    usleep(5000);
+  }
+
+  if (!quiet)
+    mime_spinner_fail(&sp, "Timed out waiting for Mime to start.");
+  else
+    mime_ui_error("Timed out waiting for Mime to start.");
+
+  print_log_tail(paths);
+  return 1;
 }
 
-static int machine_down(const MimePaths *paths, const MimeIpcStop *stop, bool quiet);
+static int machine_down(const MimePaths *paths, const MimeIpcStop *stop,
+                        bool quiet);
 
 /*
- * a machine of another build is restarted on this one while none of the user's programs runs, as bazel restarts its
- * server. otherwise it keeps running, so no open program is lost.
+ * Restarts a machine on another build while idle, otherwise keeps open apps.
  */
 static int machine_up(const MimePaths *paths, bool quiet)
 {
-    MimeIpcStatus status;
-    if (query_status(paths, &status)) {
-        if (!status.ready)
-            return wait_ready(paths, 0, quiet);
-        if (same_build(&status)) {
-            if (!quiet)
-                printf("Mime machine is already up (pid %u).\n", status.pid);
-            return 0;
-        }
-        if (status.user_processes || status.running_programs) {
-            mime_warn("the machine runs another build of mime, it moves to this one at the next `mime down`");
-            return 0;
-        }
-        if (!quiet) {
-            printf("Restarting the Mime machine on this build...\n");
-            fflush(stdout);
-        }
-        if (machine_down(paths, &(MimeIpcStop){}, true) != 0)
-            return 1;
+  MimeIpcStatus status;
+  bool restarted = false;
+
+  if (query_status(paths, &status)) {
+    if (!status.ready)
+      return wait_ready(paths, 0, quiet, "Waiting for Mime to finish booting...");
+
+    if (same_build(&status)) {
+      if (!quiet)
+        mime_ui_info("Mime is already running, pid %u.", status.pid);
+
+      return 0;
     }
-    if (!mime_paths_ensure(paths))
-        return 1;
-    MimeInstanceHolder holder;
-    int lock_fd = mime_instance_lock(paths, &holder);
-    /* the holder publishes itself right after locking, give it a moment. */
-    for (int i = 0; lock_fd == -1 && holder.pid == 0 && i < 100; i++) {
-        usleep(10000);
-        lock_fd = mime_instance_lock(paths, &holder);
+
+    if (status.user_processes || status.running_programs) {
+      mime_ui_warn("Mime is running an older version with apps still open.");
+      mime_ui_hint("Restart when ready:", "mime down && " MIME_START_CMD);
+      return 0;
     }
-    if (lock_fd == -1) {
-        /* a concurrent `mime up` may have won the race for this same machine. */
-        if (holder.socket[0] && strcmp(holder.socket, paths->socket) == 0)
-            return wait_ready(paths, 0, quiet);
-        print_other_instance(&holder);
-        return 1;
-    }
-    if (lock_fd < 0)
-        return 1;
-    /* lets a concurrent `mime up` see which machine is starting. */
-    mime_instance_publish(lock_fd, paths);
-    if (!mime_prepare_drive(paths) || mime_genuine_ensure(paths, false) != 0) {
-        close(lock_fd);
-        return 1;
-    }
-    if (!quiet) {
-        printf("Starting the Mime machine...\n");
-        fflush(stdout);
-    }
-    pid_t pid = mime_instance_launch(paths, lock_fd);
-    /* the machine process now holds the lock on its own. */
+
+    MimeSpinner sp = {};
+    if (!quiet)
+      mime_spinner_init(&sp, "Stopping older Mime version...");
+
+    int down_r = machine_down(paths, &(MimeIpcStop){}, true);
+
+    if (!quiet)
+      mime_spinner_clear(&sp);
+
+    if (down_r != 0)
+      return 1;
+
+    restarted = true;
+  }
+
+  if (!mime_paths_ensure(paths))
+    return 1;
+
+  MimeInstanceHolder holder;
+  int lock_fd = mime_instance_lock(paths, &holder);
+
+  for (int i = 0; lock_fd == -1 && holder.pid == 0 && i < 100; i++) {
+    usleep(10000);
+    lock_fd = mime_instance_lock(paths, &holder);
+  }
+
+  if (lock_fd == -1) {
+    if (holder.socket[0] && strcmp(holder.socket, paths->socket) == 0)
+      return wait_ready(paths, 0, quiet, "Waiting for Mime to finish booting...");
+
+    print_other_instance(&holder);
+    return 1;
+  }
+
+  if (lock_fd < 0)
+    return 1;
+
+  mime_instance_publish(lock_fd, paths);
+
+  MimeSpinner prep = {};
+  if (!quiet)
+    mime_spinner_start(&prep, "Preparing drive C:...");
+
+  bool prepared = mime_prepare_drive(paths);
+
+  if (!quiet)
+    mime_spinner_clear(&prep);
+
+  if (!prepared || mime_genuine_ensure(paths, false) != 0) {
     close(lock_fd);
-    if (pid < 0)
-        return 1;
-    int r = wait_ready(paths, pid, quiet);
-    if (r != 0)
-        kill(pid, SIGTERM);
-    return r;
+    return 1;
+  }
+
+  pid_t pid = mime_instance_launch(paths, lock_fd);
+  close(lock_fd);
+
+  if (pid < 0)
+    return 1;
+
+  const char *label = restarted ? "Restarting Mime on the new version..."
+                                : "Starting Windows environment...";
+  int r = wait_ready(paths, pid, quiet, label);
+
+  if (r != 0)
+    kill(pid, SIGTERM);
+
+  return r;
 }
 
 int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
 {
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage(MIME_START_CMD);
+    return 0;
+  }
+
+  if (argc) {
+    mime_ui_usage(MIME_START_CMD);
+    return 2;
+  }
+
 #ifdef __linux__
-    /* the firmware tables of this machine reach the guest through /sys/firmware, which is root only. */
-    if (geteuid() != 0) {
-        mime_error("the machine starts as root so the guest sees this machine's firmware, run `sudo mime up`");
-        return 1;
-    }
-    /* the guest shows this machine and nothing made up, so a machine that cannot be read is not started. */
-    MimeFirmware *firmware = nullptr;
-    size_t size = 0;
-    if (!mime_firmware_build(&firmware, &size))
-        return 1;
-    /* and the pci configuration spaces past their headers, root only too. */
-    MimePciCapture *pci = nullptr;
-    size_t pci_size = 0;
-    if (!mime_pci_capture(&pci, &pci_size)) {
-        free(firmware);
-        return 1;
-    }
-    /* memory past the host's goes to a page file on disk, as on windows, and swapon is root only. */
-    int pagefile = mime_pagefile_prepare(paths);
-    /* hardware TPM 2.0 resource manager, root/tss only. */
-    int tpm_fd = open("/dev/tpmrm0", O_RDWR | O_CLOEXEC);
-    /* everything else, the files of the machine and the machine itself, is the user's. */
-    bool saved = mime_invoker_drop() && mime_paths_ensure(paths) && mime_firmware_save(paths, firmware, size) &&
-                 mime_pci_save(paths, pci, pci_size);
+  if (geteuid() != 0) {
+    mime_ui_error("Starting Mime on Linux requires root permissions to read "
+                  "hardware tables.");
+    mime_ui_hint("Run:", "sudo mime up");
+    return 1;
+  }
+
+  MimeFirmware *firmware = nullptr;
+  size_t size = 0;
+  if (!mime_firmware_build(&firmware, &size))
+    return 1;
+
+  MimePciCapture *pci = nullptr;
+  size_t pci_size = 0;
+  if (!mime_pci_capture(&pci, &pci_size)) {
     free(firmware);
-    free(pci);
-    if (!saved) {
-        if (tpm_fd >= 0)
-            close(tpm_fd);
-        mime_pagefile_release(pagefile, false);
-        return 1;
-    }
-    mime_instance_set_tpm_fd(tpm_fd);
-    int r = machine_up(paths, false);
-    mime_instance_set_tpm_fd(-1);
+    return 1;
+  }
+
+  MimeSpinner hw = {};
+  mime_spinner_start(&hw, "Preparing memory and hardware...");
+  int pagefile = mime_pagefile_prepare(paths);
+  int tpm_fd = open("/dev/tpmrm0", O_RDWR | O_CLOEXEC);
+  bool saved = mime_invoker_drop() && mime_paths_ensure(paths) &&
+               mime_firmware_save(paths, firmware, size) &&
+               mime_pci_save(paths, pci, pci_size);
+  mime_spinner_clear(&hw);
+  free(firmware);
+  free(pci);
+
+  if (!saved) {
     if (tpm_fd >= 0)
-        close(tpm_fd);
-    mime_pagefile_release(pagefile, r == 0);
-    return r;
+      close(tpm_fd);
+
+    mime_pagefile_release(pagefile, false);
+    return 1;
+  }
+
+  mime_instance_set_tpm_fd(tpm_fd);
+  int r = machine_up(paths, false);
+  mime_instance_set_tpm_fd(-1);
+
+  if (tpm_fd >= 0)
+    close(tpm_fd);
+
+  mime_pagefile_release(pagefile, r == 0);
+  return r;
 #else
-    return machine_up(paths, false);
+  return machine_up(paths, false);
 #endif
 }
 
-/* what mime up and mime run do before the machine starts, on its own, so a script can have it done first. */
 int mime_cmd_setup(const MimePaths *paths, int argc, char **argv)
 {
-    if (argc) {
-        fprintf(stderr, "usage: mime setup\n");
-        return 2;
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime setup");
+    return 0;
+  }
+
+  if (argc) {
+    mime_ui_usage("mime setup");
+    return 2;
+  }
+
+  if (!mime_paths_ensure(paths))
+    return 1;
+
+  MimeInstanceHolder holder;
+  int lock_fd = mime_instance_lock(paths, &holder);
+
+  if (lock_fd == -2)
+    return 1;
+
+  if (lock_fd >= 0) {
+    MimeSpinner sp = {};
+    mime_spinner_start(&sp, "Preparing drive C:...");
+    bool prepared = mime_prepare_drive(paths);
+    close(lock_fd);
+
+    if (!prepared) {
+      mime_spinner_fail(&sp, "Failed to prepare drive C:.");
+      return 1;
     }
-    if (!mime_paths_ensure(paths))
-        return 1;
-    /* a machine that is up prepared its drive when it started. */
-    MimeInstanceHolder holder;
-    int lock_fd = mime_instance_lock(paths, &holder);
-    if (lock_fd == -2)
-        return 1;
-    if (lock_fd >= 0) {
-        bool prepared = mime_prepare_drive(paths);
-        close(lock_fd);
-        if (!prepared)
-            return 1;
-    }
-    int r = mime_genuine_ensure(paths, true);
-    if (r == 0)
-        printf("Mime is set up.\n");
-    return r;
+
+    mime_spinner_done(&sp, "Drive C: is ready.");
+  }
+
+  int r = mime_genuine_ensure(paths, true);
+
+  if (r == 0) {
+    mime_ui_ok("Mime is set up and ready.");
+    MimeIpcStatus status;
+
+    if (mime_ui_stdout_tty() && !query_status(paths, &status))
+      mime_ui_tip("Start Mime:", MIME_START_CMD);
+  }
+
+  return r;
+}
+
+static void print_status_badge(const char *label, const char *color)
+{
+  bool c = mime_ui_color_stdout();
+
+  if (c) {
+    printf("%s%s◢◤%s %s%smime%s  %s%s[ %s ]%s\n\n", MIME_ANSI_BOLD,
+           MIME_ANSI_BRIGHT, MIME_ANSI_RESET, MIME_ANSI_BOLD, MIME_ANSI_BRIGHT,
+           MIME_ANSI_RESET, MIME_ANSI_BOLD, color, label, MIME_ANSI_RESET);
+  }
+  else {
+    printf("mime [%s]\n", label);
+  }
+}
+
+static void print_system_row(const MimePaths *paths, bool *incomplete)
+{
+  MimeGenuineStatus gs;
+  if (!mime_genuine_status(paths, &gs))
+    return;
+
+  char text[128];
+
+  if (gs.have < gs.total) {
+    *incomplete = true;
+    snprintf(text, sizeof(text), "%u / %u files · Windows %s · incomplete",
+             gs.have, gs.total, gs.build);
+    mime_ui_kv_colored("System", MIME_ANSI_YELLOW, text);
+  }
+  else {
+    snprintf(text, sizeof(text), "%u / %u files · Windows %s", gs.have,
+             gs.total, gs.build);
+    mime_ui_kv_colored("System", MIME_ANSI_SOFT, text);
+  }
 }
 
 int mime_cmd_status(const MimePaths *paths, int argc, char **argv)
 {
-    MimeIpcStatus status;
-    if (!query_status(paths, &status)) {
-        MimeInstanceHolder holder;
-        if (mime_instance_running(paths, &holder))
-            printf("Mime machine is down, but another one is running (pid %d, socket %s).\n", (int)holder.pid,
-                   holder.socket[0] ? holder.socket : "unknown");
-        else
-            printf("Mime machine is down.\n");
-        mime_genuine_print_status(paths);
-        return 1;
-    }
-    /* a program outlives the run that started it, as from the Run box: the count is the one of the guest. */
-    printf("Mime machine is %s (pid %u), up for %llus, %u program(s) running.\n", status.ready ? "up" : "booting",
-           status.pid, (unsigned long long)(status.uptime_ms / 1000),
-           status.user_processes != UINT32_MAX ? status.user_processes : status.running_programs);
-    uint8_t id[MIME_BUILD_ID_MAX];
-    size_t length = mime_build_id(id);
-    char machine[2 * MIME_BUILD_ID_MAX + 1], self[2 * MIME_BUILD_ID_MAX + 1];
-    mime_build_id_text(status.build_id, status.build_id_size, machine, sizeof(machine));
-    mime_build_id_text(id, length, self, sizeof(self));
-    if (status.running_programs)
-        printf("  runs      %u `mime run` still attached\n", status.running_programs);
-    printf("  build     %s\n", machine);
-    if (!same_build(&status))
-        printf("            this mime is %s, the machine moves to it at the next `mime down`\n", self);
-    printf("  C: drive  %s\n  log       %s\n", paths->drive_c, paths->logfile);
-    mime_genuine_print_status(paths);
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime status");
     return 0;
+  }
+
+  if (argc) {
+    mime_ui_usage("mime status");
+    return 2;
+  }
+
+  char drive_path[MIME_PATH_MAX], log_path[MIME_PATH_MAX];
+  mime_ui_shorten_path(paths->drive_c, drive_path, sizeof(drive_path));
+  mime_ui_shorten_path(paths->logfile, log_path, sizeof(log_path));
+  bool incomplete = false;
+
+  MimeIpcStatus status;
+  if (!query_status(paths, &status)) {
+    print_status_badge("STOPPED", MIME_ANSI_MUTED);
+    MimeInstanceHolder holder;
+
+    if (mime_instance_running(paths, &holder)) {
+      char other[MIME_PATH_MAX + 64];
+      snprintf(other, sizeof(other), "pid %d · %s", (int)holder.pid,
+               holder.socket[0] ? holder.socket : "unknown");
+      mime_ui_kv_colored("Other VM", MIME_ANSI_YELLOW, other);
+    }
+
+    print_system_row(paths, &incomplete);
+    mime_ui_kv_colored("Drive C:", MIME_ANSI_MUTED, drive_path);
+    mime_ui_kv_colored("Log", MIME_ANSI_MUTED, log_path);
+
+    if (mime_ui_stdout_tty()) {
+      putchar('\n');
+
+      if (incomplete)
+        mime_ui_tip("Download files:", "mime setup");
+
+      mime_ui_tip("Start Mime:", MIME_START_CMD);
+    }
+
+    return 1;
+  }
+
+  if (status.ready)
+    print_status_badge("RUNNING", MIME_ANSI_GREEN);
+  else
+    print_status_badge("BOOTING", MIME_ANSI_YELLOW);
+
+  char pid_text[32], up_text[48], apps_text[96];
+  snprintf(pid_text, sizeof(pid_text), "%u", status.pid);
+  mime_ui_format_duration(status.uptime_ms, up_text, sizeof(up_text));
+  uint32_t procs = status.user_processes != UINT32_MAX
+                     ? status.user_processes
+                     : status.running_programs;
+
+  if (status.running_programs) {
+    snprintf(apps_text, sizeof(apps_text), "%u running · %u attached", procs,
+             status.running_programs);
+  }
+  else {
+    snprintf(apps_text, sizeof(apps_text), "%u running", procs);
+  }
+
+  mime_ui_kv("PID", pid_text);
+  mime_ui_kv("Uptime", up_text);
+  mime_ui_kv_colored("Apps", procs ? MIME_ANSI_CYAN : MIME_ANSI_SOFT,
+                     apps_text);
+  print_system_row(paths, &incomplete);
+
+  uint8_t id[MIME_BUILD_ID_MAX];
+  size_t length = mime_build_id(id);
+  char machine[2 * MIME_BUILD_ID_MAX + 1], self[2 * MIME_BUILD_ID_MAX + 1];
+  mime_build_id_text(status.build_id, status.build_id_size, machine,
+                     sizeof(machine));
+  mime_build_id_text(id, length, self, sizeof(self));
+  char build_text[160];
+  bool outdated = !same_build(&status);
+
+  if (outdated) {
+    snprintf(build_text, sizeof(build_text), "%.10s · update ready %.10s",
+             machine, self);
+    mime_ui_kv_colored("Build", MIME_ANSI_YELLOW, build_text);
+  }
+  else {
+    snprintf(build_text, sizeof(build_text), "%.10s · up to date", machine);
+    mime_ui_kv_colored("Build", MIME_ANSI_MUTED, build_text);
+  }
+
+  mime_ui_kv_colored("Drive C:", MIME_ANSI_MUTED, drive_path);
+  mime_ui_kv_colored("Log", MIME_ANSI_MUTED, log_path);
+
+  if (mime_ui_stdout_tty() && (outdated || incomplete)) {
+    putchar('\n');
+
+    if (outdated)
+      mime_ui_tip("Apply update:", "mime down && " MIME_START_CMD);
+
+    if (incomplete)
+      mime_ui_tip("Download files:", "mime setup");
+  }
+
+  return 0;
 }
 
-/* the locale is the drive's and lasts; the machine's settings live in its process and go with it. */
+static void print_setting_row(const char *name, const char *value,
+                              const char *desc, bool muted_val)
+{
+  if (!mime_ui_stdout_tty()) {
+    printf("%-10s %s\n", name, value);
+    return;
+  }
+
+  bool c = mime_ui_color_stdout();
+
+  if (c) {
+    printf("  %s%-10s%s %s%-12s%s %s%s%s\n", MIME_ANSI_BOLD MIME_ANSI_BRIGHT,
+           name, MIME_ANSI_RESET, muted_val ? MIME_ANSI_MUTED : MIME_ANSI_CYAN,
+           value, MIME_ANSI_RESET, MIME_ANSI_MUTED, desc, MIME_ANSI_RESET);
+  }
+  else {
+    printf("  %-10s %-12s %s\n", name, value, desc);
+  }
+}
+
+static const char *setting_desc(const char *name)
+{
+  if (strcmp(name, "locale") == 0)
+    return "Windows language and region";
+
+  if (strcmp(name, "internet") == 0)
+    return "Network access inside Mime";
+
+  return "";
+}
+
 int mime_cmd_config(const MimePaths *paths, int argc, char **argv)
 {
-    bool get = argc == 2 && strcmp(argv[0], "get") == 0;
-    bool set = argc == 3 && strcmp(argv[0], "set") == 0;
-    if (argc && !get && !set) {
-        fprintf(stderr, "usage: mime config [get <name> | set <name> <value>]\n");
-        return 2;
-    }
-    if ((get || set) && strcmp(argv[1], "locale") == 0) {
-        MimeIdentity id;
-        if (set) {
-            if (!mime_identity_set_locale(paths, argv[2])) {
-                mime_error("%s is not a locale of the system", argv[2]);
-                return 1;
-            }
-            MimeIpcStatus status;
-            if (query_status(paths, &status) && status.ready)
-                printf("The machine takes the locale when it starts again.\n");
-            return 0;
-        }
-        mime_identity_load(paths, &id);
-        printf("%s\n", id.locale);
-        return 0;
-    }
-    if (!argc) {
-        MimeIdentity id;
-        mime_identity_load(paths, &id);
-        printf("%-10s %s\n", "locale", id.locale);
-        MimeIpcStatus status;
-        if (!query_status(paths, &status))
-            return 0;
-    }
-    size_t size = 0;
-    char payload[512];
-    for (int i = 1; i < argc; i++) {
-        size_t length = strlen(argv[i]) + 1;
-        if (size + length > sizeof(payload)) {
-            mime_error("the setting is too long");
-            return 2;
-        }
-        memcpy(payload + size, argv[i], length);
-        size += length;
-    }
-    int fd = mime_ipc_connect(paths->socket);
-    if (fd < 0) {
-        mime_error("the machine is down, start it with `mime up` first");
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime config [get <name> | set <name> <value>]");
+    return 0;
+  }
+
+  bool get = argc == 2 && strcmp(argv[0], "get") == 0;
+  bool set = argc == 3 && strcmp(argv[0], "set") == 0;
+
+  if (argc && !get && !set) {
+    mime_ui_usage("mime config [get <name> | set <name> <value>]");
+    return 2;
+  }
+
+  if ((get || set) && strcmp(argv[1], "locale") == 0) {
+    MimeIdentity id;
+
+    if (set) {
+      if (!mime_identity_set_locale(paths, argv[2])) {
+        mime_ui_error("'%s' is not a valid Windows locale.", argv[2]);
+        mime_ui_hint("Example:", "mime config set locale fr-FR");
         return 1;
+      }
+
+      mime_ui_ok("Locale set to %s.", argv[2]);
+      MimeIpcStatus status;
+
+      if (query_status(paths, &status) && status.ready)
+        mime_ui_tip("Restart to apply:", "mime down && " MIME_START_CMD);
+
+      return 0;
     }
-    MimeIpcHeader h;
-    void *reply;
-    if (!mime_ipc_send(fd, MIME_IPC_CONFIG, payload, (uint32_t)size) || !mime_ipc_recv(fd, &h, &reply)) {
-        close(fd);
-        mime_error("cannot reach the machine");
-        return 1;
+
+    mime_identity_load(paths, &id);
+    printf("%s\n", id.locale);
+    return 0;
+  }
+
+  if (!argc) {
+    MimeIdentity id;
+    mime_identity_load(paths, &id);
+
+    if (mime_ui_stdout_tty()) {
+      bool c = mime_ui_color_stdout();
+
+      if (c) {
+        printf("%s//%s %s%sSETTINGS%s\n\n", MIME_ANSI_MUTED, MIME_ANSI_RESET,
+               MIME_ANSI_BOLD, MIME_ANSI_BRIGHT, MIME_ANSI_RESET);
+      }
+      else {
+        printf("SETTINGS:\n\n");
+      }
     }
+
+    print_setting_row("locale", id.locale, setting_desc("locale"), false);
+    MimeIpcStatus status;
+
+    if (!query_status(paths, &status)) {
+      if (mime_ui_stdout_tty()) {
+        print_setting_row("internet", "stopped",
+                          "Start Mime to view or change", true);
+        putchar('\n');
+      }
+
+      return 0;
+    }
+  }
+
+  size_t size = 0;
+  char payload[512];
+
+  for (int i = 1; i < argc; i++) {
+    size_t length = strlen(argv[i]) + 1;
+
+    if (size + length > sizeof(payload)) {
+      mime_ui_error("That setting value is too long.");
+      return 2;
+    }
+
+    memcpy(payload + size, argv[i], length);
+    size += length;
+  }
+
+  int fd = mime_ipc_connect(paths->socket);
+  if (fd < 0) {
+    mime_ui_error("Mime is not running.");
+    mime_ui_hint("Start it first:", MIME_START_CMD);
+    return 1;
+  }
+
+  MimeIpcHeader h;
+  void *reply;
+
+  if (!mime_ipc_send(fd, MIME_IPC_CONFIG, payload, (uint32_t)size) ||
+      !mime_ipc_recv(fd, &h, &reply)) {
     close(fd);
-    int r = 0;
-    if (h.type == MIME_IPC_CONFIG_REPLY) {
-        const char *p = reply, *end = p + h.size;
-        while (p < end) {
-            const char *name = p;
-            const char *value = name + strlen(name) + 1;
-            if (value >= end)
-                break;
-            if (get)
-                printf("%s\n", value);
-            else if (!set)
-                printf("%-10s %s\n", name, value);
-            p = value + strlen(value) + 1;
-        }
-    } else {
-        mime_error("%s", h.type == MIME_IPC_ERROR ? (char *)reply : "unexpected answer from the machine");
-        r = 1;
+    mime_ui_error("Could not reach the running Mime machine.");
+    return 1;
+  }
+
+  close(fd);
+  int r = 0;
+
+  if (h.type == MIME_IPC_CONFIG_REPLY) {
+    const char *p = reply, *end = p + h.size;
+
+    while (p < end) {
+      const char *name = p;
+      const char *value = name + strlen(name) + 1;
+
+      if (value >= end)
+        break;
+
+      if (get)
+        printf("%s\n", value);
+      else if (set)
+        mime_ui_ok("Setting '%s' set to %s.", name, value);
+      else
+        print_setting_row(name, value, setting_desc(name), false);
+
+      p = value + strlen(value) + 1;
     }
-    free(reply);
-    return r;
+
+    if (!argc && mime_ui_stdout_tty())
+      putchar('\n');
+  }
+  else {
+    mime_ui_error("%s", h.type == MIME_IPC_ERROR
+                          ? (char *)reply
+                          : "Unexpected answer from the Mime machine.");
+    r = 1;
+  }
+
+  free(reply);
+  return r;
 }
 
-/*
- * normal shutdown notifies programs, waits and flushes files. --force terminates programs immediately. the host
- * process is terminated after the guest's limit plus a margin regardless of guest progress.
- */
 int mime_cmd_down(const MimePaths *paths, int argc, char **argv)
 {
-    MimeIpcStop stop = {};
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--force") == 0 || strcmp(argv[i], "-f") == 0) {
-            stop.flags |= MIME_SHUTDOWN_FORCE;
-        } else {
-            fprintf(stderr, "usage: mime down [--force]\n");
-            return 2;
-        }
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime down [--force]");
+    return 0;
+  }
+
+  MimeIpcStop stop = {};
+
+  for (int i = 0; i < argc; i++) {
+    if (strcmp(argv[i], "--force") == 0 || strcmp(argv[i], "-f") == 0) {
+      stop.flags |= MIME_SHUTDOWN_FORCE;
     }
-    return machine_down(paths, &stop, false);
+    else {
+      mime_ui_usage("mime down [--force]");
+      return 2;
+    }
+  }
+
+  return machine_down(paths, &stop, false);
 }
 
-static int machine_down(const MimePaths *paths, const MimeIpcStop *stop, bool quiet)
+static int machine_down(const MimePaths *paths, const MimeIpcStop *stop,
+                        bool quiet)
 {
-    int fd = mime_ipc_connect(paths->socket);
-    pid_t pid = read_pid(paths);
-    if (fd < 0) {
-        if (pid > 0 && kill(pid, 0) == 0) {
-            kill(pid, SIGTERM);
-            if (!quiet)
-                printf("Mime machine stopped.\n");
-            return 0;
-        }
-        if (!quiet)
-            printf("Mime machine is not running.\n");
-        return 0;
-    }
-    mime_ipc_send(fd, MIME_IPC_STOP, stop, sizeof(*stop));
-    MimeIpcHeader h;
-    void *payload;
-    /* the daemon closes the connection once the guest has powered off. */
-    bool force = (stop->flags & MIME_SHUTDOWN_FORCE) != 0;
-    uint64_t wait_ms = force ? 10000 : (MIME_SHUTDOWN_DEFAULT_MS + 20000);
-    uint64_t give_up = mime_now_ns() + wait_ms * 1000000ull;
-    for (;;) {
-        struct pollfd p = {.fd = fd, .events = POLLIN};
-        int64_t left = (int64_t)(give_up - mime_now_ns()) / 1000000;
-        if (left <= 0 || poll(&p, 1, (int)left) == 0)
-            break;
-        if (!mime_ipc_recv(fd, &h, &payload))
-            break;
-        free(payload);
-    }
-    close(fd);
-    uint64_t deadline = mime_now_ns() + (force ? 1ull : 10ull) * 1000000000ull;
-    while (pid > 0 && kill(pid, 0) == 0 && mime_now_ns() < deadline)
-        usleep(2000);
+  int fd = mime_ipc_connect(paths->socket);
+  pid_t pid = read_pid(paths);
+  bool force = (stop->flags & MIME_SHUTDOWN_FORCE) != 0;
+
+  if (fd < 0) {
     if (pid > 0 && kill(pid, 0) == 0) {
-        /* capture vCPU state in vmm.log before killing a wedged VM so deadlocks can be diagnosed. */
-        kill(pid, SIGUSR1);
-        usleep(300000);
-        kill(pid, SIGKILL);
-        /* the lock goes with the process, which a machine starting next waits for. */
-        deadline = mime_now_ns() + 2ull * 1000000000ull;
-        while (kill(pid, 0) == 0 && mime_now_ns() < deadline)
-            usleep(2000);
+      kill(pid, SIGTERM);
+
+      if (!quiet)
+        mime_ui_ok("Mime stopped.");
+
+      return 0;
     }
+
     if (!quiet)
-        printf("Mime machine stopped.\n");
+      mime_ui_info("Mime is not running.");
+
     return 0;
+  }
+
+  MimeSpinner sp = {};
+  if (!quiet) {
+    mime_spinner_init(&sp, force ? "Powering off Mime..."
+                                 : "Stopping Mime and saving open apps...");
+  }
+
+  mime_ipc_send(fd, MIME_IPC_STOP, stop, sizeof(*stop));
+  MimeIpcHeader h;
+  void *payload;
+  uint64_t wait_ms = force ? 10000 : (MIME_SHUTDOWN_DEFAULT_MS + 20000);
+  uint64_t give_up = mime_now_ns() + wait_ms * 1000000ull;
+
+  for (;;) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int64_t left = (int64_t)(give_up - mime_now_ns()) / 1000000;
+
+    if (left <= 0)
+      break;
+
+    int slice = left > 60 ? 60 : (int)left;
+    int pr = poll(&p, 1, slice);
+
+    if (pr == 0) {
+      if (!quiet)
+        mime_spinner_tick(&sp);
+
+      continue;
+    }
+
+    if (pr < 0) {
+      if (errno == EINTR)
+        continue;
+
+      break;
+    }
+
+    if (!mime_ipc_recv(fd, &h, &payload))
+      break;
+
+    free(payload);
+  }
+
+  close(fd);
+  uint64_t deadline = mime_now_ns() + (force ? 1ull : 10ull) * 1000000000ull;
+
+  while (pid > 0 && kill(pid, 0) == 0 && mime_now_ns() < deadline) {
+    if (!quiet)
+      mime_spinner_tick(&sp);
+
+    usleep(5000);
+  }
+
+  if (pid > 0 && kill(pid, 0) == 0) {
+    /* Capture vCPU state in vmm.log before killing a wedged VM. */
+    kill(pid, SIGUSR1);
+    usleep(300000);
+    kill(pid, SIGKILL);
+    deadline = mime_now_ns() + 2ull * 1000000000ull;
+
+    while (kill(pid, 0) == 0 && mime_now_ns() < deadline) {
+      if (!quiet)
+        mime_spinner_tick(&sp);
+
+      usleep(5000);
+    }
+  }
+
+  if (!quiet)
+    mime_spinner_done(&sp, force ? "Mime powered off." : "Mime stopped.");
+
+  return 0;
 }
 
 /* ------------------------------------------------------------------ run */
@@ -651,12 +1031,15 @@ static uint32_t terminal_size(void)
  */
 static int shell_status(uint32_t code)
 {
-    int status = (int)(code & 0xFF);
-    if (code && !status)
-        status = 1;
-    if (code > 0xFF)
-        dprintf(STDERR_FILENO, "mime: the program exited with code %u (0x%08X)\n", code, code);
-    return status;
+  int status = (int)(code & 0xFF);
+
+  if (code && !status)
+    status = 1;
+
+  if (code > 0xFF)
+    mime_ui_warn("Program exited with code %u, 0x%08X.", code, code);
+
+  return status;
 }
 
 static void write_all(int fd, const void *data, size_t size)
@@ -721,15 +1104,19 @@ static uint32_t terminal_cursor(void)
 /* runs a guest program with the terminal as its console; returns the shell status of its exit. */
 static int run_program(const MimePaths *paths, int argc, char **argv)
 {
-    MimeIpcStatus status;
-    if (!query_status(paths, &status) || !status.ready) {
-        mime_error("the machine is not running, start it with `sudo mime up`");
-        return 1;
-    }
-    if (!same_build(&status)) {
-        mime_error("the machine runs another build of mime, restart it with `sudo mime up`");
-        return 1;
-    }
+  MimeIpcStatus status;
+
+  if (!query_status(paths, &status) || !status.ready) {
+    mime_ui_error("Mime is not running.");
+    mime_ui_hint("Start it first:", MIME_START_CMD);
+    return 1;
+  }
+
+  if (!same_build(&status)) {
+    mime_ui_error("Mime is running an older version.");
+    mime_ui_hint("Restart it:", MIME_START_CMD);
+    return 1;
+  }
     char cwd[MIME_PATH_MAX];
     if (!getcwd(cwd, sizeof(cwd)))
         mime_strlcpy(cwd, "/", sizeof(cwd));
@@ -1009,9 +1396,14 @@ int mime_cmd_run(const MimePaths *paths, int argc, char **argv)
             break;
         }
     }
+    if (is_help_flag(argc, argv)) {
+      mime_ui_usage("mime run [--admin] <target> [args]");
+      return 0;
+    }
+
     if (argc < 1 || !strncmp(argv[0], "--", 2)) {
-        fprintf(stderr, "usage: mime run [--admin] [--protocols <schemes>] <target> [args]\n");
-        return 2;
+      mime_ui_usage("mime run [--admin] [--protocols <schemes>] <target> [args]");
+      return 2;
     }
     /*
      * the entry of a program is also what the desktop opens the addresses of its protocols with, and it has one
@@ -1059,38 +1451,59 @@ int mime_cmd_run(const MimePaths *paths, int argc, char **argv)
 
 int mime_cmd_apps(const MimePaths *paths, int argc, char **argv)
 {
-    if (argc == 0)
-        return run_openwith(paths, "apps", false, nullptr, 0, nullptr);
-    if (argc == 1 && strcmp(argv[0], "--installed") == 0)
-        return run_openwith(paths, "installed", false, nullptr, 0, nullptr);
-    if (argc == 1 && strcmp(argv[0], "--scheme") == 0)
-        return run_openwith(paths, "schemes", false, nullptr, 0, nullptr);
-    fprintf(stderr, "usage: mime apps [--installed | --scheme]\n");
-    return 2;
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime apps [--installed | --scheme]");
+    return 0;
+  }
+
+  if (argc == 0)
+    return run_openwith(paths, "apps", false, nullptr, 0, nullptr);
+
+  if (argc == 1 && strcmp(argv[0], "--installed") == 0)
+    return run_openwith(paths, "installed", false, nullptr, 0, nullptr);
+
+  if (argc == 1 && strcmp(argv[0], "--scheme") == 0)
+    return run_openwith(paths, "schemes", false, nullptr, 0, nullptr);
+
+  mime_ui_usage("mime apps [--installed | --scheme]");
+  return 2;
 }
 
 int mime_cmd_uninstall(const MimePaths *paths, int argc, char **argv)
 {
-    if (argc != 1) {
-        fprintf(stderr, "usage: mime uninstall <id>\n");
-        return 2;
-    }
-    return run_openwith(paths, "uninstall", false, nullptr, 1, argv);
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime uninstall <id>");
+    return 0;
+  }
+
+  if (argc != 1) {
+    mime_ui_usage("mime uninstall <id>");
+    return 2;
+  }
+
+  return run_openwith(paths, "uninstall", false, nullptr, 1, argv);
 }
 
-/*
- * the features that are fetched from Microsoft when a program needs them. features.exe in the machine does the work,
- * the files it is given can be host paths.
- */
 int mime_cmd_features(const MimePaths *paths, int argc, char **argv)
 {
-    const char *verb = argc > 0 ? argv[0] : "list";
-    bool list = strcmp(verb, "list") == 0;
-    bool name_needed = strcmp(verb, "status") == 0 || strcmp(verb, "enable") == 0 || strcmp(verb, "disable") == 0;
-    if ((argc > 0 && !list && !name_needed) || (list && argc > 1) || (name_needed && argc < 2)) {
-        fprintf(stderr, "usage: mime features [list | status <name> | enable <name> [--source file] | disable <name>]\n");
-        return 2;
-    }
+  if (is_help_flag(argc, argv)) {
+    mime_ui_usage("mime features [list | status <name> | enable <name> "
+                  "[--source <file>] | disable <name>]");
+    return 0;
+  }
+
+  const char *verb = argc > 0 ? argv[0] : "list";
+  bool list = strcmp(verb, "list") == 0;
+  bool name_needed = strcmp(verb, "status") == 0 ||
+                     strcmp(verb, "enable") == 0 ||
+                     strcmp(verb, "disable") == 0;
+
+  if ((argc > 0 && !list && !name_needed) || (list && argc > 1) ||
+      (name_needed && argc < 2)) {
+    mime_ui_usage("mime features [list | status <name> | enable <name> "
+                  "[--source <file>] | disable <name>]");
+    return 2;
+  }
     /* a source file given as a host path is the same file in the machine. */
     char **args = mime_xcalloc((size_t)argc + 1, sizeof(char *));
     char converted[MIME_PATH_MAX];

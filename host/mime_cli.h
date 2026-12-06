@@ -13,12 +13,14 @@ int mime_cmd_uninstall(const MimePaths *paths, int argc, char **argv);
 int mime_cmd_features(const MimePaths *paths, int argc, char **argv);
 int mime_cmd_setup(const MimePaths *paths, int argc, char **argv);
 
-/*
- * makes sure the host holds every Windows system file of the manifest, downloading the missing ones. 0 when it does.
- * verify checks the bytes of the ones it holds too, which mime setup does.
- */
+typedef struct MimeGenuineStatus {
+  uint32_t have;
+  uint32_t total;
+  char build[32];
+} MimeGenuineStatus;
+
 int mime_genuine_ensure(const MimePaths *paths, bool verify);
-/* how many of them the host holds, for mime status. */
+bool mime_genuine_status(const MimePaths *paths, MimeGenuineStatus *out);
 void mime_genuine_print_status(const MimePaths *paths);
 
 /* entry point of the background machine process, see instance.h. */
