@@ -18,8 +18,16 @@
 #include <sys/vfs.h>
 #endif
 #ifdef __linux__
+#include <liburing.h>
 #include <linux/fiemap.h>
+#ifndef STATX_BASIC_STATS
+#include <linux/stat.h>
+#endif
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/sysmacros.h>
+#include <sys/uio.h>
 #ifndef FS_IOC_FIEMAP
 #define FS_IOC_FIEMAP _IOWR('f', 11, struct fiemap)
 #endif
@@ -317,6 +325,8 @@ static MimeFsHandle *fs_handle_get(MimeVm *vm, uint64_t h)
     return fh;
 }
 
+static void dir_stream_free(MimeFsHandle *fh);
+
 static void fs_handle_destroy(MimeVm *vm, MimeFsHandle *fh)
 {
     pthread_mutex_destroy(&fh->append_lock);
@@ -344,7 +354,7 @@ static void fs_handle_destroy(MimeVm *vm, MimeFsHandle *fh)
         }
     }
     free(fh->host_path);
-    free(fh->dir_entries);
+    dir_stream_free(fh);
     free(fh);
 }
 
@@ -1362,16 +1372,257 @@ static uint64_t fs_open_path(MimeVm *vm, MimeFsOpen *req, const char *path)
     return MIME_HC_STATUS_OK;
 }
 
+/* optional flags in a[5] of MIME_HC_FS_READDIR (low 32 bits; high 32 bits hold UTF-16 pattern length). */
+#define MIME_READDIR_NAME_ONLY   1u
+#define MIME_READDIR_HAS_PATTERN 2u
+
+static inline uint16_t dir_fold_ascii(uint16_t c)
+{
+    return (c >= 'a' && c <= 'z') ? (uint16_t)(c - 32) : c;
+}
+
+#ifdef __linux__
+/* Windows DOS wildcard matcher matching guest mimefs.c:name_matches for ASCII patterns. */
+static bool dir_pattern_matches(const uint16_t *pat, uint32_t plen, const uint16_t *name, uint32_t nlen)
+{
+    uint32_t p = 0, n = 0, star_p = UINT32_MAX, star_n = 0;
+    while (n < nlen) {
+        if (p < plen) {
+            uint16_t c = pat[p];
+            if (c == '*' || c == '<') {
+                star_p = p++;
+                star_n = n;
+                continue;
+            }
+            if (c == '?' || c == '>' || (c == '"' && name[n] == '.') || dir_fold_ascii(c) == dir_fold_ascii(name[n])) {
+                p++;
+                n++;
+                continue;
+            }
+        }
+        if (star_p != UINT32_MAX) {
+            p = star_p + 1;
+            n = ++star_n;
+            continue;
+        }
+        return false;
+    }
+    while (p < plen && (pat[p] == '*' || pat[p] == '<' || pat[p] == '>' || pat[p] == '"' ||
+                        (pat[p] == '.' && p + 1 < plen && (pat[p + 1] == '*' || pat[p + 1] == '<'))))
+        p++;
+    return p == plen;
+}
+
+/* Linux kernel getdents64 ABI record layout. */
+struct mime_linux_dirent64 {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+
+#define DIR_STREAM_BUF_SIZE 32768u
+/* minimum reclen is 24 bytes -> at most 32768 / 24 + 1 = 1366 entries per 32 KiB chunk. */
+#define DIR_STREAM_MAX_CHUNK_ENTRIES 1366u
+
+typedef struct DirStream {
+    alignas(8) uint8_t buf[DIR_STREAM_BUF_SIZE];
+    const struct mime_linux_dirent64 *entries[DIR_STREAM_MAX_CHUNK_ENTRIES];
+    uint32_t entry_count;
+    uint32_t entry_pos;
+    uint64_t next_index;
+    bool eof;
+} DirStream;
+
+static void dir_stream_free(MimeFsHandle *fh)
+{
+    free(fh->dir_entries);
+    fh->dir_entries = nullptr;
+    fh->dir_count = 0;
+    fh->dir_loaded = false;
+}
+
+static int dir_chunk_entry_cmp(const void *a, const void *b)
+{
+    const struct mime_linux_dirent64 *x = *(const struct mime_linux_dirent64 *const *)a;
+    const struct mime_linux_dirent64 *y = *(const struct mime_linux_dirent64 *const *)b;
+    const unsigned char *px = (const unsigned char *)x->d_name;
+    const unsigned char *py = (const unsigned char *)y->d_name;
+    while (*px && *py) {
+        unsigned char cx = *px++, cy = *py++;
+        if (cx >= 'a' && cx <= 'z')
+            cx -= 32;
+        if (cy >= 'a' && cy <= 'z')
+            cy -= 32;
+        if (cx != cy)
+            return cx < cy ? -1 : 1;
+    }
+    return *px ? 1 : *py ? -1 : 0;
+}
+
+/* lazy stat using AT_STATX_DONT_SYNC (no network/disk sync) with ENOSYS fallback to fstatat. */
+static int dir_stat_entry(int dir_fd, const char *name, MimeFsStat *out)
+{
+    struct statx x;
+    if (statx(dir_fd, name, AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, STATX_BASIC_STATS | STATX_BTIME, &x) == 0) {
+        memset(out, 0, sizeof(*out));
+        struct stat *st = &out->st;
+        st->st_dev = makedev(x.stx_dev_major, x.stx_dev_minor);
+        st->st_ino = x.stx_ino;
+        st->st_mode = x.stx_mode;
+        st->st_nlink = x.stx_nlink;
+        st->st_uid = x.stx_uid;
+        st->st_gid = x.stx_gid;
+        st->st_rdev = makedev(x.stx_rdev_major, x.stx_rdev_minor);
+        st->st_size = (off_t)x.stx_size;
+        st->st_blksize = (blksize_t)x.stx_blksize;
+        st->st_blocks = (blkcnt_t)x.stx_blocks;
+        st->st_atim = (struct timespec){.tv_sec = x.stx_atime.tv_sec, .tv_nsec = x.stx_atime.tv_nsec};
+        st->st_mtim = (struct timespec){.tv_sec = x.stx_mtime.tv_sec, .tv_nsec = x.stx_mtime.tv_nsec};
+        st->st_ctim = (struct timespec){.tv_sec = x.stx_ctime.tv_sec, .tv_nsec = x.stx_ctime.tv_nsec};
+        if (x.stx_mask & STATX_BTIME) {
+            out->birth = (struct timespec){.tv_sec = x.stx_btime.tv_sec, .tv_nsec = x.stx_btime.tv_nsec};
+            out->has_birth = true;
+        }
+        return 0;
+    }
+    if (errno != ENOSYS)
+        return -1;
+    memset(out, 0, sizeof(*out));
+    return fstatat(dir_fd, name, &out->st, AT_SYMLINK_NOFOLLOW);
+}
+
+/* reads the next bounded 32 KiB chunk of dirents from fh->fd via SYS_getdents64 and sorts names in-chunk. */
+static bool load_dir_chunk(MimeFsHandle *fh, DirStream *s)
+{
+    s->entry_count = 0;
+    s->entry_pos = 0;
+    while (!s->eof && s->entry_count == 0) {
+        long r;
+        do {
+            r = syscall(SYS_getdents64, fh->fd, s->buf, sizeof(s->buf));
+        } while (r < 0 && errno == EINTR);
+        if (r <= 0) {
+            s->eof = true;
+            return false;
+        }
+        size_t len = (size_t)r;
+        size_t off = 0;
+        while (off + offsetof(struct mime_linux_dirent64, d_name) < len) {
+            const struct mime_linux_dirent64 *d = (const struct mime_linux_dirent64 *)(s->buf + off);
+            if (d->d_reclen < offsetof(struct mime_linux_dirent64, d_name) || off + d->d_reclen > len)
+                break;
+            off += d->d_reclen;
+            if ((d->d_name[0] == '.' && d->d_name[1] == '\0') ||
+                (d->d_name[0] == '.' && d->d_name[1] == '.' && d->d_name[2] == '\0'))
+                continue;
+            if (s->entry_count < DIR_STREAM_MAX_CHUNK_ENTRIES)
+                s->entries[s->entry_count++] = d;
+        }
+    }
+    if (s->entry_count > 1)
+        qsort(s->entries, s->entry_count, sizeof(s->entries[0]), dir_chunk_entry_cmp);
+    return s->entry_count > 0;
+}
+
+static uint64_t fs_readdir_stream(MimeVm *vm, MimeFsHandle *fh, uint64_t index, MimeFsDirEntry *de, uint64_t want,
+                                  bool name_only, const uint16_t *pat, uint32_t pat_chars)
+{
+    char dir_path[MIME_PATH_MAX];
+    if (!fs_copy_path(vm, fh, dir_path, sizeof(dir_path)))
+        return 0;
+
+    pthread_mutex_lock(&fh->append_lock);
+    /* already reached EOF on a previous call and freed the stream buffer; avoid a redundant rewind pass. */
+    if (index > 0 && fh->dir_loaded && !fh->dir_entries && index >= fh->dir_count) {
+        pthread_mutex_unlock(&fh->append_lock);
+        return 0;
+    }
+    DirStream *s = fh->dir_entries;
+    bool restart = (index == 0 || !fh->dir_loaded || !s || index < s->next_index);
+    if (!s) {
+        s = mime_xcalloc(1, sizeof(*s));
+        fh->dir_entries = s;
+    }
+    if (restart) {
+        if (lseek(fh->fd, 0, SEEK_SET) < 0) {
+            dir_stream_free(fh);
+            pthread_mutex_unlock(&fh->append_lock);
+            return 0;
+        }
+        s->entry_count = 0;
+        s->entry_pos = 0;
+        s->next_index = 0;
+        s->eof = false;
+        fh->dir_count = 0;
+        fh->dir_loaded = true;
+    }
+
+    uint64_t n = 0;
+    while (n < want) {
+        if (s->entry_pos >= s->entry_count) {
+            if (s->eof || !load_dir_chunk(fh, s))
+                break;
+        }
+        const struct mime_linux_dirent64 *d = s->entries[s->entry_pos++];
+        uint16_t name16[MIME_ARRAY_COUNT(de->name)];
+        uint32_t name_chars = (uint32_t)mime_utf8_to_utf16(name16, MIME_ARRAY_COUNT(name16), d->d_name);
+        if (pat && pat_chars && !dir_pattern_matches(pat, pat_chars, name16, name_chars))
+            continue;
+        if (s->next_index < index) {
+            s->next_index++;
+            continue;
+        }
+        MimeFsDirEntry *out = &de[n];
+        memset(out, 0, sizeof(*out));
+        out->name_chars = name_chars;
+        if (name_chars)
+            memcpy(out->name, name16, name_chars * sizeof(uint16_t));
+        if (name_only) {
+            out->info.file_id = d->d_ino;
+            if (d->d_type == DT_DIR)
+                out->info.attributes = FILE_ATTRIBUTE_DIRECTORY;
+            else if (d->d_type == DT_LNK)
+                out->info.attributes = FILE_ATTRIBUTE_REPARSE_POINT;
+            else
+                out->info.attributes = FILE_ATTRIBUTE_ARCHIVE;
+        } else {
+            MimeFsStat st;
+            if (dir_stat_entry(fh->fd, d->d_name, &st) != 0)
+                continue;
+            char full[MIME_PATH_MAX];
+            mime_path_join(full, sizeof(full), dir_path, d->d_name);
+            fill_info(&st, full, -1, d->d_name, &out->info);
+        }
+        s->next_index++;
+        n++;
+    }
+    if (s->eof && s->entry_pos >= s->entry_count) {
+        uint64_t final_count = s->next_index;
+        free(fh->dir_entries);
+        fh->dir_entries = nullptr;
+        fh->dir_count = final_count > UINT32_MAX ? UINT32_MAX : (uint32_t)final_count;
+        fh->dir_loaded = true;
+    }
+    pthread_mutex_unlock(&fh->append_lock);
+    return n;
+}
+#else
+static void dir_stream_free(MimeFsHandle *fh)
+{
+    free(fh->dir_entries);
+    fh->dir_entries = nullptr;
+    fh->dir_count = 0;
+    fh->dir_loaded = false;
+}
+
 static int dirent_cmp(const void *a, const void *b)
 {
     const MimeFsDirEntry *x = a, *y = b;
     uint32_t n = MIME_MIN(x->name_chars, y->name_chars);
     for (uint32_t i = 0; i < n; i++) {
-        uint16_t cx = x->name[i], cy = y->name[i];
-        if (cx >= 'a' && cx <= 'z')
-            cx -= 32;
-        if (cy >= 'a' && cy <= 'z')
-            cy -= 32;
+        uint16_t cx = dir_fold_ascii(x->name[i]), cy = dir_fold_ascii(y->name[i]);
         if (cx != cy)
             return cx < cy ? -1 : 1;
     }
@@ -1418,6 +1669,636 @@ static void load_dir(MimeVm *vm, MimeFsHandle *fh)
     qsort(entries, count, sizeof(MimeFsDirEntry), dirent_cmp);
     fh->dir_entries = entries;
     fh->dir_count = count;
+}
+#endif
+
+/* ------------------------------------------------------------------ lock-free liburing async file engine */
+
+#ifdef __linux__
+#define FS_URING_ENTRIES 256u
+#define FS_URING_MAX_INFLIGHT (FS_URING_ENTRIES - 4u)
+#define FS_URING_MAX_IOV 1024u
+#define FS_URING_MAX_BYTES 0x7FFFF000ull
+#define FS_URING_KICK_TAG 1ull
+#define FS_URING_MAX_RETRIES 64u
+
+typedef struct FsUringReq {
+    struct FsUringReq *next;
+    struct FsUringReq *prev;
+    MimeFsHandle *fh;
+    uint64_t user_data;
+    uint64_t offset;
+    uint64_t total_len;
+    uint64_t done;
+    uint32_t op;
+    uint32_t seq;
+    uint32_t iov_count;
+    uint32_t iov_cursor;
+    uint32_t retries;
+    bool keeping;
+    bool has_path;
+    char path[MIME_PATH_MAX];
+    MimeFsStat before;
+    MimeFsTimes kept;
+    struct iovec *iov;
+    struct iovec inline_iov[MIME_FS_MAX_INLINE_IOV];
+} FsUringReq;
+
+typedef struct FsUringCtx {
+    MimeVm *vm;
+    MimeFsRing *guest_ring;
+    struct io_uring ring;
+    bool ring_inited;
+    int kick_fd;
+    pthread_t thread;
+    bool thread_started;
+    _Atomic bool stop;
+    bool kick_armed;
+    uint32_t sq_head;
+    uint32_t cq_tail;
+    FsUringReq *inflight_head;
+    uint32_t inflight_count;
+} FsUringCtx;
+
+static pthread_mutex_t g_fs_ring_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void fs_uring_req_link(FsUringCtx *ctx, FsUringReq *req)
+{
+    req->prev = nullptr;
+    req->next = ctx->inflight_head;
+    if (ctx->inflight_head)
+        ctx->inflight_head->prev = req;
+    ctx->inflight_head = req;
+    ctx->inflight_count++;
+}
+
+static void fs_uring_req_unlink(FsUringCtx *ctx, FsUringReq *req)
+{
+    if (req->prev)
+        req->prev->next = req->next;
+    else
+        ctx->inflight_head = req->next;
+    if (req->next)
+        req->next->prev = req->prev;
+    req->next = nullptr;
+    req->prev = nullptr;
+    ctx->inflight_count--;
+}
+
+static void fs_uring_req_free(MimeVm *vm, FsUringReq *req)
+{
+    if (!req)
+        return;
+    fs_handle_put(vm, req->fh);
+    if (req->iov && req->iov != req->inline_iov)
+        free(req->iov);
+    free(req);
+}
+
+static void fs_uring_push_cqe(FsUringCtx *ctx, uint64_t user_data, int64_t result, uint32_t status, uint32_t seq)
+{
+    MimeFsRing *gr = ctx->guest_ring;
+    /* spin briefly if guest CQ is completely full (cannot happen when guest bounds outstanding <= 255). */
+    while ((uint32_t)(ctx->cq_tail - __atomic_load_n(&gr->cq_head, __ATOMIC_ACQUIRE)) >= MIME_FS_RING_SLOTS) {
+        if (atomic_load_explicit(&ctx->stop, memory_order_acquire))
+            return;
+        mime_vm_raise_irq(ctx->vm, MIME_IRQ_FS_IO);
+        struct timespec ts = {.tv_sec = 0, .tv_nsec = 100000};
+        nanosleep(&ts, nullptr);
+    }
+    MimeFsCqe *cqe = &gr->cq[ctx->cq_tail & MIME_FS_RING_MASK];
+    cqe->user_data = user_data;
+    cqe->result = result;
+    cqe->status = status;
+    cqe->seq = seq;
+    ctx->cq_tail++;
+}
+
+static struct io_uring_sqe *fs_uring_get_sqe(FsUringCtx *ctx)
+{
+    struct io_uring_sqe *sqe = io_uring_get_sqe(&ctx->ring);
+    if (!sqe) {
+        io_uring_submit(&ctx->ring);
+        sqe = io_uring_get_sqe(&ctx->ring);
+    }
+    return sqe;
+}
+
+static void fs_uring_arm_kick(FsUringCtx *ctx)
+{
+    if (ctx->kick_armed)
+        return;
+    struct io_uring_sqe *ksqe = fs_uring_get_sqe(ctx);
+    if (!ksqe)
+        return;
+    io_uring_prep_poll_add(ksqe, ctx->kick_fd, POLLIN);
+    io_uring_sqe_set_data(ksqe, (void *)(uintptr_t)FS_URING_KICK_TAG);
+    ctx->kick_armed = true;
+}
+
+static void fs_uring_prep_req(struct io_uring_sqe *usqe, FsUringReq *req)
+{
+    if (req->op == MIME_FS_OP_READV) {
+        io_uring_prep_readv(usqe, req->fh->fd, &req->iov[req->iov_cursor], req->iov_count - req->iov_cursor,
+                            req->offset + req->done);
+    } else if (req->op == MIME_FS_OP_WRITEV) {
+        io_uring_prep_writev(usqe, req->fh->fd, &req->iov[req->iov_cursor], req->iov_count - req->iov_cursor,
+                             req->offset + req->done);
+    } else {
+        io_uring_prep_fsync(usqe, req->fh->fd, 0);
+    }
+    io_uring_sqe_set_data(usqe, req);
+}
+
+static uint32_t fs_uring_advance_iov(FsUringReq *req, uint64_t bytes)
+{
+    uint32_t idx = req->iov_cursor;
+    while (idx < req->iov_count && bytes > 0) {
+        size_t seg = req->iov[idx].iov_len;
+        if (bytes >= seg) {
+            bytes -= seg;
+            idx++;
+        } else {
+            req->iov[idx].iov_base = (uint8_t *)req->iov[idx].iov_base + bytes;
+            req->iov[idx].iov_len = seg - (size_t)bytes;
+            bytes = 0;
+        }
+    }
+    req->iov_cursor = idx;
+    return req->iov_count - idx;
+}
+
+static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
+{
+    MimeVm *vm = ctx->vm;
+    MimeFsRing *gr = ctx->guest_ring;
+    uint32_t sq_tail = __atomic_load_n(&gr->sq_tail, __ATOMIC_ACQUIRE);
+    bool popped_any = false;
+
+    while (ctx->sq_head != sq_tail && ctx->inflight_count < FS_URING_MAX_INFLIGHT) {
+        uint32_t cq_used = (uint32_t)(ctx->cq_tail - __atomic_load_n(&gr->cq_head, __ATOMIC_ACQUIRE));
+        if (cq_used + ctx->inflight_count >= MIME_FS_RING_SLOTS)
+            break;
+
+        /* snapshot SQE fields once to avoid TOCTOU against guest RAM. */
+        MimeFsSqe sqe = gr->sq[ctx->sq_head & MIME_FS_RING_MASK];
+        ctx->sq_head++;
+        popped_any = true;
+
+        if (sqe.op == MIME_FS_OP_NOP) {
+            fs_uring_push_cqe(ctx, sqe.user_data, 0, MIME_HC_STATUS_OK, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+        if (sqe.op != MIME_FS_OP_READV && sqe.op != MIME_FS_OP_WRITEV && sqe.op != MIME_FS_OP_FSYNC) {
+            fs_uring_push_cqe(ctx, sqe.user_data, -EINVAL, MIME_HC_STATUS_INVALID, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        MimeFsHandle *fh = fs_handle_get(vm, sqe.handle);
+        if (!fh || fh->fd < 0) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, -EBADF, MIME_HC_STATUS_INVALID, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        if (sqe.op == MIME_FS_OP_FSYNC) {
+            if (fh->is_link) {
+                fs_handle_put(vm, fh);
+                fs_uring_push_cqe(ctx, sqe.user_data, 0, MIME_HC_STATUS_OK, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+            struct io_uring_sqe *usqe = fs_uring_get_sqe(ctx);
+            if (!usqe) {
+                fs_handle_put(vm, fh);
+                fs_uring_push_cqe(ctx, sqe.user_data, -EAGAIN, MIME_HC_STATUS_IO_ERROR, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+            FsUringReq *req = calloc(1, sizeof(*req));
+            if (!req) {
+                fs_handle_put(vm, fh);
+                fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+            req->fh = fh;
+            req->user_data = sqe.user_data;
+            req->op = sqe.op;
+            req->seq = sqe.seq;
+            fs_uring_req_link(ctx, req);
+            fs_uring_prep_req(usqe, req);
+            continue;
+        }
+
+        /* READV / WRITEV */
+        if (fh->is_link) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, sqe.op == MIME_FS_OP_WRITEV ? -EACCES : 0,
+                              sqe.op == MIME_FS_OP_WRITEV ? MIME_HC_STATUS_ACCESS_DENIED : MIME_HC_STATUS_OK, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+        if (fh->is_dir) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, -EISDIR, MIME_HC_STATUS_IS_DIRECTORY, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        bool ext = (sqe.flags & MIME_FS_SQE_EXT_IOV) != 0;
+        uint32_t max_allowed = ext ? FS_URING_MAX_IOV : MIME_FS_MAX_INLINE_IOV;
+        if (sqe.iov_count > max_allowed) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, -EINVAL, MIME_HC_STATUS_INVALID, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+        if (sqe.iov_count == 0) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, 0, MIME_HC_STATUS_OK, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        const MimeFsIov *src_iov = sqe.iov;
+        if (ext) {
+            src_iov = mime_vm_phys_array_ro(vm, sqe.iov[0].gpa, sqe.iov_count, sizeof(MimeFsIov));
+            if (!src_iov) {
+                fs_handle_put(vm, fh);
+                fs_uring_push_cqe(ctx, sqe.user_data, -EFAULT, MIME_HC_STATUS_INVALID, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+        }
+
+        FsUringReq *req = calloc(1, sizeof(*req));
+        if (!req) {
+            fs_handle_put(vm, fh);
+            fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+        if (sqe.iov_count > MIME_FS_MAX_INLINE_IOV) {
+            req->iov = calloc(sqe.iov_count, sizeof(struct iovec));
+            if (!req->iov) {
+                free(req);
+                fs_handle_put(vm, fh);
+                fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+        } else {
+            req->iov = req->inline_iov;
+        }
+
+        /* translate every guest GPA directly into host VA (zero bounce buffers, zero memcpy). */
+        uint32_t out_cnt = 0;
+        uint64_t total_len = 0;
+        bool bad_iov = false;
+        for (uint32_t i = 0; i < sqe.iov_count; i++) {
+            uint64_t gpa = src_iov[i].gpa;
+            uint32_t len = src_iov[i].len;
+            if (len == 0)
+                continue;
+            if (__builtin_add_overflow(total_len, (uint64_t)len, &total_len) || total_len > FS_URING_MAX_BYTES) {
+                bad_iov = true;
+                break;
+            }
+            void *host_va = nullptr;
+            if (sqe.op == MIME_FS_OP_READV) {
+                host_va = mime_vm_phys_rw(vm, gpa, (size_t)len);
+            } else {
+                const void *ro = mime_vm_phys_ro(vm, gpa, (size_t)len);
+                host_va = (void *)(uintptr_t)ro;
+            }
+            if (!host_va) {
+                bad_iov = true;
+                break;
+            }
+            req->iov[out_cnt].iov_base = host_va;
+            req->iov[out_cnt].iov_len = (size_t)len;
+            out_cnt++;
+        }
+        if (bad_iov) {
+            req->fh = fh;
+            fs_uring_req_free(vm, req);
+            fs_uring_push_cqe(ctx, sqe.user_data, -EFAULT, MIME_HC_STATUS_INVALID, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+        if (out_cnt == 0 || total_len == 0) {
+            req->fh = fh;
+            fs_uring_req_free(vm, req);
+            fs_uring_push_cqe(ctx, sqe.user_data, 0, MIME_HC_STATUS_OK, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        struct io_uring_sqe *usqe = fs_uring_get_sqe(ctx);
+        if (!usqe) {
+            req->fh = fh;
+            fs_uring_req_free(vm, req);
+            fs_uring_push_cqe(ctx, sqe.user_data, -EAGAIN, MIME_HC_STATUS_IO_ERROR, sqe.seq);
+            *completed_any = true;
+            continue;
+        }
+
+        req->fh = fh;
+        req->user_data = sqe.user_data;
+        req->offset = sqe.offset;
+        req->total_len = total_len;
+        req->op = sqe.op;
+        req->seq = sqe.seq;
+        req->iov_count = out_cnt;
+        if (sqe.op == MIME_FS_OP_WRITEV) {
+            req->has_path = fs_copy_path(vm, fh, req->path, sizeof(req->path));
+            if (req->has_path)
+                mime_fswatch_self(req->path, MIME_FSWATCH_MODIFY);
+            if ((fh->frozen & (MIME_FS_TIME_WRITE | MIME_FS_TIME_CHANGE)) &&
+                mime_fs_fstat(fh->fd, &req->before) == 0) {
+                mime_fs_times(req->has_path ? req->path : nullptr, fh->fd, &req->before, &req->kept);
+                req->keeping = true;
+            }
+        }
+        fs_uring_req_link(ctx, req);
+        fs_uring_prep_req(usqe, req);
+    }
+
+    if (popped_any)
+        __atomic_store_n(&gr->sq_head, ctx->sq_head, __ATOMIC_RELEASE);
+    return popped_any;
+}
+
+static bool fs_uring_harvest_cq(FsUringCtx *ctx, bool *completed_any)
+{
+    MimeVm *vm = ctx->vm;
+    struct io_uring_cqe *cqe;
+    unsigned head;
+    unsigned count = 0;
+    bool resubmit_any = false;
+
+    io_uring_for_each_cqe(&ctx->ring, head, cqe) {
+        count++;
+        uint64_t tag = cqe->user_data;
+        int32_t res = cqe->res;
+
+        if (tag == FS_URING_KICK_TAG) {
+            uint64_t val = 0;
+            if (read(ctx->kick_fd, &val, sizeof(val)) < 0) {}
+            ctx->kick_armed = false;
+            continue;
+        }
+
+        FsUringReq *req = (FsUringReq *)(uintptr_t)tag;
+        if (!req)
+            continue;
+
+        if ((res == -EINTR || res == -EAGAIN) && req->retries < FS_URING_MAX_RETRIES) {
+            struct io_uring_sqe *usqe = io_uring_get_sqe(&ctx->ring);
+            if (usqe) {
+                req->retries++;
+                fs_uring_prep_req(usqe, req);
+                resubmit_any = true;
+                continue;
+            }
+        }
+
+        if (req->op == MIME_FS_OP_WRITEV && res > 0) {
+            req->done += (uint64_t)res;
+            if (req->done < req->total_len) {
+                uint32_t rem = fs_uring_advance_iov(req, (uint64_t)res);
+                if (rem > 0) {
+                    struct io_uring_sqe *usqe = io_uring_get_sqe(&ctx->ring);
+                    if (usqe) {
+                        fs_uring_prep_req(usqe, req);
+                        resubmit_any = true;
+                        continue;
+                    }
+                }
+            }
+        } else if (req->op == MIME_FS_OP_READV && res > 0) {
+            req->done += (uint64_t)res;
+        }
+
+        uint32_t status = MIME_HC_STATUS_OK;
+        int64_t result = 0;
+        if (res < 0) {
+            if (req->done > 0) {
+                result = (int64_t)req->done;
+                status = MIME_HC_STATUS_OK;
+            } else {
+                result = (int64_t)res;
+                status = (uint32_t)errno_status(-res);
+            }
+        } else if (req->op == MIME_FS_OP_FSYNC) {
+            result = 0;
+            status = MIME_HC_STATUS_OK;
+        } else {
+            result = (int64_t)req->done;
+            status = MIME_HC_STATUS_OK;
+        }
+
+        if (req->op == MIME_FS_OP_WRITEV) {
+            if (req->has_path)
+                mime_fswatch_self(req->path, MIME_FSWATCH_MODIFY);
+            if (req->done > 0) {
+                if (req->keeping)
+                    times_after_write(req->fh, req->has_path ? req->path : nullptr, &req->before, &req->kept);
+                mime_fs_touch_access(req->fh, false);
+            }
+            if (result >= 0 && req->done < req->total_len)
+                mime_warn("fs: uring write of %llu bytes at %llu to %s stopped after %llu bytes",
+                          (unsigned long long)req->total_len, (unsigned long long)req->offset,
+                          req->has_path ? req->path : "", (unsigned long long)req->done);
+        }
+
+        uint64_t ud = req->user_data;
+        uint32_t seq = req->seq;
+        fs_uring_req_unlink(ctx, req);
+        fs_uring_req_free(vm, req);
+        fs_uring_push_cqe(ctx, ud, result, status, seq);
+        *completed_any = true;
+    }
+
+    if (count > 0)
+        io_uring_cq_advance(&ctx->ring, count);
+    return resubmit_any;
+}
+
+static void *fs_uring_worker(void *arg)
+{
+    FsUringCtx *ctx = arg;
+    MimeVm *vm = ctx->vm;
+    MimeFsRing *gr = ctx->guest_ring;
+    mime_set_thread_name("mime-fs-uring");
+
+    while (!atomic_load_explicit(&ctx->stop, memory_order_acquire)) {
+        __atomic_store_n(&gr->host_idle, 0, __ATOMIC_RELEASE);
+
+        bool completed_any = false;
+        bool resubmit = fs_uring_harvest_cq(ctx, &completed_any);
+        bool popped = fs_uring_drain_sq(ctx, &completed_any);
+
+        if (completed_any) {
+            __atomic_store_n(&gr->cq_tail, ctx->cq_tail, __ATOMIC_RELEASE);
+            mime_vm_raise_irq(vm, MIME_IRQ_FS_IO);
+        }
+
+        if (resubmit || popped) {
+            fs_uring_arm_kick(ctx);
+            int sr = io_uring_submit(&ctx->ring);
+            if (sr < 0 && sr != -EINTR)
+                mime_warn("fs: io_uring_submit failed: %s", strerror(-sr));
+            /* immediately check for fast completions / newly queued guest SQEs before going idle. */
+            struct io_uring_cqe *peek = nullptr;
+            if (io_uring_peek_cqe(&ctx->ring, &peek) == 0)
+                continue;
+            if (__atomic_load_n(&gr->sq_tail, __ATOMIC_ACQUIRE) != ctx->sq_head &&
+                ctx->inflight_count < FS_URING_MAX_INFLIGHT) {
+                uint32_t cq_used = (uint32_t)(ctx->cq_tail - __atomic_load_n(&gr->cq_head, __ATOMIC_ACQUIRE));
+                if (cq_used + ctx->inflight_count < MIME_FS_RING_SLOTS)
+                    continue;
+            }
+        }
+
+        /* Dekker protocol: publish host_idle=1 with SEQ_CST, then re-check sq_tail and stop before waiting. */
+        fs_uring_arm_kick(ctx);
+        __atomic_store_n(&gr->host_idle, 1, __ATOMIC_SEQ_CST);
+
+        if (atomic_load_explicit(&ctx->stop, memory_order_acquire))
+            break;
+
+        uint32_t sq_tail = __atomic_load_n(&gr->sq_tail, __ATOMIC_ACQUIRE);
+        uint32_t cq_used = (uint32_t)(ctx->cq_tail - __atomic_load_n(&gr->cq_head, __ATOMIC_ACQUIRE));
+        if (sq_tail != ctx->sq_head && ctx->inflight_count < FS_URING_MAX_INFLIGHT &&
+            cq_used + ctx->inflight_count < MIME_FS_RING_SLOTS) {
+            __atomic_store_n(&gr->host_idle, 0, __ATOMIC_RELEASE);
+            continue;
+        }
+
+        struct io_uring_cqe *peek = nullptr;
+        if (io_uring_peek_cqe(&ctx->ring, &peek) == 0) {
+            __atomic_store_n(&gr->host_idle, 0, __ATOMIC_RELEASE);
+            continue;
+        }
+
+        if (sq_tail != ctx->sq_head && ctx->inflight_count == 0 && cq_used >= MIME_FS_RING_SLOTS) {
+            /* defensive: guest CQ full with pending SQEs and nothing in flight; nudge guest and bound wait. */
+            mime_vm_raise_irq(vm, MIME_IRQ_FS_IO);
+            struct __kernel_timespec ts = {.tv_sec = 0, .tv_nsec = 1000000};
+            struct io_uring_cqe *wait_cqe = nullptr;
+            io_uring_submit(&ctx->ring);
+            (void)io_uring_wait_cqe_timeout(&ctx->ring, &wait_cqe, &ts);
+            continue;
+        }
+
+        int wr = io_uring_submit_and_wait(&ctx->ring, 1);
+        if (wr < 0 && wr != -EINTR && wr != -EAGAIN) {
+            mime_warn("fs: io_uring_submit_and_wait failed: %s", strerror(-wr));
+            struct timespec ts = {.tv_sec = 0, .tv_nsec = 1000000};
+            nanosleep(&ts, nullptr);
+        }
+    }
+
+    __atomic_store_n(&gr->host_idle, 0, __ATOMIC_RELEASE);
+    return nullptr;
+}
+
+static uint64_t fs_ring_setup(MimeVm *vm, uint64_t pa, uint64_t size)
+{
+    if (size < sizeof(MimeFsRing))
+        return MIME_HC_STATUS_INVALID;
+    MimeFsRing *ring = mime_vm_phys_rw(vm, pa, sizeof(MimeFsRing));
+    if (!ring || ring->magic != MIME_FS_RING_MAGIC)
+        return MIME_HC_STATUS_INVALID;
+
+    mime_fs_ring_destroy(vm);
+
+    FsUringCtx *ctx = calloc(1, sizeof(*ctx));
+    if (!ctx)
+        return MIME_HC_STATUS_NO_MEMORY;
+    ctx->vm = vm;
+    ctx->guest_ring = ring;
+    ctx->kick_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (ctx->kick_fd < 0) {
+        int err = errno;
+        free(ctx);
+        return errno_status(err);
+    }
+
+    int ur = io_uring_queue_init(FS_URING_ENTRIES, &ctx->ring, 0);
+    if (ur < 0) {
+        close(ctx->kick_fd);
+        free(ctx);
+        return errno_status(-ur);
+    }
+    ctx->ring_inited = true;
+    ctx->sq_head = __atomic_load_n(&ring->sq_head, __ATOMIC_RELAXED);
+    ctx->cq_tail = __atomic_load_n(&ring->cq_tail, __ATOMIC_RELAXED);
+
+    pthread_mutex_lock(&g_fs_ring_lock);
+    vm->fs_ring = ring;
+    vm->fs_ring_pa = pa;
+    /* let kvm.c unregister any previous ioeventfd before installing and atomically publishing ctx->kick_fd. */
+    (void)mime_kvm_register_fs_kick(vm, ctx->kick_fd);
+
+    if (pthread_create(&ctx->thread, nullptr, fs_uring_worker, ctx) != 0) {
+        __atomic_store_n(&vm->fs_kick_fd, -1, __ATOMIC_RELEASE);
+        vm->fs_ring = nullptr;
+        vm->fs_ring_pa = 0;
+        pthread_mutex_unlock(&g_fs_ring_lock);
+        io_uring_queue_exit(&ctx->ring);
+        close(ctx->kick_fd);
+        free(ctx);
+        return MIME_HC_STATUS_NO_MEMORY;
+    }
+    ctx->thread_started = true;
+    vm->fs_uring_ctx = ctx;
+    pthread_mutex_unlock(&g_fs_ring_lock);
+    return MIME_HC_STATUS_OK;
+}
+#endif
+
+void mime_fs_ring_destroy(MimeVm *vm)
+{
+#ifdef __linux__
+    if (!vm)
+        return;
+    pthread_mutex_lock(&g_fs_ring_lock);
+    FsUringCtx *ctx = vm->fs_uring_ctx;
+    vm->fs_uring_ctx = nullptr;
+    vm->fs_ring = nullptr;
+    vm->fs_ring_pa = 0;
+    __atomic_store_n(&vm->fs_kick_fd, -1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_fs_ring_lock);
+    if (!ctx)
+        return;
+
+    atomic_store_explicit(&ctx->stop, true, memory_order_release);
+    if (ctx->kick_fd >= 0) {
+        uint64_t one = 1;
+        if (write(ctx->kick_fd, &one, sizeof(one)) < 0) {}
+    }
+    if (ctx->thread_started)
+        pthread_join(ctx->thread, nullptr);
+    /* exit io_uring first so the host kernel drops all references to in-flight iovecs/fds. */
+    if (ctx->ring_inited)
+        io_uring_queue_exit(&ctx->ring);
+    while (ctx->inflight_head) {
+        FsUringReq *req = ctx->inflight_head;
+        fs_uring_req_unlink(ctx, req);
+        fs_uring_req_free(vm, req);
+    }
+    if (ctx->kick_fd >= 0)
+        close(ctx->kick_fd);
+    free(ctx);
+#else
+    (void)vm;
+#endif
 }
 
 
@@ -2145,10 +3026,23 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             status = MIME_HC_STATUS_INVALID;
             break;
         }
+#ifdef __linux__
+        uint32_t rd_flags = (uint32_t)a[5];
+        uint32_t pat_chars = (uint32_t)(a[5] >> 32);
+        bool name_only = (rd_flags & MIME_READDIR_NAME_ONLY) != 0;
+        const uint16_t *pat = nullptr;
+        uint16_t pat_copy[260];
+        if ((rd_flags & MIME_READDIR_HAS_PATTERN) && pat_chars > 0 && pat_chars <= MIME_ARRAY_COUNT(pat_copy)) {
+            const uint16_t *src = mime_vm_phys_array_ro(vm, a[6], pat_chars, sizeof(uint16_t));
+            if (src) {
+                memcpy(pat_copy, src, pat_chars * sizeof(uint16_t));
+                pat = pat_copy;
+            }
+        }
+        regs[1] = fs_readdir_stream(vm, fh, a[2], de, want, name_only, pat, pat ? pat_chars : 0);
+#else
         if (a[2] == 0 || !fh->dir_loaded) {
-            free(fh->dir_entries);
-            fh->dir_entries = nullptr;
-            fh->dir_count = 0;
+            dir_stream_free(fh);
             load_dir(vm, fh);
             fh->dir_loaded = true;
         }
@@ -2164,6 +3058,7 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             }
         }
         regs[1] = n;
+#endif
         fs_handle_put(vm, fh);
         break;
     }
@@ -2387,6 +3282,13 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         close(fd);
         break;
     }
+    case MIME_HC_FS_RING_SETUP:
+#ifdef __linux__
+        status = fs_ring_setup(vm, a[1], a[2]);
+#else
+        status = MIME_HC_STATUS_UNSUPPORTED;
+#endif
+        break;
     default:
         status = MIME_HC_STATUS_UNSUPPORTED;
         break;
@@ -2396,6 +3298,7 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
 
 void mime_fs_close_all(MimeVm *vm)
 {
+    mime_fs_ring_destroy(vm);
     mime_fswatch_stop();
     mime_fs_drives_stop();
     for (uint32_t i = 0; i < vm->fs_handle_slots; i++) {

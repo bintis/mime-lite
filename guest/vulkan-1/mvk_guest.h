@@ -87,6 +87,7 @@ MvkDecoder *mvk_call_wait(MvkEncoder *e);
 void mvk_call_done(MvkDecoder *d);
 uint64_t mvk_last_serial(void);
 void mvk_wait_serial(uint64_t serial);
+void mvk_wait_slot(uint32_t slot, uint64_t serial);
 uint64_t mvk_events(void);
 /* header slots of mirrored timeline semaphores. */
 volatile uint64_t *mvk_mirrors(void);

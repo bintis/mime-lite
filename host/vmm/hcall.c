@@ -360,6 +360,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
     case MIME_HC_FS_WATCH:
     case MIME_HC_FS_UNWATCH:
     case MIME_HC_FS_CHANGES:
+    case MIME_HC_FS_RING_SETUP:
         status = mime_fs_hcall(vm, nr, regs);
         value = regs[1];
         break;
@@ -723,6 +724,8 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
     case MIME_HC_NET_ACCEPT:
     case MIME_HC_NET_SEND:
     case MIME_HC_NET_RECV:
+    case MIME_HC_NET_SEND_IOV:
+    case MIME_HC_NET_RECV_IOV:
     case MIME_HC_NET_SHUTDOWN:
     case MIME_HC_NET_NAME:
     case MIME_HC_NET_OPTION:

@@ -22,7 +22,7 @@ static MvkHeader *g_header;
 static uint8_t *g_ring, *g_reply;
 static SRWLOCK g_connect_lock = SRWLOCK_INIT;
 static SRWLOCK g_ring_lock = SRWLOCK_INIT;
-static SRWLOCK g_reply_lock = SRWLOCK_INIT;
+static uint64_t g_reply_busy = 0;
 static uint64_t g_serial;
 static DWORD g_tls = TLS_OUT_OF_INDEXES;
 
@@ -69,8 +69,17 @@ static size_t g_free_count, g_free_capacity;
 
 uint64_t mvk_new_id(void)
 {
+    if (__atomic_load_n(&g_free_count, __ATOMIC_RELAXED) == 0)
+        return __atomic_fetch_add(&g_next_id, 1, __ATOMIC_RELAXED);
     AcquireSRWLockExclusive(&g_id_lock);
-    uint64_t id = g_free_count ? g_free_ids[--g_free_count] : g_next_id++;
+    uint64_t id;
+    if (g_free_count) {
+        size_t next = g_free_count - 1;
+        id = g_free_ids[next];
+        __atomic_store_n(&g_free_count, next, __ATOMIC_RELEASE);
+    } else {
+        id = __atomic_fetch_add(&g_next_id, 1, __ATOMIC_RELAXED);
+    }
     ReleaseSRWLockExclusive(&g_id_lock);
     return id;
 }
@@ -92,8 +101,10 @@ void mvk_free_id(uint64_t id)
             g_free_capacity = n;
         }
     }
-    if (g_free_count < g_free_capacity)
-        g_free_ids[g_free_count++] = id;
+    if (g_free_count < g_free_capacity) {
+        g_free_ids[g_free_count] = id;
+        __atomic_store_n(&g_free_count, g_free_count + 1, __ATOMIC_RELEASE);
+    }
     ReleaseSRWLockExclusive(&g_id_lock);
 }
 
@@ -162,8 +173,12 @@ void mvk_block_free_after(void *base, uint64_t serial)
 
 typedef struct Scratch {
     MvkEncoder enc;
+    MvkDecoder dec;
     uint8_t *buffer;
     size_t size;
+    uint64_t ring_put;
+    int in_ring;
+    int reply_slot;
 } Scratch;
 
 static int grow(MvkEncoder *e, size_t n)
@@ -188,6 +203,23 @@ static int grow(MvkEncoder *e, size_t n)
     return 1;
 }
 
+/* a call encoding directly into the ring that outgrows contiguous room spills to scratch and frees the ring lock. */
+static int ring_spill(MvkEncoder *e, size_t n)
+{
+    Scratch *s = (Scratch *)e;
+    size_t used = (size_t)(e->p - e->start);
+    memcpy(s->buffer, e->start, used);
+    s->in_ring = 0;
+    ReleaseSRWLockExclusive(&g_ring_lock);
+    e->start = s->buffer;
+    e->p = s->buffer + used;
+    e->end = s->buffer + s->size;
+    e->grow = grow;
+    if ((size_t)(e->end - e->p) < n)
+        return grow(e, n);
+    return 1;
+}
+
 static Scratch *scratch(void)
 {
     Scratch *s = TlsGetValue(g_tls);
@@ -197,6 +229,7 @@ static Scratch *scratch(void)
             return nullptr;
         s->size = 64 << 10;
         s->buffer = HeapAlloc(GetProcessHeap(), 0, s->size);
+        s->reply_slot = -1;
         TlsSetValue(g_tls, s);
     }
     return s;
@@ -209,7 +242,35 @@ MvkEncoder *mvk_call_begin(uint32_t op)
     Scratch *s = scratch();
     if (!s || !s->buffer)
         return nullptr;
-    s->enc = (MvkEncoder){s->buffer, s->buffer, s->buffer + s->size, 0, nullptr, grow};
+    /*
+     * encode directly into the ring when uncontended and contiguous room is available, eliminating the
+     * scratch->ring copy. skip ops whose caller takes another lock or may exit on overflow before submit.
+     */
+    if (op != MVK_OP_PRESENT && op != MVK_OP_VIDEO_DECODE && TryAcquireSRWLockExclusive(&g_ring_lock)) {
+        uint64_t put = g_header->put;
+        uint64_t get = __atomic_load_n(&g_header->get, __ATOMIC_ACQUIRE);
+        uint64_t used_ring = put - get;
+        uint64_t free_bytes = used_ring < MVK_RING_SIZE ? MVK_RING_SIZE - used_ring : 0;
+        uint32_t at = (uint32_t)(put % MVK_RING_SIZE);
+        uint32_t tail = MVK_RING_SIZE - at;
+        size_t avail = free_bytes < tail ? (size_t)free_bytes : (size_t)tail;
+        if (avail > s->size)
+            avail = s->size;
+        if (avail > MVK_MAX_CALL)
+            avail = MVK_MAX_CALL;
+        avail &= ~(size_t)7;
+        if (avail >= 4096 && !__atomic_load_n(&g_header->lost, __ATOMIC_RELAXED)) {
+            s->in_ring = 1;
+            s->ring_put = put;
+            s->enc = (MvkEncoder){g_ring + at, g_ring + at, g_ring + at + avail, 0, s, ring_spill};
+            MvkCallHeader *h = mvk_reserve(&s->enc, sizeof(MvkCallHeader), 8);
+            h->op = op;
+            return &s->enc;
+        }
+        ReleaseSRWLockExclusive(&g_ring_lock);
+    }
+    s->in_ring = 0;
+    s->enc = (MvkEncoder){s->buffer, s->buffer, s->buffer + s->size, 0, s, grow};
     MvkCallHeader *h = mvk_reserve(&s->enc, sizeof(MvkCallHeader), 8);
     h->op = op;
     return &s->enc;
@@ -218,14 +279,28 @@ MvkEncoder *mvk_call_begin(uint32_t op)
 /* waits for room in the ring, and wakes the host when it sleeps. */
 static uint64_t submit(MvkEncoder *e, uint32_t reply, uint32_t reply_size)
 {
+    Scratch *s = (Scratch *)e;
     mvk_align(e, 8);
     uint32_t size = (uint32_t)(e->p - e->start);
     MvkCallHeader *h = (MvkCallHeader *)e->start;
     h->size = size;
     h->reply = reply;
     h->reply_size = reply_size;
+    if (s->in_ring) {
+        uint64_t serial = g_serial + 1;
+        __atomic_store_n(&g_serial, serial, __ATOMIC_RELEASE);
+        h->serial = serial;
+        uint64_t put = s->ring_put;
+        s->in_ring = 0;
+        __atomic_store_n(&g_header->put, put + size, __ATOMIC_SEQ_CST);
+        ReleaseSRWLockExclusive(&g_ring_lock);
+        if (__atomic_load_n(&g_header->host_idle, __ATOMIC_SEQ_CST))
+            NtGdiMimeVkKick();
+        return serial;
+    }
     AcquireSRWLockExclusive(&g_ring_lock);
-    uint64_t serial = ++g_serial;
+    uint64_t serial = g_serial + 1;
+    __atomic_store_n(&g_serial, serial, __ATOMIC_RELEASE);
     h->serial = serial;
     uint64_t put = g_header->put;
     uint32_t at = (uint32_t)(put % MVK_RING_SIZE);
@@ -261,7 +336,12 @@ void mvk_call_end(MvkEncoder *e)
 {
     if (!e)
         return;
+    Scratch *s = (Scratch *)e;
     if (e->overflow) {
+        if (s->in_ring) {
+            s->in_ring = 0;
+            ReleaseSRWLockExclusive(&g_ring_lock);
+        }
         mvk_log("vulkan: call too large for the ring");
         return;
     }
@@ -307,30 +387,103 @@ BOOL mvk_wait_events(uint64_t seen, ULONG timeout_ms, BOOL spin)
     return NtGdiMimeVkWait(MVK_WAIT_EVENTS | seen, timeout_ms) == STATUS_SUCCESS;
 }
 
-static MvkDecoder g_reply_decoder;
+static int try_alloc_reply_slot(void)
+{
+    uint64_t busy = __atomic_load_n(&g_reply_busy, __ATOMIC_RELAXED);
+    for (;;) {
+        uint64_t avail = ~busy;
+        if (!avail)
+            return -1;
+        uint32_t slot = (uint32_t)__builtin_ctzll(avail);
+        uint64_t bit = 1ull << slot;
+        if (__atomic_compare_exchange_n(&g_reply_busy, &busy, busy | bit, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return (int)slot;
+    }
+}
 
-/* there is one reply slot: a thread holds it from its query until it read the reply. */
+static uint32_t alloc_reply_slot(void)
+{
+    for (unsigned round = 0;; round++) {
+        int slot = try_alloc_reply_slot();
+        if (slot >= 0)
+            return (uint32_t)slot;
+        if (round < 64)
+            mvk_spin(round);
+        else if (round < 128)
+            SwitchToThread();
+        else
+            Sleep(1);
+    }
+}
+
+static void free_reply_slot(uint32_t slot)
+{
+    __atomic_fetch_and(&g_reply_busy, ~(1ull << slot), __ATOMIC_RELEASE);
+}
+
+void mvk_wait_slot(uint32_t slot, uint64_t serial)
+{
+    /* a short spin catches a quick reply without sleeping. */
+    for (unsigned i = 0; i < 20000; i++) {
+        if (__atomic_load_n(&g_header->slot_done[slot], __ATOMIC_ACQUIRE) >= serial)
+            return;
+        if (__atomic_load_n(&g_header->lost, __ATOMIC_ACQUIRE))
+            return;
+        mvk_spin(i);
+    }
+    uint64_t arg = MVK_WAIT_SLOT | ((uint64_t)slot << MVK_WAIT_SLOT_SHIFT) | (serial & MVK_WAIT_SERIAL_MASK);
+    while (__atomic_load_n(&g_header->slot_done[slot], __ATOMIC_ACQUIRE) < serial &&
+           !__atomic_load_n(&g_header->lost, __ATOMIC_ACQUIRE))
+        NtGdiMimeVkWait(arg, 0xFFFFFFFF);
+}
+
+/* up to 64 threads hold independent reply slots concurrently with no global reply lock. */
 MvkDecoder *mvk_call_wait(MvkEncoder *e)
 {
-    if (!e || e->overflow)
+    if (!e)
         return nullptr;
-    AcquireSRWLockExclusive(&g_reply_lock);
-    uint64_t serial = submit(e, 0, MVK_REPLY_SIZE);
-    mvk_wait_serial(serial);
-    uint32_t status = 1;
-    memcpy(&status, g_reply, 4);
-    if (g_header->lost || status != 0) {
-        ReleaseSRWLockExclusive(&g_reply_lock);
+    Scratch *s = (Scratch *)e;
+    if (e->overflow) {
+        if (s->in_ring) {
+            s->in_ring = 0;
+            ReleaseSRWLockExclusive(&g_ring_lock);
+        }
         return nullptr;
     }
-    g_reply_decoder = (MvkDecoder){g_reply, g_reply + 8, g_reply + MVK_REPLY_SIZE, 0, nullptr, nullptr, 0, 0};
-    return &g_reply_decoder;
+    int picked = try_alloc_reply_slot();
+    if (picked < 0) {
+        if (s->in_ring)
+            ring_spill(e, 0);
+        picked = (int)alloc_reply_slot();
+    }
+    uint32_t slot = (uint32_t)picked;
+    uint32_t offset = slot * MVK_REPLY_SLOT_SIZE;
+    uint8_t *reply_base = g_reply + offset;
+    uint32_t pending = 1;
+    memcpy(reply_base, &pending, 4);
+    uint64_t serial = submit(e, offset, MVK_REPLY_SLOT_SIZE);
+    mvk_wait_slot(slot, serial);
+    uint32_t status = 1;
+    memcpy(&status, reply_base, 4);
+    if (__atomic_load_n(&g_header->lost, __ATOMIC_ACQUIRE) || status != 0) {
+        free_reply_slot(slot);
+        return nullptr;
+    }
+    s->reply_slot = (int)slot;
+    s->dec = (MvkDecoder){reply_base, reply_base + 8, reply_base + MVK_REPLY_SLOT_SIZE, 0, s, nullptr, 0, 0, nullptr};
+    return &s->dec;
 }
 
 void mvk_call_done(MvkDecoder *d)
 {
-    if (d)
-        ReleaseSRWLockExclusive(&g_reply_lock);
+    if (!d)
+        return;
+    Scratch *s = d->owner;
+    if (s && s->reply_slot >= 0) {
+        uint32_t slot = (uint32_t)s->reply_slot;
+        s->reply_slot = -1;
+        free_reply_slot(slot);
+    }
 }
 
 /* ------------------------------------------------------------------ chains */

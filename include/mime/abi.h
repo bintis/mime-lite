@@ -56,6 +56,8 @@
 #define MIME_HC_PORT 0x5E
 /* x64: `outl %eax` of a vulkan connection is MIME_HC_VK_KICK with no reply, which kvm takes without leaving the kernel. */
 #define MIME_VK_KICK_PORT 0x5A
+/* x64: `outl %eax` kicks the lock-free zero-copy io_uring filesystem ring via KVM_IOEVENTFD. */
+#define MIME_FS_KICK_PORT 0x5B
 #define MIME_X64_IRQ_VECTOR 0x81
 
 /*
@@ -608,6 +610,7 @@ typedef struct MimeFirmware {
 #define MIME_IRQ_MEMORY (1u << 8) /* the host's memory pressure changed, see MimeSharedPage.memory_pressure. */
 #define MIME_IRQ_DRIVES (1u << 9) /* a host drive came or went: MIME_HC_FS_DRIVES. */
 #define MIME_IRQ_AUDIO (1u << 10) /* an audio device came, went, changed or became the default: MIME_HC_AUDIO_DEVICES. */
+#define MIME_IRQ_FS_IO (1u << 11) /* lock-free io_uring filesystem ring completions ready in MimeFsRing. */
 
 /* how short of memory the host is, in MimeSharedPage.memory_pressure. */
 enum {
@@ -697,6 +700,9 @@ enum {
     MIME_HC_FS_WINDOW_LOST = 0xA0, /* (pa of MimeWindowLost) the next range of window pages whose file lost them, after MIME_IRQ_WINDOW */
     MIME_HC_TPM = 0xA1,            /* (MIME_TPM_OP_*, in_pa, in_len, out_pa, out_cap) host TPM 2.0 passthrough (/dev/tpmrm0 + WBCL) */
     MIME_HC_CODEC = 0xA2,          /* (MIME_CODEC_OP_*, ...) host H.264 / AAC codec decode for Media Foundation MFTs */
+    MIME_HC_FS_RING_SETUP = 0xA3,  /* (pa, size) registers lock-free MimeFsRing for zero-copy io_uring file I/O */
+    MIME_HC_NET_SEND_IOV = 0xA4,   /* (socket, MimeNetIov pa, count, flags, MimeNetAddr pa or 0) -> bytes */
+    MIME_HC_NET_RECV_IOV = 0xA5,   /* (socket, MimeNetIov pa, count, flags, MimeNetAddr pa or 0, MimeNetRecvInfo pa or 0) -> bytes */
 
     MIME_HC_WIN_CREATE = 0x20,  /* (window_id) */
     MIME_HC_WIN_DESTROY = 0x21, /* (window_id) */
@@ -1676,5 +1682,72 @@ typedef struct MimeInputEvent {
     uint16_t pad_vid, pad_pid;
     int16_t pad_axes[MIME_PAD_AXES];
 } MimeInputEvent;
+
+/*
+ * lock-free zero-copy filesystem ring (MIME_HC_FS_RING_SETUP + MIME_FS_KICK_PORT + MIME_IRQ_FS_IO).
+ * guest pins user pages into scatter-gather GPA iovecs and submits without bounce copies; host executes
+ * asynchronously via liburing (io_uring_prep_readv/writev/fsync) directly against guest RAM host VAs.
+ */
+#define MIME_FS_RING_MAGIC 0x31474E5246534D4Dull /* "MMFSRNG1" */
+#define MIME_FS_RING_SLOTS 256u
+#define MIME_FS_RING_MASK (MIME_FS_RING_SLOTS - 1u)
+#define MIME_FS_MAX_INLINE_IOV 16u
+
+enum {
+    MIME_FS_OP_NOP = 0,
+    MIME_FS_OP_READV = 1,
+    MIME_FS_OP_WRITEV = 2,
+    MIME_FS_OP_FSYNC = 3,
+};
+
+#define MIME_FS_SQE_EXT_IOV (1u << 0) /* iov[0].gpa points to external MimeFsIov[iov_count] array */
+
+typedef struct MimeFsIov {
+    uint64_t gpa;
+    uint32_t len;
+    uint32_t pad;
+} MimeFsIov;
+
+typedef struct MimeFsSqe {
+    uint64_t user_data; /* opaque guest request/IRP token echoed in MimeFsCqe */
+    uint64_t handle;
+    uint64_t offset;
+    uint32_t op;        /* MIME_FS_OP_* */
+    uint32_t iov_count;
+    uint32_t flags;     /* MIME_FS_SQE_* */
+    uint32_t seq;       /* monotonic sequence written last with release semantics */
+    MimeFsIov iov[MIME_FS_MAX_INLINE_IOV];
+} MimeFsSqe;
+
+typedef struct MimeFsCqe {
+    uint64_t user_data;
+    int64_t result;  /* bytes transferred (on OK) or negative errno */
+    uint32_t status; /* MIME_HC_STATUS_* */
+    uint32_t seq;    /* mirrors SQE seq */
+} MimeFsCqe;
+
+typedef struct MimeFsRing {
+    /* cache line 0: guest-owned counters. */
+    volatile uint32_t sq_tail;
+    volatile uint32_t cq_head;
+    uint64_t magic; /* MIME_FS_RING_MAGIC */
+    uint64_t guest_pad[6];
+    /* cache line 1: host-owned counters. */
+    volatile uint32_t sq_head;
+    volatile uint32_t cq_tail;
+    volatile uint32_t host_idle;
+    volatile uint32_t host_flags;
+    uint64_t host_pad[6];
+    MimeFsSqe sq[MIME_FS_RING_SLOTS];
+    MimeFsCqe cq[MIME_FS_RING_SLOTS];
+} MimeFsRing;
+
+/* zero-copy scatter-gather network buffer descriptor (MIME_HC_NET_SEND_IOV / MIME_HC_NET_RECV_IOV). */
+#define MIME_NET_MAX_IOV 64u
+typedef struct MimeNetIov {
+    uint64_t gpa;
+    uint32_t len;
+    uint32_t pad;
+} MimeNetIov;
 
 #endif

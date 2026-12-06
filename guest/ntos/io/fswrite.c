@@ -68,6 +68,9 @@ static void mark_clean(FS_WB *wb)
     __atomic_sub_fetch(&g_dirty, 1, __ATOMIC_SEQ_CST);
 }
 
+extern BOOLEAN MimeFsRingSyncWrite(ULONG64 host, ULONG64 offset, const void *buf, ULONG length, ULONG64 *done_out,
+                                   ULONG64 *host_status_out);
+
 /* lock held. the buffer is emptied whatever happens. */
 static NTSTATUS flush_locked(FS_WB *wb)
 {
@@ -75,7 +78,9 @@ static NTSTATUS flush_locked(FS_WB *wb)
         return STATUS_SUCCESS;
     ULONG64 got = 0;
     ULONG sent = wb->Length;
-    ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_WRITE, wb->Host, wb->Start, HalPhysicalOf(wb->Buffer), sent, 0, 0, &got);
+    ULONG64 hs = MIME_HC_STATUS_OK;
+    if (!MimeFsRingSyncWrite(wb->Host, wb->Start, wb->Buffer, sent, &got, &hs))
+        hs = HalHypercallUnlocked(MIME_HC_FS_WRITE, wb->Host, wb->Start, HalPhysicalOf(wb->Buffer), sent, 0, 0, &got);
     NTSTATUS status = MimeFsHostStatus(hs, FALSE);
     if (NT_SUCCESS(status) && got < sent) {
         KiLogPrintf("fs: the host wrote %llu of %u bytes at %llu of file %llu, the buffer now holds %u", got, (unsigned)sent,
@@ -275,18 +280,39 @@ BOOLEAN FsWbWrite(FS_WB *wb, ULONG64 offset, const void *data, ULONG length, NTS
        buffered before the first one was made was flushed then. */
     if (__atomic_load_n(&g_mapped_total, __ATOMIC_SEQ_CST) > 0 && FsWbIsMapped(wb->Volume, wb->FileId))
         return FALSE;
+    /* capture user buffers before taking g_lock so a page fault cannot re-enter mimefs while holding g_lock. */
+    UCHAR small_copy[512];
+    PUCHAR heap_copy = nullptr;
+    const void *src = data;
+    if ((ULONG_PTR)data <= MIME_USER_ADDRESS_LIMIT) {
+        if (length <= sizeof(small_copy)) {
+            src = small_copy;
+        } else {
+            heap_copy = ExAllocatePool2(POOL_FLAG_NON_PAGED, length, KI_TAG('M', 'f', 'W', 'c'));
+            if (!heap_copy)
+                return FALSE;
+            src = heap_copy;
+        }
+        NTSTATUS copied = KiCopyFromUser((void *)src, data, length);
+        if (!NT_SUCCESS(copied)) {
+            if (heap_copy)
+                ExFreePool(heap_copy);
+            *status = copied;
+            return TRUE;
+        }
+    }
     BOOLEAN start_worker = FALSE;
+    BOOLEAN handled = TRUE;
     ExAcquireFastMutex(&g_lock);
     /* a window made during this write is counted before it flushes the buffers, which is why this check comes here. */
     if (__atomic_load_n(&g_mapped_total, __ATOMIC_SEQ_CST) > 0 && mapped_locked(wb->Volume, wb->FileId)) {
-        ExReleaseFastMutex(&g_lock);
-        return FALSE;
+        handled = FALSE;
+        goto out;
     }
     if (!NT_SUCCESS(wb->Failed)) {
         /* a flush failed after its write had returned: every later write reports it and none lands. */
         *status = wb->Failed;
-        ExReleaseFastMutex(&g_lock);
-        return TRUE;
+        goto out;
     }
     /* data other handles buffered for the file is older than this write and must not land after it. */
     if (__atomic_load_n(&g_pending[bucket(wb->Volume, wb->FileId)], __ATOMIC_SEQ_CST) > (wb->Length ? 1 : 0)) {
@@ -301,27 +327,24 @@ BOOLEAN FsWbWrite(FS_WB *wb, ULONG64 offset, const void *data, ULONG length, NTS
         ULONG64 end = wb->Start + wb->Length;
         if (offset >= wb->Start && offset <= end && offset + length - wb->Start <= WB_SIZE) {
             /* inside the buffer or right after it. */
-            memcpy(wb->Buffer + (offset - wb->Start), data, length);
+            memcpy(wb->Buffer + (offset - wb->Start), src, length);
             if (offset + length > end)
                 wb->Length = (ULONG)(offset + length - wb->Start);
-            ExReleaseFastMutex(&g_lock);
-            return TRUE;
+            goto out;
         }
         *status = flush_locked(wb);
-        if (!NT_SUCCESS(*status)) {
-            ExReleaseFastMutex(&g_lock);
-            return TRUE;
-        }
+        if (!NT_SUCCESS(*status))
+            goto out;
     }
     if (!wb->Buffer) {
         if (g_buffers >= WB_MAX_BUFFERS) {
-            ExReleaseFastMutex(&g_lock);
-            return FALSE;
+            handled = FALSE;
+            goto out;
         }
         wb->Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, WB_SIZE, KI_TAG('M', 'f', 'W', 'b'));
         if (!wb->Buffer) {
-            ExReleaseFastMutex(&g_lock);
-            return FALSE;
+            handled = FALSE;
+            goto out;
         }
         wb->Kept = TRUE;
         BOOLEAN first = IsListEmpty(&g_kept);
@@ -333,13 +356,16 @@ BOOLEAN FsWbWrite(FS_WB *wb, ULONG64 offset, const void *data, ULONG length, NTS
         }
     }
     wb->Start = offset;
-    memcpy(wb->Buffer, data, length);
+    memcpy(wb->Buffer, src, length);
     wb->Length = length;
     mark_dirty(wb);
+out:
     ExReleaseFastMutex(&g_lock);
-    if (start_worker && !NT_SUCCESS(PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, worker, nullptr)))
+    if (heap_copy)
+        ExFreePool(heap_copy);
+    if (handled && start_worker && !NT_SUCCESS(PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, worker, nullptr)))
         __atomic_store_n(&g_worker, 0, __ATOMIC_SEQ_CST);
-    return TRUE;
+    return handled;
 }
 
 ULONG64 FsWbPendingEnd(FS_WB *wb)

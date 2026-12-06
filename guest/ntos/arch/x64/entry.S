@@ -61,7 +61,7 @@ KiSecondaryStartup:
  */
 #define LOCK_SLEEPERS (KI_LOCK_SLEEPERS * 4)
 #define LOCK_OWNER (KI_LOCK_OWNER * 4)
-#define LOCK_SPINS 2048
+#define LOCK_SPINS 8191
 #define HC_WORD_WAIT 0x0D
 #define HC_WORD_WAKE 0x0E
 
@@ -84,11 +84,12 @@ KiAcquireKernelLock:
     jz      6f
     decl    %r10d
     jnz     3b
-    jmp     2b                  /* pure spin: the word wait hypercall is suspect under contention */
-    /* the holder waits for this processor in a KeIpiGenericCall. */
-7:  call    KiGenericJoin
-    jmp     2b
+    /* contended beyond LOCK_SPINS: sleep in host futex, tracked in KiLockSleepingMask for KeIpiGenericCall. */
     lock incl LOCK_SLEEPERS(%r8)
+    movl    %gs:KPCR_NUMBER, %ecx
+    lock btsq %rcx, KiLockSleepingMask(%rip)
+    cmpb    $0, %gs:KPCR_GENERIC_PENDING
+    jne     5f
     movl    (%r8), %eax
     testb   $1, %al
     jz      5f
@@ -101,7 +102,14 @@ KiAcquireKernelLock:
     popq    %rsi
     popq    %rdi
     leaq    KiKernelLock(%rip), %r8
-5:  lock decl LOCK_SLEEPERS(%r8)
+5:  movl    %gs:KPCR_NUMBER, %ecx
+    lock btrq %rcx, KiLockSleepingMask(%rip)
+    lock decl LOCK_SLEEPERS(%r8)
+    cmpb    $0, %gs:KPCR_GENERIC_PENDING
+    jne     7f
+    jmp     2b
+    /* the holder waits for this processor in a KeIpiGenericCall. */
+7:  call    KiGenericJoin
     jmp     2b
 6:  leal    1(%rax), %ecx
     lock cmpxchgl %ecx, (%r8)

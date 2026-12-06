@@ -410,16 +410,18 @@ static Stream *stream_of(VkCommandBuffer buffer)
     return buffer->stream;
 }
 
-/* chunks are reused once the host read them. */
-static void stream_release(Stream *s)
+/* chunks are reused once the host drained any async recording reading them (at wait_serial). */
+static void stream_release(Stream *s, uint64_t wait_serial)
 {
-    if (!s->first)
+    if (!s->first) {
+        s->read_serial = 0;
         return;
+    }
     AcquireSRWLockExclusive(&g_chunk_lock);
     for (Chunk *c = s->first, *next; c; c = next) {
         next = c->next;
-        c->serial = s->read_serial ? s->read_serial : 0;
-        if (s->read_serial) {
+        c->serial = wait_serial;
+        if (wait_serial) {
             c->next = g_pending_chunks;
             g_pending_chunks = c;
         } else {
@@ -437,10 +439,11 @@ static void stream_append(VkCommandBuffer buffer, const uint8_t *data, size_t n)
     Stream *s = stream_of(buffer);
     if (!s)
         return;
+    const size_t chunk_cap = MVK_STREAM_CHUNK - sizeof(MvkStreamChunk);
     while (n) {
         Chunk *c = s->last;
-        size_t room = c ? MVK_STREAM_CHUNK - sizeof(MvkStreamChunk) - c->memory->used : 0;
-        if (!room) {
+        size_t room = c ? chunk_cap - c->memory->used : 0;
+        if (!room || (n <= chunk_cap && n > room)) {
             Chunk *next = chunk_alloc();
             if (!next) {
                 mvk_log("vulkan: out of command stream memory");
@@ -453,7 +456,7 @@ static void stream_append(VkCommandBuffer buffer, const uint8_t *data, size_t n)
                 s->first = next;
             }
             s->last = c = next;
-            room = MVK_STREAM_CHUNK - sizeof(MvkStreamChunk);
+            room = chunk_cap;
         }
         size_t take = n < room ? n : room;
         memcpy((uint8_t *)(c->memory + 1) + c->memory->used, data, take);
@@ -513,8 +516,22 @@ MvkEncoder *mvk_cmd_begin(VkCommandBuffer buffer, uint32_t op)
 {
     if (!buffer || !buffer->recording || !buffer->stream)
         return nullptr;
+    const size_t chunk_cap = MVK_STREAM_CHUNK - sizeof(MvkStreamChunk);
     Chunk *c = buffer->stream->last;
-    size_t room = c ? MVK_STREAM_CHUNK - sizeof(MvkStreamChunk) - c->memory->used : 0;
+    size_t room = c ? chunk_cap - c->memory->used : 0;
+    if (room < 256) {
+        Chunk *next = chunk_alloc();
+        if (next) {
+            if (c) {
+                c->next = next;
+                c->memory->next_pa = next->pa;
+            } else {
+                buffer->stream->first = next;
+            }
+            buffer->stream->last = c = next;
+            room = chunk_cap;
+        }
+    }
     if (room >= 256) {
         uint8_t *at = (uint8_t *)(c->memory + 1) + c->memory->used;
         buffer->enc = (MvkEncoder){at, at, at + room, 0, buffer, cmd_spill};
@@ -576,11 +593,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(VkDevice device, const VkComm
     return VK_SUCCESS;
 }
 
-static void forget_buffer(VkCommandBuffer buffer)
+static void forget_buffer(VkCommandBuffer buffer, uint64_t drain_serial)
 {
     Stream *s = buffer->stream;
     if (s) {
-        stream_release(s);
+        stream_release(s, s->read_serial ? drain_serial : 0);
         zfree(s);
     }
     zfree(buffer->scratch);
@@ -596,11 +613,12 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice device, VkCommandPool p
     MvkEncoder *e = mvk_call_begin(MVK_OP_DESTROY_COMMAND_POOL);
     mvk_put_u64(e, (uint64_t)pool);
     mvk_call_end(e);
+    uint64_t drain_serial = mvk_last_serial();
     Pool *p = map_take(&g_pools, (uint64_t)pool);
     while (p && p->buffers) {
         VkCommandBuffer b = p->buffers;
         p->buffers = b->pool_next;
-        forget_buffer(b);
+        forget_buffer(b, drain_serial);
     }
     zfree(p);
     mvk_free_id((uint64_t)pool);
@@ -608,18 +626,19 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(VkDevice device, VkCommandPool p
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandPool(VkDevice device, VkCommandPool pool, VkCommandPoolResetFlags flags)
 {
-    Pool *p = map_get(&g_pools, (uint64_t)pool);
-    for (VkCommandBuffer b = p ? p->buffers : nullptr; b; b = b->pool_next) {
-        Stream *s = stream_of(b);
-        if (s)
-            stream_release(s);
-        b->recording = 0;
-        b->bytes = 0;
-    }
     MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_COMMAND_POOL);
     mvk_put_u64(e, (uint64_t)pool);
     mvk_put_u32(e, flags);
     mvk_call_end(e);
+    uint64_t drain_serial = mvk_last_serial();
+    Pool *p = map_get(&g_pools, (uint64_t)pool);
+    for (VkCommandBuffer b = p ? p->buffers : nullptr; b; b = b->pool_next) {
+        Stream *s = stream_of(b);
+        if (s)
+            stream_release(s, s->read_serial ? drain_serial : 0);
+        b->recording = 0;
+        b->bytes = 0;
+    }
     return VK_SUCCESS;
 }
 
@@ -634,7 +653,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(VkDevice device, const V
             zfree(b);
             zfree(s);
             for (uint32_t k = 0; k < i; k++)
-                forget_buffer(out[k]);
+                forget_buffer(out[k], 0);
             return VK_ERROR_OUT_OF_HOST_MEMORY;
         }
         b->obj.loader_magic = MVK_LOADER_MAGIC;
@@ -669,6 +688,7 @@ VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device, VkCommandPool p
         if (buffers[i])
             mvk_put_u64(e, buffers[i]->obj.id);
     mvk_call_end(e);
+    uint64_t drain_serial = mvk_last_serial();
     Pool *p = map_get(&g_pools, (uint64_t)pool);
     for (uint32_t i = 0; i < count; i++) {
         VkCommandBuffer b = buffers[i];
@@ -679,15 +699,25 @@ VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(VkDevice device, VkCommandPool p
                 *link = b->pool_next;
                 break;
             }
-        forget_buffer(b);
+        forget_buffer(b, drain_serial);
     }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info)
 {
     Stream *s = stream_of(buffer);
-    if (s)
-        stream_release(s);
+    if (s) {
+        if (s->first && s->read_serial) {
+            /* implicit reset: ensure the host drains any aside recording reading these chunks before reuse. */
+            MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_COMMAND_BUFFER);
+            mvk_put_u64(e, buffer->obj.id);
+            mvk_put_u32(e, 0);
+            mvk_call_end(e);
+            stream_release(s, mvk_last_serial());
+        } else {
+            stream_release(s, 0);
+        }
+    }
     buffer->bytes = 0;
     buffer->begin = *info;
     buffer->begin.pNext = nullptr;
@@ -719,15 +749,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer buffer)
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandBuffer(VkCommandBuffer buffer, VkCommandBufferResetFlags flags)
 {
-    Stream *s = stream_of(buffer);
-    if (s)
-        stream_release(s);
-    buffer->recording = 0;
-    buffer->bytes = 0;
     MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_COMMAND_BUFFER);
     mvk_put_u64(e, buffer->obj.id);
     mvk_put_u32(e, flags);
     mvk_call_end(e);
+    uint64_t drain_serial = mvk_last_serial();
+    Stream *s = stream_of(buffer);
+    if (s)
+        stream_release(s, s->read_serial ? drain_serial : 0);
+    buffer->recording = 0;
+    buffer->bytes = 0;
     return VK_SUCCESS;
 }
 

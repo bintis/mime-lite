@@ -238,6 +238,12 @@ static BOOLEAN map_window(MIMEFS_CACHE *c, ULONG64 host_handle)
     return FALSE;
 }
 
+BOOLEAN FsCacheHasWindow(MIMEFS_CACHE *c)
+{
+    return c != nullptr && __atomic_load_n(&c->FileId, __ATOMIC_ACQUIRE) != DETACHED &&
+           __atomic_load_n(&c->Window, __ATOMIC_ACQUIRE) != 0;
+}
+
 /* FALSE means the host must serve the read: the entry was invalidated or the file cannot be mapped. */
 BOOLEAN FsCacheRead(MIMEFS_CACHE *c, ULONG64 host_handle, ULONG64 offset, PUCHAR out, ULONG length, PULONG done)
 {
@@ -262,10 +268,14 @@ BOOLEAN FsCacheRead(MIMEFS_CACHE *c, ULONG64 host_handle, ULONG64 offset, PUCHAR
      * the caller's open reference keeps the window mapped while it copies. the host reads the file as the window is
      * touched, which nobody waits for when the bytes go to pool memory.
      */
-    if ((ULONG_PTR)out - MIME_KVA_PHYSMAP < MIME_KVA_KUSER_SHARED - MIME_KVA_PHYSMAP)
+    if ((ULONG_PTR)out <= MIME_USER_ADDRESS_LIMIT) {
+        if (!NT_SUCCESS(KiCopyToUser(out, (PUCHAR)HalPhysmap(window) + offset, length)))
+            return FALSE;
+    } else if ((ULONG_PTR)out - MIME_KVA_PHYSMAP < MIME_KVA_KUSER_SHARED - MIME_KVA_PHYSMAP) {
         KiCopyUnlocked(out, (PUCHAR)HalPhysmap(window) + offset, length);
-    else
+    } else {
         memcpy(out, (PUCHAR)HalPhysmap(window) + offset, length);
+    }
     *done = length;
     return TRUE;
 }

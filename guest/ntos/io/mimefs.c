@@ -78,6 +78,7 @@ typedef struct MIMEFS_FCB {
     MimeFsDirEntry *Batch; /* host listing entries fetched together, starting at BatchFirst. */
     ULONG BatchFirst;
     ULONG BatchCount;
+    BOOLEAN BatchNameOnly; /* TRUE when Batch was fetched with MIME_READDIR_NAME_ONLY (no stat metadata). */
     UNICODE_STRING Pattern;
     WCHAR PatternBuffer[260];
     UCHAR Sharing;       /* SHARE_* of the open while it counts among the opens of the file, see share_open. */
@@ -308,6 +309,674 @@ static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR info)
 }
 
 static PDRIVER_OBJECT g_driver;
+
+/* ------------------------------------------------------------------ lock-free MimeFsRing zero-copy I/O */
+
+#define FS_RING_MAX_REQS         (MIME_FS_RING_SLOTS - 1u)
+#define FS_RING_MAX_EXT_IOV      1024u
+#define FS_RING_MAX_BYTES        0x7FF00000u
+#define FS_RING_SPIN_ITERS       256u
+#define MIME_READDIR_NAME_ONLY   1u
+#define MIME_READDIR_HAS_PATTERN 2u
+
+extern BOOLEAN FsCacheHasWindow(MIMEFS_CACHE *c);
+
+typedef struct MIMEFS_RING_REQ {
+    LIST_ENTRY DoneLinks;
+    KEVENT Event;
+    volatile LONG Completed;
+    USHORT Slot;
+    BOOLEAN InUse;
+    BOOLEAN IsSync;
+    BOOLEAN IsWrite;
+    ULONG Gen;
+    ULONG IovCount;
+    ULONG ExpectedLen;
+    ULONG Volume;
+    ULONG HostStatus;
+    LONGLONG Result;
+    PIRP Irp;
+    PFILE_OBJECT File;
+    MimeFsIov *ExtIov;
+    MimeFsIov InlineIov[MIME_FS_MAX_INLINE_IOV];
+} MIMEFS_RING_REQ;
+
+static MimeFsRing *g_ring;
+static BOOLEAN g_ring_ready;
+static MIMEFS_RING_REQ g_ring_reqs[FS_RING_MAX_REQS];
+static USHORT g_ring_free[FS_RING_MAX_REQS];
+static ULONG g_ring_free_top;
+static ULONG g_ring_sq_tail;
+static ULONG g_ring_cq_head;
+static ULONG g_ring_seq;
+static volatile LONG g_ring_req_lock;
+static volatile LONG g_ring_sq_lock;
+static volatile LONG g_ring_cq_lock;
+static volatile LONG g_async_done_lock;
+static LIST_ENTRY g_async_done_list;
+static KEVENT g_async_done_event;
+static volatile LONG g_async_worker_state;
+
+FORCEINLINE void mimefs_ring_kick(void)
+{
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&g_ring->host_idle, __ATOMIC_ACQUIRE) != 0) {
+#ifdef __x86_64__
+        __asm__ volatile("outl %%eax, %[port]" : : "a"((ULONG)0), [port] "i"(MIME_FS_KICK_PORT) : "memory");
+#endif
+    }
+}
+
+static void unpin_iov(const MimeFsIov *iov, ULONG count)
+{
+    for (ULONG i = 0; i < count; i++) {
+        if (!iov[i].len)
+            continue;
+        ULONG64 first = iov[i].gpa & ~(ULONG64)(PAGE_SIZE - 1);
+        ULONG64 last = (iov[i].gpa + iov[i].len - 1) & ~(ULONG64)(PAGE_SIZE - 1);
+        for (ULONG64 pa = first; pa <= last; pa += PAGE_SIZE) {
+            PMMPFN pfn = MiGetPfn(pa);
+            if (pfn)
+                __atomic_sub_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+        }
+    }
+}
+
+/*
+ * faults, validates and pins user or kernel pages into coalesced physically contiguous MimeFsIov runs.
+ * returns the number of IOV runs produced (0 on hard access fault or non-pinnable memory; *status_out
+ * distinguishes hard user faults from clean bounce-fallback). stops gracefully at max_iov runs with
+ * *bytes_out recording the covered prefix so large fragmented sync transfers chunk without bounce copies.
+ */
+static ULONG build_user_iov_ex(PVOID buf, const ULONG64 *pages, ULONG len, KPROCESSOR_MODE mode, BOOLEAN write_to_buf,
+                               MimeFsIov *iov, ULONG max_iov, PULONG bytes_out, NTSTATUS *status_out)
+{
+    *bytes_out = 0;
+    *status_out = STATUS_SUCCESS;
+    if (!len || !max_iov)
+        return 0;
+    if (len > FS_RING_MAX_BYTES)
+        len = FS_RING_MAX_BYTES;
+
+    if (!pages && mode == UserMode) {
+        ULONG_PTR start = (ULONG_PTR)buf;
+        ULONG_PTR end = start + len;
+        if (end < start || end > MmUserProbeAddress) {
+            *status_out = STATUS_ACCESS_VIOLATION;
+            return 0;
+        }
+    }
+
+    ULONG64 *root = (mode == UserMode) ? PsCurrentProcess()->AddressSpace.Root : MiKernelRoot();
+    ULONG iov_count = 0;
+    ULONG done = 0;
+
+    while (done < len) {
+        ULONG_PTR cur;
+        ULONG page_off;
+        ULONG chunk;
+        if (pages) {
+            ULONG page_idx = done / PAGE_SIZE;
+            page_off = done & (PAGE_SIZE - 1);
+            cur = (ULONG_PTR)pages[page_idx] + page_off;
+            chunk = PAGE_SIZE - page_off;
+        } else {
+            cur = (ULONG_PTR)buf + done;
+            page_off = (ULONG)(cur & (PAGE_SIZE - 1));
+            chunk = PAGE_SIZE - page_off;
+        }
+        if (chunk > len - done)
+            chunk = len - done;
+
+        ULONG_PTR page_va = cur & ~(ULONG_PTR)(PAGE_SIZE - 1);
+        ULONG64 page_pa = 0;
+
+        if (mode == UserMode) {
+            if (cur + chunk < cur || cur + chunk > MmUserProbeAddress) {
+                unpin_iov(iov, iov_count);
+                *status_out = STATUS_ACCESS_VIOLATION;
+                return 0;
+            }
+            UCHAR probe = 0;
+            NTSTATUS st = KiCopyFromUser(&probe, (PVOID)cur, 1);
+            if (NT_SUCCESS(st) && write_to_buf)
+                st = KiCopyToUser((PVOID)cur, &probe, 1);
+            if (!NT_SUCCESS(st)) {
+                unpin_iov(iov, iov_count);
+                *status_out = st;
+                return 0;
+            }
+            ULONG64 pte = MiReadPte(root, page_va);
+            if (!(pte & MM_PTE_VALID) || !MI_PTE_IS_USER(pte) || MI_PTE_IS_GUARD(pte)) {
+                unpin_iov(iov, iov_count);
+                return 0;
+            }
+            if (write_to_buf && (MI_PTE_IS_RO(pte) || (pte & (MM_PTE_SW_COW | MM_PTE_SW_WATCH | MM_PTE_SW_CODE)))) {
+                unpin_iov(iov, iov_count);
+                return 0;
+            }
+            page_pa = pte & MM_PTE_ADDR_MASK;
+        } else {
+            page_pa = HalPhysicalOf((const void *)page_va) & ~(ULONG64)(PAGE_SIZE - 1);
+            if (!page_pa) {
+                unpin_iov(iov, iov_count);
+                return 0;
+            }
+        }
+
+        PMMPFN pfn = MiGetPfn(page_pa);
+        if (write_to_buf) {
+            if (!pfn || (pfn->Flags & MM_PFN_FREE)) {
+                unpin_iov(iov, iov_count);
+                return 0;
+            }
+        } else {
+            if ((!pfn || (pfn->Flags & MM_PFN_FREE)) && !HalIsRomPhysical(page_pa)) {
+                unpin_iov(iov, iov_count);
+                return 0;
+            }
+        }
+
+        ULONG64 seg_pa = page_pa + page_off;
+        if (iov_count > 0 && iov[iov_count - 1].gpa + iov[iov_count - 1].len == seg_pa &&
+            iov[iov_count - 1].len <= 0xFFFFFFFFu - chunk) {
+            if (pfn)
+                __atomic_add_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+            iov[iov_count - 1].len += chunk;
+            done += chunk;
+        } else if (iov_count < max_iov) {
+            if (pfn)
+                __atomic_add_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+            iov[iov_count].gpa = seg_pa;
+            iov[iov_count].len = chunk;
+            iov[iov_count].pad = 0;
+            iov_count++;
+            done += chunk;
+        } else {
+            break;
+        }
+    }
+
+    *bytes_out = done;
+    return iov_count;
+}
+
+static ULONG build_user_iov(PVOID buf, ULONG len, BOOLEAN write_to_buf, MimeFsIov *iov, ULONG max_iov)
+{
+    ULONG covered = 0;
+    NTSTATUS ignored = STATUS_SUCCESS;
+    ULONG count = build_user_iov_ex(buf, nullptr, len, UserMode, write_to_buf, iov, max_iov, &covered, &ignored);
+    if (count && covered < len) {
+        unpin_iov(iov, count);
+        return 0;
+    }
+    return count;
+}
+
+static MIMEFS_RING_REQ *ring_alloc_req(void)
+{
+    ULONG64 state = KiAcquireRawLock(&g_ring_req_lock);
+    MIMEFS_RING_REQ *req = nullptr;
+    if (g_ring_free_top > 0) {
+        USHORT slot = g_ring_free[--g_ring_free_top];
+        req = &g_ring_reqs[slot];
+        req->InUse = TRUE;
+        if (++req->Gen == 0)
+            req->Gen = 1;
+    }
+    KiReleaseRawLock(&g_ring_req_lock, state);
+    return req;
+}
+
+static void ring_free_req(MIMEFS_RING_REQ *req)
+{
+    ULONG64 state = KiAcquireRawLock(&g_ring_req_lock);
+    req->InUse = FALSE;
+    if (++req->Gen == 0)
+        req->Gen = 1;
+    g_ring_free[g_ring_free_top++] = req->Slot;
+    KiReleaseRawLock(&g_ring_req_lock, state);
+}
+
+static ULONG64 ring_req_token(const MIMEFS_RING_REQ *req)
+{
+    return ((ULONG64)req->Gen << 16) | (ULONG64)req->Slot;
+}
+
+static void ring_submit_sqe(ULONG64 user_data, ULONG op, ULONG64 host_handle, ULONG64 offset, const MimeFsIov *iov,
+                            ULONG iov_count, ULONG64 ext_pa)
+{
+    ULONG64 state = KiAcquireRawLock(&g_ring_sq_lock);
+    ULONG tail = g_ring_sq_tail;
+    while ((ULONG)(tail - __atomic_load_n(&g_ring->sq_head, __ATOMIC_ACQUIRE)) >= MIME_FS_RING_SLOTS)
+        KiPause();
+    MimeFsSqe *sqe = &g_ring->sq[tail & MIME_FS_RING_MASK];
+    ULONG seq = ++g_ring_seq;
+    sqe->user_data = user_data;
+    sqe->handle = host_handle;
+    sqe->offset = offset;
+    sqe->op = op;
+    sqe->iov_count = iov_count;
+    if (ext_pa) {
+        sqe->flags = MIME_FS_SQE_EXT_IOV;
+        sqe->iov[0].gpa = ext_pa;
+        sqe->iov[0].len = iov_count * (ULONG)sizeof(MimeFsIov);
+        sqe->iov[0].pad = 0;
+    } else {
+        sqe->flags = 0;
+        if (iov && iov_count)
+            memcpy(sqe->iov, iov, iov_count * sizeof(MimeFsIov));
+    }
+    __atomic_store_n(&sqe->seq, seq, __ATOMIC_RELEASE);
+    g_ring_sq_tail = tail + 1;
+    __atomic_store_n(&g_ring->sq_tail, g_ring_sq_tail, __ATOMIC_RELEASE);
+    KiReleaseRawLock(&g_ring_sq_lock, state);
+    mimefs_ring_kick();
+}
+
+static void mimefs_ring_drain_cq(void)
+{
+    for (;;) {
+        MimeFsCqe batch[32];
+        ULONG count = 0;
+        ULONG64 state = KiAcquireRawLock(&g_ring_cq_lock);
+        ULONG cq_tail = __atomic_load_n(&g_ring->cq_tail, __ATOMIC_ACQUIRE);
+        while (g_ring_cq_head != cq_tail && count < RTL_NUMBER_OF(batch)) {
+            batch[count++] = g_ring->cq[g_ring_cq_head & MIME_FS_RING_MASK];
+            g_ring_cq_head++;
+        }
+        if (count)
+            __atomic_store_n(&g_ring->cq_head, g_ring_cq_head, __ATOMIC_RELEASE);
+        KiReleaseRawLock(&g_ring_cq_lock, state);
+        if (!count)
+            break;
+
+        BOOLEAN wake_async = FALSE;
+        for (ULONG i = 0; i < count; i++) {
+            USHORT slot = (USHORT)(batch[i].user_data & 0xFFFFu);
+            ULONG gen = (ULONG)(batch[i].user_data >> 16);
+            if (slot >= FS_RING_MAX_REQS)
+                continue;
+            MIMEFS_RING_REQ *req = &g_ring_reqs[slot];
+            if (!req->InUse || req->Gen != gen)
+                continue;
+            req->Result = batch[i].result;
+            req->HostStatus = batch[i].status;
+            if (req->IsSync) {
+                KeSetEvent(&req->Event, IO_DISK_INCREMENT, FALSE);
+                __atomic_store_n(&req->Completed, 1, __ATOMIC_RELEASE);
+            } else {
+                const MimeFsIov *pinned = req->ExtIov ? req->ExtIov : req->InlineIov;
+                unpin_iov(pinned, req->IovCount);
+                ULONG64 dstate = KiAcquireRawLock(&g_async_done_lock);
+                InsertTailList(&g_async_done_list, &req->DoneLinks);
+                KiReleaseRawLock(&g_async_done_lock, dstate);
+                wake_async = TRUE;
+            }
+        }
+        if (wake_async)
+            KeSetEvent(&g_async_done_event, IO_DISK_INCREMENT, FALSE);
+    }
+}
+
+/* called from session irq_dpc on MIME_IRQ_FS_IO. */
+void MimeFsRingIrq(void)
+{
+    if (g_ring_ready)
+        mimefs_ring_drain_cq();
+}
+
+static void NTAPI mimefs_async_worker(PVOID context)
+{
+    (void)context;
+    for (;;) {
+        KeWaitForSingleObject(&g_async_done_event, Executive, KernelMode, FALSE, nullptr);
+        for (;;) {
+            ULONG64 state = KiAcquireRawLock(&g_async_done_lock);
+            MIMEFS_RING_REQ *req = nullptr;
+            if (!IsListEmpty(&g_async_done_list))
+                req = CONTAINING_RECORD(RemoveHeadList(&g_async_done_list), MIMEFS_RING_REQ, DoneLinks);
+            KiReleaseRawLock(&g_async_done_lock, state);
+            if (!req)
+                break;
+
+            if (req->ExtIov) {
+                ExFreePool(req->ExtIov);
+                req->ExtIov = nullptr;
+            }
+            NTSTATUS status = host_status(req->HostStatus, FALSE);
+            ULONG_PTR done = (NT_SUCCESS(status) && req->Result > 0) ? (ULONG_PTR)req->Result : 0;
+            if (NT_SUCCESS(status) && !req->IsWrite && done == 0)
+                status = STATUS_END_OF_FILE;
+            if (NT_SUCCESS(status) && req->IsWrite && done < req->ExpectedLen)
+                status = STATUS_DISK_FULL;
+
+            PIRP irp = req->Irp;
+            PFILE_OBJECT file = req->File;
+            ULONG volume = req->Volume;
+            BOOLEAN is_write = req->IsWrite;
+            ring_free_req(req);
+
+            if (is_write && done && file)
+                FsNotifyReport(volume, &file->FileName, FILE_ACTION_MODIFIED,
+                               FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            complete(irp, status, done);
+        }
+    }
+}
+
+static BOOLEAN mimefs_ensure_async_worker(void)
+{
+    LONG cur = __atomic_load_n(&g_async_worker_state, __ATOMIC_ACQUIRE);
+    if (cur == 2)
+        return TRUE;
+    if (!__atomic_compare_exchange_n(&g_async_worker_state, &cur, 1, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return cur == 2 || cur == 1;
+    if (!NT_SUCCESS(PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, mimefs_async_worker, nullptr))) {
+        __atomic_store_n(&g_async_worker_state, 0, __ATOMIC_RELEASE);
+        return FALSE;
+    }
+    __atomic_store_n(&g_async_worker_state, 2, __ATOMIC_RELEASE);
+    return TRUE;
+}
+
+static void mimefs_ring_init(void)
+{
+    (void)&build_user_iov;
+    PHYSICAL_ADDRESS highest = {.QuadPart = -1LL};
+    MimeFsRing *ring = MmAllocateContiguousMemory(sizeof(MimeFsRing), highest);
+    if (!ring)
+        return;
+    memset(ring, 0, sizeof(*ring));
+    ring->magic = MIME_FS_RING_MAGIC;
+    ULONG64 ring_pa = HalPhysicalOf(ring);
+    if (!ring_pa) {
+        MmFreeContiguousMemory(ring);
+        return;
+    }
+    ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_RING_SETUP, ring_pa, sizeof(MimeFsRing), 0, 0, 0, 0, nullptr);
+    if (hs != MIME_HC_STATUS_OK) {
+        MmFreeContiguousMemory(ring);
+        return;
+    }
+    g_ring = ring;
+    InitializeListHead(&g_async_done_list);
+    KeInitializeEvent(&g_async_done_event, SynchronizationEvent, FALSE);
+    g_ring_free_top = FS_RING_MAX_REQS;
+    for (ULONG i = 0; i < FS_RING_MAX_REQS; i++) {
+        g_ring_reqs[i].Slot = (USHORT)i;
+        g_ring_reqs[i].Gen = 1;
+        g_ring_reqs[i].InUse = FALSE;
+        g_ring_free[i] = (USHORT)(FS_RING_MAX_REQS - 1 - i);
+    }
+    g_ring_ready = TRUE;
+}
+
+static BOOLEAN mimefs_ring_submit_sync(ULONG op, ULONG64 host_handle, ULONG64 offset, const MimeFsIov *iov,
+                                       ULONG iov_count, ULONG64 ext_pa, ULONG64 *done_out, ULONG64 *hs_out)
+{
+    if (!g_ring_ready)
+        return FALSE;
+    MIMEFS_RING_REQ *req = ring_alloc_req();
+    if (!req) {
+        mimefs_ring_drain_cq();
+        req = ring_alloc_req();
+        if (!req)
+            return FALSE;
+    }
+    KeInitializeEvent(&req->Event, NotificationEvent, FALSE);
+    req->Completed = 0;
+    req->IsSync = TRUE;
+    req->IsWrite = (op == MIME_FS_OP_WRITEV);
+    req->Irp = nullptr;
+    req->File = nullptr;
+    req->ExtIov = nullptr;
+    req->IovCount = 0;
+    req->Result = 0;
+    req->HostStatus = MIME_HC_STATUS_OK;
+
+    ring_submit_sqe(ring_req_token(req), op, host_handle, offset, iov, iov_count, ext_pa);
+
+    /* brief spin polling CQ directly for microsecond page-cache latency before sleeping on the event. */
+    for (ULONG spin = 0; spin < FS_RING_SPIN_ITERS && !__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE); spin++) {
+        if (__atomic_load_n(&g_ring->cq_tail, __ATOMIC_ACQUIRE) != __atomic_load_n(&g_ring->cq_head, __ATOMIC_RELAXED))
+            mimefs_ring_drain_cq();
+        if (__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE))
+            break;
+        KiPause();
+    }
+    if (!__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE)) {
+        KeWaitForSingleObject(&req->Event, Executive, KernelMode, FALSE, nullptr);
+        while (!__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE))
+            KiPause();
+    }
+    *hs_out = req->HostStatus;
+    *done_out = req->Result > 0 ? (ULONG64)req->Result : 0;
+    ring_free_req(req);
+    return TRUE;
+}
+
+/* used by io/fswrite.c to flush contiguous 64 KiB write-back buffers through host io_uring. */
+BOOLEAN MimeFsRingSyncWrite(ULONG64 host, ULONG64 offset, const void *buf, ULONG length, ULONG64 *done_out,
+                            ULONG64 *host_status_out)
+{
+    if (!g_ring_ready || !length || !host)
+        return FALSE;
+    MimeFsIov inline_iov[MIME_FS_MAX_INLINE_IOV];
+    ULONG covered = 0;
+    NTSTATUS st = STATUS_SUCCESS;
+    ULONG cnt = build_user_iov_ex((PVOID)(ULONG_PTR)buf, nullptr, length, KernelMode, FALSE, inline_iov,
+                                  MIME_FS_MAX_INLINE_IOV, &covered, &st);
+    if (!cnt || covered != length) {
+        if (cnt)
+            unpin_iov(inline_iov, cnt);
+        return FALSE;
+    }
+    BOOLEAN ok = mimefs_ring_submit_sync(MIME_FS_OP_WRITEV, host, offset, inline_iov, cnt, 0, done_out, host_status_out);
+    unpin_iov(inline_iov, cnt);
+    return ok;
+}
+
+/* zero-copy synchronous MimeFsRing read/write; returns TRUE if handled (or hard user fault), FALSE for fallback. */
+static BOOLEAN mimefs_ring_rw_sync(ULONG64 host_handle, BOOLEAN write, ULONG64 offset, PVOID buf, const ULONG64 *pages,
+                                   ULONG length, KPROCESSOR_MODE mode, PULONG done_out, NTSTATUS *status_out)
+{
+    *done_out = 0;
+    *status_out = STATUS_SUCCESS;
+    if (!g_ring_ready)
+        return FALSE;
+
+    ULONG done = 0;
+    while (done < length) {
+        ULONG rem = length - done;
+        PVOID cur_buf = pages ? nullptr : (PUCHAR)buf + done;
+        const ULONG64 *cur_pages = pages ? pages + (done / PAGE_SIZE) : nullptr;
+
+        MimeFsIov inline_iov[MIME_FS_MAX_INLINE_IOV];
+        MimeFsIov *ext_iov = nullptr;
+        MimeFsIov *use_iov = inline_iov;
+        ULONG64 ext_pa = 0;
+        ULONG covered = 0;
+        NTSTATUS st = STATUS_SUCCESS;
+
+        ULONG cnt = build_user_iov_ex(cur_buf, cur_pages, rem, mode, !write, inline_iov, MIME_FS_MAX_INLINE_IOV,
+                                      &covered, &st);
+        if (!NT_SUCCESS(st)) {
+            *done_out = done;
+            *status_out = done ? STATUS_SUCCESS : st;
+            return TRUE;
+        }
+        if (!cnt) {
+            if (done > 0) {
+                /* partial progress already committed via ring; let fallback finish the tail cleanly? fail safe. */
+                *done_out = done;
+                *status_out = STATUS_SUCCESS;
+                return TRUE;
+            }
+            return FALSE;
+        }
+        if (covered < rem && cnt == MIME_FS_MAX_INLINE_IOV) {
+            /* buffer spans >16 physical runs: rebuild into a heap MimeFsIov array up to FS_RING_MAX_EXT_IOV. */
+            unpin_iov(inline_iov, cnt);
+            SIZE_T span_pages = pages ? ((rem + PAGE_SIZE - 1) / PAGE_SIZE)
+                                      : ADDRESS_AND_SIZE_TO_SPAN_PAGES(cur_buf, rem > FS_RING_MAX_BYTES ? FS_RING_MAX_BYTES : rem);
+            ULONG max_ext = span_pages > FS_RING_MAX_EXT_IOV ? FS_RING_MAX_EXT_IOV : (ULONG)span_pages;
+            ext_iov = ExAllocatePool2(POOL_FLAG_NON_PAGED, max_ext * sizeof(MimeFsIov), KI_TAG('M', 'f', 'I', 'v'));
+            if (!ext_iov) {
+                if (done > 0) {
+                    *done_out = done;
+                    *status_out = STATUS_INSUFFICIENT_RESOURCES;
+                    return TRUE;
+                }
+                return FALSE;
+            }
+            cnt = build_user_iov_ex(cur_buf, cur_pages, rem, mode, !write, ext_iov, max_ext, &covered, &st);
+            if (!NT_SUCCESS(st)) {
+                ExFreePool(ext_iov);
+                *done_out = done;
+                *status_out = done ? STATUS_SUCCESS : st;
+                return TRUE;
+            }
+            if (!cnt) {
+                ExFreePool(ext_iov);
+                if (done > 0) {
+                    *done_out = done;
+                    *status_out = STATUS_SUCCESS;
+                    return TRUE;
+                }
+                return FALSE;
+            }
+            use_iov = ext_iov;
+            if (cnt > MIME_FS_MAX_INLINE_IOV)
+                ext_pa = HalPhysicalOf(ext_iov);
+        }
+
+        ULONG64 got = 0;
+        ULONG64 hs = MIME_HC_STATUS_OK;
+        BOOLEAN submitted = mimefs_ring_submit_sync(write ? MIME_FS_OP_WRITEV : MIME_FS_OP_READV, host_handle,
+                                                    offset + done, use_iov, cnt, ext_pa, &got, &hs);
+        unpin_iov(use_iov, cnt);
+        if (ext_iov)
+            ExFreePool(ext_iov);
+        if (!submitted) {
+            if (done > 0) {
+                *done_out = done;
+                *status_out = STATUS_INSUFFICIENT_RESOURCES;
+                return TRUE;
+            }
+            return FALSE;
+        }
+        if (hs != MIME_HC_STATUS_OK) {
+            *done_out = done;
+            *status_out = done ? STATUS_SUCCESS : host_status(hs, FALSE);
+            return TRUE;
+        }
+        done += (ULONG)got;
+        if (got < covered) {
+            if (write) {
+                *done_out = done;
+                *status_out = STATUS_DISK_FULL;
+                return TRUE;
+            }
+            break;
+        }
+    }
+    *done_out = done;
+    *status_out = STATUS_SUCCESS;
+    return TRUE;
+}
+
+/* zero-copy asynchronous MimeFsRing submission for FILE_FLAG_OVERLAPPED IRPs (returns STATUS_PENDING). */
+static BOOLEAN mimefs_ring_rw_async(PIRP irp, PFILE_OBJECT file, ULONG volume, ULONG64 host_handle, BOOLEAN write,
+                                    ULONG64 offset, PVOID buf, const ULONG64 *pages, ULONG length, NTSTATUS *status_out)
+{
+    if (!g_ring_ready || length > FS_RING_MAX_BYTES || !mimefs_ensure_async_worker())
+        return FALSE;
+
+    MimeFsIov inline_iov[MIME_FS_MAX_INLINE_IOV];
+    MimeFsIov *ext_iov = nullptr;
+    ULONG64 ext_pa = 0;
+    ULONG covered = 0;
+    NTSTATUS st = STATUS_SUCCESS;
+
+    ULONG cnt = build_user_iov_ex(buf, pages, length, irp->RequestorMode, !write, inline_iov, MIME_FS_MAX_INLINE_IOV,
+                                  &covered, &st);
+    if (!NT_SUCCESS(st)) {
+        *status_out = complete(irp, st, 0);
+        return TRUE;
+    }
+    if (!cnt)
+        return FALSE;
+
+    if (covered < length && cnt == MIME_FS_MAX_INLINE_IOV) {
+        unpin_iov(inline_iov, cnt);
+        SIZE_T span_pages = pages ? ((length + PAGE_SIZE - 1) / PAGE_SIZE)
+                                  : ADDRESS_AND_SIZE_TO_SPAN_PAGES(buf, length);
+        ULONG max_ext = span_pages > FS_RING_MAX_EXT_IOV ? FS_RING_MAX_EXT_IOV : (ULONG)span_pages;
+        ext_iov = ExAllocatePool2(POOL_FLAG_NON_PAGED, max_ext * sizeof(MimeFsIov), KI_TAG('M', 'f', 'I', 'v'));
+        if (!ext_iov)
+            return FALSE;
+        cnt = build_user_iov_ex(buf, pages, length, irp->RequestorMode, !write, ext_iov, max_ext, &covered, &st);
+        if (!NT_SUCCESS(st)) {
+            ExFreePool(ext_iov);
+            *status_out = complete(irp, st, 0);
+            return TRUE;
+        }
+        if (!cnt) {
+            ExFreePool(ext_iov);
+            return FALSE;
+        }
+        if (covered < length) {
+            /* exceeds 1024 fragmented IOV segments: fall back cleanly to zero-copy chunked sync ring. */
+            unpin_iov(ext_iov, cnt);
+            ExFreePool(ext_iov);
+            return FALSE;
+        }
+        if (cnt <= MIME_FS_MAX_INLINE_IOV) {
+            memcpy(inline_iov, ext_iov, cnt * sizeof(MimeFsIov));
+            ExFreePool(ext_iov);
+            ext_iov = nullptr;
+        } else {
+            ext_pa = HalPhysicalOf(ext_iov);
+        }
+    } else if (covered < length) {
+        unpin_iov(inline_iov, cnt);
+        return FALSE;
+    }
+
+    MIMEFS_RING_REQ *req = ring_alloc_req();
+    if (!req) {
+        mimefs_ring_drain_cq();
+        req = ring_alloc_req();
+        if (!req) {
+            unpin_iov(ext_iov ? ext_iov : inline_iov, cnt);
+            if (ext_iov)
+                ExFreePool(ext_iov);
+            return FALSE;
+        }
+    }
+
+    req->Completed = 0;
+    req->IsSync = FALSE;
+    req->IsWrite = write;
+    req->IovCount = cnt;
+    req->ExpectedLen = length;
+    req->Volume = volume;
+    req->HostStatus = MIME_HC_STATUS_OK;
+    req->Result = 0;
+    req->Irp = irp;
+    req->File = file;
+    req->ExtIov = ext_iov;
+    if (!ext_iov)
+        memcpy(req->InlineIov, inline_iov, cnt * sizeof(MimeFsIov));
+
+    /* mark pending BEFORE publishing the SQE so a fast completion sees irp->PendingReturned == TRUE. */
+    IoMarkIrpPending(irp);
+    ring_submit_sqe(ring_req_token(req), write ? MIME_FS_OP_WRITEV : MIME_FS_OP_READV, host_handle, offset,
+                    ext_iov ? nullptr : req->InlineIov, cnt, ext_pa);
+    *status_out = STATUS_PENDING;
+    return TRUE;
+}
 
 BOOLEAN MimeFsLockIdentity(PFILE_OBJECT file, PULONG volume, PULONG64 file_id)
 {
@@ -1490,7 +2159,13 @@ static NTSTATUS mimefs_append(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_FCB *fc
     ULONG64 end = 0;
     while (done < length) {
         ULONG n = length - done < MIMEFS_APPEND_MAX ? length - done : MIMEFS_APPEND_MAX;
-        memcpy(bounce, user + done, n);
+        if (irp->RequestorMode == UserMode) {
+            status = KiCopyFromUser(bounce, user + done, n);
+            if (!NT_SUCCESS(status))
+                break;
+        } else {
+            memcpy(bounce, user + done, n);
+        }
         ULONG64 start = 0;
         ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_APPEND, fcb->HostHandle, 0, bounce_pa, n, 0, 0, &start);
         if (hs != MIME_HC_STATUS_OK) {
@@ -1639,17 +2314,56 @@ static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol
         PUCHAR Data;
     } parts[] = {{0, 512, mbr}, {512, 512, header}, {1024, GPT_AREA, entries}};
     PUCHAR out = irp->UserBuffer;
-    memset(out, 0, length);
-    for (ULONG i = 0; i < RTL_NUMBER_OF(parts); i++) {
+    NTSTATUS copy_status = STATUS_SUCCESS;
+    if (irp->RequestorMode == UserMode) {
+        static const UCHAR zeroes[4096];
+        for (ULONG z = 0; z < length && NT_SUCCESS(copy_status);) {
+            ULONG n = length - z < sizeof(zeroes) ? length - z : (ULONG)sizeof(zeroes);
+            copy_status = KiCopyToUser(out + z, zeroes, n);
+            z += n;
+        }
+    } else {
+        memset(out, 0, length);
+    }
+    for (ULONG i = 0; i < RTL_NUMBER_OF(parts) && NT_SUCCESS(copy_status); i++) {
         ULONG64 from = parts[i].At, to = parts[i].At + parts[i].Length;
         if (offset + length <= from || offset >= to)
             continue;
         ULONG64 start = offset > from ? offset : from;
         ULONG64 end = offset + length < to ? offset + length : to;
-        memcpy(out + (start - offset), parts[i].Data + (start - from), (SIZE_T)(end - start));
+        if (irp->RequestorMode == UserMode)
+            copy_status = KiCopyToUser(out + (start - offset), parts[i].Data + (start - from), (SIZE_T)(end - start));
+        else
+            memcpy(out + (start - offset), parts[i].Data + (start - from), (SIZE_T)(end - start));
     }
     ExFreePool(area);
-    return complete(irp, STATUS_SUCCESS, length);
+    return complete(irp, copy_status, NT_SUCCESS(copy_status) ? length : 0);
+}
+
+static NTSTATUS copy_irp_user(BOOLEAN to_user, PVOID user, const ULONG64 *pages, ULONG done, PUCHAR kernel, ULONG count,
+                              KPROCESSOR_MODE mode)
+{
+    if (mode != UserMode && !pages) {
+        if (to_user)
+            memcpy((PUCHAR)user + done, kernel, count);
+        else
+            memcpy(kernel, (const UCHAR *)user + done, count);
+        return STATUS_SUCCESS;
+    }
+    while (count) {
+        PUCHAR target = pages ? (PUCHAR)(ULONG_PTR)pages[done / PAGE_SIZE] + (done & (PAGE_SIZE - 1))
+                              : (PUCHAR)user + done;
+        ULONG n = pages ? PAGE_SIZE - (done & (PAGE_SIZE - 1)) : count;
+        if (n > count)
+            n = count;
+        NTSTATUS st = to_user ? KiCopyToUser(target, kernel, n) : KiCopyFromUser(kernel, target, n);
+        if (!NT_SUCCESS(st))
+            return st;
+        done += n;
+        kernel += n;
+        count -= n;
+    }
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp);
@@ -1666,19 +2380,42 @@ static NTSTATUS NTAPI mimefs_read_write(PDEVICE_OBJECT device, PIRP irp)
     ULONG volume = fcb->Volume, length = stack->Parameters.Read.Length;
     ULONG64 file_id = fcb->FileId, offset = (ULONG64)stack->Parameters.Read.ByteOffset.QuadPart;
     const void *data = irp->UserBuffer;
+    const ULONG64 *pages = (!data && irp->AssociatedIrp.SystemBuffer) ? (const ULONG64 *)irp->AssociatedIrp.SystemBuffer
+                                                                      : nullptr;
+    KPROCESSOR_MODE mode = irp->RequestorMode;
     BOOLEAN placed = length && offset != MIMEFS_WRITE_TO_END;
     if (placed)
         MmSyncMappedFile(volume, file_id, offset, length);
+    if (placed && write)
+        irp->Flags |= IRP_SYNCHRONOUS_API;
     NTSTATUS status = read_write(device, irp);
-    if (placed && write && status == STATUS_SUCCESS)
-        MmMappedFileWritten(volume, file_id, offset, data, length);
+    if (placed && write && status == STATUS_SUCCESS) {
+        if (mode == UserMode || pages) {
+            ULONG chunk_max = length < 65536 ? length : 65536;
+            PUCHAR tmp = ExAllocatePool2(POOL_FLAG_NON_PAGED, chunk_max, KI_TAG('M', 'f', 'W', 'm'));
+            if (tmp) {
+                ULONG done = 0;
+                while (done < length) {
+                    ULONG n = length - done < chunk_max ? length - done : chunk_max;
+                    if (!NT_SUCCESS(copy_irp_user(FALSE, (PVOID)(ULONG_PTR)data, pages, done, tmp, n, mode)))
+                        break;
+                    MmMappedFileWritten(volume, file_id, offset + done, tmp, n);
+                    done += n;
+                }
+                ExFreePool(tmp);
+            }
+        } else {
+            MmMappedFileWritten(volume, file_id, offset, data, length);
+        }
+    }
     return status;
 }
 
 static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
-    MIMEFS_FCB *fcb = stack->FileObject->FsContext;
+    PFILE_OBJECT file = stack->FileObject;
+    MIMEFS_FCB *fcb = file->FsContext;
     BOOLEAN write = stack->MajorFunction == IRP_MJ_WRITE;
     if (!fcb) {
         MIMEFS_VOLUME *raw = device->DeviceExtension;
@@ -1696,6 +2433,10 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
     ULONG length = stack->Parameters.Read.Length;
     ULONG64 offset = (ULONG64)stack->Parameters.Read.ByteOffset.QuadPart;
     PUCHAR user = irp->UserBuffer;
+    const ULONG64 *pages = (!user && irp->AssociatedIrp.SystemBuffer) ? (const ULONG64 *)irp->AssociatedIrp.SystemBuffer
+                                                                      : nullptr;
+    BOOLEAN is_overlapped = !(file->Flags & FO_SYNCHRONOUS_IO) && !(irp->Flags & IRP_SYNCHRONOUS_API);
+    BOOLEAN is_direct = (file->Flags & FO_NO_INTERMEDIATE_BUFFERING) != 0 || !fcb->Buffered;
     if (!length)
         return complete(irp, STATUS_SUCCESS, 0);
     if (write)
@@ -1711,6 +2452,22 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
             if (offset >= fcb->GenuineSize)
                 return complete(irp, STATUS_END_OF_FILE, 0);
             ULONG want = fcb->GenuineSize - offset < length ? (ULONG)(fcb->GenuineSize - offset) : length;
+            if (g_ring_ready) {
+                if (is_overlapped) {
+                    NTSTATUS async_status = STATUS_SUCCESS;
+                    if (mimefs_ring_rw_async(irp, file, fcb->Volume, genuine, FALSE, offset, user, pages, want,
+                                             &async_status))
+                        return async_status;
+                }
+                ULONG ring_done = 0;
+                NTSTATUS ring_status = STATUS_SUCCESS;
+                if (mimefs_ring_rw_sync(genuine, FALSE, offset, user, pages, want, irp->RequestorMode, &ring_done,
+                                        &ring_status)) {
+                    if (NT_SUCCESS(ring_status) && ring_done == 0)
+                        ring_status = STATUS_END_OF_FILE;
+                    return complete(irp, ring_status, ring_done);
+                }
+            }
             PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, want < MIMEFS_CHUNK ? want : MIMEFS_CHUNK,
                                             KI_TAG('M', 'f', 'B', 'n'));
             if (!bounce)
@@ -1726,8 +2483,11 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
                     status = host_status(hs, FALSE);
                     break;
                 }
-                if (got)
-                    memcpy(user + done, bounce, got);
+                if (got) {
+                    status = copy_irp_user(TRUE, user, pages, done, bounce, (ULONG)got, irp->RequestorMode);
+                    if (!NT_SUCCESS(status))
+                        break;
+                }
                 done += (ULONG)got;
                 if (got < n)
                     break;
@@ -1740,17 +2500,20 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
         if (offset >= fcb->Rom->size)
             return complete(irp, STATUS_END_OF_FILE, 0);
         ULONG n = fcb->Rom->size - offset < length ? (ULONG)(fcb->Rom->size - offset) : length;
-        memcpy(user, (PUCHAR)HalPhysmap(HalRomPhysical(fcb->Rom)) + offset, n);
-        return complete(irp, STATUS_SUCCESS, n);
+        NTSTATUS rom_status = copy_irp_user(TRUE, user, pages, 0, (PUCHAR)HalPhysmap(HalRomPhysical(fcb->Rom)) + offset,
+                                            n, irp->RequestorMode);
+        return complete(irp, rom_status, NT_SUCCESS(rom_status) ? n : 0);
     }
     if (write && offset == MIMEFS_WRITE_TO_END)
         return mimefs_append(irp, stack, fcb, user, length);
     if (write) {
         FsCacheInvalidate(fcb->Volume, fcb->FileId);
         NTSTATUS kept;
-        if (fcb->Buffered && FsWbWrite(&fcb->Wb, offset, user, length, &kept)) {
+        /* coalesce tiny (< 4 KiB) buffered synchronous writes in FsWb; larger/direct/overlapped go zero-copy to ring. */
+        if (fcb->Buffered && !is_overlapped && !pages && (!g_ring_ready || length < PAGE_SIZE) &&
+            FsWbWrite(&fcb->Wb, offset, user, length, &kept)) {
             if (NT_SUCCESS(kept))
-                FsNotifyReport(fcb->Volume, &stack->FileObject->FileName, FILE_ACTION_MODIFIED,
+                FsNotifyReport(fcb->Volume, &file->FileName, FILE_ACTION_MODIFIED,
                                FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
             return complete(irp, kept, NT_SUCCESS(kept) ? length : 0);
         }
@@ -1762,8 +2525,31 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
     if (!NT_SUCCESS(synced) && write)
         return complete(irp, synced, 0);
     ULONG cached;
-    if (!write && fcb->Cache && FsCacheRead(fcb->Cache, fcb->HostHandle, offset, user, length, &cached))
+    if (!write && !pages && !is_direct && !is_overlapped && fcb->Cache &&
+        (FsCacheHasWindow(fcb->Cache) || !g_ring_ready || length < PAGE_SIZE) &&
+        FsCacheRead(fcb->Cache, fcb->HostHandle, offset, user, length, &cached))
         return complete(irp, cached ? STATUS_SUCCESS : STATUS_END_OF_FILE, cached);
+    /* zero-copy pinned-PFN MimeFsRing path (async pending for FILE_FLAG_OVERLAPPED, sync spin+wait otherwise). */
+    if (g_ring_ready) {
+        if (is_overlapped) {
+            NTSTATUS async_status = STATUS_SUCCESS;
+            if (mimefs_ring_rw_async(irp, file, fcb->Volume, fcb->HostHandle, write, offset, user, pages, length,
+                                     &async_status))
+                return async_status;
+        }
+        ULONG ring_done = 0;
+        NTSTATUS ring_status = STATUS_SUCCESS;
+        if (mimefs_ring_rw_sync(fcb->HostHandle, write, offset, user, pages, length, irp->RequestorMode, &ring_done,
+                                &ring_status)) {
+            if (NT_SUCCESS(ring_status) && !write && ring_done == 0)
+                ring_status = STATUS_END_OF_FILE;
+            if (write && ring_done)
+                FsNotifyReport(fcb->Volume, &file->FileName, FILE_ACTION_MODIFIED,
+                               FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            return complete(irp, ring_status, ring_done);
+        }
+    }
+    /* fallback bounce-buffer hypercall path when ring is unavailable or buffer is non-pinnable. */
     PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, length < MIMEFS_CHUNK ? length : MIMEFS_CHUNK, KI_TAG('M', 'f', 'B', 'n'));
     if (!bounce)
         return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
@@ -1772,8 +2558,11 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
     NTSTATUS status = STATUS_SUCCESS;
     while (done < length) {
         ULONG n = length - done < MIMEFS_CHUNK ? length - done : MIMEFS_CHUNK;
-        if (write)
-            memcpy(bounce, user + done, n);
+        if (write) {
+            status = copy_irp_user(FALSE, user, pages, done, bounce, n, irp->RequestorMode);
+            if (!NT_SUCCESS(status))
+                break;
+        }
         ULONG64 got = 0;
         ULONG64 hs = HalHypercallUnlocked(write ? MIME_HC_FS_WRITE : MIME_HC_FS_READ, fcb->HostHandle, offset + done, bounce_pa,
                                   n, 0, 0, &got);
@@ -1781,8 +2570,11 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
             status = host_status(hs, FALSE);
             break;
         }
-        if (!write && got)
-            memcpy(user + done, bounce, got);
+        if (!write && got) {
+            status = copy_irp_user(TRUE, user, pages, done, bounce, (ULONG)got, irp->RequestorMode);
+            if (!NT_SUCCESS(status))
+                break;
+        }
         done += (ULONG)got;
         if (got < n)
             break;
@@ -1791,7 +2583,7 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
     if (NT_SUCCESS(status) && !write && done == 0)
         status = STATUS_END_OF_FILE;
     if (write && done)
-        FsNotifyReport(fcb->Volume, &stack->FileObject->FileName, FILE_ACTION_MODIFIED,
+        FsNotifyReport(fcb->Volume, &file->FileName, FILE_ACTION_MODIFIED,
                        FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
     return complete(irp, status, done);
 }
@@ -2653,24 +3445,54 @@ static void write_entry(PUCHAR out, FILE_INFORMATION_CLASS klass, const MimeFsIn
 /* the host lists a directory several entries per call, instead of one call per entry. */
 #define DIR_BATCH 64
 
-static BOOLEAN host_dir_entry(MIMEFS_FCB *fcb, ULONG index, MimeFsDirEntry *out)
+static BOOLEAN host_dir_entry(MIMEFS_FCB *fcb, ULONG index, FILE_INFORMATION_CLASS klass, MimeFsDirEntry *out)
 {
+    BOOLEAN name_only = (klass == FileNamesInformation);
+    if (!name_only && fcb->BatchNameOnly)
+        fcb->BatchCount = 0;
+
+    ULONG64 rd_flags = name_only ? MIME_READDIR_NAME_ONLY : 0;
+    ULONG64 pat_pa = 0;
+    if (fcb->Pattern.Buffer && fcb->Pattern.Length) {
+        ULONG plen = fcb->Pattern.Length / sizeof(WCHAR);
+        if (!(plen == 1 && fcb->Pattern.Buffer[0] == '*') && plen <= RTL_NUMBER_OF(fcb->PatternBuffer)) {
+            BOOLEAN ascii = TRUE;
+            for (ULONG i = 0; i < plen; i++) {
+                if (fcb->Pattern.Buffer[i] >= 0x80) {
+                    ascii = FALSE;
+                    break;
+                }
+            }
+            ULONG_PTR pat_va = (ULONG_PTR)fcb->Pattern.Buffer;
+            ULONG pat_bytes = plen * sizeof(WCHAR);
+            if (ascii && ((pat_va & ~(ULONG_PTR)(PAGE_SIZE - 1)) == ((pat_va + pat_bytes - 1) & ~(ULONG_PTR)(PAGE_SIZE - 1)))) {
+                ULONG64 pa = HalPhysicalOf(fcb->Pattern.Buffer);
+                if (pa) {
+                    rd_flags |= MIME_READDIR_HAS_PATTERN | ((ULONG64)plen << 32);
+                    pat_pa = pa;
+                }
+            }
+        }
+    }
+
     if (!fcb->Batch)
         fcb->Batch = ExAllocatePool2(POOL_FLAG_NON_PAGED, DIR_BATCH * sizeof(MimeFsDirEntry), KI_TAG('M', 'f', 'D', 'b'));
     if (!fcb->Batch) {
         ULONG64 more = 0;
-        ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_READDIR, fcb->HostHandle, index, HalPhysicalOf(out), 0, 0, 0, &more);
+        ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_READDIR, fcb->HostHandle, index, HalPhysicalOf(out), 0, rd_flags,
+                                          pat_pa, &more);
         return hs == MIME_HC_STATUS_OK && more;
     }
     if (index < fcb->BatchFirst || index - fcb->BatchFirst >= fcb->BatchCount) {
         ULONG64 got = 0;
-        ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_READDIR, fcb->HostHandle, index, HalPhysicalOf(fcb->Batch), DIR_BATCH, 0, 0,
-                                          &got);
+        ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_READDIR, fcb->HostHandle, index, HalPhysicalOf(fcb->Batch),
+                                          DIR_BATCH, rd_flags, pat_pa, &got);
         fcb->BatchCount = 0;
         if (hs != MIME_HC_STATUS_OK || !got || got > DIR_BATCH)
             return FALSE;
         fcb->BatchFirst = index;
         fcb->BatchCount = (ULONG)got;
+        fcb->BatchNameOnly = name_only;
     }
     *out = fcb->Batch[index - fcb->BatchFirst];
     return TRUE;
@@ -2707,6 +3529,7 @@ static NTSTATUS NTAPI mimefs_directory(PDEVICE_OBJECT device, PIRP irp)
         memcpy(fcb->PatternBuffer, pattern->Buffer, n * sizeof(WCHAR));
         fcb->Pattern.Buffer = fcb->PatternBuffer;
         fcb->Pattern.Length = (USHORT)(n * sizeof(WCHAR));
+        fcb->BatchCount = 0;
     } else if (first_query) {
         fcb->PatternBuffer[0] = '*';
         fcb->Pattern.Buffer = fcb->PatternBuffer;
@@ -2736,7 +3559,7 @@ static NTSTATUS NTAPI mimefs_directory(PDEVICE_OBJECT device, PIRP irp)
             name_chars = fcb->DotIndex + 1;
             index = fcb->DirIndex;
         } else if (!fcb->HostDone) {
-            if (!host_dir_entry(fcb, fcb->DirIndex, de)) {
+            if (!host_dir_entry(fcb, fcb->DirIndex, klass, de)) {
                 fcb->HostDone = TRUE;
                 continue;
             }
@@ -4073,8 +4896,11 @@ static NTSTATUS NTAPI mimefs_flush(PDEVICE_OBJECT device, PIRP irp)
     NTSTATUS kept = FsWbSync(&fcb->Wb);
     if (!NT_SUCCESS(kept))
         return complete(irp, kept, 0);
-    /* the host writes the file out, which takes milliseconds, so the kernel lock is not held meanwhile. */
-    ULONG64 hs = HalHypercallUnlocked(MIME_HC_FS_FLUSH, fcb->HostHandle, 0, 0, 0, 0, 0, nullptr);
+    /* the host writes the file out, which takes milliseconds, so run via io_uring ring or unlocked hypercall. */
+    ULONG64 hs = MIME_HC_STATUS_OK;
+    ULONG64 dummy_done = 0;
+    if (!mimefs_ring_submit_sync(MIME_FS_OP_FSYNC, fcb->HostHandle, 0, nullptr, 0, 0, &dummy_done, &hs))
+        hs = HalHypercallUnlocked(MIME_HC_FS_FLUSH, fcb->HostHandle, 0, 0, 0, 0, 0, nullptr);
     return complete(irp, host_status(hs, FALSE), 0);
 }
 
@@ -4187,6 +5013,7 @@ NTSTATUS MimeFsDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     FsWbInitialize();
     FsNotifyInitialize();
     FsLocksInitialize();
+    mimefs_ring_init();
     driver->MajorFunction[IRP_MJ_CREATE] = mimefs_create;
     driver->MajorFunction[IRP_MJ_CLEANUP] = mimefs_cleanup;
     driver->MajorFunction[IRP_MJ_CLOSE] = mimefs_close;

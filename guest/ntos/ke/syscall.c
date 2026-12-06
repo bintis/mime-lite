@@ -142,10 +142,18 @@ void KiRegisterService(ULONG number, PVOID routine, UCHAR stack_args)
         g_nt_services[number].Routine = routine;
         g_nt_services[number].StackArgs = stack_args;
         g_nt_services[number].Implemented = 1;
+        g_nt_services[number].Reserved = 0;
 #ifdef __x86_64__
         ssdt_set_nt(number, routine, stack_args);
 #endif
     }
+}
+
+void KiRegisterServiceUnlocked(ULONG number, PVOID routine, UCHAR stack_args)
+{
+    KiRegisterService(number, routine, stack_args);
+    if (number < MIME_NT_SERVICES_COUNT)
+        g_nt_services[number].Reserved = SERVICE_FLAG_UNLOCKED;
 }
 
 /* the services the generated list does not carry yet. */
@@ -346,28 +354,126 @@ static BOOLEAN gdi_batch_pending(PKTHREAD thread)
     return teb && *(volatile ULONG *)&teb->GdiBatchCount != 0;
 }
 
+extern void NTAPI ExQueryTimerResolution(PULONG maximum, PULONG minimum, PULONG current);
+
 ULONG KiFastSystemService(PKTRAP_FRAME frame)
 {
     ULONG number = KI_SERVICE_NUMBER(frame);
-    KiCurrentThread()->SystemCallNumber = (USHORT)number;
-    KiCurrentThread()->FirstArgument = KI_SERVICE_REGISTER_ARG(frame, 0);
+    PKTHREAD current = KiCurrentThread();
+    current->SystemCallNumber = (USHORT)number;
+    current->FirstArgument = KI_SERVICE_REGISTER_ARG(frame, 0);
 #ifdef __x86_64__
     /* the single step of a service that returns is raised the usual way, see KiServiceSingleStep. */
     if (frame->Rflags & 0x100)
         return 0;
 #endif
     /* the callback a service returns through is the one of a process that had one as the service was entered. */
-    KiCurrentThread()->ServiceInstrumented = ((PEPROCESS)KiCurrentThread()->Process)->InstrumentationCallback != nullptr;
+    current->ServiceInstrumented = ((PEPROCESS)current->Process)->InstrumentationCallback != nullptr;
     if (number >= MIME_WIN32K_SERVICES_BASE) {
         /* nothing is done when win32k declines, and whatever is pending for the thread is left to the usual way. */
-        PKTHREAD current = KiCurrentThread();
         PKPCR pcr = KeGetPcr();
-        ULONG64 answer;
-        if (!g_win32.FastService ||
-            pcr->Irql != PASSIVE_LEVEL || current->KernelApcPending || current->Terminating || current->UserApcPending ||
+        ULONG64 answer = 0;
+        if (pcr->Irql != PASSIVE_LEVEL || current->KernelApcPending || current->Terminating || current->UserApcPending ||
             pcr->Prcb.DpcPending || current->ContextSetInService || ((PETHREAD)current)->PendingException ||
-            gdi_batch_pending(current) || !g_win32.FastService(number, KI_SERVICE_REGISTER_ARG(frame, 0), &answer))
+            gdi_batch_pending(current))
             return 0;
+        BOOLEAN handled = g_win32.FastService &&
+                          g_win32.FastService(number, KI_SERVICE_REGISTER_ARG(frame, 0), &answer);
+        if (!handled && current->Win32Thread && g_tables[1].Table) {
+            ULONG index = number & 0xFFF;
+            if (index < g_tables[1].Count) {
+                PKSERVICE_DESCRIPTOR desc = &g_tables[1].Table[index];
+                if ((desc->Reserved & SERVICE_FLAG_UNLOCKED) && desc->Implemented && desc->Routine &&
+                    desc->StackArgs == 0) {
+                    current->TrapFrame = frame;
+                    current->PreviousMode = UserMode;
+                    ULONG64 args[KI_SERVICE_REGISTER_ARGS];
+                    for (int i = 0; i < KI_SERVICE_REGISTER_ARGS; i++)
+                        args[i] = KI_SERVICE_REGISTER_ARG(frame, i);
+                    answer = KiCallService(desc->Routine, args, 0);
+                    handled = TRUE;
+                }
+            }
+        }
+        if (!handled)
+            return 0;
+        KI_SERVICE_RESULT(frame) = answer;
+#ifdef __x86_64__
+        KiServiceExitVolatiles(frame);
+#endif
+        if (current->ServiceInstrumented)
+            KiInstrumentServiceReturn(frame, ((PEPROCESS)current->Process)->InstrumentationCallback);
+        return 1;
+    }
+    /* SYSCALL_UNLOCKED fast path for lock-free NT services without acquiring KiKernelLock. */
+    if (number < MIME_NT_SERVICES_COUNT && (g_nt_services[number].Reserved & SERVICE_FLAG_UNLOCKED)) {
+        PKPCR pcr = KeGetPcr();
+        if (pcr->Irql != PASSIVE_LEVEL || current->KernelApcPending || current->Terminating || current->UserApcPending ||
+            pcr->Prcb.DpcPending || current->ContextSetInService || ((PETHREAD)current)->PendingException)
+            return 0;
+        ULONG64 answer = 0;
+        switch (number) {
+        case MIME_SVC_NtQueryPerformanceCounter: {
+            ULONG64 counter_ptr = KI_SERVICE_REGISTER_ARG(frame, 0);
+            ULONG64 freq_ptr = KI_SERVICE_REGISTER_ARG(frame, 1);
+            if (!counter_ptr || !KiIsUserRange((PVOID)counter_ptr, sizeof(LARGE_INTEGER)))
+                return 0;
+            if (freq_ptr && !KiIsUserRange((PVOID)freq_ptr, sizeof(LARGE_INTEGER)))
+                return 0;
+            if (pcr->FlushPending)
+                KiSettleTlbFlush();
+            LARGE_INTEGER freq;
+            LARGE_INTEGER cnt = KeQueryPerformanceCounter(freq_ptr ? &freq : nullptr);
+            if (!KiFastWriteUser64((PVOID)counter_ptr, (ULONG64)cnt.QuadPart))
+                return 0;
+            if (freq_ptr && !KiFastWriteUser64((PVOID)freq_ptr, (ULONG64)freq.QuadPart))
+                return 0;
+            answer = (ULONG)STATUS_SUCCESS;
+            break;
+        }
+        case MIME_SVC_NtQuerySystemTime: {
+            ULONG64 time_ptr = KI_SERVICE_REGISTER_ARG(frame, 0);
+            if (!time_ptr || !KiIsUserRange((PVOID)time_ptr, sizeof(LARGE_INTEGER)))
+                return 0;
+            if (pcr->FlushPending)
+                KiSettleTlbFlush();
+            LARGE_INTEGER t;
+            KeQuerySystemTime(&t);
+            if (!KiFastWriteUser64((PVOID)time_ptr, (ULONG64)t.QuadPart))
+                return 0;
+            answer = (ULONG)STATUS_SUCCESS;
+            break;
+        }
+        case MIME_SVC_NtQueryTimerResolution: {
+            ULONG64 max_ptr = KI_SERVICE_REGISTER_ARG(frame, 0);
+            ULONG64 min_ptr = KI_SERVICE_REGISTER_ARG(frame, 1);
+            ULONG64 cur_ptr = KI_SERVICE_REGISTER_ARG(frame, 2);
+            if (!max_ptr || !min_ptr || !cur_ptr || !KiIsUserRange((PVOID)max_ptr, sizeof(ULONG)) ||
+                !KiIsUserRange((PVOID)min_ptr, sizeof(ULONG)) || !KiIsUserRange((PVOID)cur_ptr, sizeof(ULONG)))
+                return 0;
+            if (pcr->FlushPending)
+                KiSettleTlbFlush();
+            ULONG max_r, min_r, cur_r;
+            ExQueryTimerResolution(&max_r, &min_r, &cur_r);
+            if (!KiFastWriteUser32((PVOID)max_ptr, max_r) || !KiFastWriteUser32((PVOID)min_ptr, min_r) ||
+                !KiFastWriteUser32((PVOID)cur_ptr, cur_r))
+                return 0;
+            answer = (ULONG)STATUS_SUCCESS;
+            break;
+        }
+        default: {
+            PKSERVICE_DESCRIPTOR desc = &g_nt_services[number];
+            if (!desc->Implemented || !desc->Routine || desc->StackArgs != 0)
+                return 0;
+            current->TrapFrame = frame;
+            current->PreviousMode = UserMode;
+            ULONG64 args[KI_SERVICE_REGISTER_ARGS];
+            for (int i = 0; i < KI_SERVICE_REGISTER_ARGS; i++)
+                args[i] = KI_SERVICE_REGISTER_ARG(frame, i);
+            answer = KiCallService(desc->Routine, args, 0);
+            break;
+        }
+        }
         KI_SERVICE_RESULT(frame) = answer;
 #ifdef __x86_64__
         KiServiceExitVolatiles(frame);

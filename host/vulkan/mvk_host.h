@@ -18,6 +18,13 @@
 
 typedef struct MvkConnection MvkConnection;
 
+typedef struct MvkQueueEntry {
+    VkQueue queue;
+    uint32_t family;
+    bool presented; /* true once WSI presenter thread may also submit to this queue under queue_lock. */
+    pthread_mutex_t lock;
+} MvkQueueEntry;
+
 struct MvkConnection {
     MimeVm *vm;
     uint32_t index;
@@ -48,12 +55,9 @@ struct MvkConnection {
     bool pageable;    /* the device enabled pageable device-local memory. */
     bool timelines;   /* the device has timeline semaphores, whether the guest asked for them or not. */
     bool hdr_metadata; /* and VK_EXT_hdr_metadata. */
-    pthread_mutex_t queue_lock; /* the queues, which the presenting thread submits to as well. */
+    pthread_mutex_t queue_lock; /* WSI/video presenter lock; ordered before queues[i].lock. */
     uint32_t queue_count;
-    struct {
-        VkQueue queue;
-        uint32_t family;
-    } queues[64];
+    MvkQueueEntry queues[64];
     struct MvkWsi *wsi; /* vkwsi.c. */
     struct MvkVideo *video; /* video.c. */
     VkDeviceSize import_alignment;
@@ -68,6 +72,8 @@ struct MvkConnection {
     /* command buffers recorded asynchronously since the last submission, newest first; see vulkan.c. */
     struct MvkRecord *records;
     uint32_t records_pending;
+    volatile uint32_t records_finished;
+    uint32_t records_seen;
     pthread_mutex_t record_lock;
     pthread_cond_t record_done;
     /* the command pool of each command buffer, open addressing. */
@@ -96,7 +102,6 @@ struct MvkConnection {
     uint64_t wake_value;
     uint64_t rounds;
 
-    uint8_t *call;   /* a private copy of the call being run. */
     uint8_t *arena;
 
     /* live device objects indexed by handle using open addressing. */

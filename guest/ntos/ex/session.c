@@ -117,6 +117,8 @@ void MimeSessionProcessExited(PEPROCESS process)
                            (ULONG)(ULONG_PTR)process->UniqueProcessId);
 }
 
+extern void MimeFsRingIrq(void);
+
 static void irq_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     ULONG bits = (ULONG)__atomic_exchange_n(&g_irq_bits, 0, __ATOMIC_ACQ_REL);
@@ -130,6 +132,8 @@ static void irq_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
         AfdInterrupt();
     if (bits & MIME_IRQ_FS)
         FsNotifyHostInterrupt();
+    if (bits & MIME_IRQ_FS_IO)
+        MimeFsRingIrq();
     if (bits & MIME_IRQ_WINDOW)
         MmWindowLostInterrupt();
     if (bits & MIME_IRQ_MEMORY)

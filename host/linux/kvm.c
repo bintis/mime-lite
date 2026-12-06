@@ -70,7 +70,29 @@ static bool g_xapic;
 static bool g_mwaitx;
 static uint64_t g_active_vcpus;
 static uint64_t g_dump_mask;
+static bool g_fs_kick_in_kernel;
+
+#define PREFAULT_WORKERS 2
+#define PREFAULT_QUEUE 128
+
+typedef struct MimePrefaultTask {
+    MimeVm *vm;
+    uint64_t gpa;
+    uint64_t size;
+} MimePrefaultTask;
+
 static int g_prefault_fd = -1;
+static pthread_mutex_t g_prefault_ioctl_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_prefault_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_prefault_cond = PTHREAD_COND_INITIALIZER;
+static MimePrefaultTask g_prefault_queue[PREFAULT_QUEUE];
+static uint32_t g_prefault_head, g_prefault_tail;
+static pthread_t g_prefault_workers[PREFAULT_WORKERS];
+static uint32_t g_prefault_worker_count;
+static bool g_prefault_stop;
+
+static void unregister_fs_kick(MimeVm *vm);
+static void mime_kvm_prefault_shutdown(void);
 
 void mime_host_volume_label(char *out, size_t size)
 {
@@ -397,7 +419,8 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     vm->paths = paths;
     vm->ram_size = ram_size;
     vm->vcpu_count = host_cpu_count();
-    vm->kvm_fd = vm->vm_fd = vm->irq_fd = vm->ram_fd = vm->gdi_fd = -1;
+    vm->kvm_fd = vm->vm_fd = vm->irq_fd = vm->ram_fd = vm->gdi_fd = vm->fs_kick_fd = -1;
+    g_fs_kick_in_kernel = false;
     for (uint32_t i = 0; i < MIME_VMM_MAX_VCPUS; i++)
         vm->vcpus[i].fd = -1;
     __atomic_store_n(&g_active_vcpus, 0ull, __ATOMIC_RELEASE);
@@ -618,6 +641,10 @@ void mime_vm_shutdown(MimeVm *vm)
     mime_codec_close_all();
     mime_vk_close_all();
     mime_gpu_close_all();
+    unregister_fs_kick(vm);
+    mime_fs_ring_destroy(vm);
+    __atomic_store_n(&vm->fs_kick_fd, -1, __ATOMIC_RELEASE);
+    mime_kvm_prefault_shutdown();
 }
 
 void mime_vm_destroy(MimeVm *vm)
@@ -626,8 +653,12 @@ void mime_vm_destroy(MimeVm *vm)
         if (vm->vcpus[i].thread)
             pthread_join(vm->vcpus[i].thread, nullptr);
     }
+    unregister_fs_kick(vm);
+    mime_fs_ring_destroy(vm);
+    __atomic_store_n(&vm->fs_kick_fd, -1, __ATOMIC_RELEASE);
     mime_fs_close_all(vm);
     mime_net_close_all();
+    mime_kvm_prefault_shutdown();
     for (uint32_t i = 0; i < vm->vcpu_count; i++) {
         if (vm->vcpus[i].run)
             munmap(vm->vcpus[i].run, (size_t)g_vcpu_mmap_size);
@@ -635,10 +666,6 @@ void mime_vm_destroy(MimeVm *vm)
             close(vm->vcpus[i].fd);
             vm->vcpus[i].fd = -1;
         }
-    }
-    if (g_prefault_fd >= 0) {
-        close(g_prefault_fd);
-        g_prefault_fd = -1;
     }
     if (vm->irq_fd >= 0)
         close(vm->irq_fd);
@@ -717,6 +744,32 @@ void mime_wake_destroy(MimeVm *vm, MimeWake *wake)
         ioctl(vm->vm_fd, KVM_IOEVENTFD, &kick);
     close(wake->fd);
     free(wake);
+}
+
+static void unregister_fs_kick(MimeVm *vm)
+{
+    int fd = __atomic_load_n(&vm->fs_kick_fd, __ATOMIC_ACQUIRE);
+    if (fd >= 0 && g_fs_kick_in_kernel && vm->vm_fd >= 0) {
+        struct kvm_ioeventfd kick = {.addr = MIME_FS_KICK_PORT, .len = 4, .fd = fd,
+                                     .flags = KVM_IOEVENTFD_FLAG_PIO | KVM_IOEVENTFD_FLAG_DEASSIGN};
+        ioctl(vm->vm_fd, KVM_IOEVENTFD, &kick);
+    }
+    g_fs_kick_in_kernel = false;
+}
+
+/* binds MIME_FS_KICK_PORT (any 32-bit outl, no datamatch) to event_fd directly inside KVM. */
+bool mime_kvm_register_fs_kick(MimeVm *vm, int event_fd)
+{
+    if (!vm || vm->vm_fd < 0 || event_fd < 0)
+        return false;
+    unregister_fs_kick(vm);
+    __atomic_store_n(&vm->fs_kick_fd, event_fd, __ATOMIC_RELEASE);
+    struct kvm_ioeventfd kick = {.addr = MIME_FS_KICK_PORT, .len = 4, .fd = event_fd,
+                                 .flags = KVM_IOEVENTFD_FLAG_PIO};
+    g_fs_kick_in_kernel = ioctl(vm->vm_fd, KVM_IOEVENTFD, &kick) == 0;
+    if (!g_fs_kick_in_kernel)
+        mime_warn("KVM_IOEVENTFD for MIME_FS_KICK_PORT failed (%s); using KVM_EXIT_IO fallback", strerror(errno));
+    return g_fs_kick_in_kernel;
 }
 
 void mime_wake_signal(MimeWake *wake)
@@ -883,6 +936,18 @@ static bool handle_io(MimeVcpu *vcpu)
             uint32_t connection;
             memcpy(&connection, data, sizeof(connection));
             mime_vk_kick(connection);
+            return true;
+        }
+        /* fallback when KVM_IOEVENTFD on MIME_FS_KICK_PORT was not installed. */
+        if (run->io.direction == KVM_EXIT_IO_OUT && run->io.port == MIME_FS_KICK_PORT && run->io.size == 4) {
+            if (!vcpu->vm->stopping) {
+                int fd = __atomic_load_n(&vcpu->vm->fs_kick_fd, __ATOMIC_ACQUIRE);
+                if (fd >= 0) {
+                    uint64_t one = 1;
+                    if (write(fd, &one, sizeof(one)) < 0 && errno != EAGAIN)
+                        mime_warn("fs kick fallback write failed: %s", strerror(errno));
+                }
+            }
             return true;
         }
         bool write = run->io.direction == KVM_EXIT_IO_OUT;
@@ -1055,25 +1120,115 @@ bool mime_vcpu_start(MimeVcpu *vcpu)
 /*
  * uses a vCPU that never runs for KVM prefault ioctls because running CPUs hold their ioctl context. prefaulting
  * avoids first-read exits and page-cache lookups, 3 to 4 microseconds per page; Helium startup reads 30 thousand
- * such pages.
+ * such pages. a small persistent worker pool drains async requests without per-fault thread creation, and a mutex
+ * serializes g_prefault_fd ioctls and teardown safely across sync and async callers.
  */
+bool mime_kvm_prefault(MimeVm *vm, uint64_t gpa, uint64_t size)
+{
+    if (!size)
+        return true;
+    pthread_mutex_lock(&g_prefault_ioctl_lock);
+    if (g_prefault_fd < 0) {
+        pthread_mutex_unlock(&g_prefault_ioctl_lock);
+        return false;
+    }
+    struct kvm_pre_fault_memory range = {.gpa = gpa, .size = size};
+    bool ok = true;
+    while (range.size) {
+        if (vm && vm->stopping) {
+            ok = false;
+            break;
+        }
+        if (ioctl(g_prefault_fd, KVM_PRE_FAULT_MEMORY, &range) != 0 && errno != EINTR && errno != EAGAIN) {
+            ok = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_prefault_ioctl_lock);
+    return ok;
+}
+
+static void *prefault_worker_main(void *arg)
+{
+    (void)arg;
+    mime_set_thread_name("mime-prefault");
+    pthread_mutex_lock(&g_prefault_lock);
+    for (;;) {
+        while (!g_prefault_stop && g_prefault_head == g_prefault_tail)
+            pthread_cond_wait(&g_prefault_cond, &g_prefault_lock);
+        if (g_prefault_stop)
+            break;
+        MimePrefaultTask task = g_prefault_queue[g_prefault_head++ % PREFAULT_QUEUE];
+        pthread_mutex_unlock(&g_prefault_lock);
+        if (task.vm && !task.vm->stopping)
+            mime_kvm_prefault(task.vm, task.gpa, task.size);
+        pthread_mutex_lock(&g_prefault_lock);
+    }
+    pthread_mutex_unlock(&g_prefault_lock);
+    return nullptr;
+}
+
 void mime_kvm_prefault_open(MimeVm *vm)
 {
     if (ioctl(vm->vm_fd, KVM_CHECK_EXTENSION, KVM_CAP_PRE_FAULT_MEMORY) <= 0)
         return;
-    g_prefault_fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, (unsigned long)vm->vcpu_count);
+    int fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, (unsigned long)vm->vcpu_count);
+    if (fd < 0)
+        return;
+    pthread_mutex_lock(&g_prefault_ioctl_lock);
+    g_prefault_fd = fd;
+    pthread_mutex_unlock(&g_prefault_ioctl_lock);
+
+    pthread_mutex_lock(&g_prefault_lock);
+    g_prefault_stop = false;
+    g_prefault_head = g_prefault_tail = 0;
+    uint32_t started = 0;
+    for (uint32_t i = 0; i < PREFAULT_WORKERS; i++) {
+        if (pthread_create(&g_prefault_workers[started], nullptr, prefault_worker_main, nullptr) == 0)
+            started++;
+    }
+    g_prefault_worker_count = started;
+    pthread_mutex_unlock(&g_prefault_lock);
 }
 
-/* maps [gpa, gpa + size) into the tables of the guest. false when KVM cannot. */
-bool mime_kvm_prefault(MimeVm *vm, uint64_t gpa, uint64_t size)
+static void mime_kvm_prefault_shutdown(void)
 {
-    if (g_prefault_fd < 0)
-        return false;
-    struct kvm_pre_fault_memory range = {.gpa = gpa, .size = size};
-    while (range.size) {
-        if (ioctl(g_prefault_fd, KVM_PRE_FAULT_MEMORY, &range) != 0 && errno != EINTR && errno != EAGAIN)
-            return false;
+    pthread_t workers[PREFAULT_WORKERS];
+    pthread_mutex_lock(&g_prefault_lock);
+    g_prefault_stop = true;
+    uint32_t count = g_prefault_worker_count;
+    g_prefault_worker_count = 0;
+    g_prefault_head = g_prefault_tail = 0;
+    for (uint32_t i = 0; i < count; i++)
+        workers[i] = g_prefault_workers[i];
+    pthread_cond_broadcast(&g_prefault_cond);
+    pthread_mutex_unlock(&g_prefault_lock);
+
+    for (uint32_t i = 0; i < count; i++)
+        pthread_join(workers[i], nullptr);
+
+    pthread_mutex_lock(&g_prefault_ioctl_lock);
+    if (g_prefault_fd >= 0) {
+        close(g_prefault_fd);
+        g_prefault_fd = -1;
     }
+    pthread_mutex_unlock(&g_prefault_ioctl_lock);
+}
+
+/* enqueues [gpa, gpa + size) on the persistent prefault worker pool; returns false if unavailable or full. */
+bool mime_kvm_prefault_async(MimeVm *vm, uint64_t gpa, uint64_t size)
+{
+    if (!vm || !size || vm->stopping)
+        return false;
+    pthread_mutex_lock(&g_prefault_lock);
+    if (g_prefault_stop || g_prefault_worker_count == 0 ||
+        g_prefault_tail - g_prefault_head >= PREFAULT_QUEUE) {
+        pthread_mutex_unlock(&g_prefault_lock);
+        return false;
+    }
+    g_prefault_queue[g_prefault_tail++ % PREFAULT_QUEUE] = (MimePrefaultTask){vm, gpa, size};
+    pthread_cond_signal(&g_prefault_cond);
+    pthread_mutex_unlock(&g_prefault_lock);
     return true;
 }
 

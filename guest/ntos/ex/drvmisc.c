@@ -886,6 +886,9 @@ typedef ULONG_PTR(NTAPI *PKIPI_BROADCAST_WORKER)(ULONG_PTR argument);
 extern ULONG KiXsaveSize;
 #endif
 
+/* vCPUs currently sleeping in HC_WORD_WAIT on KiKernelLock; own cache line to avoid false sharing. */
+volatile ULONG64 KiLockSleepingMask __attribute__((aligned(64)));
+
 static struct {
     PKIPI_BROADCAST_WORKER Worker;
     ULONG_PTR Argument;
@@ -945,10 +948,20 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER worker, ULONG_PTR argume
         __atomic_store_n(&target->GenericPending, 1, __ATOMIC_RELEASE);
         targets |= 1ull << i;
     }
-    if (targets)
+    if (targets) {
         HalSendGenericIpi(targets);
-    while (__atomic_load_n(&g_generic.Arrived, __ATOMIC_ACQUIRE) != 1)
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        /* wake all vCPUs sleeping in HC_WORD_WAIT on KiKernelLock so they join KiGenericJoin immediately. */
+        if (KiKernelLockPhys && __atomic_load_n(&KiLockSleepingMask, __ATOMIC_SEQ_CST) != 0)
+            HalHypercall(MIME_HC_LOCK_WAKE, KiKernelLockPhys, 0, 0, 0, 0, 0, nullptr);
+    }
+    ULONG spins = 0;
+    while (__atomic_load_n(&g_generic.Arrived, __ATOMIC_ACQUIRE) != 1) {
+        if ((++spins & 0x3FF) == 0 && KiKernelLockPhys &&
+            __atomic_load_n(&KiLockSleepingMask, __ATOMIC_SEQ_CST) != 0)
+            HalHypercall(MIME_HC_LOCK_WAKE, KiKernelLockPhys, 0, 0, 0, 0, 0, nullptr);
         KiPause();
+    }
     pcr->Irql = IPI_LEVEL;
     __atomic_store_n(&g_generic.Arrived, 0, __ATOMIC_RELEASE);
     ULONG_PTR answer = worker(argument);

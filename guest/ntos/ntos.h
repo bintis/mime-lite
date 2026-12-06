@@ -592,6 +592,8 @@ FORCEINLINE PKTHREAD KiCurrentThread(void)
 /* the lock word first, then the KI_LOCK_* words: owner and sleepers in the host. */
 extern volatile ULONG KiKernelLock[32];
 extern ULONG64 KiKernelLockPhys;
+/* bitmask of vCPUs currently sleeping in HC_WORD_WAIT on KiKernelLock, for KeIpiGenericCall wakeups. */
+extern volatile ULONG64 KiLockSleepingMask;
 void KiAcquireKernelLock(void);
 void KiReleaseKernelLock(void);
 
@@ -833,8 +835,10 @@ void KiTrapFrameToContext(const KTRAP_FRAME *frame, CONTEXT *context, ULONG flag
 void KiSetThreadDebug(PKTHREAD thread, const CONTEXT *context);
 void KiGetThreadDebug(PKTHREAD thread, CONTEXT *context);
 BOOLEAN KiDispatchUserException(PEXCEPTION_RECORD record, PKTRAP_FRAME frame);
+#define SERVICE_FLAG_UNLOCKED 0x0001u
 NTSTATUS KeRegisterSystemServices(ULONG table, PKSERVICE_DESCRIPTOR services, ULONG count);
 void KiRegisterService(ULONG number, PVOID routine, UCHAR stack_args);
+void KiRegisterServiceUnlocked(ULONG number, PVOID routine, UCHAR stack_args);
 NTSTATUS PsWin32ProcessCallout(PEPROCESS process, BOOLEAN initialize);
 void PsWin32ProcessStarting(PEPROCESS process, BOOLEAN feedback);
 NTSTATUS PsWin32ThreadCallout(PETHREAD thread, BOOLEAN initialize);

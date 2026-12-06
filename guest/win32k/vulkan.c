@@ -23,6 +23,9 @@ typedef struct W32VK {
     MvkHeader *Header;
     VK_BLOCK Main;
     VK_BLOCK *Blocks;
+    KEVENT SlotEvents[MVK_REPLY_SLOTS];
+    ULONG64 SlotWant[MVK_REPLY_SLOTS];
+    LONG LeaderActive;
 } W32VK;
 
 /* skip unmapping after the process address space is gone. */
@@ -96,6 +99,8 @@ NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base)
         if (NT_SUCCESS(status)) {
             v->Connection = (ULONG)connection;
             v->Header = v->Main.Kernel;
+            for (ULONG i = 0; i < MVK_REPLY_SLOTS; i++)
+                KeInitializeEvent(&v->SlotEvents[i], SynchronizationEvent, FALSE);
             /* the kick reads it without any lock, see VkFastKick. */
             __atomic_store_n(&p->Vk, v, __ATOMIC_RELEASE);
             __atomic_add_fetch(&VkProcessCount, 1, __ATOMIC_RELAXED);
@@ -214,9 +219,120 @@ static NTSTATUS wait_events(MvkHeader *h, ULONG64 seen, ULONG timeout_ms)
     }
 }
 
+/* wake only the per-slot waiters whose reply serial has completed (or all waiters on lost). */
+static void wake_ready_slots(W32VK *v, ULONG skip_slot)
+{
+    MvkHeader *h = v->Header;
+    BOOLEAN lost = __atomic_load_n(&h->lost, __ATOMIC_ACQUIRE) != 0;
+    ULONG64 mask = __atomic_load_n(&h->slot_wait_mask, __ATOMIC_SEQ_CST);
+    while (mask) {
+        ULONG s = (ULONG)__builtin_ctzll(mask);
+        mask &= mask - 1;
+        if (s == skip_slot)
+            continue;
+        ULONG64 want = __atomic_load_n(&v->SlotWant[s], __ATOMIC_ACQUIRE);
+        if (lost || (want && __atomic_load_n(&h->slot_done[s], __ATOMIC_ACQUIRE) >= want))
+            KeSetEvent(&v->SlotEvents[s], 1, FALSE);
+    }
+}
+
+/*
+ * wait for a single reply slot's completed serial to reach want. at most one thread per process acts as leader on
+ * the shared GPU IRQ event and demultiplexes completions to matching SlotEvents[s], avoiding thundering-herd wakes.
+ */
+static NTSTATUS wait_slot(W32VK *v, ULONG slot, ULONG64 want, ULONG timeout_ms)
+{
+    MvkHeader *h = v->Header;
+    if (__atomic_load_n(&h->slot_done[slot], __ATOMIC_ACQUIRE) >= want)
+        return STATUS_SUCCESS;
+    if (__atomic_load_n(&h->lost, __ATOMIC_ACQUIRE))
+        return STATUS_DEVICE_REMOVED;
+    if (!timeout_ms)
+        return STATUS_TIMEOUT;
+
+    PKEVENT gpu_event = HalMimeGetGpuEvent();
+    ULONGLONG deadline = KeQueryInterruptTime() + (ULONGLONG)timeout_ms * 10000;
+    ULONG64 bit = 1ull << slot;
+    BOOLEAN is_leader = FALSE;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    __atomic_store_n(&v->SlotWant[slot], want, __ATOMIC_RELEASE);
+    KeClearEvent(&v->SlotEvents[slot]);
+    __atomic_fetch_or(&h->slot_wait_mask, bit, __ATOMIC_SEQ_CST);
+
+    for (;;) {
+        if (__atomic_load_n(&h->slot_done[slot], __ATOMIC_SEQ_CST) >= want) {
+            status = STATUS_SUCCESS;
+            break;
+        }
+        if (__atomic_load_n(&h->lost, __ATOMIC_ACQUIRE)) {
+            status = STATUS_DEVICE_REMOVED;
+            break;
+        }
+        if (timeout_ms != 0xFFFFFFFF && KeQueryInterruptTime() >= deadline) {
+            status = STATUS_TIMEOUT;
+            break;
+        }
+        if (!is_leader) {
+            LONG expected = 0;
+            if (__atomic_compare_exchange_n(&v->LeaderActive, &expected, 1, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED))
+                is_leader = TRUE;
+        }
+        LARGE_INTEGER t = {.QuadPart = -100000}; /* 10 ms. */
+        if (timeout_ms != 0xFFFFFFFF) {
+            ULONGLONG now = KeQueryInterruptTime();
+            if (now >= deadline) {
+                status = STATUS_TIMEOUT;
+                break;
+            }
+            ULONGLONG left = deadline - now;
+            if (left < 100000)
+                t.QuadPart = -(LONGLONG)left;
+        }
+        if (is_leader) {
+            KeClearEvent(gpu_event);
+            wake_ready_slots(v, slot);
+            if (__atomic_load_n(&h->slot_done[slot], __ATOMIC_SEQ_CST) >= want) {
+                status = STATUS_SUCCESS;
+                break;
+            }
+            if (__atomic_load_n(&h->lost, __ATOMIC_ACQUIRE)) {
+                status = STATUS_DEVICE_REMOVED;
+                break;
+            }
+            NTSTATUS s = KeWaitForSingleObject(gpu_event, UserRequest, UserMode, FALSE, &t);
+            wake_ready_slots(v, slot);
+            if (s != STATUS_SUCCESS && s != STATUS_TIMEOUT) {
+                status = s;
+                break;
+            }
+        } else {
+            NTSTATUS s = KeWaitForSingleObject(&v->SlotEvents[slot], UserRequest, UserMode, FALSE, &t);
+            if (s != STATUS_SUCCESS && s != STATUS_TIMEOUT) {
+                status = s;
+                break;
+            }
+        }
+    }
+
+    __atomic_store_n(&v->SlotWant[slot], 0, __ATOMIC_RELEASE);
+    __atomic_fetch_and(&h->slot_wait_mask, ~bit, __ATOMIC_SEQ_CST);
+    if (is_leader)
+        __atomic_store_n(&v->LeaderActive, 0, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&v->LeaderActive, __ATOMIC_SEQ_CST)) {
+        ULONG64 rem = __atomic_load_n(&h->slot_wait_mask, __ATOMIC_SEQ_CST);
+        if (rem) {
+            ULONG next = (ULONG)__builtin_ctzll(rem);
+            KeSetEvent(&v->SlotEvents[next], 1, FALSE);
+        }
+    }
+    return status;
+}
+
 /*
  * wait for the host to execute serial. it interrupts when done passes wait_serial; a short timeout covers another
- * thread clearing the shared event. MVK_WAIT_EVENTS instead waits for the reached-semaphore count.
+ * thread clearing the shared event. MVK_WAIT_EVENTS instead waits for the reached-semaphore count, and
+ * MVK_WAIT_SLOT waits for a specific reply slot's completed serial.
  */
 NTSTATUS NTAPI NtGdiMimeVkWait(ULONG64 serial, ULONG timeout_ms)
 {
@@ -226,6 +342,9 @@ NTSTATUS NTAPI NtGdiMimeVkWait(ULONG64 serial, ULONG timeout_ms)
     MvkHeader *h = v->Header;
     if (serial & MVK_WAIT_EVENTS)
         return wait_events(h, serial & ~MVK_WAIT_EVENTS, timeout_ms);
+    if (serial & MVK_WAIT_SLOT)
+        return wait_slot(v, (ULONG)((serial >> MVK_WAIT_SLOT_SHIFT) & MVK_WAIT_SLOT_MASK),
+                         serial & MVK_WAIT_SERIAL_MASK, timeout_ms);
     PKEVENT event = HalMimeGetGpuEvent();
     ULONGLONG deadline = KeQueryInterruptTime() + (ULONGLONG)timeout_ms * 10000;
     for (;;) {

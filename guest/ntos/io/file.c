@@ -277,6 +277,58 @@ static NTSTATUS copy_user(BOOLEAN to_user, PVOID buffer, const ULONG64 *pages, U
     return STATUS_SUCCESS;
 }
 
+#define STATUS_MORE_PROCESSING_REQUIRED_ ((NTSTATUS)0xC0000016L)
+
+static NTSTATUS NTAPI mimefs_overlapped_complete(PDEVICE_OBJECT dev, PIRP irp, PVOID ctx)
+{
+    (void)dev;
+    IO_USER_REQUEST *ur = ctx;
+    if (irp->PendingReturned) {
+        IopCompleteUserRequest(ur, irp->IoStatus.Status, irp->IoStatus.Information);
+        IoFreeIrp(irp);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED_;
+}
+
+/* sends a synchronous MimeFs read/write IRP carrying the caller's own buffer (zero bounce copy in file.c). */
+static NTSTATUS mimefs_sync_irp(PFILE_OBJECT file, BOOLEAN write, PVOID buffer, ULONG length, LONGLONG offset,
+                                KPROCESSOR_MODE mode, PIO_STATUS_BLOCK iosb)
+{
+    PDEVICE_OBJECT device = IoGetRelatedDeviceObject(file);
+    PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
+    if (!irp)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    KEVENT event;
+    KeInitializeEvent(&event, NotificationEvent, FALSE);
+    IO_STATUS_BLOCK local = {};
+    irp->UserEvent = &event;
+    irp->UserIosb = &local;
+    irp->UserBuffer = buffer;
+    irp->AssociatedIrp.SystemBuffer = mode == KernelMode ? buffer : nullptr;
+    irp->RequestorMode = mode;
+    irp->Tail.Overlay.Thread = PsCurrentThread();
+    irp->Tail.Overlay.OriginalFileObject = file;
+    irp->Flags = IRP_SYNCHRONOUS_API;
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    memset(stack, 0, sizeof(*stack));
+    stack->MajorFunction = write ? IRP_MJ_WRITE : IRP_MJ_READ;
+    stack->FileObject = file;
+    stack->Parameters.Read.Length = length;
+    stack->Parameters.Read.ByteOffset.QuadPart = offset;
+    NTSTATUS status = IofCallDriver(device, irp);
+    if (status == STATUS_PENDING) {
+        KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, nullptr);
+        status = local.Status;
+    } else {
+        local = irp->IoStatus;
+        local.Status = status;
+    }
+    if (iosb)
+        *iosb = local;
+    IoFreeIrp(irp);
+    return status;
+}
+
 /* a request with pages reads or writes one buffer made of the pages, in the order of the array. */
 static NTSTATUS rw_file(BOOLEAN write, HANDLE handle, HANDLE event, PVOID apc_routine, PVOID apc_context,
                         PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, PLARGE_INTEGER byte_offset, PULONG key,
@@ -363,9 +415,55 @@ static NTSTATUS rw_file(BOOLEAN write, HANDLE handle, HANDLE event, PVOID apc_ro
         ObDereferenceObject(file);
         return status;
     }
+    /*
+     * FILE_FLAG_OVERLAPPED on MimeFs: dispatch an async IRP directly with the user's buffer (or scatter/gather page
+     * list) so MimeFs can pin PFNs, submit to host io_uring, mark pending and complete asynchronously into IOCP.
+     */
+    if (IopIsMimeFs(file) && !at_end && length > 0 && mode == UserMode && !(file->Flags & FO_SYNCHRONOUS_IO) &&
+        !use_position) {
+        IO_USER_REQUEST *ur = IopNewUserRequest(file, event, apc_routine, apc_context, iosb, buffer, length, &status);
+        if (!ur) {
+            ObDereferenceObject(file);
+            return status;
+        }
+        PDEVICE_OBJECT device = IoGetRelatedDeviceObject(file);
+        PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
+        if (!irp) {
+            status = IopImmediateUserRequest(ur, STATUS_INSUFFICIENT_RESOURCES, 0);
+            ObDereferenceObject(file);
+            return status;
+        }
+        irp->UserBuffer = pages ? nullptr : buffer;
+        irp->AssociatedIrp.SystemBuffer = pages ? (PVOID)pages : nullptr;
+        irp->RequestorMode = UserMode;
+        irp->Tail.Overlay.Thread = ur->Thread;
+        irp->Tail.Overlay.OriginalFileObject = file;
+        irp->Flags = 0;
+        IoSetCompletionRoutine(irp, mimefs_overlapped_complete, ur, TRUE, TRUE, TRUE);
+        PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+        stack->MajorFunction = write ? IRP_MJ_WRITE : IRP_MJ_READ;
+        stack->MinorFunction = 0;
+        stack->FileObject = file;
+        stack->Parameters.Read.Length = length;
+        stack->Parameters.Read.ByteOffset = offset;
+        status = IofCallDriver(device, irp);
+        if (status == STATUS_PENDING) {
+            ObDereferenceObject(file);
+            return STATUS_PENDING;
+        }
+        NTSTATUS final_status = irp->IoStatus.Status;
+        ULONG_PTR final_info = irp->IoStatus.Information;
+        IoFreeIrp(irp);
+        status = IopImmediateUserRequest(ur, final_status, final_info);
+        ObDereferenceObject(file);
+        return status;
+    }
     ULONG done = 0;
     IO_STATUS_BLOCK io = {};
-    if (!pages && IopIsLoadedDriverDevice(file)) {
+    if (!pages && !at_end && length > 0 && IopIsMimeFs(file)) {
+        status = mimefs_sync_irp(file, write, buffer, length, offset.QuadPart, mode, &io);
+        done = (ULONG)io.Information;
+    } else if (!pages && IopIsLoadedDriverDevice(file)) {
         status = IopDriverReadWrite(file, write, buffer, length, offset.QuadPart, lock_key, mode, &io);
         done = (ULONG)io.Information;
     } else {

@@ -34,6 +34,8 @@ size_t strlen(const char *s);
 #define MVK_RING_SIZE (16u << 20)
 #define MVK_REPLY_OFFSET (MVK_RING_OFFSET + MVK_RING_SIZE)
 #define MVK_REPLY_SIZE (MVK_CONNECTION_SIZE - MVK_REPLY_OFFSET)
+#define MVK_REPLY_SLOTS 64u
+#define MVK_REPLY_SLOT_SIZE (252u << 10) /* 64 * 252 KiB <= MVK_REPLY_SIZE (16 MiB - 4 KiB). */
 #define MVK_MAX_CALL (MVK_RING_SIZE / 2)
 
 #define MVK_MIRRORS 384
@@ -54,9 +56,10 @@ typedef struct MvkPresentCrop {
 
 typedef struct MvkHeader {
     /* written by the guest. */
-    volatile uint64_t put;         /* bytes written to the ring since creation. */
-    volatile uint64_t wait_serial; /* a thread sleeps until done reaches this, 0 when none. */
-    uint64_t guest_pad[6];
+    volatile uint64_t put;            /* bytes written to the ring since creation. */
+    volatile uint64_t wait_serial;    /* legacy wait serial, or 0 when using per-slot waits. */
+    volatile uint64_t slot_wait_mask; /* bit s set while a guest thread sleeps on reply slot s. */
+    uint64_t guest_pad[5];
     /* written by the host. */
     volatile uint64_t get;         /* bytes run. */
     volatile uint64_t done;        /* serial of the last call run. */
@@ -64,14 +67,22 @@ typedef struct MvkHeader {
     volatile uint32_t lost;        /* the host stopped running this connection after an error. */
     volatile uint64_t events;      /* counts the watched semaphores that reached their values. */
     uint64_t host_pad[4];
+    /* per-slot completed call serial (written by host with release semantics after reply payload). */
+    volatile uint64_t slot_done[MVK_REPLY_SLOTS];
     /* mirrored timeline values advance with the host and never run ahead. */
     volatile uint64_t mirror[MVK_MIRRORS];
 } MvkHeader;
 
 _Static_assert(sizeof(MvkHeader) <= MVK_HEADER_SIZE, "the header fits its page");
+_Static_assert((size_t)MVK_REPLY_SLOTS * (size_t)MVK_REPLY_SLOT_SIZE <= MVK_REPLY_SIZE,
+               "reply slots fit in reply space");
 
-/* NtGdiMimeVkWait with this serial bit waits for events to differ from the remaining bits. */
+/* NtGdiMimeVkWait flags: bit 63 waits for events; bit 62 waits for slot_done[slot] >= serial. */
 #define MVK_WAIT_EVENTS (1ull << 63)
+#define MVK_WAIT_SLOT (1ull << 62)
+#define MVK_WAIT_SLOT_SHIFT 56
+#define MVK_WAIT_SLOT_MASK 0x3Full
+#define MVK_WAIT_SERIAL_MASK ((1ull << 56) - 1ull)
 
 /*
  * calls contain a header followed by arguments. serial counts calls; reply_offset locates any expected result

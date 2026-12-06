@@ -2,10 +2,12 @@
  * audio clients of the render and capture endpoints. each client owns one host
  * stream from mime/audio.h: GetBuffer hands out the ring in place, ReleaseBuffer
  * publishes frames by advancing written, and the host's output callback advances
- * played. a request that would wrap past the ring's end goes through a bounce
- * buffer. event driven clients get their event set once per engine period while
- * running. capture runs the other way: the host advances written as it captures,
- * the program advances played as it releases packets.
+ * played. ring_frames is aligned to the client buffer/period size so regular
+ * transfers stay contiguous; only an unaligned render wraparound falls back to
+ * a scratch buffer. event driven clients get their event set once per engine
+ * period while running. capture runs the other way and is always zero-copy:
+ * a packet that would wrap past the ring's end is capped to the contiguous tail
+ * and the remainder is returned directly at offset 0 on the next GetBuffer call.
  */
 #include "mmdevapi_private.h"
 
@@ -35,7 +37,9 @@ typedef struct CLIENT {
     BYTE *ring;
     HANDLE event, thread;
     volatile LONG quit;
-    UINT32 pending; /* frames handed out by GetBuffer. */
+    UINT32 pending;       /* frames handed out by GetBuffer. */
+    UINT32 capture_rem;   /* remaining frames of a wrapped capture packet, served at ring offset 0 next. */
+    UINT32 capture_split; /* remainder to publish into capture_rem when the tail half is released. */
     BYTE *scratch;
     BOOL bounced;
     BOOL capture;
@@ -165,14 +169,38 @@ static HRESULT initialize(CLIENT *c, AUDCLNT_SHAREMODE mode, DWORD flags, REFERE
         return AUDCLNT_E_ALREADY_INITIALIZED;
     }
     UINT32 frame_bytes = f.channels * f.bits / 8;
-    UINT32 ring_frames = (MIME_AUDIO_STREAM_SIZE - MIME_AUDIO_HEADER_SIZE) / frame_bytes;
+    UINT32 max_ring_frames = (MIME_AUDIO_STREAM_SIZE - MIME_AUDIO_HEADER_SIZE) / frame_bytes;
     if (duration < MIN_BUFFER)
         duration = MIN_BUFFER;
     if (duration > MAX_BUFFER)
         duration = MAX_BUFFER;
     UINT64 frames = (UINT64)duration * f.rate / 10000000;
-    if (frames > ring_frames)
-        frames = ring_frames;
+    BOOL clamped = FALSE;
+    if (frames > max_ring_frames) {
+        frames = max_ring_frames;
+        clamped = TRUE;
+    }
+    if (!frames)
+        frames = 1;
+    /*
+     * Align ring_frames to a multiple of buffer_frames (or period_frames) so regular render and capture
+     * transfers align cleanly with the circular boundary and avoid wraparound bounce copies.
+     */
+    UINT32 ring_frames = max_ring_frames;
+    UINT32 period_frames = (UINT32)((UINT64)f.rate * PERIOD / 10000000);
+    if ((UINT32)frames <= max_ring_frames / 2) {
+        ring_frames = (max_ring_frames / (UINT32)frames) * (UINT32)frames;
+    } else if (period_frames && period_frames <= max_ring_frames) {
+        UINT32 aligned = (max_ring_frames / period_frames) * period_frames;
+        if (clamped && aligned) {
+            ring_frames = aligned;
+            frames = aligned;
+        } else if (aligned >= (UINT32)frames) {
+            ring_frames = aligned;
+        }
+    }
+    if (ring_frames < (UINT32)frames)
+        ring_frames = max_ring_frames;
 
     UINT32 host = 0;
     if (c->chosen && !MimeAudioEndpointHost(c->capture, &c->device, &host)) {
@@ -378,9 +406,11 @@ static HRESULT STDMETHODCALLTYPE client_reset(void *This)
         hr = AUDCLNT_E_NOT_STOPPED;
     else if (c->pending)
         hr = ((HRESULT)0x8889000B); /* AUDCLNT_E_BUFFER_OPERATION_PENDING */
-    else if (c->capture)
+    else if (c->capture) {
+        c->capture_rem = 0;
+        c->capture_split = 0;
         __atomic_store_n(&c->hdr->played, __atomic_load_n(&c->hdr->written, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-    else
+    } else
         __atomic_store_n(&c->hdr->written, __atomic_load_n(&c->hdr->played, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
     ReleaseSRWLockExclusive(&c->lock);
     return hr;
@@ -505,19 +535,23 @@ static HRESULT STDMETHODCALLTYPE render_query(void *This, REFIID riid, void **ob
 static ULONG STDMETHODCALLTYPE render_add_ref(void *This) { return client_add_ref(&FROM(render, This)->client); }
 static ULONG STDMETHODCALLTYPE render_release(void *This) { return client_release(&FROM(render, This)->client); }
 
-/* copies or clears frames at a ring position, wrapping at its end. */
+/* copies or clears frames at a ring position, wrapping at its end in at most two spans. */
 static void ring_write(CLIENT *c, UINT64 at, const BYTE *src, UINT32 frames)
 {
+    if (!frames)
+        return;
     UINT32 start = (UINT32)(at % c->ring_frames);
     UINT32 first = c->ring_frames - start < frames ? c->ring_frames - start : frames;
     BYTE *dst = c->ring + (SIZE_T)start * c->frame_bytes;
     SIZE_T a = (SIZE_T)first * c->frame_bytes, b = (SIZE_T)(frames - first) * c->frame_bytes;
     if (src) {
         memcpy(dst, src, a);
-        memcpy(c->ring, src + a, b);
+        if (b)
+            memcpy(c->ring, src + a, b);
     } else {
         memset(dst, 0, a);
-        memset(c->ring, 0, b);
+        if (b)
+            memset(c->ring, 0, b);
     }
 }
 
@@ -558,12 +592,16 @@ static HRESULT STDMETHODCALLTYPE render_release_buffer(void *This, UINT32 frames
     if (!c->pending)
         return frames ? AUDCLNT_E_OUT_OF_ORDER : S_OK;
     UINT64 written = c->hdr->written;
-    if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
-        ring_write(c, written, nullptr, frames);
-    else if (c->bounced)
-        ring_write(c, written, c->scratch, frames);
+    if (frames) {
+        if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
+            ring_write(c, written, nullptr, frames);
+        else if (c->bounced)
+            ring_write(c, written, c->scratch, frames);
+    }
     c->pending = 0;
-    __atomic_store_n(&c->hdr->written, written + frames, __ATOMIC_RELEASE);
+    c->bounced = FALSE;
+    if (frames)
+        __atomic_store_n(&c->hdr->written, written + frames, __ATOMIC_RELEASE);
     return S_OK;
 }
 
@@ -612,31 +650,22 @@ static HRESULT STDMETHODCALLTYPE capture_get_buffer(void *This, BYTE **data, UIN
         return AUDCLNT_E_OUT_OF_ORDER;
     if (lost(c))
         return AUDCLNT_E_DEVICE_INVALIDATED;
-    UINT32 packet = packet_frames(c);
-    if (waiting(c) < packet)
+    UINT32 want = c->capture_rem ? c->capture_rem : packet_frames(c);
+    if (waiting(c) < want)
         return AUDCLNT_S_BUFFER_EMPTY;
     UINT64 played = c->hdr->played;
     UINT32 start = (UINT32)(played % c->ring_frames);
-    c->bounced = start + packet > c->ring_frames;
-    if (c->bounced) {
-        if (!c->scratch)
-            c->scratch = HeapAlloc(heap(), 0, (SIZE_T)packet * c->frame_bytes);
-        if (!c->scratch)
-            return E_OUTOFMEMORY;
-        UINT32 first = c->ring_frames - start;
-        memcpy(c->scratch, c->ring + (SIZE_T)start * c->frame_bytes, (SIZE_T)first * c->frame_bytes);
-        memcpy(c->scratch + (SIZE_T)first * c->frame_bytes, c->ring, (SIZE_T)(packet - first) * c->frame_bytes);
-        *data = c->scratch;
-    } else {
-        *data = c->ring + (SIZE_T)start * c->frame_bytes;
-    }
+    /* Zero-copy two-span wraparound: cap to the contiguous ring tail and hand out the remainder at offset 0 next. */
+    UINT32 tail = c->ring_frames - start;
+    UINT32 take = tail < want ? tail : want;
+    *data = c->ring + (SIZE_T)start * c->frame_bytes;
     /* frames the host dropped are reported once, as a discontinuity. */
     UINT64 dropped = __atomic_load_n(&c->hdr->underruns, __ATOMIC_RELAXED);
     if (dropped != c->dropped) {
         c->dropped = dropped;
         *flags |= AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
     }
-    *frames = packet;
+    *frames = take;
     if (device_position)
         *device_position = played;
     if (qpc_position) {
@@ -645,7 +674,8 @@ static HRESULT STDMETHODCALLTYPE capture_get_buffer(void *This, BYTE **data, UIN
         QueryPerformanceFrequency(&frequency);
         *qpc_position = (UINT64)((double)now.QuadPart * 10000000.0 / (double)frequency.QuadPart);
     }
-    c->pending = packet;
+    c->pending = take;
+    c->capture_split = want - take;
     return S_OK;
 }
 
@@ -656,8 +686,11 @@ static HRESULT STDMETHODCALLTYPE capture_release_buffer(void *This, UINT32 frame
         return frames ? AUDCLNT_E_OUT_OF_ORDER : S_OK;
     if (frames && frames != c->pending)
         return AUDCLNT_E_INVALID_SIZE;
-    if (frames)
+    if (frames) {
         __atomic_store_n(&c->hdr->played, c->hdr->played + frames, __ATOMIC_RELEASE);
+        c->capture_rem = c->capture_split;
+    }
+    c->capture_split = 0;
     c->pending = 0;
     return S_OK;
 }
@@ -667,8 +700,14 @@ static HRESULT STDMETHODCALLTYPE capture_next_packet(void *This, UINT32 *frames)
     CLIENT *c = FROM(capture_client, This);
     if (!frames)
         return E_POINTER;
-    UINT32 packet = packet_frames(c);
-    *frames = waiting(c) >= packet ? packet : 0;
+    UINT32 want = c->capture_rem ? c->capture_rem : packet_frames(c);
+    if (waiting(c) < want) {
+        *frames = 0;
+        return S_OK;
+    }
+    UINT32 start = (UINT32)(c->hdr->played % c->ring_frames);
+    UINT32 tail = c->ring_frames - start;
+    *frames = tail < want ? tail : want;
     return S_OK;
 }
 

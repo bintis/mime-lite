@@ -184,6 +184,10 @@ struct MimeVm {
 #endif
 #ifdef __linux__
     uint8_t *window_host; /* pre-registered 256 GiB anonymous reservation; files are mapped over it. */
+    void *fs_ring;        /* host VA of guest MimeFsRing, or nullptr before MIME_HC_FS_RING_SETUP. */
+    uint64_t fs_ring_pa;
+    int fs_kick_fd;       /* eventfd bound via KVM_IOEVENTFD on MIME_FS_KICK_PORT. */
+    void *fs_uring_ctx;   /* opaque host liburing worker context owned by host/vmm/fs.c. */
 #endif
     uint32_t window_count;
     uint64_t window_bytes; /* filled bytes of every window. */
@@ -234,6 +238,8 @@ void *mime_vm_phys_array_rw(MimeVm *vm, uint64_t gpa, size_t count, size_t elem)
 void mime_vm_discard(MimeVm *vm, uint64_t pa, uint64_t len);
 void mime_vm_advise(MimeVm *vm, uint64_t pa, uint64_t len, uint32_t advice);
 void mime_vm_raise_irq(MimeVm *vm, uint32_t bits);
+bool mime_kvm_register_fs_kick(MimeVm *vm, int event_fd);
+void mime_fs_ring_destroy(MimeVm *vm);
 /* starts the thread that asks the guest for memory back when the host runs short; linux/memory.c, nothing on macOS. */
 void mime_memory_monitor_start(MimeVm *vm);
 /*

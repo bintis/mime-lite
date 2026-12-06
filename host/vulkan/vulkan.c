@@ -1354,8 +1354,12 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
                 VkQueue q = VK_NULL_HANDLE;
                 c->fn.vkGetDeviceQueue(c->device, family, index, &q);
                 bind(c, qid, (uint64_t)(uintptr_t)q);
-                if (q && c->queue_count < sizeof(c->queues) / sizeof(c->queues[0]))
-                    c->queues[c->queue_count++] = (typeof(c->queues[0])){q, family};
+                if (q && c->queue_count < sizeof(c->queues) / sizeof(c->queues[0])) {
+                    MvkQueueEntry *qe = &c->queues[c->queue_count++];
+                    qe->queue = q;
+                    qe->family = family;
+                    qe->presented = false;
+                }
             }
         }
     }
@@ -1620,7 +1624,10 @@ static void device_adopt(MvkConnection *c, MvkDecoder *d, uint64_t id, MvkConnec
         mvk_get_u32(d);
         mvk_get_u32(d);
         bind(c, mvk_get_u64(d), (uint64_t)(uintptr_t)s->queues[i].queue);
-        c->queues[c->queue_count++] = s->queues[i];
+        MvkQueueEntry *qe = &c->queues[c->queue_count++];
+        qe->queue = s->queues[i].queue;
+        qe->family = s->queues[i].family;
+        qe->presented = false;
     }
     pthread_rwlock_destroy(&s->reverse_lock);
     free(s);
@@ -1920,6 +1927,11 @@ static void destroy_device(MvkCall *call)
     bind(c, id, 0);
     c->device = VK_NULL_HANDLE;
     c->physical_device = VK_NULL_HANDLE;
+    for (uint32_t i = 0; i < c->queue_count; i++) {
+        c->queues[i].queue = VK_NULL_HANDLE;
+        c->queues[i].family = 0;
+        c->queues[i].presented = false;
+    }
     c->queue_count = 0;
     memset(c->mirrors, 0, sizeof(c->mirrors));
     c->mirror_count = 0;
@@ -2030,6 +2042,9 @@ static void free_memory(MvkCall *call)
 
 /* ------------------------------------------------------------------ command buffers. */
 
+static void drain_buffer(MvkConnection *c, VkCommandBuffer buffer);
+static void drain_pool(MvkConnection *c, VkCommandPool pool);
+
 static void allocate_command_buffers(MvkCall *call)
 {
     MvkConnection *c = call->conn;
@@ -2040,6 +2055,8 @@ static void allocate_command_buffers(MvkCall *call)
     uint64_t *ids = mvk_alloc(d, sizeof(uint64_t) * (n ? n : 1));
     for (uint32_t i = 0; ids && i < n; i++)
         ids[i] = mvk_get_u64(d);
+    if (!d->error && info.commandPool)
+        drain_pool(c, info.commandPool);
     MvkEncoder *e = mvk_reply_begin(call);
     VkCommandBuffer *buffers = mvk_alloc(d, sizeof(VkCommandBuffer) * (n ? n : 1));
     VkResult result = d->error || !ids || !buffers || !c->device
@@ -2059,11 +2076,15 @@ static void free_command_buffers(MvkCall *call)
     MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkCommandPool pool = (VkCommandPool)mvk_get_handle(d, 0);
+    if (pool)
+        drain_pool(c, pool);
     uint32_t n = mvk_get_u32(d);
     VkCommandBuffer *buffers = mvk_alloc(d, sizeof(VkCommandBuffer) * (n ? n : 1));
     for (uint32_t i = 0; buffers && i < n; i++) {
         uint64_t id = mvk_get_u64(d);
         buffers[i] = (VkCommandBuffer)(uintptr_t)lookup(c, id);
+        if (buffers[i])
+            drain_buffer(c, buffers[i]);
         pool_of_del(c, buffers[i]);
         bind(c, id, 0);
     }
@@ -2071,28 +2092,23 @@ static void free_command_buffers(MvkCall *call)
         c->fn.vkFreeCommandBuffers(c->device, pool, n, buffers);
 }
 
-static void run_stream(MvkCall *outer, VkCommandBuffer buffer, const uint8_t *stream, size_t size);
-
 /*
- * records begin information and command chunks from the guest stream. copy chunks before decoding because the
- * guest may modify them.
- */
-/*
- * copy command streams into a recording worker pool with one arena per worker. recordings from the same
- * command pool stay serial as Vulkan requires. submissions, resets, frees and allocations wait for all
- * earlier recordings. small streams, secondary command buffers and streams executing secondary buffers stay
- * on the connection thread.
+ * walk guest MvkStreamChunk chains in-place directly from guest RAM with zero full-stream copy. only a single
+ * giant command (> 64 KiB) that straddles chunk boundaries is assembled into a temporary buffer.
+ * recordings from the same command pool stay serial as Vulkan requires; submissions wait only for the submitted
+ * command buffers, and pool/buffer resets or frees wait only for their own pool/buffer.
  */
 typedef struct MvkRecord {
-    struct MvkRecord *queued; /* worker pool list. */
-    struct MvkRecord *next;   /* connection list, newest first. */
-    struct MvkRecord *after;  /* wait for the previous recording from this command pool. */
+    struct MvkRecord *queued;    /* worker pool list. */
+    struct MvkRecord *next;      /* connection list, newest first. */
+    struct MvkRecord *after;     /* wait for the previous recording from this command pool. */
+    struct MvkRecord *dependent; /* newer recording whose after == this; keeps this alive until done. */
     MvkConnection *conn;
     VkCommandBuffer buffer;
     VkCommandPool pool;
     VkCommandBufferBeginInfo info;
-    uint8_t *stream;
-    size_t size;
+    uint64_t first_pa;
+    uint64_t total;
     volatile int done;
 } MvkRecord;
 
@@ -2102,8 +2118,6 @@ static pthread_mutex_t g_record_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_record_work = PTHREAD_COND_INITIALIZER;
 static MvkRecord *g_record_first, *g_record_last;
 static uint32_t g_recorders;
-
-static void run_stream(MvkCall *outer, VkCommandBuffer buffer, const uint8_t *stream, size_t size);
 
 #define ARENA_KEEP_BYTES (1u << 20)
 
@@ -2117,14 +2131,181 @@ static void trim_arena_tail(uint8_t *arena, size_t used)
         madvise((void *)start, end - start, MADV_DONTNEED);
 }
 
+typedef struct MvkStreamCursor {
+    MimeVm *vm;
+    uint64_t next_pa;
+    uint64_t remaining;
+    const uint8_t *data;
+    size_t used;
+    size_t off;
+    int chunks;
+} MvkStreamCursor;
+
+static bool cursor_fill(MvkStreamCursor *cur)
+{
+    while (cur->off >= cur->used) {
+        if (!cur->next_pa || !cur->remaining || cur->chunks >= (1 << 20))
+            return false;
+        const MvkStreamChunk *chunk = mime_vm_phys_ro(cur->vm, cur->next_pa, MVK_STREAM_CHUNK);
+        if (!chunk)
+            return false;
+        MvkStreamChunk head;
+        memcpy(&head, chunk, sizeof(head));
+        cur->chunks++;
+        cur->next_pa = head.next_pa;
+        size_t n = MIME_MIN((size_t)head.used, (size_t)MVK_STREAM_CHUNK - sizeof(head));
+        if ((uint64_t)n > cur->remaining)
+            n = (size_t)cur->remaining;
+        cur->data = (const uint8_t *)(chunk + 1);
+        cur->used = n;
+        cur->off = 0;
+    }
+    return true;
+}
+
+static bool cursor_read(MvkStreamCursor *cur, uint8_t *dst, size_t n)
+{
+    if ((uint64_t)n > cur->remaining)
+        return false;
+    while (n) {
+        if (!cursor_fill(cur))
+            return false;
+        size_t avail = cur->used - cur->off;
+        size_t take = n < avail ? n : avail;
+        if (dst) {
+            memcpy(dst, cur->data + cur->off, take);
+            dst += take;
+        }
+        cur->off += take;
+        cur->remaining -= take;
+        n -= take;
+    }
+    return true;
+}
+
+/* detects secondary command buffer execution in-place across chunks without copying command payloads. */
+static bool executes_others_chain(MvkConnection *c, uint64_t first_pa, uint64_t total)
+{
+    MvkStreamCursor cur = {.vm = c->vm, .next_pa = first_pa, .remaining = total};
+    while (cur.remaining >= sizeof(MvkStreamCommand)) {
+        if (!cursor_fill(&cur))
+            return false;
+        size_t avail = cur.used - cur.off;
+        MvkStreamCommand h;
+        if (avail >= sizeof(h)) {
+            memcpy(&h, cur.data + cur.off, sizeof(h));
+            if (h.size < sizeof(h) || (h.size & 7) || (uint64_t)h.size > cur.remaining)
+                return false;
+            if (h.op == MVK_OP_vkCmdExecuteCommands)
+                return true;
+            if (h.size <= avail) {
+                cur.off += h.size;
+                cur.remaining -= h.size;
+            } else if (!cursor_read(&cur, nullptr, h.size)) {
+                return false;
+            }
+        } else {
+            if (!cursor_read(&cur, (uint8_t *)&h, sizeof(h)))
+                return false;
+            if (h.size < sizeof(h) || (h.size & 7) || (uint64_t)(h.size - sizeof(h)) > cur.remaining)
+                return false;
+            if (h.op == MVK_OP_vkCmdExecuteCommands)
+                return true;
+            if (!cursor_read(&cur, nullptr, h.size - sizeof(h)))
+                return false;
+        }
+    }
+    return false;
+}
+
+static void run_stream_chain(MvkCall *outer, VkCommandBuffer buffer, uint64_t first_pa, uint64_t total)
+{
+    MvkConnection *c = outer->conn;
+    MvkStreamCursor cur = {.vm = c->vm, .next_pa = first_pa, .remaining = total};
+    uint8_t *tmp = nullptr;
+    size_t tmp_cap = 0;
+    size_t base_used = outer->in.arena_used, max_used = base_used;
+    while (cur.remaining >= sizeof(MvkStreamCommand)) {
+        if (!cursor_fill(&cur))
+            break;
+        size_t avail = cur.used - cur.off;
+        MvkStreamCommand h;
+        const uint8_t *payload = nullptr;
+        if (avail >= sizeof(h)) {
+            memcpy(&h, cur.data + cur.off, sizeof(h));
+            if (h.size < sizeof(h) || (h.size & 7) || (uint64_t)h.size > cur.remaining)
+                break;
+            if (h.size <= avail) {
+                /* fast zero-copy in-place path: entire command resides contiguously in this chunk. */
+                payload = cur.data + cur.off + sizeof(h);
+                cur.off += h.size;
+                cur.remaining -= h.size;
+            } else {
+                /* rare giant command (>64 KiB) straddling chunks: assemble only this single command. */
+                size_t body = h.size - sizeof(h);
+                if (body > tmp_cap) {
+                    uint8_t *grown = realloc(tmp, body);
+                    if (!grown)
+                        break;
+                    tmp = grown;
+                    tmp_cap = body;
+                }
+                cur.off += sizeof(h);
+                cur.remaining -= sizeof(h);
+                if (!cursor_read(&cur, tmp, body))
+                    break;
+                payload = tmp;
+            }
+        } else {
+            if (!cursor_read(&cur, (uint8_t *)&h, sizeof(h)))
+                break;
+            if (h.size < sizeof(h) || (h.size & 7) || (uint64_t)(h.size - sizeof(h)) > cur.remaining)
+                break;
+            size_t body = h.size - sizeof(h);
+            if (body > tmp_cap) {
+                uint8_t *grown = realloc(tmp, body);
+                if (!grown)
+                    break;
+                tmp = grown;
+                tmp_cap = body;
+            }
+            if (body && !cursor_read(&cur, tmp, body))
+                break;
+            payload = body ? tmp : (const uint8_t *)&h;
+        }
+        size_t body = h.size - sizeof(h);
+        MvkCall call = {.conn = c, .fn = &c->fn, .command_buffer = buffer};
+        call.header.op = h.op;
+        call.header.size = h.size;
+        call.header.reply = MVK_NO_REPLY;
+        call.in = (MvkDecoder){payload, payload, payload + body, 0, c,
+                               outer->in.arena + base_used, 0, outer->in.arena_size - base_used, nullptr};
+        if (h.op > MVK_OP_NONE && h.op < MVK_OP_GENERATED_COUNT && mvk_generated_commands[h.op])
+            mvk_generated_commands[h.op](&call);
+        else
+            mime_warn("vulkan: unknown recorded command %#x", h.op);
+        if (base_used + call.in.arena_used > max_used)
+            max_used = base_used + call.in.arena_used;
+        /* stop recording after a decode failure: later commands may depend on it and crash the driver. */
+        bool failed = call.in.error != 0;
+        mvk_decoder_destroy(&call.in);
+        if (failed) {
+            mime_warn("vulkan: the rest of a command buffer is dropped");
+            break;
+        }
+    }
+    outer->in.arena_used = max_used;
+    free(tmp);
+}
+
 static size_t record_stream(MvkConnection *c, VkCommandBuffer buffer, const VkCommandBufferBeginInfo *info,
-                            const uint8_t *stream, size_t size, uint8_t *arena, size_t arena_size)
+                            uint64_t first_pa, uint64_t total, uint8_t *arena, size_t arena_size)
 {
     MvkCall outer = {.conn = c, .fn = &c->fn};
     outer.header.reply = MVK_NO_REPLY;
     outer.in = (MvkDecoder){nullptr, nullptr, nullptr, 0, c, arena, 0, arena_size, nullptr};
     c->fn.vkBeginCommandBuffer(buffer, info);
-    run_stream(&outer, buffer, stream, size);
+    run_stream_chain(&outer, buffer, first_pa, total);
     VkResult result = c->fn.vkEndCommandBuffer(buffer);
     if (result != VK_SUCCESS)
         mime_warn("vulkan: vkEndCommandBuffer failed: %d", result);
@@ -2160,14 +2341,13 @@ static void *recorder_main(void *arg)
         if (r->after)
             wait_record(c, r->after);
         if (arena) {
-            size_t used = record_stream(c, r->buffer, &r->info, r->stream, r->size, arena, ARENA_SIZE);
+            size_t used = record_stream(c, r->buffer, &r->info, r->first_pa, r->total, arena, ARENA_SIZE);
             trim_arena_tail(arena, used);
         }
-        free(r->stream);
-        r->stream = nullptr;
         pthread_mutex_lock(&c->record_lock);
         __atomic_store_n(&r->done, 1, __ATOMIC_RELEASE);
         c->records_pending--;
+        __atomic_add_fetch(&c->records_finished, 1, __ATOMIC_RELEASE);
         pthread_cond_broadcast(&c->record_done);
         pthread_mutex_unlock(&c->record_lock);
     }
@@ -2196,6 +2376,48 @@ static void record_push(MvkRecord *r)
     pthread_mutex_unlock(&g_record_lock);
 }
 
+/* frees completed recordings whose successors have already finished and will no longer dereference r->after. */
+static void reap_records(MvkConnection *c)
+{
+    for (MvkRecord **link = &c->records; *link;) {
+        MvkRecord *r = *link;
+        if (__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) {
+            if (r->after) {
+                r->after->dependent = nullptr;
+                r->after = nullptr;
+            }
+            if (!r->dependent) {
+                *link = r->next;
+                free(r);
+                continue;
+            }
+        }
+        link = &r->next;
+    }
+}
+
+/* waits only for pending recordings matching buffer. */
+static void drain_buffer(MvkConnection *c, VkCommandBuffer buffer)
+{
+    if (!c->records || !buffer)
+        return;
+    for (MvkRecord *r = c->records; r; r = r->next)
+        if (r->buffer == buffer && !__atomic_load_n(&r->done, __ATOMIC_ACQUIRE))
+            wait_record(c, r);
+    reap_records(c);
+}
+
+/* waits only for pending recordings matching pool. */
+static void drain_pool(MvkConnection *c, VkCommandPool pool)
+{
+    if (!c->records || !pool)
+        return;
+    for (MvkRecord *r = c->records; r; r = r->next)
+        if (r->pool == pool && !__atomic_load_n(&r->done, __ATOMIC_ACQUIRE))
+            wait_record(c, r);
+    reap_records(c);
+}
+
 /* waits for and releases all queued recordings. */
 static void drain_records(MvkConnection *c)
 {
@@ -2212,39 +2434,6 @@ static void drain_records(MvkConnection *c)
     }
 }
 
-static bool records_waited_for(uint32_t op)
-{
-    switch (op) {
-    case MVK_OP_QUEUE_SUBMIT:
-    case MVK_OP_QUEUE_SUBMIT2:
-    case MVK_OP_ALLOCATE_COMMAND_BUFFERS:
-    case MVK_OP_FREE_COMMAND_BUFFERS:
-    case MVK_OP_RESET_COMMAND_BUFFER:
-    case MVK_OP_RESET_COMMAND_POOL:
-    case MVK_OP_DESTROY_COMMAND_POOL:
-    case MVK_OP_DESTROY_DEVICE:
-    case MVK_OP_vkTrimCommandPool:
-        return true;
-    default:
-        return false;
-    }
-}
-
-/* detects secondary command buffer execution, which requires prior recording. */
-static bool executes_others(const uint8_t *stream, size_t size)
-{
-    for (size_t at = 0; at + sizeof(MvkStreamCommand) <= size;) {
-        MvkStreamCommand h;
-        memcpy(&h, stream + at, sizeof(h));
-        if (h.size < sizeof(h) || (h.size & 7) || h.size > size - at)
-            return false;
-        if (h.op == MVK_OP_vkCmdExecuteCommands)
-            return true;
-        at += h.size;
-    }
-    return false;
-}
-
 static void record(MvkCall *call)
 {
     MvkConnection *c = call->conn;
@@ -2256,45 +2445,38 @@ static void record(MvkCall *call)
     uint64_t total = mvk_get_u64(d);
     if (d->error || !buffer || !c->device || total > (1ull << 31))
         return;
-    uint8_t *stream = malloc(total ? total : 1);
-    if (!stream)
-        return;
-    size_t at = 0;
-    for (int chunks = 0; pa && at < total && chunks < 1 << 20; chunks++) {
-        const MvkStreamChunk *chunk = mime_vm_phys_ro(c->vm, pa, MVK_STREAM_CHUNK);
-        if (!chunk)
-            break;
-        MvkStreamChunk head = *chunk;
-        size_t n = MIME_MIN((size_t)head.used, (size_t)MVK_STREAM_CHUNK - sizeof(head));
-        n = MIME_MIN(n, (size_t)(total - at));
-        memcpy(stream + at, chunk + 1, n);
-        at += n;
-        pa = head.next_pa;
-    }
+    reap_records(c);
     VkCommandPool pool = pool_of(c, buffer);
     MvkRecord *last = nullptr;
     for (MvkRecord *r = c->records; r && !last; r = r->next)
         if (r->pool == pool)
             last = r;
-    bool aside = pool && at >= RECORD_ASIDE_MIN && !info.pInheritanceInfo && !executes_others(stream, at);
+    if (last && __atomic_load_n(&last->done, __ATOMIC_ACQUIRE))
+        last = nullptr;
+    bool want_aside = pool && pa && total >= RECORD_ASIDE_MIN && !info.pInheritanceInfo;
+    bool exec_others = (want_aside || c->records) && pa && total ? executes_others_chain(c, pa, total) : false;
+    bool aside = want_aside && !exec_others;
     if (!aside) {
-        if (last)
-            wait_record(c, last);
-        if (executes_others(stream, at))
+        if (exec_others)
             drain_records(c);
-        d->arena_used += record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
-        free(stream);
+        else if (pool)
+            drain_pool(c, pool);
+        else
+            drain_buffer(c, buffer);
+        d->arena_used += record_stream(c, buffer, &info, pa, total, d->arena + d->arena_used, d->arena_size - d->arena_used);
         return;
     }
     MvkRecord *r = calloc(1, sizeof(*r));
     if (!r) {
-        d->arena_used += record_stream(c, buffer, &info, stream, at, d->arena + d->arena_used, d->arena_size - d->arena_used);
-        free(stream);
+        drain_pool(c, pool);
+        d->arena_used += record_stream(c, buffer, &info, pa, total, d->arena + d->arena_used, d->arena_size - d->arena_used);
         return;
     }
-    *r = (MvkRecord){.after = last, .conn = c, .buffer = buffer, .pool = pool, .info = info, .stream = stream,
-                     .size = at};
+    *r = (MvkRecord){.after = last, .conn = c, .buffer = buffer, .pool = pool, .info = info, .first_pa = pa,
+                     .total = total};
     r->info.pNext = nullptr;
+    if (last)
+        last->dependent = r;
     r->next = c->records;
     c->records = r;
     pthread_mutex_lock(&c->record_lock);
@@ -2305,33 +2487,45 @@ static void record(MvkCall *call)
 
 static void reset_command_buffer(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkCommandBuffer buffer = (VkCommandBuffer)(uintptr_t)mvk_get_handle(d, 1);
     uint32_t flags = mvk_get_u32(d);
-    if (buffer)
+    if (buffer) {
+        VkCommandPool pool = pool_of(c, buffer);
+        if (pool)
+            drain_pool(c, pool);
+        else
+            drain_buffer(c, buffer);
         call->fn->vkResetCommandBuffer(buffer, flags);
+    }
 }
 
 static void reset_command_pool(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkCommandPool pool = (VkCommandPool)mvk_get_handle(d, 0);
     uint32_t flags = mvk_get_u32(d);
-    if (call->conn->device)
-        call->fn->vkResetCommandPool(call->conn->device, pool, flags);
+    if (pool)
+        drain_pool(c, pool);
+    if (c->device)
+        call->fn->vkResetCommandPool(c->device, pool, flags);
 }
 
 static void destroy_command_pool(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     uint64_t id = mvk_get_u64(d);
-    VkCommandPool pool = (VkCommandPool)lookup(call->conn, id);
-    if (call->conn->device && pool) {
-        pool_of_del_pool(call->conn, pool);
-        call->fn->vkDestroyCommandPool(call->conn->device, pool, nullptr);
-        mvk_forget(call->conn, (uint64_t)pool);
+    VkCommandPool pool = (VkCommandPool)lookup(c, id);
+    if (c->device && pool) {
+        drain_pool(c, pool);
+        pool_of_del_pool(c, pool);
+        call->fn->vkDestroyCommandPool(c->device, pool, nullptr);
+        mvk_forget(c, (uint64_t)pool);
     }
-    bind(call->conn, id, 0);
+    bind(c, id, 0);
 }
 
 /* ------------------------------------------------------------------ queues and synchronization. */
@@ -2376,8 +2570,44 @@ static void forget_mirror(MvkConnection *c, VkSemaphore sem)
     }
 }
 
+typedef struct MvkQueueLock {
+    MvkQueueEntry *entry;
+    bool global;
+} MvkQueueLock;
+
+static MvkQueueEntry *queue_entry(MvkConnection *c, VkQueue queue)
+{
+    for (uint32_t i = 0; i < c->queue_count; i++)
+        if (c->queues[i].queue == queue)
+            return &c->queues[i];
+    return nullptr;
+}
+
+static MvkQueueLock queue_lock(MvkConnection *c, VkQueue queue)
+{
+    MvkQueueEntry *e = queue_entry(c, queue);
+    if (!e) {
+        pthread_mutex_lock(&c->queue_lock);
+        return (MvkQueueLock){nullptr, true};
+    }
+    bool global = __atomic_load_n(&e->presented, __ATOMIC_ACQUIRE);
+    if (global)
+        pthread_mutex_lock(&c->queue_lock);
+    pthread_mutex_lock(&e->lock);
+    return (MvkQueueLock){e, global};
+}
+
+static void queue_unlock(MvkConnection *c, MvkQueueLock lk)
+{
+    if (lk.entry)
+        pthread_mutex_unlock(&lk.entry->lock);
+    if (lk.global)
+        pthread_mutex_unlock(&c->queue_lock);
+}
+
 static void queue_submit(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkQueue queue = (VkQueue)(uintptr_t)mvk_get_handle(d, 1);
     uint32_t count = mvk_get_u32(d);
@@ -2386,18 +2616,23 @@ static void queue_submit(MvkCall *call)
         mvk_get_VkSubmitInfo(d, &submits[i]);
     VkFence fence = (VkFence)mvk_get_handle(d, 0);
     if (!d->error && submits && queue) {
-        pthread_mutex_lock(&call->conn->queue_lock);
+        if (c->records) {
+            for (uint32_t i = 0; i < count; i++)
+                for (uint32_t k = 0; submits[i].pCommandBuffers && k < submits[i].commandBufferCount; k++)
+                    drain_buffer(c, submits[i].pCommandBuffers[k]);
+        }
+        MvkQueueLock lk = queue_lock(c, queue);
         VkResult result = call->fn->vkQueueSubmit(queue, count, submits, fence);
-        pthread_mutex_unlock(&call->conn->queue_lock);
+        queue_unlock(c, lk);
         mvk_check(call, result, "vkQueueSubmit");
-        if (result == VK_SUCCESS && call->conn->mirror_count) {
+        if (result == VK_SUCCESS && c->mirror_count) {
             for (uint32_t i = 0; i < count; i++) {
                 for (const VkBaseInStructure *p = submits[i].pNext; p; p = p->pNext) {
                     if (p->sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO) {
                         const VkTimelineSemaphoreSubmitInfo *t = (const VkTimelineSemaphoreSubmitInfo *)p;
                         uint32_t n = MIME_MIN(submits[i].signalSemaphoreCount, t->signalSemaphoreValueCount);
                         for (uint32_t k = 0; k < n; k++)
-                            note_mirror_signal(call->conn, submits[i].pSignalSemaphores[k],
+                            note_mirror_signal(c, submits[i].pSignalSemaphores[k],
                                                t->pSignalSemaphoreValues[k]);
                     }
                 }
@@ -2408,6 +2643,7 @@ static void queue_submit(MvkCall *call)
 
 static void queue_submit2(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkQueue queue = (VkQueue)(uintptr_t)mvk_get_handle(d, 1);
     uint32_t count = mvk_get_u32(d);
@@ -2416,14 +2652,19 @@ static void queue_submit2(MvkCall *call)
         mvk_get_VkSubmitInfo2(d, &submits[i]);
     VkFence fence = (VkFence)mvk_get_handle(d, 0);
     if (!d->error && submits && queue) {
-        pthread_mutex_lock(&call->conn->queue_lock);
+        if (c->records) {
+            for (uint32_t i = 0; i < count; i++)
+                for (uint32_t k = 0; submits[i].pCommandBufferInfos && k < submits[i].commandBufferInfoCount; k++)
+                    drain_buffer(c, submits[i].pCommandBufferInfos[k].commandBuffer);
+        }
+        MvkQueueLock lk = queue_lock(c, queue);
         VkResult result = call->fn->vkQueueSubmit2(queue, count, submits, fence);
-        pthread_mutex_unlock(&call->conn->queue_lock);
+        queue_unlock(c, lk);
         mvk_check(call, result, "vkQueueSubmit2");
-        if (result == VK_SUCCESS && call->conn->mirror_count) {
+        if (result == VK_SUCCESS && c->mirror_count) {
             for (uint32_t i = 0; i < count; i++)
                 for (uint32_t k = 0; k < submits[i].signalSemaphoreInfoCount; k++)
-                    note_mirror_signal(call->conn, submits[i].pSignalSemaphoreInfos[k].semaphore,
+                    note_mirror_signal(c, submits[i].pSignalSemaphoreInfos[k].semaphore,
                                        submits[i].pSignalSemaphoreInfos[k].value);
         }
     }
@@ -2438,6 +2679,7 @@ static void reply_result(MvkCall *call, VkResult result)
 
 static void queue_bind_sparse(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     MvkDecoder *d = &call->in;
     VkQueue queue = (VkQueue)(uintptr_t)mvk_get_handle(d, 1);
     uint32_t count = mvk_get_u32(d);
@@ -2446,9 +2688,9 @@ static void queue_bind_sparse(MvkCall *call)
         mvk_get_VkBindSparseInfo(d, &infos[i]);
     VkFence fence = (VkFence)mvk_get_handle(d, 0);
     if (!d->error && infos && queue) {
-        pthread_mutex_lock(&call->conn->queue_lock);
+        MvkQueueLock lk = queue_lock(c, queue);
         VkResult result = call->fn->vkQueueBindSparse(queue, count, infos, fence);
-        pthread_mutex_unlock(&call->conn->queue_lock);
+        queue_unlock(c, lk);
         mvk_check(call, result, "vkQueueBindSparse");
     }
 }
@@ -2456,11 +2698,12 @@ static void queue_bind_sparse(MvkCall *call)
 /* idle waits take the presents sent before them in too. */
 static void queue_wait_idle(MvkCall *call)
 {
+    MvkConnection *c = call->conn;
     VkQueue queue = (VkQueue)(uintptr_t)mvk_get_handle(&call->in, 1);
-    mvk_wsi_drain(call->conn);
-    pthread_mutex_lock(&call->conn->queue_lock);
+    mvk_wsi_drain(c);
+    MvkQueueLock lk = queue_lock(c, queue);
     VkResult result = queue ? call->fn->vkQueueWaitIdle(queue) : VK_ERROR_DEVICE_LOST;
-    pthread_mutex_unlock(&call->conn->queue_lock);
+    queue_unlock(c, lk);
     reply_result(call, result);
 }
 
@@ -2469,7 +2712,12 @@ static void device_wait_idle(MvkCall *call)
     MvkConnection *c = call->conn;
     mvk_wsi_drain(c);
     pthread_mutex_lock(&c->queue_lock);
+    uint32_t n = c->queue_count;
+    for (uint32_t i = 0; i < n; i++)
+        pthread_mutex_lock(&c->queues[i].lock);
     VkResult result = c->device ? call->fn->vkDeviceWaitIdle(c->device) : VK_ERROR_DEVICE_LOST;
+    for (uint32_t i = n; i > 0; i--)
+        pthread_mutex_unlock(&c->queues[i - 1].lock);
     pthread_mutex_unlock(&c->queue_lock);
     reply_result(call, result);
 }
@@ -3421,7 +3669,18 @@ static void run_hand(MvkCall *call)
     case MVK_OP_CREATE_SWAPCHAIN: mvk_wsi_create_swapchain(call); break;
     case MVK_OP_DESTROY_SWAPCHAIN: mvk_wsi_destroy_swapchain(call); break;
     case MVK_OP_ACQUIRE_IMAGE: mvk_wsi_acquire(call); break;
-    case MVK_OP_PRESENT: mvk_wsi_present(call); break;
+    case MVK_OP_PRESENT: {
+        MvkDecoder peek = call->in;
+        peek.overflow = nullptr;
+        VkQueue q = (VkQueue)(uintptr_t)mvk_get_handle(&peek, 1);
+        if (!peek.error && q) {
+            MvkQueueEntry *qe = queue_entry(call->conn, q);
+            if (qe)
+                __atomic_store_n(&qe->presented, true, __ATOMIC_RELEASE);
+        }
+        mvk_wsi_present(call);
+        break;
+    }
     case MVK_OP_HDR_METADATA: mvk_wsi_hdr_metadata(call); break;
     case MVK_OP_GET_DESCRIPTOR: get_descriptor(call); break;
     case MVK_OP_WATCH_SEMAPHORES: watch_semaphores(call); break;
@@ -3454,8 +3713,27 @@ static void run_call(MvkCall *call)
         if (c->jobs && waits_for_jobs(c, op))
             drain_jobs(c);
     }
-    if (c->records && records_waited_for(op))
-        drain_records(c);
+    if (c->records) {
+        uint32_t finished = __atomic_load_n(&c->records_finished, __ATOMIC_ACQUIRE);
+        if (finished != c->records_seen) {
+            c->records_seen = finished;
+            reap_records(c);
+        }
+        if (c->records) {
+            if (op == MVK_OP_DESTROY_DEVICE) {
+                drain_records(c);
+            } else if (op == MVK_OP_vkTrimCommandPool) {
+                MvkDecoder peek = call->in;
+                peek.overflow = nullptr;
+                mvk_get_handle(&peek, 1);
+                VkCommandPool pool = (VkCommandPool)mvk_get_handle(&peek, 0);
+                if (!peek.error && pool)
+                    drain_pool(c, pool);
+                else
+                    drain_records(c);
+            }
+        }
+    }
     if (op == MVK_OP_vkCreateGraphicsPipelines || op == MVK_OP_vkCreateComputePipelines ||
         op == MVK_OP_vkCreateShadersEXT)
         create_pipelines_aside(call);
@@ -3467,37 +3745,6 @@ static void run_call(MvkCall *call)
         mime_warn("vulkan: unknown call %#x", op);
     if (call->in.error)
         mime_warn("vulkan: malformed call %#x", op);
-}
-
-static void run_stream(MvkCall *outer, VkCommandBuffer buffer, const uint8_t *stream, size_t size)
-{
-    MvkConnection *c = outer->conn;
-    size_t at = 0;
-    while (at + sizeof(MvkStreamCommand) <= size) {
-        MvkStreamCommand h;
-        memcpy(&h, stream + at, sizeof(h));
-        if (h.size < sizeof(h) || (h.size & 7) || h.size > size - at)
-            break;
-        MvkCall call = {.conn = c, .fn = &c->fn, .command_buffer = buffer};
-        call.header.op = h.op;
-        call.header.size = h.size;
-        call.header.reply = MVK_NO_REPLY;
-        call.in = (MvkDecoder){stream + at + sizeof(h), stream + at + sizeof(h), stream + at + h.size, 0, c,
-                               outer->in.arena + outer->in.arena_used, 0, outer->in.arena_size - outer->in.arena_used,
-                               nullptr};
-        if (h.op > MVK_OP_NONE && h.op < MVK_OP_GENERATED_COUNT && mvk_generated_commands[h.op])
-            mvk_generated_commands[h.op](&call);
-        else
-            mime_warn("vulkan: unknown recorded command %#x", h.op);
-        /* stop recording after a decode failure: later commands may depend on it and crash the driver. */
-        bool failed = call.in.error != 0;
-        mvk_decoder_destroy(&call.in);
-        if (failed) {
-            mime_warn("vulkan: the rest of a command buffer is dropped");
-            break;
-        }
-        at += h.size;
-    }
 }
 
 static void *connection_main(void *arg)
@@ -3546,21 +3793,29 @@ static void *connection_main(void *arg)
         }
         MvkCallHeader header;
         memcpy(&header, c->ring + at, sizeof(header));
-        if (header.size < sizeof(header) || (header.size & 7) || header.size > MVK_RING_SIZE - at ||
-            get + header.size > put) {
+        if (header.size < sizeof(header) || (header.size & 7) ||
+            (header.op != MVK_OP_NOP && header.size > MVK_MAX_CALL) ||
+            header.size > MVK_RING_SIZE - at || get + header.size > put) {
             mime_warn("vulkan: connection %u lost: a call of %u bytes at %u", c->index, header.size, at);
             __atomic_store_n(&h->lost, 1, __ATOMIC_RELEASE);
             mime_vm_raise_irq(c->vm, MIME_IRQ_GPU);
             break;
         }
+        bool has_reply = false;
+        uint32_t reply_offset = MVK_NO_REPLY;
         if (header.op != MVK_OP_NOP) {
-            memcpy(c->call, c->ring + at, header.size);
+            /* decode directly in-place from the ring without copying into a separate call buffer. */
+            const uint8_t *ring_ptr = c->ring + at;
             MvkCall call = {.conn = c, .fn = &c->fn, .header = header};
             if (header.reply != MVK_NO_REPLY &&
                 (header.reply > MVK_REPLY_SIZE || header.reply_size > MVK_REPLY_SIZE - header.reply ||
                  header.reply_size < 16))
                 call.header.reply = MVK_NO_REPLY;
-            call.in = (MvkDecoder){c->call + sizeof(header), c->call + sizeof(header), c->call + header.size, 0, c,
+            if (call.header.reply != MVK_NO_REPLY) {
+                has_reply = true;
+                reply_offset = call.header.reply;
+            }
+            call.in = (MvkDecoder){ring_ptr + sizeof(header), ring_ptr + sizeof(header), ring_ptr + header.size, 0, c,
                                    c->arena, 0, ARENA_SIZE, nullptr};
             run_call(&call);
             trim_arena_tail(c->arena, call.in.arena_used);
@@ -3570,8 +3825,20 @@ static void *connection_main(void *arg)
         get += header.size;
         __atomic_store_n(&h->get, get, __ATOMIC_RELEASE);
         __atomic_store_n(&h->done, header.serial, __ATOMIC_RELEASE);
+        bool raise_irq = false;
+        if (has_reply) {
+            uint32_t slot = reply_offset / MVK_REPLY_SLOT_SIZE;
+            if (slot < MVK_REPLY_SLOTS) {
+                __atomic_store_n(&h->slot_done[slot], header.serial, __ATOMIC_RELEASE);
+                __atomic_thread_fence(__ATOMIC_SEQ_CST);
+                if (__atomic_load_n(&h->slot_wait_mask, __ATOMIC_SEQ_CST) & (1ull << slot))
+                    raise_irq = true;
+            }
+        }
         uint64_t wait = __atomic_load_n(&h->wait_serial, __ATOMIC_ACQUIRE);
         if (wait && wait <= header.serial)
+            raise_irq = true;
+        if (raise_irq)
             mime_vm_raise_irq(c->vm, MIME_IRQ_GPU);
     }
     return nullptr;
@@ -3613,6 +3880,8 @@ bool mvk_internal_instance(MvkConnection *c, uint32_t api)
     mvk_budget_hook(c);
     pthread_rwlock_init(&c->reverse_lock, nullptr);
     pthread_mutex_init(&c->queue_lock, nullptr);
+    for (size_t q = 0; q < sizeof(c->queues) / sizeof(c->queues[0]); q++)
+        pthread_mutex_init(&c->queues[q].lock, nullptr);
     pthread_mutex_init(&c->live_lock, nullptr);
     return true;
 }
@@ -3636,6 +3905,7 @@ void mvk_internal_device(MvkConnection *c, VkPhysicalDevice physical, VkDevice d
     c->fn.vkGetDeviceQueue(device, family, 0, &q);
     c->queues[0].queue = q;
     c->queues[0].family = family;
+    c->queues[0].presented = false;
     c->queue_count = 1;
 }
 
@@ -3653,7 +3923,6 @@ uint64_t mime_vk_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *index)
     c->header = (MvkHeader *)base;
     c->ring = base + MVK_RING_OFFSET;
     c->reply = base + MVK_REPLY_OFFSET;
-    c->call = malloc(MVK_MAX_CALL);
     c->arena = malloc(ARENA_SIZE);
     c->handle_chunks = calloc(CHUNKS, sizeof(uint64_t *));
     pthread_rwlock_init(&c->reverse_lock, nullptr);
@@ -3662,20 +3931,23 @@ uint64_t mime_vk_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *index)
     pthread_mutex_init(&c->watch_lock, nullptr);
     pthread_cond_init(&c->watch_round, nullptr);
     pthread_mutex_init(&c->queue_lock, nullptr);
+    for (size_t q = 0; q < sizeof(c->queues) / sizeof(c->queues[0]); q++)
+        pthread_mutex_init(&c->queues[q].lock, nullptr);
     pthread_mutex_init(&c->record_lock, nullptr);
     pthread_cond_init(&c->record_done, nullptr);
     pthread_mutex_init(&c->live_lock, nullptr);
-    if (!c->call || !c->arena || !c->handle_chunks) {
+    if (!c->arena || !c->handle_chunks) {
         pthread_rwlock_destroy(&c->reverse_lock);
         pthread_mutex_destroy(&c->job_lock);
         pthread_cond_destroy(&c->job_done);
         pthread_mutex_destroy(&c->watch_lock);
         pthread_cond_destroy(&c->watch_round);
         pthread_mutex_destroy(&c->queue_lock);
+        for (size_t q = 0; q < sizeof(c->queues) / sizeof(c->queues[0]); q++)
+            pthread_mutex_destroy(&c->queues[q].lock);
         pthread_mutex_destroy(&c->record_lock);
         pthread_cond_destroy(&c->record_done);
         pthread_mutex_destroy(&c->live_lock);
-        free(c->call);
         free(c->arena);
         free(c->handle_chunks);
         free(c);
@@ -3694,10 +3966,11 @@ uint64_t mime_vk_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *index)
         pthread_mutex_destroy(&c->watch_lock);
         pthread_cond_destroy(&c->watch_round);
         pthread_mutex_destroy(&c->queue_lock);
+        for (size_t q = 0; q < sizeof(c->queues) / sizeof(c->queues[0]); q++)
+            pthread_mutex_destroy(&c->queues[q].lock);
         pthread_mutex_destroy(&c->record_lock);
         pthread_cond_destroy(&c->record_done);
         pthread_mutex_destroy(&c->live_lock);
-        free(c->call);
         free(c->arena);
         free(c->handle_chunks);
         free(c);
@@ -3819,10 +4092,11 @@ void mime_vk_close(uint64_t index)
     pthread_mutex_destroy(&c->watch_lock);
     pthread_cond_destroy(&c->watch_round);
     pthread_mutex_destroy(&c->queue_lock);
+    for (size_t q = 0; q < sizeof(c->queues) / sizeof(c->queues[0]); q++)
+        pthread_mutex_destroy(&c->queues[q].lock);
     pthread_mutex_destroy(&c->record_lock);
     pthread_cond_destroy(&c->record_done);
     pthread_mutex_destroy(&c->live_lock);
-    free(c->call);
     free(c->arena);
     mime_wake_destroy(c->vm, c->kick);
     free(c);

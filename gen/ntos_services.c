@@ -5,7 +5,7 @@
 #endif
 #define STACK_ARGS(n) ((n) > REGISTER_ARGS ? (n) - REGISTER_ARGS : 0)
 #include "mime_svc_nt.h"
-void KiRegisterService(unsigned int number, void *routine, unsigned char stack_args); void NtAccessCheck(void); void NtAccessCheckByType(void); void NtCopyFileChunk(void); void NtLoadDriver(void); void NtUnloadDriver(void); void NtAddAtom(void); void NtAddAtomEx(void);
+void KiRegisterService(unsigned int number, void *routine, unsigned char stack_args); void KiRegisterServiceUnlocked(unsigned int number, void *routine, unsigned char stack_args); void NtAccessCheck(void); void NtAccessCheckByType(void); void NtCopyFileChunk(void); void NtLoadDriver(void); void NtUnloadDriver(void); void NtAddAtom(void); void NtAddAtomEx(void);
 void NtAdjustGroupsToken(void); void NtAdjustPrivilegesToken(void); void NtPrivilegeCheck(void); void NtAlertThread(void); void NtAlertThreadByThreadId(void); void NtAlertThreadByThreadIdEx(void); void NtConnectPort(void); void NtAlpcSendWaitReceivePort(void);
 void NtAlpcAcceptConnectPort(void); void NtAlpcCancelMessage(void); void NtAlpcConnectPort(void); void NtAlpcConnectPortEx(void); void NtAlpcCreatePort(void); void NtAlpcCreatePortSection(void); void NtAlpcCreateResourceReserve(void); void NtAlpcCreateSectionView(void);
 void NtAlpcCreateSecurityContext(void); void NtAlpcDeletePortSection(void); void NtAlpcDeleteResourceReserve(void); void NtAlpcDeleteSectionView(void); void NtAlpcDeleteSecurityContext(void); void NtAlpcDisconnectPort(void); void NtAlpcImpersonateClientContainerOfPort(void);
@@ -38,16 +38,14 @@ void NtSetEvent(void); void NtSetInformationFile(void); void NtSetInformationJob
 void NtSetIoCompletion(void); void NtSetIoCompletionEx(void); void NtSetSecurityObject(void); void NtSetSystemInformation(void); void NtSetTimer(void); void NtSetTimerEx(void); void NtSetTimerResolution(void); void NtSetValueKey(void); void NtSetWnfProcessNotificationEvent(void);
 void NtShutdownSystem(void); void NtSignalAndWaitForSingleObject(void); void NtSubscribeWnfStateChange(void); void NtSuspendProcess(void); void NtSuspendThread(void); void NtTerminateJobObject(void); void NtTerminateProcess(void); void NtTerminateThread(void);
 void NtTestAlert(void); void NtTraceControl(void); void NtTraceEvent(void); void NtUnloadKey(void); void NtUnloadKey2(void); void NtUnloadKeyEx(void); void NtAreMappedFilesTheSame(void); void NtUnmapViewOfSection(void); void NtUnmapViewOfSectionEx(void);
-void NtUnsubscribeWnfStateChange(void); void NtUpdateWnfStateData(void); void NtWaitForAlertByThreadId(void); void NtWaitForMultipleObjects(void); void NtWaitForMultipleObjects32(void); void NtWaitForSingleObject(void); void NtWriteFile(void); void NtWriteVirtualMemory(void);
-void NtYieldExecution(void); void NtCompareObjects(void); void NtGetNextProcess(void); void NtGetNextThread(void); void NtQueryMutant(void);
+void NtUnsubscribeWnfStateChange(void); void NtUpdateWnfStateData(void); void NtWaitForAlertByThreadId(void); void NtWaitForMultipleObjects(void); void NtWaitForMultipleObjects32(void); void NtWaitForSingleObject(void); void NtWriteFile(void); void NtWriteVirtualMemory(void); void NtYieldExecution(void); void NtCompareObjects(void); void NtGetNextProcess(void); void NtGetNextThread(void); void NtQueryMutant(void);
 #ifdef MIME_KERNEL_LAYOUT
 void NtCreateTransactionManager(void); void NtOpenTransactionManager(void); void NtRenameTransactionManager(void); void NtRollforwardTransactionManager(void); void NtRecoverTransactionManager(void); void NtQueryInformationTransactionManager(void);
 void NtSetInformationTransactionManager(void); void NtEnumerateTransactionObject(void); void NtCreateTransaction(void); void NtOpenTransaction(void); void NtQueryInformationTransaction(void); void NtSetInformationTransaction(void); void NtCommitTransaction(void);
 void NtRollbackTransaction(void); void NtCreateEnlistment(void); void NtOpenEnlistment(void); void NtQueryInformationEnlistment(void); void NtSetInformationEnlistment(void); void NtRecoverEnlistment(void); void NtPrePrepareEnlistment(void); void NtPrepareEnlistment(void);
 void NtCommitEnlistment(void); void NtRollbackEnlistment(void); void NtPrePrepareComplete(void); void NtPrepareComplete(void); void NtCommitComplete(void); void NtReadOnlyEnlistment(void); void NtRollbackComplete(void); void NtSinglePhaseReject(void);
 void NtCreateResourceManager(void); void NtDeleteFile(void); void NtQueryEaFile(void); void NtCreatePartition(void); void NtOpenPartition(void); void NtSetQuotaInformationFile(void); void NtQueryQuotaInformationFile(void); void NtSetEaFile(void);
-void NtQueryInformationByName(void); void NtManagePartition(void); void NtOpenResourceManager(void); void NtRecoverResourceManager(void); void NtGetNotificationResourceManager(void); void NtQueryInformationResourceManager(void); void NtSetInformationResourceManager(void);
-void NtRegisterProtocolAddressInformation(void); void NtPropagationComplete(void); void NtPropagationFailed(void); void NtFreezeTransactions(void); void NtThawTransactions(void);
+void NtQueryInformationByName(void); void NtManagePartition(void); void NtOpenResourceManager(void); void NtRecoverResourceManager(void); void NtGetNotificationResourceManager(void); void NtQueryInformationResourceManager(void); void NtSetInformationResourceManager(void); void NtRegisterProtocolAddressInformation(void); void NtPropagationComplete(void); void NtPropagationFailed(void); void NtFreezeTransactions(void); void NtThawTransactions(void);
 #endif
 void KiInitializeSystemServices(void) {
 #ifdef MIME_SVC_NtAccessCheck
@@ -390,10 +388,10 @@ KiRegisterService(MIME_SVC_NtGetCompleteWnfStateSubscription, (void *)NtGetCompl
 KiRegisterService(MIME_SVC_NtGetContextThread, (void *)NtGetContextThread, STACK_ARGS(2));
 #endif
 #ifdef MIME_SVC_NtGetCurrentProcessorNumber
-KiRegisterService(MIME_SVC_NtGetCurrentProcessorNumber, (void *)NtGetCurrentProcessorNumber, STACK_ARGS(0));
+KiRegisterServiceUnlocked(MIME_SVC_NtGetCurrentProcessorNumber, (void *)NtGetCurrentProcessorNumber, STACK_ARGS(0));
 #endif
 #ifdef MIME_SVC_NtGetTickCount
-KiRegisterService(MIME_SVC_NtGetTickCount, (void *)NtGetTickCount, STACK_ARGS(0));
+KiRegisterServiceUnlocked(MIME_SVC_NtGetTickCount, (void *)NtGetTickCount, STACK_ARGS(0));
 #endif
 #ifdef MIME_SVC_NtGetWriteWatch
 KiRegisterService(MIME_SVC_NtGetWriteWatch, (void *)NtGetWriteWatch, STACK_ARGS(7));
@@ -636,7 +634,7 @@ KiRegisterService(MIME_SVC_NtQueryLicenseValue, (void *)NtQueryLicenseValue, STA
 KiRegisterService(MIME_SVC_NtQueryObject, (void *)NtQueryObject, STACK_ARGS(5));
 #endif
 #ifdef MIME_SVC_NtQueryPerformanceCounter
-KiRegisterService(MIME_SVC_NtQueryPerformanceCounter, (void *)NtQueryPerformanceCounter, STACK_ARGS(2));
+KiRegisterServiceUnlocked(MIME_SVC_NtQueryPerformanceCounter, (void *)NtQueryPerformanceCounter, STACK_ARGS(2));
 #endif
 #ifdef MIME_SVC_NtQueryAuxiliaryCounterFrequency
 KiRegisterService(MIME_SVC_NtQueryAuxiliaryCounterFrequency, (void *)NtQueryAuxiliaryCounterFrequency, STACK_ARGS(1));
@@ -672,10 +670,10 @@ KiRegisterService(MIME_SVC_NtSetSystemEnvironmentValue, (void *)NtSetSystemEnvir
 KiRegisterService(MIME_SVC_NtSetSystemEnvironmentValueEx, (void *)NtSetSystemEnvironmentValueEx, STACK_ARGS(5));
 #endif
 #ifdef MIME_SVC_NtQuerySystemTime
-KiRegisterService(MIME_SVC_NtQuerySystemTime, (void *)NtQuerySystemTime, STACK_ARGS(1));
+KiRegisterServiceUnlocked(MIME_SVC_NtQuerySystemTime, (void *)NtQuerySystemTime, STACK_ARGS(1));
 #endif
 #ifdef MIME_SVC_NtQueryTimerResolution
-KiRegisterService(MIME_SVC_NtQueryTimerResolution, (void *)NtQueryTimerResolution, STACK_ARGS(3));
+KiRegisterServiceUnlocked(MIME_SVC_NtQueryTimerResolution, (void *)NtQueryTimerResolution, STACK_ARGS(3));
 #endif
 #ifdef MIME_SVC_NtQueryValueKey
 KiRegisterService(MIME_SVC_NtQueryValueKey, (void *)NtQueryValueKey, STACK_ARGS(6));
