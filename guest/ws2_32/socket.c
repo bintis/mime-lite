@@ -1810,6 +1810,37 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
         if (!in || in_size < sizeof(BOOL))
             error = WSAEFAULT;
         break;
+    case SIO_TCP_INITIAL_RTO:
+        if (!in || in_size < 4)
+            error = WSAEFAULT;
+        else if (sock->type != SOCK_STREAM)
+            error = WSAEOPNOTSUPP;
+        break;
+    case SIO_APPLY_TRANSPORT_SETTING:
+        if (!in || in_size < sizeof(GUID))
+            error = WSAEFAULT;
+        break;
+    case SIO_QUERY_TRANSPORT_SETTING:
+        if (!in || in_size < sizeof(GUID) || !out || out_size < sizeof(ULONG)) {
+            error = WSAEFAULT;
+        }
+        else {
+            memset(out, 0, sizeof(ULONG));
+            size = sizeof(ULONG);
+        }
+        break;
+    case SIO_SET_PRIORITY_HINT:
+        if (in && in_size >= sizeof(ULONG)) {
+            break;
+        }
+        else if (!in && out && out_size >= sizeof(ULONG64)) {
+            memset(out, 0, sizeof(ULONG64));
+            size = sizeof(ULONG64);
+        }
+        else {
+            error = WSAEFAULT;
+        }
+        break;
     case SIO_IDEAL_SEND_BACKLOG_QUERY: {
         /*
          * measured on windows 26100: a datagram socket has no ideal send backlog, WSAEOPNOTSUPP, a stream that is

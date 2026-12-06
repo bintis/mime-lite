@@ -85,6 +85,7 @@ EXPORTS
     SspiEncryptAuthIdentity=SECUR32.SspiEncryptAuthIdentity
     SspiExcludePackage=SECUR32.SspiExcludePackage
     SspiFreeAuthIdentity=SECUR32.SspiFreeAuthIdentity
+    SspiGetComputerNameForSPN
     SspiGetTargetHostName=SECUR32.SspiGetTargetHostName
     SspiIsAuthIdentityEncrypted=SECUR32.SspiIsAuthIdentityEncrypted
     SspiLocalFree=SECUR32.SspiLocalFree
