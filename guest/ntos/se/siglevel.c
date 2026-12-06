@@ -1689,10 +1689,31 @@ typedef struct CI_CAT_ENTRY_ {
 static FAST_MUTEX g_cat_lock;
 static BOOLEAN g_cat_lock_init;
 static BOOLEAN g_cat_loaded;
+static BOOLEAN g_cat_has_dir;
+static LONGLONG g_cat_stamp;
 static CI_CAT_ENTRY_ *g_cat_entries;
 static ULONG g_cat_entry_count;
 static PWSTR *g_cat_names;
 static ULONG g_cat_count;
+
+static BOOLEAN catroot_stamp(LONGLONG *stamp)
+{
+    UNICODE_STRING dir_name = RTL_CONSTANT_STRING(CI_CATROOT_DIR);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &dir_name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    IO_STATUS_BLOCK io = {};
+    HANDLE dir = nullptr;
+    if (!NT_SUCCESS(ZwCreateFile(&dir, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &oa, &io, nullptr, 0,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                                 FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0)))
+        return FALSE;
+    FILE_BASIC_INFORMATION fbi = {};
+    BOOLEAN ok = NT_SUCCESS(ZwQueryInformationFile(dir, &io, &fbi, sizeof(fbi), FileBasicInformation));
+    ZwClose(dir);
+    if (ok)
+        *stamp = fbi.LastWriteTime.QuadPart;
+    return ok;
+}
 
 static BOOLEAN cat_entry_before(const CI_CAT_ENTRY_ *a, const CI_CAT_ENTRY_ *b)
 {
@@ -1859,10 +1880,10 @@ cleanup:
     g_cat_loaded = TRUE;
 }
 
-static NTSTATUS lookup_hash_in_catalogs(const UCHAR *hash, ULONG hash_size, UCHAR requested_level,
-                                        PVOID signer_policy_out, PUNICODE_STRING catalog_name_out,
-                                        PLARGE_INTEGER signing_time, PVOID tsa_policy_out, UCHAR *out_level,
-                                        UCHAR out_leaf_thumb[32])
+static NTSTATUS lookup_hash_in_catalogs_once(const UCHAR *hash, ULONG hash_size, BOOLEAN reload,
+                                             UCHAR requested_level, PVOID signer_policy_out,
+                                             PUNICODE_STRING catalog_name_out, PLARGE_INTEGER signing_time,
+                                             PVOID tsa_policy_out, UCHAR *out_level, UCHAR out_leaf_thumb[32])
 {
     NTSTATUS NTAPI RtlDuplicateUnicodeString(ULONG flags, PCUNICODE_STRING source, PUNICODE_STRING target);
     if (!hash || (hash_size != 20 && hash_size != 32))
@@ -1872,8 +1893,15 @@ static NTSTATUS lookup_hash_in_catalogs(const UCHAR *hash, ULONG hash_size, UCHA
         __atomic_store_n(&g_cat_lock_init, TRUE, __ATOMIC_RELEASE);
     }
     ExAcquireFastMutex(&g_cat_lock);
-    if (!g_cat_loaded)
-        build_cat_index_locked();
+    if (!g_cat_loaded || reload || !g_cat_count) {
+        LONGLONG stamp = 0;
+        BOOLEAN have_dir = catroot_stamp(&stamp);
+        if (!g_cat_loaded || have_dir != g_cat_has_dir || (have_dir && stamp != g_cat_stamp)) {
+            build_cat_index_locked();
+            g_cat_has_dir = have_dir;
+            g_cat_stamp = stamp;
+        }
+    }
 
     NTSTATUS status = STATUS_NOT_FOUND;
     if (!g_cat_entries || !g_cat_entry_count) {
@@ -1930,12 +1958,26 @@ static NTSTATUS lookup_hash_in_catalogs(const UCHAR *hash, ULONG hash_size, UCHA
     return status;
 }
 
+static NTSTATUS lookup_hash_in_catalogs(const UCHAR *hash, ULONG hash_size, BOOLEAN reload, UCHAR requested_level,
+                                        PVOID signer_policy_out, PUNICODE_STRING catalog_name_out,
+                                        PLARGE_INTEGER signing_time, PVOID tsa_policy_out, UCHAR *out_level,
+                                        UCHAR out_leaf_thumb[32])
+{
+    NTSTATUS status = lookup_hash_in_catalogs_once(hash, hash_size, reload, requested_level, signer_policy_out,
+                                                   catalog_name_out, signing_time, tsa_policy_out, out_level,
+                                                   out_leaf_thumb);
+    if (status == STATUS_NOT_FOUND && ExFeatureAskCatalogs())
+        status = lookup_hash_in_catalogs_once(hash, hash_size, TRUE, requested_level, signer_policy_out,
+                                                catalog_name_out, signing_time, tsa_policy_out, out_level,
+                                                out_leaf_thumb);
+    return status;
+}
+
 NTSTATUS NTAPI SeCiVerifyHashInCatalog(PVOID hash, SIZE_T hash_size, ULONG algorithm, BOOLEAN reload, ULONG flags,
                                        ULONG policy_flags, PVOID signer_policy_out, PUNICODE_STRING catalog_name_out,
                                        PLARGE_INTEGER signing_time, PVOID tsa_policy_out)
 {
     (void)algorithm;
-    (void)reload;
     (void)flags;
     (void)policy_flags;
     if (!hash || (hash_size != 20 && hash_size != 32))
@@ -1943,7 +1985,7 @@ NTSTATUS NTAPI SeCiVerifyHashInCatalog(PVOID hash, SIZE_T hash_size, ULONG algor
     PKTHREAD thread = KiCurrentThread();
     KPROCESSOR_MODE old_mode = thread->PreviousMode;
     thread->PreviousMode = KernelMode;
-    NTSTATUS status = lookup_hash_in_catalogs((const UCHAR *)hash, (ULONG)hash_size, 0, signer_policy_out,
+    NTSTATUS status = lookup_hash_in_catalogs((const UCHAR *)hash, (ULONG)hash_size, reload, 0, signer_policy_out,
                                               catalog_name_out, signing_time, tsa_policy_out, nullptr, nullptr);
     thread->PreviousMode = old_mode;
     return status;
@@ -2006,8 +2048,9 @@ NTSTATUS NTAPI SeCiValidateFileObject(PFILE_OBJECT file, ULONG policy_flags, UCH
         for (ULONG a = 0; a < 2; a++) {
             if (!image_hash(&m, algs[a], img_hash))
                 continue;
-            status = lookup_hash_in_catalogs(img_hash, (ULONG)algs[a]->digest_size, requested_level, signer_policy_out,
-                                             nullptr, signing_time, tsa_policy_out, &level, st.Thumbprint);
+            status = lookup_hash_in_catalogs(img_hash, (ULONG)algs[a]->digest_size, FALSE, requested_level,
+                                             signer_policy_out, nullptr, signing_time, tsa_policy_out, &level,
+                                             st.Thumbprint);
             if (NT_SUCCESS(status)) {
                 if (thumbprint_algorithm)
                     *thumbprint_algorithm = calg_of(algs[a]);

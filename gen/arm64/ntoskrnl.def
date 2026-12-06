@@ -161,6 +161,7 @@ EXPORTS
     HalRomPhysical
     HalSendIpi
     HalSendIpiMask
+    HalSendNMI
     IoAcquireCancelSpinLock
     IoAcquireVpbSpinLock
     IoAllocateIrp

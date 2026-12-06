@@ -243,6 +243,11 @@ static BOOLEAN ask(ULONG index)
     return feature->Present();
 }
 
+BOOLEAN ExFeatureAskCatalogs(void)
+{
+    return ask(FEATURE_CATALOGS);
+}
+
 /*
  * a file a program asked for by its full name was not found. look says the program asked for its attributes only.
  * TRUE when a feature arrived and the name is worth another try.

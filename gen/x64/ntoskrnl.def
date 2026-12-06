@@ -657,6 +657,7 @@ EXPORTS
     HalSendFlushIpi
     HalSendIpi
     HalSendIpiMask
+    HalSendNMI
     HalTranslateBusAddress
     HeadlessDispatch
     HvlGetLpIndexFromApicId
