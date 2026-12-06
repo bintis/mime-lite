@@ -679,6 +679,7 @@ typedef struct W32PROCESS {
     ULONG SmallAttrFreeCount;
     PVOID DeskBase;               /* its view of the heap of the desktop, deskheap.c. */
     struct CURICON *Cursors;      /* its shared cursors and icons, which NtUserFindExistingCursorIcon looks through. */
+    BOOLEAN ImeDisabled;          /* ImmDisableIME(-1), ime.c. */
 } W32PROCESS;
 
 typedef struct QUEUED_MESSAGE {
@@ -868,6 +869,9 @@ typedef struct W32THREAD {
     struct W32DESKTOP *Desktop;  /* referenced, winsta.c. */
     HANDLE DesktopHandle;
     HWND TsfSink;          /* text services window for host input methods, ime.c. */
+    BOOLEAN ImeDisabled;         /* ImmDisableIME, ime.c. */
+    UCHAR TsfState;              /* MIME_TSF_*, thread TSF focus state, ime.c. */
+    BOOLEAN TsfKeyboardDisabled; /* GUID_COMPARTMENT_KEYBOARD_DISABLED, ime.c. */
     BOOLEAN AltAlone;      /* Alt or F10 went down and no other key or button has since, for the menu bar. */
     /* the last key presses the thread took, with the characters the host typed for them, which TranslateMessage posts. */
     struct KEY_CHARS {
@@ -1217,6 +1221,7 @@ typedef struct WND {
     ULONG PropCount;
     ULONG PropCapacity;
     PWSTR ShutdownReason; /* ShutdownBlockReasonCreate. */
+    UCHAR TsfState;       /* MIME_TSF_*, ITfThreadMgr::AssociateFocus state, ime.c. */
 } WND;
 
 #define MIME_LAYER_UPDATE 0x80000000u /* contents come from UpdateLayeredWindow, premultiplied. */

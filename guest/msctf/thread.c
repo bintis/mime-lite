@@ -43,6 +43,7 @@ struct TM {
     DWORD NextElement;
     BOOL KeySinkAdvised;
     BOOL Destroying, Deactivating;
+    BOOL FocusCleared;
     void *Service;
 };
 
@@ -156,8 +157,12 @@ void TmDocumentDestroyed(TM *tm, DOC *doc)
 static void tm_free(TM *tm)
 {
     tm->Destroying = TRUE;
+    for (ULONG i = 0; i < tm->AssocCount; i++)
+        ServiceUpdateWindow(tm, tm->Assoc[i].Window, nullptr);
     if (tm->Activations)
         ServiceThreadDetach(tm);
+    else
+        ServiceResetState();
     if (TlsGetValue(tls_index()) == tm)
         TlsSetValue(tls_index(), nullptr);
     for (ULONG i = 0; i < tm->DocCount; i++)
@@ -369,7 +374,9 @@ static HRESULT STDMETHODCALLTYPE tm_set_focus(ITfThreadMgrEx *This, ITfDocumentM
     if (tm->Focus)
         DocRelease(tm->Focus);
     tm->Focus = doc;
+    tm->FocusCleared = doc == nullptr;
     tm_notify_focus(tm);
+    ServiceUpdateState(tm);
     return S_OK;
 }
 
@@ -402,16 +409,20 @@ static HRESULT STDMETHODCALLTYPE tm_associate_focus(ITfThreadMgrEx *This, HWND h
     } else if (doc) {
         if (tm->AssocCount == MAX_ASSOC) {
             /* evict the oldest association, likely for a window long gone. */
+            HWND evicted = tm->Assoc[0].Window;
             DocRelease(tm->Assoc[0].Doc);
             memmove(&tm->Assoc[0], &tm->Assoc[1], (MAX_ASSOC - 1) * sizeof(ASSOC));
             tm->AssocCount--;
+            ServiceUpdateWindow(tm, evicted, nullptr);
         }
         DocAddRef(doc);
         tm->Assoc[tm->AssocCount].Window = hwnd;
         tm->Assoc[tm->AssocCount].Doc = doc;
         tm->AssocCount++;
     }
+    ServiceUpdateWindow(tm, hwnd, doc);
     tm_notify_focus(tm);
+    ServiceUpdateState(tm);
     return S_OK;
 }
 
@@ -853,4 +864,33 @@ void *TmService(TM *tm)
 void TmSetService(TM *tm, void *service)
 {
     tm->Service = service;
+}
+
+DOC *TmFocusField(TM *tm)
+{
+    return tm->Focus;
+}
+
+BOOL TmFocusCleared(TM *tm)
+{
+    return tm->FocusCleared;
+}
+
+COMPARTMENTS *TmCompartments(TM *tm)
+{
+    return tm->Compartments;
+}
+
+ULONG TmAssocCount(TM *tm)
+{
+    return tm->AssocCount;
+}
+
+HWND TmAssocAt(TM *tm, ULONG index, DOC **doc)
+{
+    if (index >= tm->AssocCount)
+        return nullptr;
+    if (doc)
+        *doc = tm->Assoc[index].Doc;
+    return tm->Assoc[index].Window;
 }

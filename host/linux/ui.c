@@ -6,6 +6,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +132,9 @@ typedef struct UiWindow {
     bool reap; /* a layer that is gone has nothing on screen left, see present_main. */
     MimeWinConfig pending_config;
     bool config_queued;
+    MimeRect text_area; /* window-relative guest pixels from MIME_HC_IME_AREA. */
+    int32_t text_cursor;
+    bool has_text_area;
 } UiWindow;
 
 static UiWindow g_windows[MAX_WINDOWS];
@@ -320,40 +324,52 @@ static void window_point_to_guest(UiWindow *w, float x, float y, int32_t *gx, in
     *gy = w->config.rect.top + host.top + (int32_t)lround((y - fit.y) / fit.scale);
 }
 
-/* text entry rectangle in screen pixels, shown by the window with keyboard focus. */
-static struct {
-    bool valid;
-    uint32_t window;
-    MimeRect screen;
-    int32_t cursor;
-} g_text_area;
+/* last window that reported a text entry rectangle, for focus windows without one of their own. */
+static uint32_t g_text_area_window;
 
-/*
- * main thread: applies the text entry rectangle to the focused window, or its original window if none has
- * focus.
- */
-static void apply_text_area(void)
+static void apply_text_area_to(UiWindow *dst, const UiWindow *src)
 {
-    if (!g_text_area.valid)
+    if (!dst || !dst->window || !src || !src->has_text_area)
         return;
-    UiWindow *w = nullptr;
-    w = ui_of(mime_wl_keyboard_focus());
-    if (!w || !w->window)
-        w = find_window(g_text_area.window);
-    if (!w || !w->window)
-        return;
-    MimeRect host = host_part(&w->config);
-    Fit fit = window_fit(w);
-    int32_t left = w->config.rect.left + host.left, top = w->config.rect.top + host.top;
-    MimeRect r = g_text_area.screen;
+    MimeRect host = host_part(&dst->config);
+    Fit fit = window_fit(dst);
+    int32_t dx = dst == src ? -host.left : src->config.rect.left - (dst->config.rect.left + host.left);
+    int32_t dy = dst == src ? -host.top : src->config.rect.top - (dst->config.rect.top + host.top);
+    MimeRect r = src->text_area;
     /* the caret is an offset from the left of the area. */
-    int caret = (int)lround((g_text_area.cursor - r.left) * fit.scale);
-    mime_wl_window_text_area(w->window, (int)lround(fit.x + (r.left - left) * fit.scale) + caret,
-                             (int)lround(fit.y + (r.top - top) * fit.scale), 1,
+    int caret = (int)lround((src->text_cursor - r.left) * fit.scale);
+    mime_wl_window_text_area(dst->window, (int)lround(fit.x + (r.left + dx) * fit.scale) + caret,
+                             (int)lround(fit.y + (r.top + dy) * fit.scale), 1,
                              MIME_MAX(1, (int)lround((r.bottom - r.top) * fit.scale)));
 }
 
-/* the area is relative to the window it was made for, which may not be the one the keyboard is in. */
+static void apply_window_text_area(UiWindow *w)
+{
+    if (!w || !w->window)
+        return;
+    if (w->has_text_area) {
+        apply_text_area_to(w, w);
+        return;
+    }
+    UiWindow *src = g_text_area_window ? find_window(g_text_area_window) : nullptr;
+    if (src && src->has_text_area)
+        apply_text_area_to(w, src);
+}
+
+static void reapply_text_area(UiWindow *w)
+{
+    if (!w || !w->window)
+        return;
+    if (w->has_text_area) {
+        apply_text_area_to(w, w);
+        UiWindow *focus = ui_of(mime_wl_keyboard_focus());
+        if (focus && focus->window && focus != w && !focus->has_text_area && g_text_area_window == w->id)
+            apply_text_area_to(focus, w);
+    } else if (w == ui_of(mime_wl_keyboard_focus())) {
+        apply_window_text_area(w);
+    }
+}
+
 /* the scale of a buffer the compositor shows as is: whole, since a drag icon has no fractional scale. */
 int mime_ui_buffer_scale(void)
 {
@@ -365,12 +381,14 @@ void mime_ui_set_text_area(uint32_t id, MimeRect r, int32_t cursor)
     UiWindow *w = find_window(id);
     if (!w || !w->window)
         return;
-    g_text_area.window = id;
-    g_text_area.screen = (MimeRect){r.left + w->config.rect.left, r.top + w->config.rect.top,
-                                    r.right + w->config.rect.left, r.bottom + w->config.rect.top};
-    g_text_area.cursor = cursor + w->config.rect.left;
-    g_text_area.valid = true;
-    apply_text_area();
+    w->text_area = r;
+    w->text_cursor = cursor;
+    w->has_text_area = true;
+    g_text_area_window = id;
+    UiWindow *focus = ui_of(mime_wl_keyboard_focus());
+    if (focus && focus->window && focus != w)
+        apply_text_area_to(focus, w);
+    apply_text_area_to(w, w);
 }
 
 void mime_ui_clear_composition(uint32_t id)
@@ -1736,6 +1754,9 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
         w->shown = false;
         w->fullscreen = false;
     }
+    bool moved = w->configured && (w->config.rect.left != cfg->rect.left || w->config.rect.top != cfg->rect.top ||
+                                   host_part(&w->config).left != host_part(cfg).left ||
+                                   host_part(&w->config).top != host_part(cfg).top);
     bool size_changed = !w->configured || w->config.dpi != cfg->dpi || w->config.surface_dpi != cfg->surface_dpi || host_part(&w->config).right - host_part(&w->config).left !=
                                                   host_part(cfg).right - host_part(cfg).left ||
                         host_part(&w->config).bottom - host_part(&w->config).top !=
@@ -1876,7 +1897,8 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
         set_maximized(w, true);
     else if (!maximize && w->maximized && !w->popup && !fullscreen)
         set_maximized(w, false);
-    if (fullscreen != w->fullscreen && !w->popup) {
+    bool fs_changed = fullscreen != w->fullscreen && !w->popup;
+    if (fs_changed) {
         w->fullscreen = fullscreen;
         w->fullscreen_ms = now_ms();
         if (fullscreen) {
@@ -1887,6 +1909,8 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
             mime_wl_window_fullscreen(w->window, false, 0);
         }
     }
+    if (fresh || size_changed || moved || fs_changed)
+        reapply_text_area(w);
     if (w->shown)
         draw(w);
 }
@@ -2098,6 +2122,8 @@ static void destroy_main(void *arg)
             g_windows[i].shown = false;
         }
     destroy_host_window(w);
+    if (g_text_area_window == w->id)
+        g_text_area_window = 0;
     pthread_mutex_lock(&w->lock);
     free(w->pixels);
     w->pixels = nullptr;
@@ -2682,9 +2708,19 @@ typedef struct MoveSize {
     uint32_t window, edge;
     uint64_t status;
     bool done;
+    _Atomic uint32_t refs;
     pthread_mutex_t lock;
     pthread_cond_t cond;
 } MoveSize;
+
+static void movesize_put(MoveSize *m)
+{
+    if (atomic_fetch_sub(&m->refs, 1) == 1) {
+        pthread_mutex_destroy(&m->lock);
+        pthread_cond_destroy(&m->cond);
+        free(m);
+    }
+}
 
 /* xdg_toplevel's resize edges for the guest's WMSZ_* ones. */
 static uint32_t xdg_edge(uint32_t edge)
@@ -2758,6 +2794,7 @@ static void movesize_main(void *arg)
     m->done = true;
     pthread_cond_signal(&m->cond);
     pthread_mutex_unlock(&m->lock);
+    movesize_put(m);
 }
 
 uint64_t mime_ui_window_movesize(uint32_t window, uint32_t edge)
@@ -2769,9 +2806,14 @@ uint64_t mime_ui_window_movesize(uint32_t window, uint32_t edge)
         return MIME_HC_STATUS_UNSUPPORTED;
     m->window = window;
     m->edge = edge;
+    atomic_init(&m->refs, 2);
     pthread_mutex_init(&m->lock, nullptr);
     pthread_cond_init(&m->cond, nullptr);
-    on_main(movesize_main, m);
+    if (!mime_ui_call_main(movesize_main, m)) {
+        movesize_put(m);
+        movesize_put(m);
+        return MIME_HC_STATUS_UNSUPPORTED;
+    }
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += 2;
@@ -2781,22 +2823,28 @@ uint64_t mime_ui_window_movesize(uint32_t window, uint32_t edge)
     bool done = m->done;
     uint64_t status = m->status;
     pthread_mutex_unlock(&m->lock);
-    if (done) {
-        pthread_mutex_destroy(&m->lock);
-        pthread_cond_destroy(&m->cond);
-        free(m);
-    }
+    movesize_put(m);
     return done ? status : MIME_HC_STATUS_UNSUPPORTED;
 }
 
 typedef struct VkAttach {
     uint32_t id, source, order;
     MimeRect area;
-    MimeUiNative *native;
-    bool ok, done;
+    MimeUiNative native;
+    bool ok, done, abandoned;
+    _Atomic uint32_t refs;
     pthread_mutex_t lock;
     pthread_cond_t cond;
 } VkAttach;
+
+static void vk_attach_put(VkAttach *a)
+{
+    if (atomic_fetch_sub(&a->refs, 1) == 1) {
+        pthread_mutex_destroy(&a->lock);
+        pthread_cond_destroy(&a->cond);
+        free(a);
+    }
+}
 
 bool mime_ui_vk_layers(void)
 {
@@ -2806,39 +2854,56 @@ bool mime_ui_vk_layers(void)
 static void attach_main(void *arg)
 {
     VkAttach *a = arg;
-    pthread_mutex_lock(&g_windows_lock);
-    UiWindow *w = find_window(a->id);
-    if (w && w->window) {
-        *a->native = (MimeUiNative){0};
-        struct wl_surface *parent = mime_wl_window_surface(w->window);
-        VkLayer *layer = nullptr;
-        if (parent && mime_wl_subcompositor() &&
-            ((layer = find_layer(w, a->source)) || (layer = make_layer(w, parent, a->source, a->area, a->order)))) {
-            /* one that was about to go shows again with the first frame of its new presenter. */
-            pthread_mutex_lock(&w->lock);
-            if (layer->gone) {
-                layer->gone = false;
-                layer->framed = layer->covered = (LayerFrame){};
-                layer->framed_serial = 0;
-                layer->dest[0] = layer->dest[1] = 0;
+    pthread_mutex_lock(&a->lock);
+    bool abandoned = a->abandoned;
+    pthread_mutex_unlock(&a->lock);
+    if (!abandoned) {
+        pthread_mutex_lock(&g_windows_lock);
+        UiWindow *w = find_window(a->id);
+        if (w && w->window) {
+            a->native = (MimeUiNative){0};
+            struct wl_surface *parent = mime_wl_window_surface(w->window);
+            VkLayer *layer = nullptr;
+            if (parent && mime_wl_subcompositor() &&
+                ((layer = find_layer(w, a->source)) || (layer = make_layer(w, parent, a->source, a->area, a->order)))) {
+                /* one that was about to go shows again with the first frame of its new presenter. */
+                pthread_mutex_lock(&w->lock);
+                if (layer->gone) {
+                    layer->gone = false;
+                    layer->framed = layer->covered = (LayerFrame){};
+                    layer->framed_serial = 0;
+                    layer->dest[0] = layer->dest[1] = 0;
+                }
+                pthread_mutex_unlock(&w->lock);
+                layer->users++;
+                a->native.display = mime_wl_display();
+                a->native.surface = layer->surface;
+                a->native.subsurface = true;
+                a->ok = true;
             }
-            pthread_mutex_unlock(&w->lock);
-            layer->users++;
-            a->native->display = mime_wl_display();
-            a->native->surface = layer->surface;
-            a->native->subsurface = true;
-            a->ok = true;
+            if (a->ok) {
+                w->vk = true;
+                update_pixel_size(w);
+            }
         }
-        if (a->ok) {
-            w->vk = true;
-            update_pixel_size(w);
-        }
+        pthread_mutex_unlock(&g_windows_lock);
     }
-    pthread_mutex_unlock(&g_windows_lock);
     pthread_mutex_lock(&a->lock);
     a->done = true;
+    bool late = a->abandoned && a->ok;
     pthread_cond_signal(&a->cond);
     pthread_mutex_unlock(&a->lock);
+    if (late) {
+        pthread_mutex_lock(&g_windows_lock);
+        UiWindow *w = find_window(a->id);
+        if (w) {
+            VkLayer *layer = find_layer(w, a->source);
+            if (layer && layer->users > 0)
+                layer->users--;
+        }
+        pthread_mutex_unlock(&g_windows_lock);
+    }
+    vk_attach_put(a);
 }
 
 bool mime_ui_vk_attach(uint32_t id, uint32_t source, MimeRect area, uint32_t order, MimeUiNative *native)
@@ -2848,11 +2913,15 @@ bool mime_ui_vk_attach(uint32_t id, uint32_t source, MimeRect area, uint32_t ord
     VkAttach *a = calloc(1, sizeof(*a));
     if (!a)
         return false;
-    *a = (VkAttach){.id = id, .source = source, .order = order, .area = area, .native = native};
+    *a = (VkAttach){.id = id, .source = source, .order = order, .area = area};
+    atomic_init(&a->refs, 2);
     pthread_mutex_init(&a->lock, nullptr);
     pthread_cond_init(&a->cond, nullptr);
-    on_main(attach_main, a);
-    /* a main loop that stopped leaves the call queued: the request then fails and leaks. */
+    if (!mime_ui_call_main(attach_main, a)) {
+        vk_attach_put(a);
+        vk_attach_put(a);
+        return false;
+    }
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += 5;
@@ -2860,12 +2929,12 @@ bool mime_ui_vk_attach(uint32_t id, uint32_t source, MimeRect area, uint32_t ord
     while (!a->done && pthread_cond_timedwait(&a->cond, &a->lock, &ts) == 0)
         ;
     bool done = a->done, ok = a->ok;
+    if (done && ok && native)
+        *native = a->native;
+    if (!done)
+        a->abandoned = true;
     pthread_mutex_unlock(&a->lock);
-    if (done) {
-        pthread_mutex_destroy(&a->lock);
-        pthread_cond_destroy(&a->cond);
-        free(a);
-    }
+    vk_attach_put(a);
     return done && ok;
 }
 
@@ -3609,7 +3678,7 @@ static void on_focus(MimeWlWindow *window, bool gained)
     emit(&ev);
     /* the input method of the window that has the keyboard needs to know where text is entered. */
     if (gained)
-        apply_text_area();
+        apply_window_text_area(w);
 }
 
 static void on_close(MimeWlWindow *window)
@@ -3649,6 +3718,7 @@ static void on_fullscreen(UiWindow *w, bool enter)
     if (w->popup || w->fullscreen == enter || now_ms() - w->fullscreen_ms <= 500)
         return;
     w->fullscreen = enter;
+    reapply_text_area(w);
     MimeInputEvent ev = {.type = MIME_INPUT_WINDOW_FULLSCREEN, .window_id = w->id, .flags = enter};
     MimeRect rect = {0, 0, 0, 0};
     if (enter) {
@@ -3713,8 +3783,10 @@ static void on_resized(MimeWlWindow *window, bool sized)
     if (!w)
         return;
     update_pixel_size(w);
-    if (sized)
+    if (sized) {
         report_size(w);
+        reapply_text_area(w);
+    }
     if (w->shown)
         draw(w);
 }

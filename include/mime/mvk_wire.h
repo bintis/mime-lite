@@ -18,6 +18,7 @@ void *(memcpy)(void *dst, const void *src, size_t n);
 void *(memset)(void *dst, int c, size_t n);
 size_t strlen(const char *s);
 #else
+#include <stdlib.h>
 #include <string.h>
 #endif
 
@@ -163,13 +164,20 @@ typedef struct MvkEncoder {
     int (*grow)(struct MvkEncoder *e, size_t n);
 } MvkEncoder;
 
+typedef struct MvkOverflowBlock {
+    struct MvkOverflowBlock *next;
+    uint64_t pad; /* keep data 16-byte aligned. */
+    uint8_t data[];
+} MvkOverflowBlock;
+
 typedef struct MvkDecoder {
     const uint8_t *start, *p, *end;
     int error;
     void *owner;
-    /* arena for decoded pointed data, reset after each call. */
+    /* arena for decoded pointed data, reset after each call; overflow blocks chain off the heap. */
     uint8_t *arena;
     size_t arena_used, arena_size;
+    MvkOverflowBlock *overflow;
 } MvkDecoder;
 
 /* fixed sizes inline even where the runtime is built without builtins. */
@@ -299,7 +307,8 @@ static inline double mvk_bits_f64(uint64_t v)
 static inline const void *mvk_take(MvkDecoder *d, size_t n, size_t a)
 {
     size_t pad = (size_t)(-(uintptr_t)(d->p - d->start)) & (a - 1);
-    if ((size_t)(d->end - d->p) < pad + n) {
+    size_t avail = (size_t)(d->end - d->p);
+    if (avail < pad || avail - pad < n) {
         d->error = 1;
         d->p = d->end;
         return nullptr;
@@ -352,21 +361,56 @@ static inline void mvk_get_bytes(MvkDecoder *d, void *out, size_t n)
         memset(out, 0, n);
 }
 
+static inline void mvk_decoder_reset(MvkDecoder *d)
+{
+    if (!d)
+        return;
+#ifndef _WIN32
+    MvkOverflowBlock *b = d->overflow;
+    while (b) {
+        MvkOverflowBlock *next = b->next;
+        free(b);
+        b = next;
+    }
+#endif
+    d->overflow = nullptr;
+    d->arena_used = 0;
+    d->error = 0;
+}
+
+static inline void mvk_decoder_destroy(MvkDecoder *d)
+{
+    mvk_decoder_reset(d);
+}
+
 static inline void *mvk_alloc(MvkDecoder *d, size_t n)
 {
+    if (n > SIZE_MAX - 15 - sizeof(MvkOverflowBlock)) {
+        d->error = 1;
+        return nullptr;
+    }
     n = (n + 15) & ~(size_t)15;
     if (!n)
         n = 16;
-    if (d->arena_size - d->arena_used < n) {
-        d->error = 1;
-        static uint8_t scratch[64] __attribute__((aligned(16)));
-        memset(scratch, 0, sizeof(scratch));
-        return n <= sizeof(scratch) ? scratch : nullptr;
+    if (d->arena && d->arena_used <= d->arena_size && d->arena_size - d->arena_used >= n) {
+        void *p = d->arena + d->arena_used;
+        d->arena_used += n;
+        memset(p, 0, n);
+        return p;
     }
-    void *p = d->arena + d->arena_used;
-    d->arena_used += n;
-    memset(p, 0, n);
-    return p;
+#ifndef _WIN32
+    MvkOverflowBlock *b = calloc(1, sizeof(MvkOverflowBlock) + n);
+    if (!b) {
+        d->error = 1;
+        return nullptr;
+    }
+    b->next = d->overflow;
+    d->overflow = b;
+    return b->data;
+#else
+    d->error = 1;
+    return nullptr;
+#endif
 }
 
 /* a string, pointing into the call itself. */

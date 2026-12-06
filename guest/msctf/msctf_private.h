@@ -143,6 +143,11 @@ void DocPushed(DOC *doc, BOOL first);
 void TmFireContext(TM *tm, CTX *ctx, BOOL push);
 HRESULT TmFireInitDocument(TM *tm, DOC *doc, BOOL init);
 DOC *TmDocumentForWindow(TM *tm, HWND hwnd);
+DOC *TmFocusField(TM *tm);
+BOOL TmFocusCleared(TM *tm);
+COMPARTMENTS *TmCompartments(TM *tm);
+ULONG TmAssocCount(TM *tm);
+HWND TmAssocAt(TM *tm, ULONG index, DOC **doc);
 
 /* doc.c */
 HRESULT DocCreate(TM *tm, DOC **out);
@@ -216,6 +221,9 @@ HRESULT CompartmentsGet(COMPARTMENTS *comps, REFGUID guid, ITfCompartment **out)
 HRESULT CompartmentsClear(COMPARTMENTS *comps, REFGUID guid);
 HRESULT CompartmentsEnum(COMPARTMENTS *comps, IEnumGUID **out);
 HRESULT GlobalCompartmentMgr(ITfCompartmentMgr **out);
+LONG CompartmentsGetInt(COMPARTMENTS *comps, REFGUID guid);
+LONG GlobalCompartmentGetInt(REFGUID guid);
+BOOL CompartmentsImeUsed(void);
 
 /* profile.c and category.c */
 HRESULT ProfilesCreate(REFIID riid, void **object);
@@ -230,6 +238,9 @@ HRESULT EnumGuidsCreate(const GUID *items, ULONG count, IEnumGUID **out);
 void ServiceThreadAttach(TM *tm);
 void ServiceThreadDetach(TM *tm);
 void ServiceDocumentChanged(TM *tm);
+void ServiceUpdateState(TM *tm);
+void ServiceUpdateWindow(TM *tm, HWND hwnd, DOC *doc);
+void ServiceResetState(void);
 void ServiceStoreNotify(CTX *ctx, BOOL layout);
 extern const CLSID g_ctf_service_clsid;
 extern HMODULE g_ctf_module;

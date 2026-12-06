@@ -231,9 +231,14 @@ static void from_host(const struct sockaddr *sa, MimeNetAddr *a)
     }
 }
 
-static MimeNetAddr *guest_addr(MimeVm *vm, uint64_t pa)
+static const MimeNetAddr *guest_addr_ro(MimeVm *vm, uint64_t pa)
 {
-    return pa ? mime_vm_phys(vm, pa, sizeof(MimeNetAddr)) : nullptr;
+    return pa ? mime_vm_phys_ro(vm, pa, sizeof(MimeNetAddr)) : nullptr;
+}
+
+static MimeNetAddr *guest_addr_rw(MimeVm *vm, uint64_t pa)
+{
+    return pa ? mime_vm_phys_rw(vm, pa, sizeof(MimeNetAddr)) : nullptr;
 }
 
 static bool loopback(const struct sockaddr_storage *ss)
@@ -453,14 +458,14 @@ static int host_flags(uint64_t flags)
 static uint64_t net_send(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, uint64_t flags, uint64_t addr_pa,
                          uint64_t *value)
 {
-    const void *data = len ? mime_vm_phys(vm, pa, len) : "";
+    const void *data = len ? mime_vm_phys_ro(vm, pa, (size_t)len) : "";
     if (!data)
         return MIME_HC_STATUS_INVALID;
     if (s->severed)
         return fail(value, 10053); /* WSAECONNABORTED */
     ssize_t n;
     if (addr_pa) {
-        const MimeNetAddr *a = guest_addr(vm, addr_pa);
+        const MimeNetAddr *a = guest_addr_ro(vm, addr_pa);
         struct sockaddr_storage ss;
         socklen_t sl;
         if (!a || !to_host(a, &ss, &sl))
@@ -532,13 +537,13 @@ static uint64_t net_recv(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t len, ui
                          uint64_t info_pa, uint64_t *value)
 {
     char dummy;
-    void *data = len ? mime_vm_phys(vm, pa, len) : &dummy;
+    void *data = len ? mime_vm_phys_rw(vm, pa, (size_t)len) : &dummy;
     if (!data)
         return MIME_HC_STATUS_INVALID;
     MimeNetAddr *a = nullptr;
-    if (addr_pa && !(a = guest_addr(vm, addr_pa)))
+    if (addr_pa && !(a = guest_addr_rw(vm, addr_pa)))
         return MIME_HC_STATUS_INVALID;
-    MimeNetRecvInfo *info = info_pa ? mime_vm_phys(vm, info_pa, sizeof(MimeNetRecvInfo)) : nullptr;
+    MimeNetRecvInfo *info = info_pa ? mime_vm_phys_rw(vm, info_pa, sizeof(MimeNetRecvInfo)) : nullptr;
     if (info_pa && !info)
         return MIME_HC_STATUS_INVALID;
     if (s->severed)
@@ -790,7 +795,7 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
 {
     if (count > NET_MAX_POLL)
         return MIME_HC_STATUS_INVALID;
-    MimeNetPoll *entries = count ? mime_vm_phys(vm, pa, count * sizeof(MimeNetPoll)) : nullptr;
+    MimeNetPoll *entries = count ? mime_vm_phys_array_rw(vm, pa, (size_t)count, sizeof(MimeNetPoll)) : nullptr;
     if (count && !entries)
         return MIME_HC_STATUS_INVALID;
     struct pollfd fds[NET_MAX_POLL];
@@ -871,7 +876,7 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
 
 static uint64_t net_events(MimeVm *vm, uint64_t pa, uint64_t max, uint64_t *value)
 {
-    uint32_t *out = max ? mime_vm_phys(vm, pa, max * sizeof(uint32_t)) : nullptr;
+    uint32_t *out = max ? mime_vm_phys_array_rw(vm, pa, (size_t)max, sizeof(uint32_t)) : nullptr;
     if (max && !out)
         return MIME_HC_STATUS_INVALID;
     uint64_t n = 0;
@@ -959,8 +964,10 @@ static void *resolve_thread(void *arg)
 
 static uint64_t net_resolve(MimeVm *vm, uint64_t pa, uint64_t len, uint64_t family, uint64_t *value)
 {
-    const char *name = len ? mime_vm_phys(vm, pa, len) : nullptr;
-    if (!name || len >= sizeof(((NetResolve *)0)->name))
+    if (!len || len >= sizeof(((NetResolve *)0)->name))
+        return MIME_HC_STATUS_INVALID;
+    const char *name = mime_vm_phys_ro(vm, pa, (size_t)len);
+    if (!name)
         return MIME_HC_STATUS_INVALID;
     if (!start(vm))
         return fail(value, 10050);
@@ -1006,7 +1013,7 @@ static uint64_t net_answer(MimeVm *vm, uint64_t id, uint64_t pa, uint64_t max, u
         status = fail(value, r->error);
     } else {
         uint64_t n = r->count < max ? r->count : max;
-        MimeNetAddr *out = n ? mime_vm_phys(vm, pa, n * sizeof(MimeNetAddr)) : nullptr;
+        MimeNetAddr *out = n ? mime_vm_phys_array_rw(vm, pa, (size_t)n, sizeof(MimeNetAddr)) : nullptr;
         if (n && !out) {
             status = MIME_HC_STATUS_INVALID;
         } else {
@@ -1040,7 +1047,7 @@ static uint8_t prefix_bits(const struct sockaddr *mask)
 
 static uint64_t net_interfaces(MimeVm *vm, uint64_t pa, uint64_t max, uint64_t *value)
 {
-    MimeNetInterface *out = max ? mime_vm_phys(vm, pa, max * sizeof(MimeNetInterface)) : nullptr;
+    MimeNetInterface *out = max ? mime_vm_phys_array_rw(vm, pa, (size_t)max, sizeof(MimeNetInterface)) : nullptr;
     if (max && !out)
         return MIME_HC_STATUS_INVALID;
     struct ifaddrs *list;
@@ -1220,9 +1227,11 @@ static uint16_t icmp_checksum(const uint8_t *p, size_t n)
  */
 static uint64_t net_echo(MimeVm *vm, uint64_t pa, uint64_t data_pa, uint64_t len, uint64_t *value)
 {
-    const MimeNetEcho *e = pa ? mime_vm_phys(vm, pa, sizeof(MimeNetEcho)) : nullptr;
-    const uint8_t *data = len ? mime_vm_phys(vm, data_pa, len) : (const uint8_t *)"";
-    if (!e || !data || len > 65535)
+    if (len > 65535)
+        return MIME_HC_STATUS_INVALID;
+    const MimeNetEcho *e = pa ? mime_vm_phys_ro(vm, pa, sizeof(MimeNetEcho)) : nullptr;
+    const uint8_t *data = len ? mime_vm_phys_ro(vm, data_pa, (size_t)len) : (const uint8_t *)"";
+    if (!e || !data)
         return MIME_HC_STATUS_INVALID;
     struct sockaddr_storage to, from;
     socklen_t to_len, from_len;
@@ -1333,8 +1342,8 @@ static void echo_control(struct msghdr *msg, MimeNetEchoReply *r, bool *icmp_err
 /* the answer of an echo: its reply, or an icmp error a router or the destination sent about it. */
 static uint64_t net_echo_reply(MimeVm *vm, NetSocket *s, uint64_t pa, uint64_t data_pa, uint64_t max, uint64_t *value)
 {
-    MimeNetEchoReply *r = pa ? mime_vm_phys(vm, pa, sizeof(MimeNetEchoReply)) : nullptr;
-    uint8_t *data = max ? mime_vm_phys(vm, data_pa, max) : nullptr;
+    MimeNetEchoReply *r = pa ? mime_vm_phys_rw(vm, pa, sizeof(MimeNetEchoReply)) : nullptr;
+    uint8_t *data = max ? mime_vm_phys_rw(vm, data_pa, (size_t)max) : nullptr;
     if (!r || (max && !data) || !s->echo)
         return MIME_HC_STATUS_INVALID;
     struct sockaddr_storage ss;
@@ -1471,7 +1480,7 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         close_socket(s);
         break;
     case MIME_HC_NET_BIND: {
-        const MimeNetAddr *a = guest_addr(vm, regs[2]);
+        const MimeNetAddr *a = guest_addr_ro(vm, regs[2]);
         struct sockaddr_storage ss;
         socklen_t sl;
         if (!a)
@@ -1491,7 +1500,7 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             s->listening = true;
         break;
     case MIME_HC_NET_CONNECT: {
-        const MimeNetAddr *a = guest_addr(vm, regs[2]);
+        const MimeNetAddr *a = guest_addr_ro(vm, regs[2]);
         struct sockaddr_storage ss;
         socklen_t sl;
         if (!a) {
@@ -1512,7 +1521,7 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         break;
     }
     case MIME_HC_NET_ACCEPT: {
-        MimeNetAddr *a = guest_addr(vm, regs[2]);
+        MimeNetAddr *a = guest_addr_rw(vm, regs[2]);
         struct sockaddr_storage ss;
         int fd;
         for (;;) {
@@ -1553,7 +1562,7 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         break;
     }
     case MIME_HC_NET_NAME: {
-        MimeNetAddr *a = guest_addr(vm, regs[3]);
+        MimeNetAddr *a = guest_addr_rw(vm, regs[3]);
         struct sockaddr_storage ss;
         socklen_t sl = sizeof(ss);
         memset(&ss, 0, sizeof(ss));

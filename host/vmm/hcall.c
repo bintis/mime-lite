@@ -8,6 +8,7 @@
 #include "../gpu/gpu.h"
 #include "../ui/ui.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,9 +22,11 @@ typedef struct LineBuffer {
 } LineBuffer;
 
 static LineBuffer g_guest_log;
+static pthread_mutex_t g_guest_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void guest_log(const char *text, size_t len)
 {
+    pthread_mutex_lock(&g_guest_log_lock);
     for (size_t i = 0; i < len; i++) {
         char c = text[i];
         if (c == '\n' || g_guest_log.len + 1 >= sizeof(g_guest_log.data)) {
@@ -36,6 +39,18 @@ static void guest_log(const char *text, size_t len)
         if (c != '\r')
             g_guest_log.data[g_guest_log.len++] = c;
     }
+    pthread_mutex_unlock(&g_guest_log_lock);
+}
+
+static void guest_log_flush(void)
+{
+    pthread_mutex_lock(&g_guest_log_lock);
+    if (g_guest_log.len) {
+        g_guest_log.data[g_guest_log.len] = 0;
+        mime_info("guest: %s", g_guest_log.data);
+        g_guest_log.len = 0;
+    }
+    pthread_mutex_unlock(&g_guest_log_lock);
 }
 
 static uint64_t filetime_now(void)
@@ -59,12 +74,13 @@ static uint64_t ctrl_recv(MimeVm *vm, uint64_t pa, uint64_t capacity, uint64_t *
         *length = node->size;
         return MIME_HC_STATUS_INVALID;
     }
-    void *dst = mime_vm_phys(vm, pa, node->size);
-    if (!dst) {
+    void *dst = node->size ? mime_vm_phys_rw(vm, pa, node->size) : nullptr;
+    if (node->size && !dst) {
         pthread_mutex_unlock(&vm->lock);
         return MIME_HC_STATUS_INVALID;
     }
-    memcpy(dst, node->data, node->size);
+    if (node->size)
+        memcpy(dst, node->data, node->size);
     vm->ctrl_head = node->next;
     if (!vm->ctrl_head)
         vm->ctrl_tail = nullptr;
@@ -81,7 +97,7 @@ static uint64_t input_recv(MimeVm *vm, uint64_t pa, uint64_t max, uint64_t *coun
     *count = 0;
     if (max == 0)
         return MIME_HC_STATUS_OK;
-    MimeInputEvent *dst = mime_vm_phys(vm, pa, max * sizeof(MimeInputEvent));
+    MimeInputEvent *dst = mime_vm_phys_array_rw(vm, pa, (size_t)max, sizeof(MimeInputEvent));
     if (!dst)
         return MIME_HC_STATUS_INVALID;
     pthread_mutex_lock(&vm->lock);
@@ -107,7 +123,7 @@ static uint64_t clip_set(MimeVm *vm, uint64_t pa, uint64_t len, uint64_t offset,
 {
     if (total > CLIP_MAX_BYTES || (total & 1) || offset > total || len > total - offset)
         return MIME_HC_STATUS_INVALID;
-    const void *src = len ? mime_vm_phys(vm, pa, len) : nullptr;
+    const void *src = len ? mime_vm_phys_ro(vm, pa, (size_t)len) : nullptr;
     if (len && !src)
         return MIME_HC_STATUS_INVALID;
     pthread_mutex_lock(&g_clip_lock);
@@ -139,7 +155,7 @@ static uint64_t clip_get(MimeVm *vm, uint64_t pa, uint64_t capacity, uint64_t of
         return MIME_HC_STATUS_INVALID;
     uint16_t *dst = nullptr;
     if (capacity) {
-        dst = mime_vm_phys(vm, pa, capacity);
+        dst = mime_vm_phys_rw(vm, pa, (size_t)capacity);
         if (!dst)
             return MIME_HC_STATUS_INVALID;
     }
@@ -155,7 +171,7 @@ static uint64_t clip_fetch(MimeVm *vm, uint64_t kind, uint64_t pa, uint64_t capa
     *total = 0;
     if (capacity > CLIP_CHUNK_MAX)
         return MIME_HC_STATUS_INVALID;
-    void *dst = capacity ? mime_vm_phys(vm, pa, capacity) : nullptr;
+    void *dst = capacity ? mime_vm_phys_rw(vm, pa, (size_t)capacity) : nullptr;
     if (capacity && !dst)
         return MIME_HC_STATUS_INVALID;
     return mime_ui_clipboard_fetch((uint32_t)kind, (uint32_t)generation, dst, capacity, offset, total);
@@ -166,7 +182,7 @@ static uint64_t clip_provide(MimeVm *vm, uint64_t request, uint64_t pa, uint64_t
 {
     if (length > CLIP_CHUNK_MAX)
         return MIME_HC_STATUS_INVALID;
-    const void *src = length ? mime_vm_phys(vm, pa, length) : nullptr;
+    const void *src = length ? mime_vm_phys_ro(vm, pa, (size_t)length) : nullptr;
     if (length && !src)
         return MIME_HC_STATUS_INVALID;
     return mime_ui_clipboard_provide((uint32_t)request, src, length, offset, total);
@@ -186,17 +202,18 @@ static uint64_t mem_report(MimeVm *vm, uint64_t pa, uint64_t count, uint64_t *re
     *released = 0;
     if (!count || count > MEM_REPORT_MAX)
         return MIME_HC_STATUS_INVALID;
-    const MimeReportRun *list = mime_vm_phys(vm, pa, count * sizeof(MimeReportRun));
+    const MimeReportRun *list = mime_vm_phys_array_ro(vm, pa, (size_t)count, sizeof(MimeReportRun));
     if (!list)
         return MIME_HC_STATUS_INVALID;
     MimeReportRun runs[MEM_REPORT_MAX];
     uint64_t n = 0;
     for (uint64_t i = 0; i < count; i++) {
-        uint64_t start = MIME_ALIGN_UP(list[i].pa, (uint64_t)MIME_HOST_PAGE);
-        uint64_t end = MIME_ALIGN_DOWN(list[i].pa + list[i].bytes, (uint64_t)MIME_HOST_PAGE);
-        if (list[i].pa < MIME_RAM_BASE || list[i].pa + list[i].bytes < list[i].pa ||
-            list[i].pa + list[i].bytes > MIME_RAM_BASE + vm->ram_size)
+        uint64_t run_end;
+        if (list[i].pa < MIME_RAM_BASE || __builtin_add_overflow(list[i].pa, list[i].bytes, &run_end) ||
+            run_end - MIME_RAM_BASE > vm->ram_size)
             return MIME_HC_STATUS_INVALID;
+        uint64_t start = MIME_ALIGN_UP(list[i].pa, (uint64_t)MIME_HOST_PAGE);
+        uint64_t end = MIME_ALIGN_DOWN(run_end, (uint64_t)MIME_HOST_PAGE);
         if (end > start)
             runs[n++] = (MimeReportRun){start, end - start};
     }
@@ -223,7 +240,9 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
 
     switch (nr) {
     case MIME_HC_LOG: {
-        const char *text = mime_vm_phys(vm, regs[1], regs[2]);
+        if (!regs[2])
+            break;
+        const char *text = mime_vm_phys_ro(vm, regs[1], (size_t)regs[2]);
         if (text)
             guest_log(text, (size_t)regs[2]);
         else
@@ -231,16 +250,16 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_PANIC: {
-        const char *text = mime_vm_phys(vm, regs[1], regs[2]);
-        if (g_guest_log.len)
-            guest_log("\n", 1);
-        mime_error("guest kernel panic: %.*s", text ? (int)regs[2] : 7, text ? text : "unknown");
+        const char *text = regs[2] ? mime_vm_phys_ro(vm, regs[1], (size_t)regs[2]) : nullptr;
+        int panic_len = text ? (int)(regs[2] > 4096 ? 4096 : regs[2]) : 7;
+        guest_log_flush();
+        mime_error("guest kernel panic: %.*s", panic_len, text ? text : "unknown");
         mime_daemon_guest_halted(vm, 2);
         mime_vm_request_stop(vm, 2);
         break;
     }
     case MIME_HC_BOOT_STATUS:
-        mime_vm_boot_status(vm, regs[1], regs[3] ? mime_vm_phys(vm, regs[2], regs[3]) : nullptr, regs[3]);
+        mime_vm_boot_status(vm, regs[1], regs[3] ? mime_vm_phys_ro(vm, regs[2], (size_t)regs[3]) : nullptr, regs[3]);
         break;
     case MIME_HC_HALT:
         /* a machine that powers off on its own booted well. */
@@ -257,8 +276,8 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         status = ctrl_recv(vm, regs[1], regs[2], &value);
         break;
     case MIME_HC_CTRL_SEND: {
-        const MimeCtrlHeader *msg = mime_vm_phys(vm, regs[1], regs[2]);
-        if (!msg || regs[2] < sizeof(MimeCtrlHeader) || msg->size > regs[2]) {
+        const MimeCtrlHeader *msg = regs[2] >= sizeof(MimeCtrlHeader) ? mime_vm_phys_ro(vm, regs[1], (size_t)regs[2]) : nullptr;
+        if (!msg || msg->size > regs[2]) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
@@ -273,7 +292,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_LOCK_WAIT: {
         /* a guest processor waits for the kernel lock without taking a host core from the owner. */
-        uint32_t *word = mime_vm_phys(vm, regs[1], 4);
+        uint32_t *word = mime_vm_phys_rw(vm, regs[1], 4);
         if (!word) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -284,13 +303,13 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_LOCK_WAKE: {
-        uint32_t *word = mime_vm_phys(vm, regs[1], 4);
+        uint32_t *word = mime_vm_phys_rw(vm, regs[1], 4);
         if (word)
             mime_host_wake_word(word);
         break;
     }
     case MIME_HC_WORD_WAIT: {
-        uint32_t *word = mime_vm_phys(vm, regs[1], 4);
+        uint32_t *word = mime_vm_phys_rw(vm, regs[1], 4);
         if (!word) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -300,7 +319,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_WORD_WAKE: {
-        uint32_t *word = mime_vm_phys(vm, regs[1], 4);
+        uint32_t *word = mime_vm_phys_rw(vm, regs[1], 4);
         if (word)
             mime_host_wake_word_one(word);
         break;
@@ -346,12 +365,16 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_MEM_DISCARD: {
         /* whole host pages only; the guest reads zeros until it writes them again. */
-        uint64_t start = MIME_ALIGN_UP(regs[1], (uint64_t)MIME_HOST_PAGE);
-        uint64_t end = MIME_ALIGN_DOWN(regs[1] + regs[2], (uint64_t)MIME_HOST_PAGE);
-        if (regs[1] < MIME_RAM_BASE || regs[1] + regs[2] > MIME_RAM_BASE + vm->ram_size || regs[1] + regs[2] < regs[1])
+        uint64_t range_end;
+        if (regs[1] < MIME_RAM_BASE || __builtin_add_overflow(regs[1], regs[2], &range_end) ||
+            range_end - MIME_RAM_BASE > vm->ram_size) {
             status = MIME_HC_STATUS_INVALID;
-        else if (end > start)
-            mime_vm_discard(vm, start, end - start);
+        } else {
+            uint64_t start = MIME_ALIGN_UP(regs[1], (uint64_t)MIME_HOST_PAGE);
+            uint64_t end = MIME_ALIGN_DOWN(range_end, (uint64_t)MIME_HOST_PAGE);
+            if (end > start)
+                mime_vm_discard(vm, start, end - start);
+        }
         break;
     }
     case MIME_HC_MEM_REPORT:
@@ -360,12 +383,15 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
     case MIME_HC_MEM_GRANT:
         value = mime_memory_grant(vm, regs[1]);
         break;
-    case MIME_HC_MEM_ADVISE:
-        if (regs[1] < MIME_RAM_BASE || regs[1] + regs[2] > MIME_RAM_BASE + vm->ram_size || regs[1] + regs[2] < regs[1])
+    case MIME_HC_MEM_ADVISE: {
+        uint64_t range_end;
+        if (regs[1] < MIME_RAM_BASE || __builtin_add_overflow(regs[1], regs[2], &range_end) ||
+            range_end - MIME_RAM_BASE > vm->ram_size)
             status = MIME_HC_STATUS_INVALID;
         else
             mime_vm_advise(vm, regs[1], regs[2], (uint32_t)regs[3]);
         break;
+    }
     case MIME_HC_WIN_CREATE:
         mime_ui_window_create((uint32_t)regs[1]);
         break;
@@ -373,7 +399,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         mime_ui_window_destroy((uint32_t)regs[1]);
         break;
     case MIME_HC_WIN_CONFIG: {
-        const MimeWinConfig *cfg = mime_vm_phys(vm, regs[1], sizeof(MimeWinConfig));
+        const MimeWinConfig *cfg = mime_vm_phys_ro(vm, regs[1], sizeof(MimeWinConfig));
         if (cfg)
             mime_ui_window_config(cfg);
         else
@@ -381,12 +407,12 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_WIN_PRESENT: {
-        const MimeWinPresent *p = mime_vm_phys(vm, regs[1], sizeof(MimeWinPresent));
-        if (!p || p->width > 16384 || p->height > 16384 || p->stride < p->width * 4) {
+        const MimeWinPresent *p = mime_vm_phys_ro(vm, regs[1], sizeof(MimeWinPresent));
+        if (!p || !p->width || !p->height || p->width > 16384 || p->height > 16384 || p->stride < p->width * 4) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        const void *pixels = mime_vm_phys(vm, p->surface_phys, (uint64_t)p->stride * p->height);
+        const void *pixels = mime_vm_phys_array_ro(vm, p->surface_phys, p->height, p->stride);
         if (!pixels) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -395,13 +421,13 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_WIN_READBACK: {
-        MimeWinReadback *r = mime_vm_phys(vm, regs[1], sizeof(MimeWinReadback));
+        MimeWinReadback *r = mime_vm_phys_rw(vm, regs[1], sizeof(MimeWinReadback));
         if (!r || r->capacity_width > 16384 || r->capacity_height > 16384 ||
             (r->pixels_phys && r->stride < r->capacity_width * 4)) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        void *pixels = r->pixels_phys ? mime_vm_phys(vm, r->pixels_phys, (uint64_t)r->stride * r->capacity_height)
+        void *pixels = r->pixels_phys ? mime_vm_phys_array_rw(vm, r->pixels_phys, r->capacity_height, r->stride)
                                       : nullptr;
         if (r->pixels_phys && !pixels) {
             status = MIME_HC_STATUS_INVALID;
@@ -412,7 +438,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_WIN_LAYER: {
-        const MimeWinLayer *layer = mime_vm_phys(vm, regs[1], sizeof(MimeWinLayer));
+        const MimeWinLayer *layer = mime_vm_phys_ro(vm, regs[1], sizeof(MimeWinLayer));
         if (!layer) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -421,13 +447,15 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_WIN_ICON: {
-        const MimeWinIcon *icon = mime_vm_phys(vm, regs[1], sizeof(MimeWinIcon));
+        const MimeWinIcon *icon = mime_vm_phys_ro(vm, regs[1], sizeof(MimeWinIcon));
         if (!icon || icon->width > 1024 || icon->height > 1024 || icon->stride < icon->width * 4 ||
             icon->stride > 4096) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        const void *pixels = mime_vm_phys(vm, icon->pixels_phys, (uint64_t)icon->stride * icon->height);
+        const void *pixels = (icon->width && icon->height)
+                                 ? mime_vm_phys_array_ro(vm, icon->pixels_phys, icon->height, icon->stride)
+                                 : nullptr;
         if (icon->width && icon->height && !pixels) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -439,13 +467,13 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         mime_ui_set_cursor((uint32_t)regs[1]);
         break;
     case MIME_HC_WIN_CURSOR_IMAGE: {
-        const MimeCursorImage *image = mime_vm_phys(vm, regs[1], sizeof(*image));
+        const MimeCursorImage *image = mime_vm_phys_ro(vm, regs[1], sizeof(*image));
         if (!image || !image->width || !image->height || image->width > 512 || image->height > 512 ||
             image->stride < image->width * 4) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        const void *pixels = mime_vm_phys(vm, image->pixels_phys, (uint64_t)image->stride * image->height);
+        const void *pixels = mime_vm_phys_array_ro(vm, image->pixels_phys, image->height, image->stride);
         if (!pixels) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -458,7 +486,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         mime_ui_pad_rumble((uint32_t)regs[1], (uint16_t)regs[2], (uint16_t)regs[3]);
         break;
     case MIME_HC_GAMMA: {
-        const uint16_t *ramp = regs[1] ? mime_vm_phys(vm, regs[1], 3 * 256 * sizeof(uint16_t)) : nullptr;
+        const uint16_t *ramp = regs[1] ? mime_vm_phys_array_ro(vm, regs[1], 3 * 256, sizeof(uint16_t)) : nullptr;
         if (regs[1] && !ramp) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -494,7 +522,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_DND_FETCH: {
         uint64_t capacity = regs[4];
-        void *dst = capacity && capacity <= CLIP_CHUNK_MAX ? mime_vm_phys(vm, regs[3], capacity) : nullptr;
+        void *dst = capacity && capacity <= CLIP_CHUNK_MAX ? mime_vm_phys_rw(vm, regs[3], (size_t)capacity) : nullptr;
         if (capacity > CLIP_CHUNK_MAX || (capacity && !dst)) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -512,7 +540,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         if (regs[4]) {
             icon = icon_bytes >= sizeof(MimeDragIcon) &&
                            icon_bytes <= sizeof(MimeDragIcon) + (uint64_t)MIME_DRAG_ICON_MAX * MIME_DRAG_ICON_MAX * 4
-                       ? mime_vm_phys(vm, regs[4], icon_bytes)
+                       ? mime_vm_phys_ro(vm, regs[4], (size_t)icon_bytes)
                        : nullptr;
             if (!icon) {
                 status = MIME_HC_STATUS_INVALID;
@@ -526,7 +554,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         status = mime_ui_dnd_stop((uint32_t)regs[1]);
         break;
     case MIME_HC_IME_TEXT: {
-        uint16_t *dst = regs[2] && regs[2] <= CLIP_CHUNK_MAX ? mime_vm_phys(vm, regs[1], regs[2]) : nullptr;
+        uint16_t *dst = regs[2] && regs[2] <= CLIP_CHUNK_MAX ? mime_vm_phys_rw(vm, regs[1], (size_t)regs[2]) : nullptr;
         if (regs[2] && !dst) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -543,7 +571,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         status = mime_ui_ime_control((uint32_t)regs[1], (uint32_t)regs[2], &value);
         break;
     case MIME_HC_TRAY: {
-        const MimeTrayCommand *command = regs[2] >= sizeof(MimeTrayCommand) ? mime_vm_phys(vm, regs[1], sizeof(*command)) : nullptr;
+        const MimeTrayCommand *command = regs[2] >= sizeof(MimeTrayCommand) ? mime_vm_phys_ro(vm, regs[1], sizeof(*command)) : nullptr;
         status = command ? mime_ui_tray(command) : MIME_HC_STATUS_INVALID;
         break;
     }
@@ -552,7 +580,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         if (largest < sizeof(MimeShellProtocols))
             largest = sizeof(MimeShellProtocols);
         void *command = regs[2] >= sizeof(uint32_t) && regs[2] <= largest
-                            ? mime_vm_phys(vm, regs[1], regs[2])
+                            ? mime_vm_phys_rw(vm, regs[1], (size_t)regs[2])
                             : nullptr;
         status = command ? mime_ui_shell(command, (size_t)regs[2], &value) : MIME_HC_STATUS_INVALID;
         break;
@@ -562,7 +590,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_MONITORS: {
         uint64_t capacity = regs[2] < MIME_MAX_MONITORS ? regs[2] : MIME_MAX_MONITORS;
-        MimeMonitor *dst = capacity ? mime_vm_phys(vm, regs[1], capacity * sizeof(MimeMonitor)) : nullptr;
+        MimeMonitor *dst = capacity ? mime_vm_phys_array_rw(vm, regs[1], (size_t)capacity, sizeof(MimeMonitor)) : nullptr;
         if (!dst) {
             status = MIME_HC_STATUS_INVALID;
             break;
@@ -637,8 +665,8 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
                 status = MIME_HC_STATUS_INVALID;
                 break;
             }
-            const uint8_t *in = mime_vm_phys(vm, in_pa, (size_t)in_len);
-            uint8_t *out = mime_vm_phys(vm, out_pa, (size_t)out_cap);
+            const uint8_t *in = mime_vm_phys_ro(vm, in_pa, (size_t)in_len);
+            uint8_t *out = mime_vm_phys_rw(vm, out_pa, (size_t)out_cap);
             if (!in || !out) {
                 status = MIME_HC_STATUS_INVALID;
                 break;
@@ -646,8 +674,24 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
             uint8_t cmd_copy[4096], rsp[4096];
             memcpy(cmd_copy, in, (size_t)in_len);
             pthread_mutex_lock(&vm->tpm_lock);
-            ssize_t w = write(vm->tpm_fd, cmd_copy, (size_t)in_len);
-            ssize_t r = (w == (ssize_t)in_len) ? read(vm->tpm_fd, rsp, sizeof(rsp)) : -1;
+            size_t woff = 0;
+            while (woff < (size_t)in_len) {
+                ssize_t w = write(vm->tpm_fd, cmd_copy + woff, (size_t)in_len - woff);
+                if (w < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    break;
+                }
+                if (w == 0)
+                    break;
+                woff += (size_t)w;
+            }
+            ssize_t r = -1;
+            if (woff == (size_t)in_len) {
+                do {
+                    r = read(vm->tpm_fd, rsp, sizeof(rsp));
+                } while (r < 0 && errno == EINTR);
+            }
             pthread_mutex_unlock(&vm->tpm_lock);
             if (r < 10) {
                 status = MIME_HC_STATUS_IO_ERROR;

@@ -56,7 +56,7 @@
 enum {
     SLOT_RAM = 0,
     SLOT_ROM = 1,
-    SLOT_FIRST_WINDOW = 2,
+    SLOT_WINDOW = MIME_KVM_SLOT_WINDOW,
 };
 
 static int g_vcpu_mmap_size;
@@ -65,7 +65,9 @@ static uint32_t g_cpuid_room;
 static bool g_intel;
 static bool g_xapic;
 static bool g_mwaitx;
-static volatile bool g_dump_requested;
+static uint64_t g_active_vcpus;
+static uint64_t g_dump_mask;
+static int g_prefault_fd = -1;
 
 void mime_host_volume_label(char *out, size_t size)
 {
@@ -156,19 +158,6 @@ static bool set_slot(MimeVm *vm, uint32_t slot, uint64_t ipa, uint64_t size, voi
         return false;
     }
     return true;
-}
-
-uint32_t mime_kvm_alloc_slot(MimeVm *vm)
-{
-    if (vm->free_slot_count)
-        return vm->free_slots[--vm->free_slot_count];
-    return vm->next_slot++;
-}
-
-void mime_kvm_free_slot(MimeVm *vm, uint32_t slot)
-{
-    if (vm->free_slot_count < MIME_VMM_MAX_WINDOWS)
-        vm->free_slots[vm->free_slot_count++] = slot;
 }
 
 bool mime_kvm_set_slot(MimeVm *vm, uint32_t slot, uint64_t ipa, uint64_t size, void *host, bool readonly)
@@ -397,7 +386,10 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     vm->ram_size = ram_size;
     vm->vcpu_count = host_cpu_count();
     vm->kvm_fd = vm->vm_fd = vm->irq_fd = -1;
-    vm->next_slot = SLOT_FIRST_WINDOW;
+    for (uint32_t i = 0; i < MIME_VMM_MAX_VCPUS; i++)
+        vm->vcpus[i].fd = -1;
+    __atomic_store_n(&g_active_vcpus, 0ull, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_dump_mask, 0ull, __ATOMIC_RELEASE);
     pthread_mutex_init(&vm->lock, nullptr);
     pthread_cond_init(&vm->vcpu_cond, nullptr);
     pthread_mutex_init(&vm->fs_lock, nullptr);
@@ -500,6 +492,11 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
         mime_error("cannot map the system files");
         return false;
     }
+    /* pre-register the single 256 GiB file-window memslot once so file opens never exhaust KVM memslots. */
+    if (!mime_window_init(vm)) {
+        mime_error("cannot reserve the file window address space");
+        return false;
+    }
     if (!create_irq(vm))
         return false;
 
@@ -566,8 +563,14 @@ void mime_vm_destroy(MimeVm *vm)
     for (uint32_t i = 0; i < vm->vcpu_count; i++) {
         if (vm->vcpus[i].run)
             munmap(vm->vcpus[i].run, (size_t)g_vcpu_mmap_size);
-        if (vm->vcpus[i].fd > 0)
+        if (vm->vcpus[i].fd >= 0) {
             close(vm->vcpus[i].fd);
+            vm->vcpus[i].fd = -1;
+        }
+    }
+    if (g_prefault_fd >= 0) {
+        close(g_prefault_fd);
+        g_prefault_fd = -1;
     }
     if (vm->irq_fd >= 0)
         close(vm->irq_fd);
@@ -575,6 +578,10 @@ void mime_vm_destroy(MimeVm *vm)
         close(vm->vm_fd);
     if (vm->kvm_fd >= 0)
         close(vm->kvm_fd);
+    if (vm->window_host) {
+        munmap(vm->window_host, MIME_WINDOW_SIZE);
+        vm->window_host = nullptr;
+    }
     if (vm->ram)
         munmap(vm->ram, vm->ram_size);
     mime_pci_destroy(vm);
@@ -646,9 +653,12 @@ bool mime_wake_wait(MimeWake *wake, uint32_t milliseconds)
 
 void mime_vcpu_request_dump(MimeVm *vm)
 {
-    g_dump_requested = true;
-    for (uint32_t i = 0; i < vm->vcpu_count; i++)
-        mime_vcpu_kick(&vm->vcpus[i]);
+    uint64_t active = __atomic_load_n(&g_active_vcpus, __ATOMIC_ACQUIRE);
+    __atomic_fetch_or(&g_dump_mask, active, __ATOMIC_RELEASE);
+    for (uint32_t i = 0; i < vm->vcpu_count; i++) {
+        if (active & (1ull << i))
+            mime_vcpu_kick(&vm->vcpus[i]);
+    }
 }
 
 static void set_segment(struct kvm_segment *s, uint16_t selector, uint8_t type, bool code)
@@ -848,16 +858,16 @@ static void *vcpu_main(void *arg)
     else
         set_entry_regs(vcpu, vcpu->start_pc, vcpu->start_x0, vcpu->start_sp);
 
+    uint64_t vcpu_bit = 1ull << vcpu->index;
+    __atomic_fetch_or(&g_active_vcpus, vcpu_bit, __ATOMIC_RELEASE);
+
     while (!vm->stopping) {
         int r = ioctl(vcpu->fd, KVM_RUN, 0);
         if (r != 0) {
             if (errno == EINTR || errno == EAGAIN) {
                 __atomic_store_n(&vcpu->run->immediate_exit, 0, __ATOMIC_SEQ_CST);
-                if (g_dump_requested) {
+                if (__atomic_fetch_and(&g_dump_mask, ~vcpu_bit, __ATOMIC_ACQ_REL) & vcpu_bit)
                     dump_state(vcpu, "state dump requested");
-                    if (vcpu->index + 1 == vm->vcpu_count)
-                        g_dump_requested = false;
-                }
                 continue;
             }
             if (errno == EFAULT && vcpu->run->exit_reason == KVM_EXIT_MEMORY_FAULT) {
@@ -919,6 +929,8 @@ static void *vcpu_main(void *arg)
             break;
         }
     }
+    __atomic_fetch_and(&g_active_vcpus, ~vcpu_bit, __ATOMIC_RELEASE);
+    __atomic_fetch_and(&g_dump_mask, ~vcpu_bit, __ATOMIC_RELEASE);
     return nullptr;
 }
 
@@ -955,8 +967,6 @@ bool mime_vcpu_start(MimeVcpu *vcpu)
  * avoids first-read exits and page-cache lookups, 3 to 4 microseconds per page; Helium startup reads 30 thousand
  * such pages.
  */
-static int g_prefault_fd = -1;
-
 void mime_kvm_prefault_open(MimeVm *vm)
 {
     if (ioctl(vm->vm_fd, KVM_CHECK_EXTENSION, KVM_CAP_PRE_FAULT_MEMORY) <= 0)
@@ -997,7 +1007,7 @@ static bool guest_translate(MimeVm *vm, uint64_t cr3, uint64_t va, uint64_t *pa)
     uint64_t table = cr3 & 0x000FFFFFFFFFF000ull;
     for (int level = 0; level < 4; level++) {
         int shift = 39 - 9 * level;
-        uint64_t *t = mime_vm_phys(vm, table, 4096);
+        const uint64_t *t = mime_vm_phys_ro(vm, table, 4096);
         if (!t)
             return false;
         uint64_t e = t[(va >> shift) & 0x1FF];
@@ -1018,7 +1028,7 @@ static bool guest_read64(MimeVm *vm, uint64_t cr3, uint64_t va, uint64_t *value)
     uint64_t pa;
     if ((va & 7) || !guest_translate(vm, cr3, va, &pa))
         return false;
-    uint64_t *p = mime_vm_phys(vm, pa, 8);
+    const uint64_t *p = mime_vm_phys_ro(vm, pa, 8);
     if (!p)
         return false;
     *value = *p;

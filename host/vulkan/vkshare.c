@@ -13,6 +13,7 @@
 #include <vulkan/vulkan_metal.h>
 #endif
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <sys/resource.h>
@@ -68,6 +69,29 @@ void mime_vk_share_free(uint64_t id)
             free(s);
             break;
         }
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+void mvk_share_free_all(void)
+{
+    pthread_mutex_lock(&g_lock);
+    Share *s = g_shares;
+    g_shares = nullptr;
+    while (s) {
+        Share *next = s->next;
+        if (s->memory_fd >= 0)
+            close(s->memory_fd);
+        if (s->semaphore_fd >= 0)
+            close(s->semaphore_fd);
+#ifdef __APPLE__
+        if (s->memory_object)
+            CFRelease(s->memory_object);
+        if (s->semaphore_object)
+            CFRelease(s->semaphore_object);
+#endif
+        free(s);
+        s = next;
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -291,20 +315,24 @@ static void raise_limit(void)
     }
 }
 
-/* keeps one descriptor of each kind under the id. */
+/* keeps one descriptor of each kind under the id; takes ownership of fd on all paths. */
 static VkResult keep(uint64_t id, int fd, bool memory)
 {
-    raise_limit();
+    if (fd < 0)
+        return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     pthread_mutex_lock(&g_lock);
+    raise_limit();
     Share *s = find(id, true);
     VkResult result = VK_SUCCESS;
     int *slot = s ? (memory ? &s->memory_fd : &s->semaphore_fd) : nullptr;
-    if (!slot)
-        result = VK_ERROR_OUT_OF_HOST_MEMORY;
-    else if (*slot >= 0)
+    if (!slot) {
         close(fd);
-    else
+        result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    } else if (*slot >= 0) {
+        close(fd);
+    } else {
         *slot = fd;
+    }
     pthread_mutex_unlock(&g_lock);
     return result;
 }
@@ -315,8 +343,9 @@ static int take(uint64_t id, bool memory)
     int fd = -1;
     pthread_mutex_lock(&g_lock);
     Share *s = find(id, false);
-    if (s)
-        fd = dup(memory ? s->memory_fd : s->semaphore_fd);
+    int src = s ? (memory ? s->memory_fd : s->semaphore_fd) : -1;
+    if (src >= 0)
+        fd = fcntl(src, F_DUPFD_CLOEXEC, 0);
     pthread_mutex_unlock(&g_lock);
     return fd;
 }
@@ -376,20 +405,26 @@ void mvk_share_import_memory(MvkCall *call)
         if (fd < 0) {
             result = VK_ERROR_INVALID_EXTERNAL_HANDLE;
         } else {
-            VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr,
-                                                       (VkImage)mvk_lookup(c, image_id), VK_NULL_HANDLE};
-            VkImportMemoryFdInfoKHR import = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
-                                              image_id ? &dedicated : nullptr,
-                                              VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, fd};
-            VkMemoryAllocateInfo info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &import, size, type};
-            VkDeviceMemory memory = VK_NULL_HANDLE;
-            result = c->fn.vkAllocateMemory(c->device, &info, nullptr, &memory);
-            if (result == VK_SUCCESS) {
-                mvk_bind(c, memory_id, (uint64_t)memory);
-                mvk_track(c, (uint64_t)memory, MVK_KIND_VkDeviceMemory);
-            } else {
-                /* the descriptor belongs to the driver only after a successful import. */
+            VkImage dedicated_image = image_id ? (VkImage)mvk_lookup(c, image_id) : VK_NULL_HANDLE;
+            if (image_id && !dedicated_image) {
                 close(fd);
+                result = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+            } else {
+                VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr,
+                                                           dedicated_image, VK_NULL_HANDLE};
+                VkImportMemoryFdInfoKHR import = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+                                                  image_id ? &dedicated : nullptr,
+                                                  VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, fd};
+                VkMemoryAllocateInfo info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &import, size, type};
+                VkDeviceMemory memory = VK_NULL_HANDLE;
+                result = c->fn.vkAllocateMemory(c->device, &info, nullptr, &memory);
+                if (result == VK_SUCCESS) {
+                    mvk_bind(c, memory_id, (uint64_t)memory);
+                    mvk_track(c, (uint64_t)memory, MVK_KIND_VkDeviceMemory);
+                } else {
+                    /* the descriptor belongs to the driver only after a successful import. */
+                    close(fd);
+                }
             }
         }
     }

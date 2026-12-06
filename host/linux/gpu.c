@@ -3469,6 +3469,10 @@ static bool xfb_counters_ready(Channel *c)
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, (uint32_t)t};
     if (t < 0 || g_vk.fn.vkAllocateMemory(g_vk.device, &ai, nullptr, &c->xfb.counters_memory) != VK_SUCCESS ||
         g_vk.fn.vkBindBufferMemory(g_vk.device, c->xfb.counters, c->xfb.counters_memory, 0) != VK_SUCCESS) {
+        if (c->xfb.counters_memory) {
+            g_vk.fn.vkFreeMemory(g_vk.device, c->xfb.counters_memory, nullptr);
+            c->xfb.counters_memory = VK_NULL_HANDLE;
+        }
         g_vk.fn.vkDestroyBuffer(g_vk.device, c->xfb.counters, nullptr);
         c->xfb.counters = VK_NULL_HANDLE;
         return false;
@@ -4092,7 +4096,7 @@ static void *channel_main(void *arg)
 
 static bool add_block(Channel *c, uint32_t index, uint64_t pa, uint64_t size)
 {
-    uint8_t *base = mime_vm_phys(c->vm, pa, size);
+    uint8_t *base = mime_vm_phys_rw(c->vm, pa, (size_t)size);
     if (!base || index >= MIME_GPU_MAX_BLOCKS || c->blocks[index] || ((uintptr_t)base % g_vk.import_alignment) ||
         (size % g_vk.import_alignment))
         return false;
@@ -4195,7 +4199,7 @@ uint64_t mime_gpu_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *channel
     pthread_once(&once, init_device);
     if (!g_ok || size != MIME_GPU_CHANNEL_SIZE)
         return MIME_HC_STATUS_UNSUPPORTED;
-    uint8_t *base = mime_vm_phys(vm, pa, size);
+    uint8_t *base = mime_vm_phys_rw(vm, pa, (size_t)size);
     if (!base)
         return MIME_HC_STATUS_INVALID;
     Channel *c = calloc(1, sizeof(Channel));
@@ -4252,6 +4256,8 @@ uint64_t mime_gpu_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *channel
     pthread_mutex_unlock(&g_lock);
     if (!ok || !c->id) {
         mime_warn("gpu: cannot open a channel");
+        if (c->uniforms_map && c->uniforms_mem.memory)
+            g_vk.fn.vkUnmapMemory(g_vk.device, c->uniforms_mem.memory);
         if (c->uniforms)
             g_vk.fn.vkDestroyBuffer(g_vk.device, c->uniforms, nullptr);
         release_alloc(&c->uniforms_mem);
@@ -4263,6 +4269,11 @@ uint64_t mime_gpu_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *channel
             g_vk.fn.vkDestroyBuffer(g_vk.device, c->blocks[0], nullptr);
             g_vk.fn.vkFreeMemory(g_vk.device, c->block_memory[0], nullptr);
         }
+        pthread_mutex_destroy(&c->lock);
+        pthread_cond_destroy(&c->cond);
+        pthread_mutex_destroy(&c->retire_lock);
+        pthread_cond_destroy(&c->retire_cond);
+        pthread_mutex_destroy(&c->query_lock);
         free(c);
         return MIME_HC_STATUS_NO_MEMORY;
     }
@@ -4344,14 +4355,43 @@ void mime_gpu_close(uint64_t channel)
         g_vk.fn.vkDestroyPipelineLayout(g_vk.device, c->clear_layout, nullptr);
     for (uint32_t i = 0; i < c->garbage_count; i++)
         destroy_garbage(&c->garbage[i]);
-    for (int i = 0; i < MAX_BATCHES; i++)
+    for (int i = 0; i < MAX_BATCHES; i++) {
         for (uint32_t k = 0; k < c->batches[i].pool_count; k++)
             g_vk.fn.vkDestroyDescriptorPool(g_vk.device, c->batches[i].pools[k], nullptr);
+        if (c->batches[i].cmd) {
+            g_vk.fn.vkFreeCommandBuffers(g_vk.device, c->pool, 1, &c->batches[i].cmd);
+            c->batches[i].cmd = VK_NULL_HANDLE;
+        }
+    }
     for (uint32_t i = 0; i < c->spare_count; i++)
         g_vk.fn.vkDestroyDescriptorPool(g_vk.device, c->spare_pools[i], nullptr);
-    g_vk.fn.vkDestroyCommandPool(g_vk.device, c->pool, nullptr);
-    g_vk.fn.vkDestroySemaphore(g_vk.device, c->timeline, nullptr);
-    g_vk.fn.vkDestroyBuffer(g_vk.device, c->uniforms, nullptr);
+    if (c->pool)
+        g_vk.fn.vkDestroyCommandPool(g_vk.device, c->pool, nullptr);
+    for (int i = 0; i < 3; i++) {
+        if (c->query_pool[i])
+            g_vk.fn.vkDestroyQueryPool(g_vk.device, c->query_pool[i], nullptr);
+        free(c->query_free[i]);
+    }
+    for (uint32_t i = 0; i < c->queries_cap; i++)
+        free(c->queries[i].slots);
+    free(c->queries);
+    for (uint32_t i = 0; i < c->query_done_count; i++)
+        free(c->query_done[i].slots);
+    free(c->query_done);
+    if (c->xfb.counters)
+        g_vk.fn.vkDestroyBuffer(g_vk.device, c->xfb.counters, nullptr);
+    if (c->xfb.counters_memory)
+        g_vk.fn.vkFreeMemory(g_vk.device, c->xfb.counters_memory, nullptr);
+    for (int x = 0; x < MIME_SHADER_EXTRAS; x++)
+        free(c->stages.extra[x]);
+    free(c->stages.feedback);
+    free(c->stages.fragment);
+    if (c->timeline)
+        g_vk.fn.vkDestroySemaphore(g_vk.device, c->timeline, nullptr);
+    if (c->uniforms_map && c->uniforms_mem.memory)
+        g_vk.fn.vkUnmapMemory(g_vk.device, c->uniforms_mem.memory);
+    if (c->uniforms)
+        g_vk.fn.vkDestroyBuffer(g_vk.device, c->uniforms, nullptr);
     release_alloc(&c->uniforms_mem);
     for (int i = 0; i < MIME_GPU_MAX_BLOCKS; i++) {
         if (c->blocks[i]) {
@@ -4371,6 +4411,7 @@ void mime_gpu_close(uint64_t channel)
     pthread_cond_destroy(&c->cond);
     pthread_mutex_destroy(&c->retire_lock);
     pthread_cond_destroy(&c->retire_cond);
+    pthread_mutex_destroy(&c->query_lock);
     free(c);
 
     bool any_channel = false;

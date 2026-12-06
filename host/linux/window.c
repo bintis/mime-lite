@@ -19,15 +19,12 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 bool mime_kvm_prefault(MimeVm *vm, uint64_t gpa, uint64_t size);
-uint32_t mime_kvm_alloc_slot(MimeVm *vm);
 bool mime_kvm_set_slot(MimeVm *vm, uint32_t slot, uint64_t ipa, uint64_t size, void *host, bool readonly);
-
-/* the range gets its memory slots in steps of this size, as windows are placed that far. */
-#define WINDOW_CHUNK (2ull << 30)
 
 /* ------------------------------------------------------------------ files the host shortens. */
 
@@ -48,8 +45,10 @@ static struct {
     int inotify, wake;
     bool started;
     uint8_t *base; /* the window range in this process, for the signal handler. */
+    uint32_t bus_lock;
     uint32_t bus_tail;
-    uint64_t bus_page[BUS_RING]; /* offsets of replaced pages in the range, plus one. */
+    uint64_t bus_page[BUS_RING];  /* offsets of faulted pages in the range, plus one. */
+    uint8_t bus_result[BUS_RING]; /* 0 = pending, 1 = replaced, 2 = rejected. */
     uint32_t bus_head;
 } g_lost = {.lock = PTHREAD_MUTEX_INITIALIZER, .acked = PTHREAD_COND_INITIALIZER, .inotify = -1, .wake = -1};
 
@@ -131,7 +130,7 @@ static void cancel_lost(uint64_t id)
 /* the guest asks for the next range and says which one it dealt with. */
 uint64_t mime_window_lost(MimeVm *vm, uint64_t pa)
 {
-    MimeWindowLost *io = mime_vm_phys(vm, pa, sizeof(*io));
+    MimeWindowLost *io = mime_vm_phys_rw(vm, pa, sizeof(*io));
     if (!io)
         return MIME_HC_STATUS_INVALID;
     pthread_mutex_lock(&g_lost.lock);
@@ -191,27 +190,41 @@ static void *lost_main(void *arg)
             continue;
         if (fds[1].revents & POLLIN) {
             uint64_t count;
-            if (read(g_lost.wake, &count, sizeof(count)) < 0)
+            if (read(g_lost.wake, &count, sizeof(count)) < 0 && errno != EAGAIN)
                 continue;
+            struct {
+                uint64_t id, ipa;
+            } notify[BUS_RING];
+            uint32_t notify_count = 0;
             for (;;) {
-                uint32_t head = g_lost.bus_head;
-                if (head == __atomic_load_n(&g_lost.bus_tail, __ATOMIC_ACQUIRE))
+                uint32_t head = __atomic_load_n(&g_lost.bus_head, __ATOMIC_RELAXED);
+                uint32_t tail = __atomic_load_n(&g_lost.bus_tail, __ATOMIC_ACQUIRE);
+                if (head == tail)
                     break;
-                uint64_t page = __atomic_load_n(&g_lost.bus_page[head % BUS_RING], __ATOMIC_ACQUIRE);
-                if (!page)
-                    break;
-                __atomic_store_n(&g_lost.bus_page[head % BUS_RING], 0, __ATOMIC_RELEASE);
-                g_lost.bus_head++;
-                uint64_t ipa = MIME_WINDOW_BASE + (page - 1), id = 0;
-                pthread_mutex_lock(WINDOW_LOCK_OF(vm));
-                MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
-                if (w)
-                    id = w->id;
-                pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
-                /* the window is already gone; no notification is needed. */
-                if (id)
-                    publish_lost(vm, id, ipa, WINDOW_PAGE);
+                uint32_t slot = head % BUS_RING;
+                uint64_t page = __atomic_load_n(&g_lost.bus_page[slot], __ATOMIC_RELAXED);
+                __atomic_store_n(&g_lost.bus_page[slot], 0, __ATOMIC_RELAXED);
+                uint64_t ipa = page ? MIME_WINDOW_BASE + (page - 1) : 0;
+                uint64_t id = 0;
+                bool replaced = false;
+                if (page) {
+                    pthread_mutex_lock(WINDOW_LOCK_OF(vm));
+                    MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
+                    if (w) {
+                        id = w->id;
+                        replaced = mmap(vm->window_host + (ipa - MIME_WINDOW_BASE), WINDOW_PAGE,
+                                        PROT_READ | PROT_WRITE,
+                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != MAP_FAILED;
+                    }
+                    pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
+                }
+                __atomic_store_n(&g_lost.bus_result[slot], replaced ? 1u : 2u, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_lost.bus_head, head + 1, __ATOMIC_RELEASE);
+                if (id && notify_count < BUS_RING)
+                    notify[notify_count++] = (typeof(notify[0])){id, ipa};
             }
+            for (uint32_t i = 0; i < notify_count; i++)
+                publish_lost(vm, notify[i].id, notify[i].ipa, WINDOW_PAGE);
         }
         if (fds[0].revents & POLLIN) {
             char buffer[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
@@ -244,67 +257,112 @@ static void *lost_main(void *arg)
 
 static void start_watching(MimeVm *vm)
 {
-    if (g_lost.started)
+    if (__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE))
         return;
     g_lost.vm = vm;
-    g_lost.inotify = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
-    g_lost.wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (g_lost.inotify < 0 || g_lost.wake < 0) {
+    int inotify_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    int wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (inotify_fd < 0 || wake_fd < 0) {
+        if (inotify_fd >= 0)
+            close(inotify_fd);
+        if (wake_fd >= 0)
+            close(wake_fd);
         mime_warn("cannot watch the files of windows: %s", strerror(errno));
         return;
     }
+    g_lost.inotify = inotify_fd;
+    g_lost.wake = wake_fd;
     pthread_t thread;
-    if (pthread_create(&thread, nullptr, lost_main, vm) != 0)
+    if (pthread_create(&thread, nullptr, lost_main, vm) != 0) {
+        close(inotify_fd);
+        close(wake_fd);
+        g_lost.inotify = -1;
+        g_lost.wake = -1;
         return;
+    }
     pthread_detach(thread);
-    g_lost.started = true;
+    __atomic_store_n(&g_lost.started, true, __ATOMIC_RELEASE);
 }
 
 /*
- * SIGBUS handler: replace the page with zeros so the thread can resume, then wake the watcher to notify the
- * guest.
+ * async-signal-safe SIGBUS handler: never calls mmap or non-async-signal-safe functions. records the faulted
+ * page before release-incrementing bus_tail, wakes the watcher via eventfd, and waits for it to replace the
+ * page with zeros so the faulting instruction can safely resume.
  */
 bool mime_window_bus_fault(void *address)
 {
-    uint8_t *base = g_lost.base;
-    if (!base || (uint8_t *)address < base || (uint8_t *)address >= base + MIME_WINDOW_SIZE)
+    int saved_errno = errno;
+    uint8_t *base = __atomic_load_n(&g_lost.base, __ATOMIC_ACQUIRE);
+    if (!base || (uint8_t *)address < base || (uint8_t *)address >= base + MIME_WINDOW_SIZE) {
+        errno = saved_errno;
         return false;
-    uint8_t *page = (uint8_t *)((uintptr_t)address & ~(uintptr_t)(WINDOW_PAGE - 1));
-    if (mmap(page, WINDOW_PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) ==
-        MAP_FAILED)
-        return false;
-    if (g_lost.wake >= 0) {
-        uint32_t at = __atomic_fetch_add(&g_lost.bus_tail, 1, __ATOMIC_ACQ_REL);
-        __atomic_store_n(&g_lost.bus_page[at % BUS_RING], (uint64_t)(page - base) + 1, __ATOMIC_RELEASE);
-        uint64_t one = 1;
-        if (write(g_lost.wake, &one, sizeof(one)) < 0)
-            return true;
     }
-    return true;
+    if (!__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE) || g_lost.wake < 0) {
+        errno = saved_errno;
+        return false;
+    }
+    uint64_t offset = (uint64_t)((uint8_t *)address - base) & ~(uint64_t)(WINDOW_PAGE - 1);
+    while (__atomic_exchange_n(&g_lost.bus_lock, 1u, __ATOMIC_ACQUIRE)) {
+#if defined(__x86_64__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        __asm__ volatile("yield");
+#endif
+    }
+    uint32_t tail = __atomic_load_n(&g_lost.bus_tail, __ATOMIC_RELAXED);
+    uint32_t head = __atomic_load_n(&g_lost.bus_head, __ATOMIC_ACQUIRE);
+    if (tail - head >= BUS_RING) {
+        __atomic_store_n(&g_lost.bus_lock, 0u, __ATOMIC_RELEASE);
+        errno = saved_errno;
+        return false;
+    }
+    uint32_t slot = tail % BUS_RING;
+    __atomic_store_n(&g_lost.bus_result[slot], 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_lost.bus_page[slot], offset + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_lost.bus_tail, tail + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_lost.bus_lock, 0u, __ATOMIC_RELEASE);
+
+    uint64_t one = 1;
+    ssize_t w;
+    do {
+        w = write(g_lost.wake, &one, sizeof(one));
+    } while (w < 0 && errno == EINTR);
+
+    uint8_t res = 0;
+    for (int spin = 0; spin < 2000; spin++) {
+        res = __atomic_load_n(&g_lost.bus_result[slot], __ATOMIC_ACQUIRE);
+        if (res != 0)
+            break;
+        if (spin < 500) {
+#if defined(__x86_64__)
+            __builtin_ia32_pause();
+#elif defined(__aarch64__)
+            __asm__ volatile("yield");
+#endif
+        } else {
+            struct timeval tv = {.tv_sec = 0, .tv_usec = 1000};
+            select(0, nullptr, nullptr, nullptr, &tv);
+        }
+    }
+    errno = saved_errno;
+    return res == 1;
 }
 
-static bool reserve(MimeVm *vm)
+/* pre-registers the entire 256 GiB window VA reservation as a single KVM memslot once at VM init. */
+bool mime_window_init(MimeVm *vm)
 {
     if (vm->window_host)
         return true;
     void *host = mmap(nullptr, MIME_WINDOW_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (host == MAP_FAILED)
         return false;
+    madvise(host, MIME_WINDOW_SIZE, MADV_DONTDUMP);
+    if (!mime_kvm_set_slot(vm, MIME_KVM_SLOT_WINDOW, MIME_WINDOW_BASE, MIME_WINDOW_SIZE, host, false)) {
+        munmap(host, MIME_WINDOW_SIZE);
+        return false;
+    }
     vm->window_host = host;
     __atomic_store_n(&g_lost.base, host, __ATOMIC_RELEASE);
-    return true;
-}
-
-/* adds memory slots for each chunk up to `end` bytes. */
-static bool register_to(MimeVm *vm, uint64_t end)
-{
-    while (vm->window_registered < end) {
-        uint64_t at = vm->window_registered;
-        /* slots allow writes; host mappings and guest page tables enforce access restrictions. */
-        if (!mime_kvm_set_slot(vm, mime_kvm_alloc_slot(vm), MIME_WINDOW_BASE + at, WINDOW_CHUNK, vm->window_host + at, false))
-            return false;
-        vm->window_registered += WINDOW_CHUNK;
-    }
     return true;
 }
 
@@ -320,21 +378,21 @@ uint64_t mime_window_map(MimeVm *vm, int file, bool writable, uint64_t *ipa_out)
     struct stat st;
     if (fstat(file, &st) != 0 || st.st_size <= 0)
         return MIME_HC_STATUS_INVALID;
-    if (vm->window_count == MIME_VMM_MAX_WINDOWS || !reserve(vm))
+    if (vm->window_count == MIME_VMM_MAX_WINDOWS || !mime_window_init(vm))
         return MIME_HC_STATUS_NO_MEMORY;
     /* whole pages: the bytes of the last one past the end of the file read as zeros. */
     uint64_t size = MIME_ALIGN_UP((uint64_t)st.st_size, (uint64_t)MIME_PAGE_SIZE);
+    if (size == 0 || size > MIME_WINDOW_SIZE)
+        return MIME_HC_STATUS_NO_MEMORY;
     uint64_t ipa = MIME_WINDOW_BASE;
     uint32_t at = 0;
     for (; at < vm->window_count; at++) {
-        if (ipa + size <= vm->windows[at].ipa)
+        if (ipa <= vm->windows[at].ipa && vm->windows[at].ipa - ipa >= size)
             break;
         ipa = vm->windows[at].ipa + MIME_ALIGN_UP(vm->windows[at].size, (uint64_t)MIME_WINDOW_ALIGN);
     }
-    if (ipa + size > MIME_WINDOW_BASE + MIME_WINDOW_SIZE)
-        return MIME_HC_STATUS_NO_MEMORY;
-    uint64_t end = MIME_ALIGN_UP(ipa + size - MIME_WINDOW_BASE, WINDOW_CHUNK);
-    if (!register_to(vm, end))
+    if (ipa < MIME_WINDOW_BASE || ipa > MIME_WINDOW_BASE + MIME_WINDOW_SIZE ||
+        size > MIME_WINDOW_BASE + MIME_WINDOW_SIZE - ipa)
         return MIME_HC_STATUS_NO_MEMORY;
     void *host = mmap(vm->window_host + (ipa - MIME_WINDOW_BASE), size, writable ? PROT_READ | PROT_WRITE : PROT_READ,
                       MAP_SHARED | MAP_FIXED, file, 0);
@@ -342,9 +400,9 @@ uint64_t mime_window_map(MimeVm *vm, int file, bool writable, uint64_t *ipa_out)
         return errno == ENOMEM ? MIME_HC_STATUS_NO_MEMORY : errno == EACCES ? MIME_HC_STATUS_ACCESS_DENIED : MIME_HC_STATUS_IO_ERROR;
     memmove(&vm->windows[at + 1], &vm->windows[at], (vm->window_count - at) * sizeof(MimeFileWindow));
     static uint64_t next_id;
-    vm->windows[at] = (MimeFileWindow){ipa, size, ++next_id, -1, -1, size};
+    vm->windows[at] = (MimeFileWindow){.ipa = ipa, .size = size, .id = ++next_id, .fd = -1, .watch = -1, .lost_from = size, .writable = writable};
     start_watching(vm);
-    if (g_lost.started) {
+    if (__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE)) {
         /* the pages of a file that is shortened must not be touched unannounced, so it is watched from now on. */
         int fd = dup(file);
         if (fd >= 0) {

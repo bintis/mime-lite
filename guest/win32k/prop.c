@@ -37,6 +37,9 @@ HANDLE PropGetData(WND *w, ATOM atom)
 /* DWM properties stored by dwmapi affect the host window. */
 static void prop_changed(WND *w, ATOM atom)
 {
+    ATOM imm = AtomFind(L"ImmContext");
+    if (imm && atom == imm)
+        ImeFocusChanged();
     if (!WndIsTopLevel(w))
         return;
     if (atom == PropAtom(L"DwmCorner") || atom == PropAtom(L"DwmDarkMode") ||

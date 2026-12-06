@@ -186,6 +186,7 @@ static struct {
     int repeat_rate, repeat_delay;
     uint32_t repeat_key;
     uint64_t repeat_due;
+    uint64_t down_keys[8]; /* evdev key codes 0..511 currently pressed in the guest. */
     uint32_t serial, focus_serial;
     bool no_minimize; /* the compositor said what it can do with a window, and minimizing is not of it. */
 
@@ -193,6 +194,7 @@ static struct {
     MimeWlWindow *text_focus;
     bool text_off; /* the guest's focus window takes no input method text. */
     bool has_preedit;
+    bool in_text_commit; /* inside zwp_text_input_v3 commit_string callback. */
 
     struct wl_surface *cursor_surface;
     struct wp_viewport *cursor_viewport;
@@ -1259,8 +1261,11 @@ void mime_wl_window_destroy(MimeWlWindow *w)
             o->parent = nullptr;
     if (g.pointer_focus == w)
         g.pointer_focus = nullptr;
-    if (g.keyboard_focus == w)
+    if (g.keyboard_focus == w) {
+        memset(g.down_keys, 0, sizeof(g.down_keys));
+        g.repeat_due = 0;
         g.keyboard_focus = nullptr;
+    }
     if (g.text_focus == w)
         g.text_focus = nullptr;
     if (w->locked)
@@ -1480,6 +1485,22 @@ void mime_wl_window_icon(MimeWlWindow *w, const uint8_t *pixels, int width, int 
 
 /* ------------------------------------------------------------------ text input. */
 
+/* synthesizes key-up events for all held evdev keys so enabling IME or losing focus never leaves keys stuck. */
+static void release_held_keys(MimeWlWindow *w)
+{
+    g.repeat_due = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        uint64_t bits = g.down_keys[i];
+        g.down_keys[i] = 0;
+        while (bits) {
+            uint32_t bit = (uint32_t)__builtin_ctzll(bits);
+            bits &= bits - 1;
+            if (w && g.h.key && window_alive(w))
+                g.h.key(w, i * 64 + bit, false, false);
+        }
+    }
+}
+
 static void text_enable(void)
 {
     MimeWlWindow *w = g.text_focus;
@@ -1530,11 +1551,21 @@ static void text_preedit(void *data, struct zwp_text_input_v3 *text, const char 
     g.h.editing(w, string, start, length);
 }
 
+bool mime_wl_in_text_commit(void);
+
+bool mime_wl_in_text_commit(void)
+{
+    return g.in_text_commit;
+}
+
 static void text_commit(void *data, struct zwp_text_input_v3 *text, const char *string)
 {
     MimeWlWindow *w = g.text_focus ? g.text_focus : g.keyboard_focus;
-    if (w && string && string[0] && g.h.text)
+    if (w && string && string[0] && g.h.text) {
+        g.in_text_commit = true;
         g.h.text(w, string);
+        g.in_text_commit = false;
+    }
 }
 
 static void text_delete(void *data, struct zwp_text_input_v3 *text, uint32_t before, uint32_t after)
@@ -1572,6 +1603,8 @@ void mime_wl_window_text_area(MimeWlWindow *w, int x, int y, int width, int heig
     w->area[1] = y;
     w->area[2] = width;
     w->area[3] = height;
+    if (g.text_off)
+        return;
     if (g.text_input && g.text_focus == w) {
         zwp_text_input_v3_set_cursor_rectangle(g.text_input, x, y, width, height);
         zwp_text_input_v3_commit(g.text_input);
@@ -1587,6 +1620,8 @@ void mime_wl_text_wanted(bool on)
     if (g.text_off == !on)
         return;
     g.text_off = !on;
+    if (on)
+        release_held_keys(g.keyboard_focus);
     if (!g.text_input || !g.text_focus)
         return;
     if (on) {
@@ -2031,11 +2066,11 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface)
 {
     MimeWlWindow *w = g.keyboard_focus;
+    release_held_keys(w);
     g.keyboard_focus = nullptr;
-    g.repeat_due = 0;
     if (g.compose)
         xkb_compose_state_reset(g.compose);
-    if (w && g.h.focus)
+    if (w && window_alive(w) && g.h.focus)
         g.h.focus(w, false);
 }
 
@@ -2103,8 +2138,15 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
     if (!w)
         return;
     uint32_t typed;
-    if (g.h.key && typed_key(key, &typed))
+    if (g.h.key && typed_key(key, &typed)) {
+        if (typed < 512) {
+            if (down)
+                g.down_keys[typed >> 6] |= (uint64_t)1 << (typed & 63);
+            else
+                g.down_keys[typed >> 6] &= ~((uint64_t)1 << (typed & 63));
+        }
         g.h.key(w, typed, down, repeat);
+    }
     if (!window_alive(w) || g.keyboard_focus != w)
         return;
     if (down) {

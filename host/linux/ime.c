@@ -1,13 +1,15 @@
 /*
  * the editing events of the compositor become MIME_INPUT_IME composition events; text waits in a queue because events cannot hold it.
  * empty preedit followed by text means commit; without text it means cancellation, so empty preedit is deferred
- * until the next event. text without composition becomes MIME_INPUT_CHAR.
+ * until the next event. zwp_text_input_v3 commit_string always becomes MIME_IME_COMMIT; wl_keyboard text without composition becomes MIME_INPUT_CHAR.
  */
 #include "ui_internal.h"
 #include "wayland.h"
 
 #include <stdlib.h>
 #include <string.h>
+
+bool mime_wl_in_text_commit(void);
 
 typedef struct Text {
     struct Text *next;
@@ -117,15 +119,16 @@ void mime_ime_editing(uint32_t window, const char *text, int start, int length)
     emit_ime(MIME_IME_PREEDIT, begin, end);
 }
 
-/* handles committed text; returns true if it ends a composition, otherwise the caller emits characters. */
+/* handles committed text; returns true if handled as an IME commit, otherwise the caller emits characters. */
 bool mime_ime_commit(uint32_t window, const char *text)
 {
-    if (!g_composing)
+    bool direct = mime_wl_in_text_commit();
+    if (!g_composing && !direct)
         return false;
     size_t max = strlen(text) + 1;
     uint16_t *units = malloc(max * sizeof(uint16_t));
     if (!units)
-        return false;
+        return direct;
     size_t n = mime_utf8_to_utf16(units, max, text);
     queue_text(units, n);
     free(units);

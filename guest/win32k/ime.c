@@ -66,12 +66,18 @@ static BOOLEAN available(void)
     return g_ime.Available;
 }
 
-/* the focus window of the foreground thread. */
+/* the focus window of the foreground window's tree, matching foreign_focus_thread in input.c. */
 static WND *target_window(void)
 {
     if (!InputForeground || !InputForeground->Thread)
         return nullptr;
     W32THREAD *t = InputForeground->Thread;
+    W32THREAD *owner = InputFocusOwner;
+    if (owner && owner != t && !owner->Destroying) {
+        WND *focus = WndLookup(owner->Focus);
+        if (focus && focus->Thread == owner && WndTopLevel(focus) == InputForeground)
+            return focus;
+    }
     WND *w = WndLookup(t->Focus);
     return w ? w : WndLookup(t->Active);
 }
@@ -144,9 +150,26 @@ static void set_preedit(ULONG length, LONG begin, LONG end)
     g_ime.DeltaStart = old < length ? old : length;
 }
 
-/* a window that ImmAssociateContext gave no context does not take part. */
+/* whether the window takes no input method text, via TSF state, ImmDisableIME, or a NULL ImmContext. */
 static BOOLEAN ime_disabled(WND *w)
 {
+    W32THREAD *t = w->Thread;
+    if (t && t->TsfKeyboardDisabled)
+        return TRUE;
+    for (WND *p = w; p && p != WndDesktop(); p = p->Parent) {
+        if (p->TsfState == MIME_TSF_DISABLED)
+            return TRUE;
+        if (p->TsfState == MIME_TSF_ACTIVE)
+            return FALSE;
+    }
+    if (t) {
+        if (t->TsfState == MIME_TSF_DISABLED)
+            return TRUE;
+        if (t->TsfState == MIME_TSF_ACTIVE)
+            return FALSE;
+        if (t->ImeDisabled || (t->Process && t->Process->ImeDisabled))
+            return TRUE;
+    }
     ATOM atom = AtomFind(L"ImmContext");
     return atom && PropGetData(w, atom) == (HANDLE)1;
 }
@@ -221,10 +244,15 @@ void ImeHostEvent(const MimeInputEvent *ev)
     }
 }
 
+static void report_state(void);
+
 void ImeWindowDestroyed(WND *w)
 {
-    if (w->Thread && w->Thread->TsfSink == WndHandle(w))
+    if (w->Thread && w->Thread->TsfSink == WndHandle(w)) {
         w->Thread->TsfSink = nullptr;
+        w->Thread->TsfState = MIME_TSF_NONE;
+        w->Thread->TsfKeyboardDisabled = FALSE;
+    }
     if (g_ime.Window == WndHandle(w)) {
         if (g_ime.Composing)
             HalMimeHypercall(MIME_HC_IME_CONTROL, MIME_IME_CANCEL, (ULONG64)(ULONG_PTR)g_ime.Window, 0, 0, 0, 0,
@@ -235,6 +263,7 @@ void ImeWindowDestroyed(WND *w)
     }
     if (g_ime.AreaWindow == WndHandle(w))
         g_ime.AreaWindow = nullptr;
+    report_state();
 }
 
 /* what DefWindowProc does with a committed result: one WM_IME_CHAR per character. */
@@ -281,7 +310,9 @@ static void report_state(void)
     if (!available())
         return;
     WND *w = target_window();
-    BOOLEAN on = !w || !ime_disabled(w);
+    if (!w)
+        return;
+    BOOLEAN on = !ime_disabled(w);
     if (g_ime.StateSent && g_ime.StateOn == on)
         return;
     g_ime.StateSent = TRUE;
@@ -325,9 +356,9 @@ static void set_area(HWND hwnd, const LONG *area)
     LONG rect[5] = {area[0] + w->ClientRect.left - top->WindowRect.left, area[1] + w->ClientRect.top - top->WindowRect.top,
                     area[2] + w->ClientRect.left - top->WindowRect.left, area[3] + w->ClientRect.top - top->WindowRect.top,
                     area[4] + w->ClientRect.left - top->WindowRect.left};
-    /* the host takes physical pixels. */
+    /* the host takes physical pixels, at the scale of the monitor the window is on. */
     for (ULONG i = 0; i < RTL_NUMBER_OF(rect); i++)
-        rect[i] = DpiScale(rect[i], DpiScaleOf(top->Awareness), W32SystemDpi());
+        rect[i] = WndToPhysical(top, rect[i]);
     if (g_ime.AreaWindow == WndHandle(top) && !memcmp(rect, g_ime.Area, sizeof(rect)))
         return;
     g_ime.AreaWindow = WndHandle(top);
@@ -346,10 +377,29 @@ ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buffer, ULO
     case MIME_IME_AVAILABLE:
         result = available();
         break;
-    case MIME_IME_STATE:
-        report_state();
-        result = 1;
+    case MIME_IME_DISABLE: {
+        if (!t)
+            break;
+        DWORD tid = (DWORD)a;
+        if (tid == (DWORD)-1) {
+            if (t->Process)
+                t->Process->ImeDisabled = TRUE;
+            report_state();
+            result = 1;
+        } else if (tid == 0) {
+            t->ImeDisabled = TRUE;
+            report_state();
+            result = 1;
+        } else {
+            W32THREAD *target = W32LookupThread((HANDLE)(ULONG_PTR)tid);
+            if (target && target->Process == t->Process) {
+                target->ImeDisabled = TRUE;
+                report_state();
+                result = 1;
+            }
+        }
         break;
+    }
     case MIME_IME_AREA: {
         LONG area[5];
         if (buffer && size >= sizeof(area) && NT_SUCCESS(MimeCopyFromUser(area, buffer, sizeof(area)))) {
@@ -359,10 +409,41 @@ ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buffer, ULO
         break;
     }
     case MIME_IME_TSF: {
+        if (!t)
+            break;
+        if (b == MIME_TSF_SET_THREAD) {
+            UCHAR state = (UCHAR)(a & 0x0F);
+            if (state > MIME_TSF_DISABLED)
+                break;
+            t->TsfState = state;
+            t->TsfKeyboardDisabled = (a & MIME_TSF_KB_DISABLED) != 0;
+            report_state();
+            result = 1;
+            break;
+        }
+        if ((b & ~(ULONG_PTR)0xFF) == MIME_TSF_SET_WINDOW) {
+            UCHAR state = (UCHAR)(b & 0xFF);
+            WND *w = WndLookup((HWND)a);
+            if (state > MIME_TSF_DISABLED || !w || w->Thread != t)
+                break;
+            if (w->TsfState != state) {
+                w->TsfState = state;
+                report_state();
+            }
+            result = 1;
+            break;
+        }
+        if (b != 0)
+            break;
         WND *sink = a ? WndLookup((HWND)a) : nullptr;
         if (a && (!sink || sink->Thread != t))
             break;
         t->TsfSink = sink ? (HWND)a : nullptr;
+        if (!sink) {
+            t->TsfState = MIME_TSF_NONE;
+            t->TsfKeyboardDisabled = FALSE;
+        }
+        report_state();
         result = 1;
         break;
     }

@@ -38,6 +38,7 @@ static LPCWSTR imm_prop(void)
 
 typedef struct IMM_CONTEXT {
     DWORD Thread;
+    HWND Window;
     BOOL Used, Default, Open, HasFont;
     DWORD Conversion, Sentence;
     COMPOSITIONFORM Composition;
@@ -48,13 +49,18 @@ typedef struct IMM_CONTEXT {
 static struct {
     RTL_RUN_ONCE Once;
     RTL_CRITICAL_SECTION Lock;
+    DWORD QueryTls;
     IMM_CONTEXT *Contexts;
     ULONG Count, Capacity;
-} g_imm;
+    BOOL ProcessDisabled;
+    DWORD *DisabledThreads;
+    ULONG DisabledCount, DisabledCapacity;
+} g_imm = {.QueryTls = TLS_OUT_OF_INDEXES};
 
 static ULONG NTAPI init_imm(PRTL_RUN_ONCE once, PVOID param, PVOID *context)
 {
     RtlInitializeCriticalSection(&g_imm.Lock);
+    g_imm.QueryTls = TlsAlloc();
     return TRUE;
 }
 
@@ -125,12 +131,27 @@ static HIMC thread_context(DWORD thread)
     return new_context(thread, TRUE);
 }
 
+/* call with the lock held. */
+static BOOL thread_disabled(DWORD thread)
+{
+    if (g_imm.ProcessDisabled)
+        return TRUE;
+    for (ULONG i = 0; i < g_imm.DisabledCount; i++)
+        if (g_imm.DisabledThreads[i] == thread)
+            return TRUE;
+    return FALSE;
+}
+
 /* call with the lock held. FALSE for windows of other processes. */
 static BOOL window_context(HWND hwnd, HIMC *himc)
 {
     DWORD pid = 0, thread = GetWindowThreadProcessId(hwnd, &pid);
     if (!thread || pid != GetCurrentProcessId())
         return FALSE;
+    if (thread_disabled(thread)) {
+        *himc = nullptr;
+        return TRUE;
+    }
     HANDLE prop = GetPropW(hwnd, IMM_PROP);
     if (prop == IMM_NULL_CONTEXT)
         *himc = nullptr;
@@ -178,6 +199,11 @@ IMMAPI HIMC WINAPI ImmGetContext(HWND hwnd)
     lock();
     if (!window_context(hwnd, &himc))
         himc = nullptr;
+    else if (himc) {
+        IMM_CONTEXT *c = from_handle(himc);
+        if (c)
+            c->Window = hwnd;
+    }
     unlock();
     return himc;
 }
@@ -189,6 +215,11 @@ IMMAPI BOOL WINAPI ImmReleaseContext(HWND hwnd, HIMC himc)
 
 static void set_window_context(HWND hwnd, HIMC himc)
 {
+    if (himc) {
+        IMM_CONTEXT *c = from_handle(himc);
+        if (c)
+            c->Window = hwnd;
+    }
     SetPropW(hwnd, IMM_PROP, himc ? (HANDLE)himc : IMM_NULL_CONTEXT);
 }
 
@@ -201,7 +232,6 @@ IMMAPI HIMC WINAPI ImmAssociateContext(HWND hwnd, HIMC himc)
     if ((!himc || owned_by_thread(himc)) && window_context(hwnd, &old) && old != himc)
         set_window_context(hwnd, himc);
     unlock();
-    NtUserMimeIme(MIME_IME_STATE, 0, 0, nullptr, 0);
     return old;
 }
 
@@ -243,7 +273,6 @@ IMMAPI BOOL WINAPI ImmAssociateContextEx(HWND hwnd, HIMC himc, DWORD flags)
             EnumChildWindows(hwnd, associate_child, (LPARAM)&a);
     }
     unlock();
-    NtUserMimeIme(MIME_IME_STATE, 0, 0, nullptr, 0);
     return ok;
 }
 
@@ -255,13 +284,12 @@ static BOOL own_context(HIMC himc)
     return ok;
 }
 
-static void report_area(const POINT *at, const RECT *exclude, LONG height);
+static void report_area(HWND hwnd, const POINT *at, const RECT *exclude, LONG height);
 
 /*
  * Asks the focus window for the text entry position via WM_IME_REQUEST, as Windows IME does for programs
  * (such as Unity games) that never call ImmSetCompositionWindow or ImmSetCandidateWindow.
  */
-#define MIME_WM_IME_REQUEST 0x0288
 #define MIME_IMR_COMPOSITIONWINDOW 0x0001
 #define MIME_IMR_CANDIDATEWINDOW 0x0002
 #define MIME_IMR_QUERYCHARPOSITION 0x0006
@@ -273,38 +301,65 @@ typedef struct {
     RECT rcDocument;
 } MIME_IMECHARPOSITION;
 
-static void query_ime_position(void)
+static BOOL has_explicit_position(HIMC himc, HWND *window)
 {
-    static BOOL busy; /* the window procedure may read the composition again. */
-    HWND focus = GetFocus();
-    if (busy || !focus)
+    lock();
+    IMM_CONTEXT *c = from_handle(himc);
+    BOOL explicit_pos = FALSE;
+    if (window)
+        *window = c ? c->Window : nullptr;
+    if (c) {
+        if (c->Composition.dwStyle & (CFS_POINT | CFS_RECT | CFS_FORCE_POSITION))
+            explicit_pos = TRUE;
+        for (int k = 0; !explicit_pos && k < 4; k++)
+            if (c->Candidates[k].dwIndex == (DWORD)k &&
+                (c->Candidates[k].dwStyle & (CFS_CANDIDATEPOS | CFS_EXCLUDE | CFS_POINT)))
+                explicit_pos = TRUE;
+    }
+    unlock();
+    return explicit_pos;
+}
+
+static void query_ime_position(HIMC himc)
+{
+    HWND ctx_window = nullptr;
+    if (has_explicit_position(himc, &ctx_window))
         return;
-    busy = TRUE;
-    MIME_IMECHARPOSITION cp = {sizeof(cp)};
-    if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_QUERYCHARPOSITION, (LPARAM)&cp)) {
+    HWND focus = GetFocus();
+    if (!focus && ctx_window && IsWindow(ctx_window))
+        focus = ctx_window;
+    DWORD tls = g_imm.QueryTls;
+    if (!focus || tls == TLS_OUT_OF_INDEXES || TlsGetValue(tls))
+        return;
+    TlsSetValue(tls, (LPVOID)(ULONG_PTR)1);
+    MIME_IMECHARPOSITION cp = {
+        .dwSize = sizeof(cp),
+        .dwCharPos = NtUserMimeIme(MIME_IME_GET, GCS_CURSORPOS, 0, nullptr, 0),
+    };
+    if (SendMessageW(focus, WM_IME_REQUEST, MIME_IMR_QUERYCHARPOSITION, (LPARAM)&cp)) {
         POINT at = cp.pt;
         ScreenToClient(focus, &at);
-        report_area(&at, nullptr, (LONG)cp.cLineHeight);
+        report_area(focus, &at, nullptr, (LONG)cp.cLineHeight);
     } else {
         CANDIDATEFORM cd = {0};
         COMPOSITIONFORM cf = {0};
-        if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_CANDIDATEWINDOW, (LPARAM)&cd) &&
+        if (SendMessageW(focus, WM_IME_REQUEST, MIME_IMR_CANDIDATEWINDOW, (LPARAM)&cd) &&
             (cd.dwStyle & (CFS_CANDIDATEPOS | CFS_EXCLUDE | CFS_POINT))) {
-            report_area(&cd.ptCurrentPos, (cd.dwStyle & CFS_EXCLUDE) ? &cd.rcArea : nullptr, 0);
-        } else if (SendMessageW(focus, MIME_WM_IME_REQUEST, MIME_IMR_COMPOSITIONWINDOW, (LPARAM)&cf) &&
+            report_area(focus, &cd.ptCurrentPos, (cd.dwStyle & CFS_EXCLUDE) ? &cd.rcArea : nullptr, 0);
+        } else if (SendMessageW(focus, WM_IME_REQUEST, MIME_IMR_COMPOSITIONWINDOW, (LPARAM)&cf) &&
                    cf.dwStyle != CFS_DEFAULT) {
-            report_area(&cf.ptCurrentPos, (cf.dwStyle & CFS_RECT) ? &cf.rcArea : nullptr, 0);
+            report_area(focus, &cf.ptCurrentPos, (cf.dwStyle & CFS_RECT) ? &cf.rcArea : nullptr, 0);
         }
     }
-    busy = FALSE;
+    TlsSetValue(tls, nullptr);
 }
 
 IMMAPI LONG WINAPI ImmGetCompositionStringW(HIMC himc, DWORD index, LPVOID buffer, DWORD size)
 {
     if (!own_context(himc))
         return 0;
-    if (index == GCS_COMPSTR)
-        query_ime_position();
+    if (index == GCS_COMPSTR && buffer && size)
+        query_ime_position(himc);
     return (LONG)NtUserMimeIme(MIME_IME_GET, index, 0, buffer, size);
 }
 
@@ -312,6 +367,8 @@ IMMAPI LONG WINAPI ImmGetCompositionStringA(HIMC himc, DWORD index, LPVOID buffe
 {
     if (!own_context(himc))
         return 0;
+    if (index == GCS_COMPSTR && buffer && size)
+        query_ime_position(himc);
     if (index != GCS_COMPSTR && index != GCS_COMPREADSTR && index != GCS_RESULTSTR && index != GCS_RESULTREADSTR)
         return (LONG)NtUserMimeIme(MIME_IME_GET, index, 0, buffer, size);
     /* converts to the ansi code page, clause and attribute counts match for single byte characters. */
@@ -344,11 +401,10 @@ IMMAPI BOOL WINAPI ImmGetCompositionWindow(HIMC himc, LPCOMPOSITIONFORM form)
     return c != nullptr;
 }
 
-/* tells the host where text is entered, in client coordinates of the focus window. */
-static void report_area(const POINT *at, const RECT *exclude, LONG height)
+/* tells the host where text is entered, in client coordinates of hwnd. */
+static void report_area(HWND hwnd, const POINT *at, const RECT *exclude, LONG height)
 {
-    HWND focus = GetFocus();
-    if (!focus)
+    if (!hwnd)
         return;
     LONG area[5] = {at->x, at->y, at->x + 1, at->y + (height > 0 ? height : 16), at->x};
     if (exclude) {
@@ -357,7 +413,7 @@ static void report_area(const POINT *at, const RECT *exclude, LONG height)
         area[2] = exclude->right;
         area[3] = exclude->bottom;
     }
-    NtUserMimeIme(MIME_IME_AREA, (ULONG_PTR)focus, 0, (PUCHAR)area, sizeof(area));
+    NtUserMimeIme(MIME_IME_AREA, (ULONG_PTR)hwnd, 0, (PUCHAR)area, sizeof(area));
 }
 
 IMMAPI BOOL WINAPI ImmSetCompositionWindow(HIMC himc, LPCOMPOSITIONFORM form)
@@ -368,13 +424,19 @@ IMMAPI BOOL WINAPI ImmSetCompositionWindow(HIMC himc, LPCOMPOSITIONFORM form)
     IMM_CONTEXT *c = from_handle(himc);
     BOOL ok = c && c->Thread == GetCurrentThreadId();
     LONG height = 0;
+    HWND target = nullptr;
     if (ok) {
         c->Composition = *form;
         height = c->HasFont ? (c->Font.lfHeight < 0 ? -c->Font.lfHeight : c->Font.lfHeight) : 0;
+        target = c->Window;
     }
     unlock();
-    if (ok && form->dwStyle != CFS_DEFAULT)
-        report_area(&form->ptCurrentPos, (form->dwStyle & CFS_RECT) ? &form->rcArea : nullptr, height);
+    if (ok && form->dwStyle != CFS_DEFAULT) {
+        HWND hwnd = GetFocus();
+        if (!hwnd && target && IsWindow(target))
+            hwnd = target;
+        report_area(hwnd, &form->ptCurrentPos, (form->dwStyle & CFS_RECT) ? &form->rcArea : nullptr, height);
+    }
     return ok;
 }
 
@@ -399,14 +461,20 @@ IMMAPI BOOL WINAPI ImmSetCandidateWindow(HIMC himc, LPCANDIDATEFORM form)
     IMM_CONTEXT *c = from_handle(himc);
     BOOL ok = c && c->Thread == GetCurrentThreadId();
     LONG height = 0;
+    HWND target = nullptr;
     if (ok) {
         c->Candidates[form->dwIndex] = *form;
         height = c->HasFont ? (c->Font.lfHeight < 0 ? -c->Font.lfHeight : c->Font.lfHeight) : 0;
+        target = c->Window;
     }
     unlock();
     /* a candidate window beside a spot is where the text is; one that excludes an area stays out of it. */
-    if (ok && (form->dwStyle & (CFS_CANDIDATEPOS | CFS_EXCLUDE | CFS_POINT)))
-        report_area(&form->ptCurrentPos, (form->dwStyle & CFS_EXCLUDE) ? &form->rcArea : nullptr, height);
+    if (ok && (form->dwStyle & (CFS_CANDIDATEPOS | CFS_EXCLUDE | CFS_POINT))) {
+        HWND hwnd = GetFocus();
+        if (!hwnd && target && IsWindow(target))
+            hwnd = target;
+        report_area(hwnd, &form->ptCurrentPos, (form->dwStyle & CFS_EXCLUDE) ? &form->rcArea : nullptr, height);
+    }
     return ok;
 }
 
@@ -518,11 +586,44 @@ IMMAPI DWORD WINAPI ImmGetProperty(HKL hkl, DWORD index)
 
 IMMAPI BOOL WINAPI ImmDisableIME(DWORD thread)
 {
+    if (!NtUserMimeIme(MIME_IME_DISABLE, thread, 0, nullptr, 0))
+        return FALSE;
+    lock();
+    if (thread == (DWORD)-1) {
+        g_imm.ProcessDisabled = TRUE;
+    } else {
+        DWORD tid = thread ? thread : GetCurrentThreadId();
+        if (!thread_disabled(tid)) {
+            if (g_imm.DisabledCount == g_imm.DisabledCapacity) {
+                ULONG cap = g_imm.DisabledCapacity ? g_imm.DisabledCapacity * 2 : 16;
+                DWORD *n = RtlAllocateHeap(NtCurrentPeb()->ProcessHeap, HEAP_ZERO_MEMORY, cap * sizeof(*n));
+                if (n) {
+                    if (g_imm.DisabledThreads) {
+                        memcpy(n, g_imm.DisabledThreads, g_imm.DisabledCount * sizeof(*n));
+                        RtlFreeHeap(NtCurrentPeb()->ProcessHeap, 0, g_imm.DisabledThreads);
+                    }
+                    g_imm.DisabledThreads = n;
+                    g_imm.DisabledCapacity = cap;
+                }
+            }
+            if (g_imm.DisabledCount < g_imm.DisabledCapacity)
+                g_imm.DisabledThreads[g_imm.DisabledCount++] = tid;
+        }
+    }
+    unlock();
     return TRUE;
 }
 
 IMMAPI BOOL WINAPI ImmIsUIMessageW(HWND ime, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+    if (msg == WM_IME_STARTCOMPOSITION) {
+        HWND focus = GetFocus();
+        if (focus) {
+            HIMC himc = ImmGetContext(focus);
+            if (himc)
+                query_ime_position(himc);
+        }
+    }
     return FALSE;
 }
 

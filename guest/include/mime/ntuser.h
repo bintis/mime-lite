@@ -471,8 +471,15 @@ W32KAPI ULONG NTAPI NtUserMimeDndData(ULONG session, ULONG format, PUCHAR buffer
  * being sent. MIME_IME_RESET silently drops what the host's input method holds of a composition.
  */
 enum { MIME_IME_GET = 1, MIME_IME_AREA, MIME_IME_NOTIFY, MIME_IME_AVAILABLE, MIME_IME_TSF, MIME_IME_PENDING, MIME_IME_RESET,
-    MIME_IME_STATE, /* the input method context of a window changed: tell the host again. */
+    MIME_IME_DISABLE, /* ImmDisableIME: a is thread id, 0 for current thread, (DWORD)-1 for all threads in process. */
 };
+/* MIME_IME_TSF sub-operations in b (0 registers/unregisters the sink window a). */
+#define MIME_TSF_NONE 0
+#define MIME_TSF_ACTIVE 1
+#define MIME_TSF_DISABLED 2
+#define MIME_TSF_KB_DISABLED 0x10 /* in a for MIME_TSF_SET_THREAD: GUID_COMPARTMENT_KEYBOARD_DISABLED is set. */
+#define MIME_TSF_SET_THREAD 0x100 /* b: update thread TSF focus/compartment state from a. */
+#define MIME_TSF_SET_WINDOW 0x200 /* b | state: update AssociateFocus TSF state on window a. */
 #define MIME_TSF_MESSAGE 0x0401
 W32KAPI ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buffer, ULONG size);
 /*

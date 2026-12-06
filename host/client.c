@@ -4,7 +4,6 @@
 #include "instance.h"
 #include "invoker.h"
 #include "ipc.h"
-#include "pagefile.h"
 #include "mime_cli.h"
 #include "vmm/pci.h"
 
@@ -202,8 +201,6 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
         free(firmware);
         return 1;
     }
-    /* memory past the host's goes to a page file on disk, as on windows, and swapon is root only. */
-    int pagefile = mime_pagefile_prepare(paths);
     /* hardware TPM 2.0 resource manager, root/tss only. */
     int tpm_fd = open("/dev/tpmrm0", O_RDWR | O_CLOEXEC);
     /* everything else, the files of the machine and the machine itself, is the user's. */
@@ -214,7 +211,6 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
     if (!saved) {
         if (tpm_fd >= 0)
             close(tpm_fd);
-        mime_pagefile_release(pagefile, false);
         return 1;
     }
     mime_instance_set_tpm_fd(tpm_fd);
@@ -222,7 +218,6 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
     mime_instance_set_tpm_fd(-1);
     if (tpm_fd >= 0)
         close(tpm_fd);
-    mime_pagefile_release(pagefile, r == 0);
     return r;
 #else
     return machine_up(paths, false);

@@ -6,6 +6,7 @@
 #include "../../include/mime/abi.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -62,6 +63,7 @@ typedef struct MimeCtrlNode {
 } MimeCtrlNode;
 
 typedef struct MimeFsHandle {
+    _Atomic uint32_t refs;
     int fd;
     uint32_t volume;
     bool is_dir;
@@ -106,11 +108,13 @@ typedef struct MimeLazyRegion {
 /* guest file handles: chunks of slots made as the guest opens more files at once, up to a million. */
 #define MIME_VMM_FS_CHUNK 4096
 #define MIME_VMM_FS_CHUNKS 256
-#define MIME_VMM_MAX_WINDOWS 4096
+#define MIME_VMM_MAX_WINDOWS 16384
 #define MIME_VMM_INPUT_QUEUE 1024
 
 #ifdef __linux__
-/* a host file mapped read only into the guest from the page cache, inside the memory slots over the window range. */
+#define MIME_KVM_SLOT_WINDOW 2
+
+/* a host file mapped into the guest from the page cache, inside the pre-registered window range. */
 typedef struct MimeFileWindow {
     uint64_t ipa;
     uint64_t size;
@@ -118,6 +122,7 @@ typedef struct MimeFileWindow {
     int fd;            /* duplicated descriptor for detecting truncation, or -1. */
     int watch;         /* its inotify watch. */
     uint64_t lost_from; /* offset of the first replaced page, or size if none. */
+    bool writable;
 } MimeFileWindow;
 #endif
 
@@ -138,9 +143,6 @@ struct MimeVm {
     int kvm_fd;
     int vm_fd;
     int irq_fd; /* eventfd raising the host interrupt through KVM's irqfd. */
-    uint32_t next_slot;
-    uint32_t free_slots[MIME_VMM_MAX_WINDOWS];
-    uint32_t free_slot_count;
     uint64_t tsc_hz;
     bool huge_pages;      /* RAM is backed by transparent huge pages. */
     int drive_c_fd_plus1; /* cached O_RDONLY|O_DIRECTORY fd + 1 for openat2 fast path, 0 unopened, <0 unavailable. */
@@ -176,8 +178,7 @@ struct MimeVm {
     MimeLazyRegion windows[MIME_VMM_MAX_WINDOWS]; /* host files of MIME_HC_FS_MAP, sorted by ipa. */
 #endif
 #ifdef __linux__
-    uint8_t *window_host;        /* the host addresses behind the window range, files are mapped over them. */
-    uint64_t window_registered;  /* bytes of the range from its start that have memory slots. */
+    uint8_t *window_host; /* pre-registered 256 GiB anonymous reservation; files are mapped over it. */
 #endif
     uint32_t window_count;
     uint64_t window_bytes; /* filled bytes of every window. */
@@ -221,6 +222,10 @@ void mime_vm_destroy(MimeVm *vm);
 /* releases host references to guest memory after the machine stops. */
 void mime_vm_shutdown(MimeVm *vm);
 void *mime_vm_phys(MimeVm *vm, uint64_t pa, uint64_t len);
+const void *mime_vm_phys_ro(MimeVm *vm, uint64_t gpa, size_t len);
+void *mime_vm_phys_rw(MimeVm *vm, uint64_t gpa, size_t len);
+const void *mime_vm_phys_array_ro(MimeVm *vm, uint64_t gpa, size_t count, size_t elem);
+void *mime_vm_phys_array_rw(MimeVm *vm, uint64_t gpa, size_t count, size_t elem);
 void mime_vm_discard(MimeVm *vm, uint64_t pa, uint64_t len);
 void mime_vm_advise(MimeVm *vm, uint64_t pa, uint64_t len, uint32_t advice);
 void mime_vm_raise_irq(MimeVm *vm, uint32_t bits);
@@ -374,6 +379,7 @@ uint64_t mime_window_map(MimeVm *vm, int fd, bool writable, uint64_t *ipa_out);
 uint64_t mime_window_unmap(MimeVm *vm, uint64_t ipa);
 void mime_window_unmap_all(MimeVm *vm);
 #ifdef __linux__
+bool mime_window_init(MimeVm *vm);
 void mime_window_warm(MimeVm *vm, uint64_t ipa);
 /* reports pages lost to host file changes before releasing them. */
 uint64_t mime_window_lost(MimeVm *vm, uint64_t pa);

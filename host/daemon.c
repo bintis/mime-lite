@@ -644,6 +644,28 @@ static bool listen_socket(const MimePaths *paths)
     return true;
 }
 
+static int g_probe_pipe[2] = {-1, -1};
+
+/* async-signal-safe memory read: write() returns EFAULT on unmapped pages instead of nested SIGSEGV. */
+static bool safe_read_mem(const void *addr, void *out, size_t size)
+{
+    if (!addr || g_probe_pipe[0] < 0 || g_probe_pipe[1] < 0)
+        return false;
+    ssize_t w = write(g_probe_pipe[1], addr, size);
+    if (w != (ssize_t)size) {
+        uint8_t discard[64];
+        while (w > 0) {
+            ssize_t r = read(g_probe_pipe[0], discard, (size_t)w < sizeof(discard) ? (size_t)w : sizeof(discard));
+            if (r <= 0)
+                break;
+            w -= r;
+        }
+        return false;
+    }
+    ssize_t r = read(g_probe_pipe[0], out, size);
+    return r == (ssize_t)size;
+}
+
 /*
  * logs a faulting thread's instruction pointer and frames for llvm-symbolizer, then terminates normally for the
  * signal. the handler's own backtrace would stop at the signal frame.
@@ -656,40 +678,59 @@ static void on_fatal_signal(int sig, siginfo_t *info, void *context)
         return;
 #endif
     static const char head[] = "mime-vmm: fatal signal, backtrace:\n";
-    write(STDERR_FILENO, head, sizeof(head) - 1);
+    if (write(STDERR_FILENO, head, sizeof(head) - 1) < 0) {
+    }
 #ifdef __linux__
     char thread[32] = "thread ";
     prctl(PR_GET_NAME, thread + 7, 0, 0, 0);
     size_t length = strlen(thread);
     thread[length++] = '\n';
-    write(STDERR_FILENO, thread, length);
+    if (write(STDERR_FILENO, thread, length) < 0) {
+    }
 #endif
     void *frames[64];
     int count = 0;
 #if defined(__linux__) && defined(__x86_64__)
     const ucontext_t *uc = context;
-    frames[count++] = (void *)uc->uc_mcontext.gregs[REG_RIP];
-    void **frame = (void **)uc->uc_mcontext.gregs[REG_RBP];
-    uintptr_t floor = (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
-    /* no frame pointers in this build: the words on the stack include the return addresses. */
-    for (int i = 0; i < 60 && count < 62; i++)
-        frames[count++] = ((void **)floor)[i];
-    while (count < 64 && frame && ((uintptr_t)frame & 7) == 0 && (uintptr_t)frame >= floor &&
-           (uintptr_t)frame - floor < (16u << 20)) {
-        frames[count++] = frame[1];
-        floor = (uintptr_t)frame + 8;
-        frame = (void **)frame[0];
+    if (uc) {
+        frames[count++] = (void *)uc->uc_mcontext.gregs[REG_RIP];
+        uintptr_t frame_addr = (uintptr_t)uc->uc_mcontext.gregs[REG_RBP];
+        uintptr_t floor = (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+        /* no frame pointers in this build: probe each stack word before reading to avoid nested faults. */
+        if ((floor & 7) == 0) {
+            for (int i = 0; i < 60 && count < 62; i++) {
+                void *word = nullptr;
+                uintptr_t addr = floor + (uintptr_t)i * sizeof(void *);
+                if (addr < floor || !safe_read_mem((const void *)addr, &word, sizeof(word)))
+                    break;
+                frames[count++] = word;
+            }
+        }
+        while (count < 64 && frame_addr && (frame_addr & 7) == 0 && frame_addr >= floor &&
+               frame_addr - floor < (16u << 20)) {
+            void *pair[2];
+            if (!safe_read_mem((const void *)frame_addr, pair, sizeof(pair)))
+                break;
+            frames[count++] = pair[1];
+            floor = frame_addr + 8;
+            frame_addr = (uintptr_t)pair[0];
+        }
     }
 #elif defined(__linux__) && defined(__aarch64__)
     const ucontext_t *uc = context;
-    frames[count++] = (void *)uc->uc_mcontext.pc;
-    void **frame = (void **)uc->uc_mcontext.regs[29];
-    uintptr_t floor = (uintptr_t)uc->uc_mcontext.sp;
-    while (count < 64 && frame && ((uintptr_t)frame & 7) == 0 && (uintptr_t)frame >= floor &&
-           (uintptr_t)frame - floor < (16u << 20)) {
-        frames[count++] = frame[1];
-        floor = (uintptr_t)frame + 8;
-        frame = (void **)frame[0];
+    if (uc) {
+        frames[count++] = (void *)uc->uc_mcontext.pc;
+        uintptr_t frame_addr = (uintptr_t)uc->uc_mcontext.regs[29];
+        uintptr_t floor = (uintptr_t)uc->uc_mcontext.sp;
+        while (count < 64 && frame_addr && (frame_addr & 7) == 0 && frame_addr >= floor &&
+               frame_addr - floor < (16u << 20)) {
+            void *pair[2];
+            if (!safe_read_mem((const void *)frame_addr, pair, sizeof(pair)))
+                break;
+            frames[count++] = pair[1];
+            floor = frame_addr + 8;
+            frame_addr = (uintptr_t)pair[0];
+        }
     }
 #else
     count = backtrace(frames, 64);
@@ -713,6 +754,19 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
         void *frame;
         backtrace(&frame, 1);
     }
+#ifdef __linux__
+    if (pipe2(g_probe_pipe, O_CLOEXEC | O_NONBLOCK) != 0)
+        g_probe_pipe[0] = g_probe_pipe[1] = -1;
+#else
+    if (pipe(g_probe_pipe) == 0) {
+        fcntl(g_probe_pipe[0], F_SETFD, FD_CLOEXEC);
+        fcntl(g_probe_pipe[1], F_SETFD, FD_CLOEXEC);
+        fcntl(g_probe_pipe[0], F_SETFL, O_NONBLOCK);
+        fcntl(g_probe_pipe[1], F_SETFL, O_NONBLOCK);
+    } else {
+        g_probe_pipe[0] = g_probe_pipe[1] = -1;
+    }
+#endif
     static constexpr int fatal[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
     for (size_t i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) {
         struct sigaction action = {};

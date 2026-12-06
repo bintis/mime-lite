@@ -47,7 +47,9 @@ static uint64_t errno_status(int err)
     case ENOENT: return MIME_HC_STATUS_NOT_FOUND;
     case EACCES:
     case EPERM:
-    case EROFS: return MIME_HC_STATUS_ACCESS_DENIED;
+    case EROFS:
+    case EXDEV:
+    case ELOOP: return MIME_HC_STATUS_ACCESS_DENIED;
     case EEXIST: return MIME_HC_STATUS_EXISTS;
     case ENOTDIR: return MIME_HC_STATUS_NOT_DIRECTORY;
     case EISDIR: return MIME_HC_STATUS_IS_DIRECTORY;
@@ -298,63 +300,25 @@ static bool is_private_registry(MimeVm *vm, const char *path)
 #endif
 
 /*
- * vm->fs_lock protects handle lookup and updates, windows and stored descriptors. release it for slow host
- * operations: a 13 ms flush must not block unrelated guest requests. each handle has one active guest request
- * and closes after its final request.
+ * vm->fs_lock protects the handle slot table, handle host_path updates, windows and stored descriptors.
+ * handles are reference counted via fs_handle_get/fs_handle_put so closing a handle concurrently with
+ * in-flight I/O never frees the handle or closes its fd before all active callers finish.
  */
-static MimeFsHandle *get_handle(MimeVm *vm, uint64_t h)
-{
-    MimeFsHandle *fh = nullptr;
-    pthread_mutex_lock(&vm->fs_lock);
-    if (h && h <= vm->fs_handle_slots)
-        fh = *mime_fs_handle_slot(vm, (uint32_t)(h - 1));
-    pthread_mutex_unlock(&vm->fs_lock);
-    return fh;
-}
-
-/* a free slot after the last one taken, or a new chunk of them. 0 when a million files are open. */
-static uint64_t alloc_handle(MimeVm *vm, MimeFsHandle *fh)
-{
-    uint64_t h = 0;
-    pthread_mutex_lock(&vm->fs_lock);
-    for (uint32_t n = 0; n < vm->fs_handle_slots; n++) {
-        uint32_t i = (vm->fs_handle_next + n) % vm->fs_handle_slots;
-        MimeFsHandle **slot = mime_fs_handle_slot(vm, i);
-        if (!*slot) {
-            *slot = fh;
-            h = i + 1;
-            break;
-        }
-    }
-    if (!h && vm->fs_handle_slots < MIME_VMM_FS_CHUNK * MIME_VMM_FS_CHUNKS) {
-        MimeFsHandle **chunk = calloc(MIME_VMM_FS_CHUNK, sizeof(*chunk));
-        if (chunk) {
-            vm->fs_handles[vm->fs_handle_slots / MIME_VMM_FS_CHUNK] = chunk;
-            chunk[0] = fh;
-            h = vm->fs_handle_slots + 1;
-            vm->fs_handle_slots += MIME_VMM_FS_CHUNK;
-        }
-    }
-    if (h) {
-        vm->fs_handle_next = (uint32_t)(h % vm->fs_handle_slots);
-        pthread_mutex_init(&fh->append_lock, nullptr);
-    }
-    pthread_mutex_unlock(&vm->fs_lock);
-    return h;
-}
-
-static void free_handle(MimeVm *vm, uint64_t h)
+static MimeFsHandle *fs_handle_get(MimeVm *vm, uint64_t h)
 {
     MimeFsHandle *fh = nullptr;
     pthread_mutex_lock(&vm->fs_lock);
     if (h && h <= vm->fs_handle_slots) {
-        MimeFsHandle **slot = mime_fs_handle_slot(vm, (uint32_t)(h - 1));
-        fh = *slot;
-        *slot = nullptr;
+        fh = *mime_fs_handle_slot(vm, (uint32_t)(h - 1));
+        if (fh)
+            atomic_fetch_add_explicit(&fh->refs, 1, memory_order_relaxed);
     }
     pthread_mutex_unlock(&vm->fs_lock);
-    if (!fh)
-        return;
+    return fh;
+}
+
+static void fs_handle_destroy(MimeVm *vm, MimeFsHandle *fh)
+{
     pthread_mutex_destroy(&fh->append_lock);
     if (fh->fd >= 0)
         close(fh->fd);
@@ -384,6 +348,73 @@ static void free_handle(MimeVm *vm, uint64_t h)
     free(fh);
 }
 
+static void fs_handle_put(MimeVm *vm, MimeFsHandle *fh)
+{
+    if (!fh)
+        return;
+    if (atomic_fetch_sub_explicit(&fh->refs, 1, memory_order_acq_rel) == 1)
+        fs_handle_destroy(vm, fh);
+}
+
+/* snapshots fh->host_path under vm->fs_lock so concurrent fs_rename cannot UAF fh->host_path. */
+static bool fs_copy_path(MimeVm *vm, MimeFsHandle *fh, char *out, size_t size)
+{
+    bool ok = false;
+    pthread_mutex_lock(&vm->fs_lock);
+    if (fh->host_path) {
+        mime_strlcpy(out, fh->host_path, size);
+        ok = true;
+    }
+    pthread_mutex_unlock(&vm->fs_lock);
+    return ok;
+}
+
+/* a free slot after the last one taken, or a new chunk of them. 0 when a million files are open. */
+static uint64_t alloc_handle(MimeVm *vm, MimeFsHandle *fh)
+{
+    uint64_t h = 0;
+    atomic_init(&fh->refs, 1);
+    pthread_mutex_init(&fh->append_lock, nullptr);
+    pthread_mutex_lock(&vm->fs_lock);
+    for (uint32_t n = 0; n < vm->fs_handle_slots; n++) {
+        uint32_t i = (vm->fs_handle_next + n) % vm->fs_handle_slots;
+        MimeFsHandle **slot = mime_fs_handle_slot(vm, i);
+        if (!*slot) {
+            *slot = fh;
+            h = i + 1;
+            break;
+        }
+    }
+    if (!h && vm->fs_handle_slots < MIME_VMM_FS_CHUNK * MIME_VMM_FS_CHUNKS) {
+        MimeFsHandle **chunk = calloc(MIME_VMM_FS_CHUNK, sizeof(*chunk));
+        if (chunk) {
+            vm->fs_handles[vm->fs_handle_slots / MIME_VMM_FS_CHUNK] = chunk;
+            chunk[0] = fh;
+            h = vm->fs_handle_slots + 1;
+            vm->fs_handle_slots += MIME_VMM_FS_CHUNK;
+        }
+    }
+    if (h)
+        vm->fs_handle_next = (uint32_t)(h % vm->fs_handle_slots);
+    pthread_mutex_unlock(&vm->fs_lock);
+    if (!h)
+        pthread_mutex_destroy(&fh->append_lock);
+    return h;
+}
+
+static void free_handle(MimeVm *vm, uint64_t h)
+{
+    MimeFsHandle *fh = nullptr;
+    pthread_mutex_lock(&vm->fs_lock);
+    if (h && h <= vm->fs_handle_slots) {
+        MimeFsHandle **slot = mime_fs_handle_slot(vm, (uint32_t)(h - 1));
+        fh = *slot;
+        *slot = nullptr;
+    }
+    pthread_mutex_unlock(&vm->fs_lock);
+    fs_handle_put(vm, fh);
+}
+
 /* windows refuses to mark a directory that still has entries for deletion. */
 static bool dir_empty(const char *path)
 {
@@ -402,7 +433,7 @@ static bool dir_empty(const char *path)
  * a write through a handle that keeps a time leaves it as it was. the host moved the write time, and with it the
  * change time, so those are put back, or the change time is made now where only the write time was kept.
  */
-static void times_after_write(MimeFsHandle *fh, const MimeFsStat *before, const MimeFsTimes *kept)
+static void times_after_write(MimeFsHandle *fh, const char *path, const MimeFsStat *before, const MimeFsTimes *kept)
 {
     if (fh->frozen & MIME_FS_TIME_WRITE) {
         struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, before->st.st_mtim};
@@ -410,9 +441,9 @@ static void times_after_write(MimeFsHandle *fh, const MimeFsStat *before, const 
     }
     if (fh->frozen & MIME_FS_TIME_CHANGE) {
         uint64_t change = kept->change;
-        mime_fs_times_set(fh->host_path, fh->fd, nullptr, &change);
+        mime_fs_times_set(path, fh->fd, nullptr, &change);
     } else if (fh->frozen & MIME_FS_TIME_WRITE) {
-        mime_fs_times_changed(fh->host_path, fh->fd);
+        mime_fs_times_changed(path, fh->fd);
     }
 }
 
@@ -423,19 +454,23 @@ static void times_after_write(MimeFsHandle *fh, const MimeFsStat *before, const 
  */
 static uint64_t fs_set_basic(MimeVm *vm, MimeFsHandle *fh, uint64_t pa)
 {
-    const MimeFsBasic *basic = mime_vm_phys(vm, pa, sizeof(*basic));
+    const MimeFsBasic *basic = mime_vm_phys_ro(vm, pa, sizeof(*basic));
     if (!basic || fh->fd < 0)
         return MIME_HC_STATUS_INVALID;
+    char path_buf[MIME_PATH_MAX];
+    const char *path = fs_copy_path(vm, fh, path_buf, sizeof(path_buf)) ? path_buf : nullptr;
     MimeFsBasic b = *basic;
     if (fh->is_link) {
         /* a link keeps the times of the host's link and no attributes of its own. */
+        if (!path)
+            return MIME_HC_STATUS_INVALID;
         struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_nsec = UTIME_OMIT}};
         if (b.mask & MIME_FS_BASIC_ACCESS)
             times[0] = filetime_to_ts(b.access_time);
         if (b.mask & MIME_FS_BASIC_WRITE)
             times[1] = filetime_to_ts(b.write_time);
         if ((b.mask & (MIME_FS_BASIC_ACCESS | MIME_FS_BASIC_WRITE)) &&
-            utimensat(AT_FDCWD, fh->host_path, times, AT_SYMLINK_NOFOLLOW) != 0)
+            utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) != 0)
             return errno_status(errno);
         return MIME_HC_STATUS_OK;
     }
@@ -483,11 +518,11 @@ static uint64_t fs_set_basic(MimeVm *vm, MimeFsHandle *fh, uint64_t pa)
             wanted &= ~(uint32_t)FILE_ATTRIBUTE_READONLY;
         bool known = mime_fs_fstat(fh->fd, &before) == 0;
         if (known)
-            mime_fs_times(fh->host_path, fh->fd, &before, &kept);
+            mime_fs_times(path, fh->fd, &before, &kept);
         uint32_t current = known && kept.has_attributes ? kept.attributes : fh->is_dir ? 0 : FILE_ATTRIBUTE_ARCHIVE;
         if (current != wanted) {
             changed = true;
-            mime_fs_attributes_set(fh->host_path, fh->fd, wanted);
+            mime_fs_attributes_set(path, fh->fd, wanted);
         }
     }
     uint64_t creation = b.creation_time, change = b.change_time, now = mime_fs_now();
@@ -497,7 +532,7 @@ static uint64_t fs_set_basic(MimeVm *vm, MimeFsHandle *fh, uint64_t pa)
         change = now;
     bool set_change = (b.mask & MIME_FS_BASIC_CHANGE) || (changed && !change_kept);
     if ((b.mask & MIME_FS_BASIC_CREATION) || set_change)
-        mime_fs_times_set(fh->host_path, fh->fd, (b.mask & MIME_FS_BASIC_CREATION) ? &creation : nullptr,
+        mime_fs_times_set(path, fh->fd, (b.mask & MIME_FS_BASIC_CREATION) ? &creation : nullptr,
                           set_change ? &change : nullptr);
     fh->frozen = (uint8_t)((fh->frozen | b.freeze) & ~b.thaw);
     return MIME_HC_STATUS_OK;
@@ -515,6 +550,8 @@ static uint64_t write_zeroes(int fd, uint64_t start, uint64_t end)
                 continue;
             return errno_status(errno);
         }
+        if (done == 0)
+            return errno_status(ENOSPC);
         start += (uint64_t)done;
     }
     return MIME_HC_STATUS_OK;
@@ -544,7 +581,10 @@ static uint64_t fs_sparse(MimeVm *vm, MimeFsHandle *fh, uint64_t op, uint64_t st
             end = size;
         if (start >= end)
             return MIME_HC_STATUS_OK;
-        mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        char path_buf[MIME_PATH_MAX];
+        bool has_path = fs_copy_path(vm, fh, path_buf, sizeof(path_buf));
+        if (has_path)
+            mime_fswatch_self(path_buf, MIME_FSWATCH_MODIFY);
         uint64_t first = (start + MIME_FS_SPARSE_UNIT - 1) & ~(MIME_FS_SPARSE_UNIT - 1);
         uint64_t last = end & ~(MIME_FS_SPARSE_UNIT - 1);
         uint64_t status = MIME_HC_STATUS_OK;
@@ -557,12 +597,13 @@ static uint64_t fs_sparse(MimeVm *vm, MimeFsHandle *fh, uint64_t op, uint64_t st
         } else
 #endif
             status = write_zeroes(fh->fd, start, end);
-        mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        if (has_path)
+            mime_fswatch_self(path_buf, MIME_FSWATCH_MODIFY);
         return status;
     }
     if (op != MIME_FS_SPARSE_RANGES)
         return MIME_HC_STATUS_INVALID;
-    MimeFsRange *out = capacity ? mime_vm_phys(vm, pa, capacity * sizeof(MimeFsRange)) : nullptr;
+    MimeFsRange *out = capacity ? mime_vm_phys_array_rw(vm, pa, (size_t)capacity, sizeof(MimeFsRange)) : nullptr;
     if (capacity && !out)
         return MIME_HC_STATUS_INVALID;
     if (end > size)
@@ -731,6 +772,240 @@ static int system_root_fd(MimeVm *vm)
         return expected > 0 ? expected - 1 : -1;
     }
     return fd;
+}
+
+/* fallback component walk when SYS_openat2 returns ENOSYS: never follows symlinks or '..'. */
+static int open_beneath_fallback(int root_fd, const char *rel, int flags, mode_t mode, bool quiet)
+{
+    if (!strcmp(rel, ".")) {
+        int f = flags | O_CLOEXEC;
+        int fd;
+#ifdef O_NOATIME
+        if (quiet) {
+            do {
+                fd = openat(root_fd, ".", f | O_NOATIME, mode);
+            } while (fd < 0 && errno == EINTR);
+            if (fd >= 0 || errno != EPERM)
+                return fd;
+        }
+#endif
+        do {
+            fd = openat(root_fd, ".", f, mode);
+        } while (fd < 0 && errno == EINTR);
+        return fd;
+    }
+    char copy[MIME_PATH_MAX];
+    size_t rlen = strlen(rel);
+    while (rlen > 0 && rel[rlen - 1] == '/')
+        rlen--;
+    if (rlen == 0)
+        return open_beneath_fallback(root_fd, ".", flags, mode, quiet);
+    if (rlen >= sizeof(copy)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(copy, rel, rlen);
+    copy[rlen] = 0;
+    int dir_fd = root_fd;
+    char *p = copy;
+    while (*p) {
+        while (*p == '/')
+            p++;
+        if (!*p)
+            break;
+        char *slash = strchr(p, '/');
+        if (slash)
+            *slash = 0;
+        if (!strcmp(p, ".") || !strcmp(p, "..")) {
+            if (dir_fd != root_fd)
+                close(dir_fd);
+            errno = EXDEV;
+            return -1;
+        }
+        if (slash) {
+            int next;
+            do {
+                next = openat(dir_fd, p, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            } while (next < 0 && errno == EINTR);
+            if (dir_fd != root_fd)
+                close(dir_fd);
+            if (next < 0)
+                return -1;
+            dir_fd = next;
+            p = slash + 1;
+        } else {
+            int f = flags | O_NOFOLLOW | O_CLOEXEC;
+            int fd;
+#ifdef O_NOATIME
+            if (quiet) {
+                do {
+                    fd = openat(dir_fd, p, f | O_NOATIME, mode);
+                } while (fd < 0 && errno == EINTR);
+                if (fd >= 0 || errno != EPERM) {
+                    int saved = errno;
+                    if (dir_fd != root_fd)
+                        close(dir_fd);
+                    errno = saved;
+                    return fd;
+                }
+            }
+#endif
+            do {
+                fd = openat(dir_fd, p, f, mode);
+            } while (fd < 0 && errno == EINTR);
+            int saved = errno;
+            if (dir_fd != root_fd)
+                close(dir_fd);
+            errno = saved;
+            return fd;
+        }
+    }
+    if (dir_fd != root_fd)
+        close(dir_fd);
+    errno = EINVAL;
+    return -1;
+}
+
+static int open_beneath_fd(int root_fd, const char *rel, int flags, mode_t mode, bool quiet)
+{
+    struct open_how how = {
+        .flags = (uint64_t)(flags | O_CLOEXEC),
+        .mode = (flags & (O_CREAT | O_TMPFILE)) ? (uint64_t)(mode & 07777) : 0,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+    };
+#ifdef O_NOATIME
+    if (quiet)
+        how.flags |= O_NOATIME;
+#endif
+    int fd;
+    do {
+        fd = (int)syscall(SYS_openat2, root_fd, rel, &how, sizeof(how));
+    } while (fd < 0 && errno == EINTR);
+#ifdef O_NOATIME
+    if (fd < 0 && quiet && errno == EPERM) {
+        how.flags &= ~(uint64_t)O_NOATIME;
+        do {
+            fd = (int)syscall(SYS_openat2, root_fd, rel, &how, sizeof(how));
+        } while (fd < 0 && errno == EINTR);
+    }
+#endif
+    if (fd < 0 && errno == ENOSYS)
+        return open_beneath_fallback(root_fd, rel, flags, mode, quiet);
+    return fd;
+}
+
+/* splits an absolute host path inside volume into a root dirfd and relative path beneath it. */
+static bool volume_open_root(MimeVm *vm, uint32_t volume, const char *path, int *root_fd_out, bool *close_root_out,
+                             const char **rel_out)
+{
+    char root[MIME_PATH_MAX];
+    if (!mime_fs_volume_root(vm, volume, root, sizeof(root))) {
+        errno = EINVAL;
+        return false;
+    }
+    size_t root_len = strlen(root);
+    const char *root_dir = root;
+    const char *rel = nullptr;
+    if (root_len == 0 || (root_len == 1 && root[0] == '/')) {
+        root_dir = "/";
+        if (path[0] != '/') {
+            errno = EXDEV;
+            return false;
+        }
+        rel = path + 1;
+    } else {
+        while (root_len > 1 && root[root_len - 1] == '/')
+            root_len--;
+        if (strncmp(path, root, root_len) != 0 || (path[root_len] != '\0' && path[root_len] != '/')) {
+            errno = EXDEV;
+            return false;
+        }
+        rel = path + root_len;
+        if (*rel == '/')
+            rel++;
+    }
+    while (*rel == '/')
+        rel++;
+    if (!*rel)
+        rel = ".";
+    int root_fd = -1;
+    bool close_root = false;
+    if (volume == MIME_FS_VOLUME_SYSTEM)
+        root_fd = system_root_fd(vm);
+    if (root_fd < 0) {
+        root_fd = open_quiet(root_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+        if (root_fd < 0)
+            return false;
+        close_root = true;
+    }
+    *root_fd_out = root_fd;
+    *close_root_out = close_root;
+    *rel_out = rel;
+    return true;
+}
+
+static int open_in_volume(MimeVm *vm, uint32_t volume, const char *path, int flags, mode_t mode, bool quiet)
+{
+    int root_fd = -1;
+    bool close_root = false;
+    const char *rel = nullptr;
+    if (!volume_open_root(vm, volume, path, &root_fd, &close_root, &rel))
+        return -1;
+    int fd = open_beneath_fd(root_fd, rel, flags, mode, quiet);
+    int saved = errno;
+    if (close_root)
+        close(root_fd);
+    errno = saved;
+    return fd;
+}
+
+static int mkdir_in_volume(MimeVm *vm, uint32_t volume, const char *path, mode_t mode)
+{
+    int root_fd = -1;
+    bool close_root = false;
+    const char *rel = nullptr;
+    if (!volume_open_root(vm, volume, path, &root_fd, &close_root, &rel))
+        return -1;
+    if (!strcmp(rel, ".")) {
+        if (close_root)
+            close(root_fd);
+        errno = EEXIST;
+        return -1;
+    }
+    const char *slash = strrchr(rel, '/');
+    int parent_fd = root_fd;
+    bool close_parent = false;
+    const char *leaf = rel;
+    if (slash) {
+        char parent_rel[MIME_PATH_MAX];
+        size_t plen = (size_t)(slash - rel);
+        if (plen >= sizeof(parent_rel)) {
+            if (close_root)
+                close(root_fd);
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        memcpy(parent_rel, rel, plen);
+        parent_rel[plen] = 0;
+        parent_fd = open_beneath_fd(root_fd, parent_rel, O_PATH | O_DIRECTORY, 0, false);
+        if (parent_fd < 0) {
+            int saved = errno;
+            if (close_root)
+                close(root_fd);
+            errno = saved;
+            return -1;
+        }
+        close_parent = true;
+        leaf = slash + 1;
+    }
+    int r = mkdirat(parent_fd, leaf, mode);
+    int saved = errno;
+    if (close_parent)
+        close(parent_fd);
+    if (close_root)
+        close(root_fd);
+    errno = saved;
+    return r;
 }
 
 /*
@@ -949,7 +1224,9 @@ static uint64_t fs_open_path(MimeVm *vm, MimeFsOpen *req, const char *path)
     bool want_file = req->flags & MIME_FS_OPEN_NON_DIRECTORY;
     bool write = req->flags & MIME_FS_OPEN_WRITE;
     bool private_registry = req->volume == MIME_FS_VOLUME_SYSTEM && is_private_registry(vm, path);
+#ifndef __linux__
     int private_flags = private_registry ? O_NOFOLLOW : 0;
+#endif
     uint32_t action = FILE_OPENED;
     int fd;
 
@@ -962,7 +1239,11 @@ static uint64_t fs_open_path(MimeVm *vm, MimeFsOpen *req, const char *path)
         if (want_file && is_dir)
             return MIME_HC_STATUS_IS_DIRECTORY;
         if (is_dir) {
+#ifdef __linux__
+            fd = open_in_volume(vm, req->volume, path, O_RDONLY | O_DIRECTORY, 0, true);
+#else
             fd = open_quiet(path, O_RDONLY | O_DIRECTORY, 0);
+#endif
         } else {
             int flags = write ? O_RDWR : O_RDONLY;
             if (req->disposition == MIME_FS_DISP_OVERWRITE || req->disposition == MIME_FS_DISP_OVERWRITE_IF ||
@@ -972,9 +1253,15 @@ static uint64_t fs_open_path(MimeVm *vm, MimeFsOpen *req, const char *path)
             }
             if (flags & O_TRUNC)
                 mime_fswatch_self(path, MIME_FSWATCH_MODIFY);
+#ifdef __linux__
+            fd = open_in_volume(vm, req->volume, path, flags, 0, true);
+            if (fd < 0 && errno == EACCES && !write)
+                fd = open_in_volume(vm, req->volume, path, O_RDONLY, 0, true);
+#else
             fd = open_quiet(path, flags | private_flags, 0);
             if (fd < 0 && errno == EACCES && !write)
                 fd = open_quiet(path, O_RDONLY | private_flags, 0);
+#endif
         }
     } else {
         if (req->disposition == MIME_FS_DISP_OPEN || req->disposition == MIME_FS_DISP_OVERWRITE) {
@@ -989,16 +1276,28 @@ static uint64_t fs_open_path(MimeVm *vm, MimeFsOpen *req, const char *path)
         /* record the guest-owned change before its notification can arrive. */
         mime_fswatch_self(path, MIME_FSWATCH_CREATE);
         if (want_dir) {
+#ifdef __linux__
+            if (mkdir_in_volume(vm, req->volume, path, 0755) != 0) {
+#else
             if (mkdir(path, 0755) != 0) {
+#endif
                 int error = errno;
                 mime_fswatch_self(path, MIME_FSWATCH_UNDO_CREATE);
                 /* a parent that is not there makes the path missing, not the name. */
                 req->action_out = error == ENOENT ? 1 : 0;
                 return errno_status(error);
             }
+#ifdef __linux__
+            fd = open_in_volume(vm, req->volume, path, O_RDONLY | O_DIRECTORY, 0, true);
+#else
             fd = open_quiet(path, O_RDONLY | O_DIRECTORY, 0);
+#endif
         } else {
+#ifdef __linux__
+            fd = open_in_volume(vm, req->volume, path, O_RDWR | O_CREAT | O_EXCL, private_registry ? 0600 : 0644, false);
+#else
             fd = open(path, O_RDWR | O_CREAT | O_EXCL | private_flags, private_registry ? 0600 : 0644);
+#endif
             if (fd < 0) {
                 int error = errno;
                 mime_fswatch_self(path, MIME_FSWATCH_UNDO_CREATE);
@@ -1079,9 +1378,12 @@ static int dirent_cmp(const void *a, const void *b)
     return (int)x->name_chars - (int)y->name_chars;
 }
 
-static void load_dir(MimeFsHandle *fh)
+static void load_dir(MimeVm *vm, MimeFsHandle *fh)
 {
-    DIR *dir = opendir_quiet(fh->host_path);
+    char dir_path[MIME_PATH_MAX];
+    if (!fs_copy_path(vm, fh, dir_path, sizeof(dir_path)))
+        return;
+    DIR *dir = opendir_quiet(dir_path);
     if (!dir)
         return;
     int dfd = dirfd(dir);
@@ -1097,12 +1399,12 @@ static void load_dir(MimeFsHandle *fh)
             if (dfd >= 0)
                 continue;
             char full_fallback[MIME_PATH_MAX];
-            mime_path_join(full_fallback, sizeof(full_fallback), fh->host_path, e->d_name);
+            mime_path_join(full_fallback, sizeof(full_fallback), dir_path, e->d_name);
             if (mime_fs_lstat(full_fallback, &st) != 0)
                 continue;
         }
         char full[MIME_PATH_MAX];
-        mime_path_join(full, sizeof(full), fh->host_path, e->d_name);
+        mime_path_join(full, sizeof(full), dir_path, e->d_name);
         if (count == capacity) {
             capacity *= 2;
             entries = mime_xrealloc(entries, capacity * sizeof(MimeFsDirEntry));
@@ -1148,7 +1450,7 @@ static void load_dir(MimeFsHandle *fh)
 
 static uint64_t fs_object_id(MimeVm *vm, MimeFsHandle *fh, uint64_t pa, bool create)
 {
-    uint8_t *id = mime_vm_phys(vm, pa, 16);
+    uint8_t *id = mime_vm_phys_rw(vm, pa, 16);
     if (!id || !fh->host_path)
         return MIME_HC_STATUS_INVALID;
     uint8_t stored[16];
@@ -1338,7 +1640,7 @@ static void open_fill_sd(MimeVm *vm, MimeFsOpen *req, const char *path)
 
 static uint64_t fs_get_sd(MimeVm *vm, MimeFsHandle *fh, uint64_t pa, uint64_t capacity, uint64_t up, uint64_t *result)
 {
-    void *buf = capacity ? mime_vm_phys(vm, pa, capacity) : NULL;
+    void *buf = capacity ? mime_vm_phys_rw(vm, pa, (size_t)capacity) : NULL;
     if (capacity && !buf)
         return MIME_HC_STATUS_INVALID;
     return sd_nearest(vm, fh->volume, fh->host_path, buf, capacity, up, result);
@@ -1347,7 +1649,7 @@ static uint64_t fs_get_sd(MimeVm *vm, MimeFsHandle *fh, uint64_t pa, uint64_t ca
 static uint64_t fs_set_sd(MimeVm *vm, MimeFsHandle *fh, uint64_t pa, uint64_t length)
 {
     g_sd_generation++;
-    const void *buf = length ? mime_vm_phys(vm, pa, length) : NULL;
+    const void *buf = length ? mime_vm_phys_ro(vm, pa, (size_t)length) : NULL;
     if (length > SD_MAX_BYTES || (length && !buf))
         return MIME_HC_STATUS_INVALID;
     struct stat st;
@@ -1393,7 +1695,12 @@ bool mime_fs_find_entry(const char *dir, const char *leaf, char *found, size_t s
 /* the handle with the number, for the code that works on two of them. */
 MimeFsHandle *mime_fs_handle(MimeVm *vm, uint64_t h)
 {
-    return get_handle(vm, h);
+    MimeFsHandle *fh = nullptr;
+    pthread_mutex_lock(&vm->fs_lock);
+    if (h && h <= vm->fs_handle_slots)
+        fh = *mime_fs_handle_slot(vm, (uint32_t)(h - 1));
+    pthread_mutex_unlock(&vm->fs_lock);
+    return fh;
 }
 
 /*
@@ -1403,33 +1710,37 @@ MimeFsHandle *mime_fs_handle(MimeVm *vm, uint64_t h)
  */
 static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
 {
-    MimeFsHandle *src = get_handle(vm, a[1]), *dir = a[2] ? get_handle(vm, a[2]) : nullptr;
+    uint64_t status = MIME_HC_STATUS_INVALID;
+    MimeFsHandle *src = fs_handle_get(vm, a[1]), *dir = a[2] ? fs_handle_get(vm, a[2]) : nullptr;
+    char src_path[MIME_PATH_MAX], dir_buf[MIME_PATH_MAX], own_dir[MIME_PATH_MAX];
     /* no directory handle is a new name in the file's own directory. */
-    if (!src || !src->host_path || (a[2] && (!dir || !dir->is_dir || src->volume != dir->volume || !dir->host_path)))
-        return MIME_HC_STATUS_INVALID;
-    char own_dir[MIME_PATH_MAX];
+    if (!src || !fs_copy_path(vm, src, src_path, sizeof(src_path)) ||
+        (a[2] && (!dir || !dir->is_dir || src->volume != dir->volume || !fs_copy_path(vm, dir, dir_buf, sizeof(dir_buf)))))
+        goto out;
     if (!dir) {
-        mime_strlcpy(own_dir, src->host_path, sizeof(own_dir));
+        mime_strlcpy(own_dir, src_path, sizeof(own_dir));
         char *slash = strrchr(own_dir, '/');
         if (!slash)
-            return MIME_HC_STATUS_INVALID;
+            goto out;
         if (slash == own_dir)
             slash++;
         *slash = 0;
     }
-    const char *dir_path = dir ? dir->host_path : own_dir;
-    const uint16_t *wide = a[4] && a[4] < 256 ? mime_vm_phys(vm, a[3], a[4] * 2) : nullptr;
+    const char *dir_path = dir ? dir_buf : own_dir;
+    const uint16_t *wide = a[4] && a[4] < 256 ? mime_vm_phys_array_ro(vm, a[3], (size_t)a[4], sizeof(uint16_t)) : nullptr;
     if (!wide)
-        return MIME_HC_STATUS_INVALID;
+        goto out;
     char leaf[1024];
     mime_utf16_to_utf8(leaf, sizeof(leaf), wide, a[4]);
     if (!leaf[0] || strchr(leaf, '/') || !strcmp(leaf, ".") || !strcmp(leaf, ".."))
-        return MIME_HC_STATUS_INVALID;
+        goto out;
     bool replace = (a[5] & MIME_FS_RENAME_REPLACE) != 0;
 
     struct stat from;
-    if (lstat(src->host_path, &from) != 0)
-        return errno_status(errno);
+    if (lstat(src_path, &from) != 0) {
+        status = errno_status(errno);
+        goto out;
+    }
     char target[MIME_PATH_MAX], found[1024] = "";
     mime_path_join(target, sizeof(target), dir_path, leaf);
     struct stat there;
@@ -1451,27 +1762,34 @@ static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
     }
     bool same = exists && there.st_dev == from.st_dev && there.st_ino == from.st_ino;
     if (exists && !same) {
-        if (!replace)
-            return MIME_HC_STATUS_EXISTS;
+        if (!replace) {
+            status = MIME_HC_STATUS_EXISTS;
+            goto out;
+        }
         /* a directory is never replaced, and neither is a file by a directory. */
-        if (S_ISDIR(there.st_mode) || S_ISDIR(from.st_mode))
-            return MIME_HC_STATUS_ACCESS_DENIED;
+        if (S_ISDIR(there.st_mode) || S_ISDIR(from.st_mode)) {
+            status = MIME_HC_STATUS_ACCESS_DENIED;
+            goto out;
+        }
     }
-    if (!strcmp(src->host_path, target))
-        return MIME_HC_STATUS_OK;
-    size_t from_length = strlen(src->host_path);
-    if (S_ISDIR(from.st_mode) && !strncmp(target, src->host_path, from_length) && target[from_length] == '/')
-        return MIME_HC_STATUS_INVALID;
+    if (!strcmp(src_path, target)) {
+        status = MIME_HC_STATUS_OK;
+        goto out;
+    }
+    size_t from_length = strlen(src_path);
+    if (S_ISDIR(from.st_mode) && !strncmp(target, src_path, from_length) && target[from_length] == '/')
+        goto out;
     MimeFsTimes times = {};
     MimeFsStat known;
     if (src->fd >= 0 && mime_fs_fstat(src->fd, &known) == 0)
-        mime_fs_times(src->host_path, src->fd, &known, &times);
-    mime_fswatch_self(src->host_path, MIME_FSWATCH_MOVE_FROM);
+        mime_fs_times(src_path, src->fd, &known, &times);
+    mime_fswatch_self(src_path, MIME_FSWATCH_MOVE_FROM);
     mime_fswatch_self(target, MIME_FSWATCH_MOVE_TO);
-    if (rename(src->host_path, target) != 0) {
-        mime_fswatch_self(src->host_path, MIME_FSWATCH_UNDO_MOVE);
+    if (rename(src_path, target) != 0) {
+        mime_fswatch_self(src_path, MIME_FSWATCH_UNDO_MOVE);
         mime_fswatch_self(target, MIME_FSWATCH_UNDO_MOVE);
-        return errno_status(errno);
+        status = errno_status(errno);
+        goto out;
     }
     if (exists && !same && there.st_nlink <= 1)
         mime_fs_times_forget(&there);
@@ -1479,7 +1797,7 @@ static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
     if (src->fd >= 0) {
         uint64_t tunneled, now = mime_fs_now();
         if (times.creation)
-            mime_fs_tunnel_add(src->host_path, times.creation);
+            mime_fs_tunnel_add(src_path, times.creation);
         bool tunnel = !exists && mime_fs_tunnel_take(target, &tunneled);
         mime_fs_times_set(target, src->fd, tunnel ? &tunneled : nullptr, &now);
     }
@@ -1487,7 +1805,6 @@ static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
     if (src->volume == MIME_FS_VOLUME_SYSTEM && is_private_registry(vm, target))
         flush_parent(target);
 
-    char *old = mime_xstrdup(src->host_path);
     pthread_mutex_lock(&vm->fs_lock);
     g_sd_generation++;
     for (uint32_t i = 0; i < vm->fs_handle_slots; i++) {
@@ -1497,7 +1814,7 @@ static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
         if (exists && !same && !strcmp(fh->host_path, target)) {
             /* the replaced file lost its name; delete-on-close must not remove its replacement. */
             fh->delete_on_close = false;
-        } else if (!strncmp(fh->host_path, old, from_length) &&
+        } else if (!strncmp(fh->host_path, src_path, from_length) &&
                    (fh->host_path[from_length] == '/' || !fh->host_path[from_length])) {
             char moved[MIME_PATH_MAX];
             snprintf(moved, sizeof(moved), "%s%s", target, fh->host_path + from_length);
@@ -1506,8 +1823,11 @@ static uint64_t fs_rename(MimeVm *vm, const uint64_t a[8])
         }
     }
     pthread_mutex_unlock(&vm->fs_lock);
-    free(old);
-    return MIME_HC_STATUS_OK;
+    status = MIME_HC_STATUS_OK;
+out:
+    fs_handle_put(vm, dir);
+    fs_handle_put(vm, src);
+    return status;
 }
 
 /*
@@ -1597,13 +1917,13 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
     regs[1] = 0;
     switch (nr) {
     case MIME_HC_FS_OPEN: {
-        MimeFsOpen *req = mime_vm_phys(vm, a[1], sizeof(MimeFsOpen));
+        MimeFsOpen *req = mime_vm_phys_rw(vm, a[1], sizeof(MimeFsOpen));
         status = req ? fs_open(vm, req) : MIME_HC_STATUS_INVALID;
         break;
     }
     case MIME_HC_GENUINE_OPEN: {
         /* microsoft's copy of a manifest entry, which the host keeps open, as a read-only handle the guest reads. */
-        MimeFsInfo *info = mime_vm_phys(vm, a[2], sizeof(MimeFsInfo));
+        MimeFsInfo *info = mime_vm_phys_rw(vm, a[2], sizeof(MimeFsInfo));
         char path[MIME_PATH_MAX];
         int fd = info ? mime_genuine_dup((uint32_t)a[1], path, sizeof(path)) : -1;
         if (fd < 0) {
@@ -1638,73 +1958,103 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         free_handle(vm, a[1]);
         break;
     case MIME_HC_FS_FLUSH: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         if (!fh) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
-        if (fh->is_link)
-            return MIME_HC_STATUS_OK;
-        /* the flush takes milliseconds and the other files must not wait for it, so it runs on a duplicate. */
-        int fd = dup(fh->fd);
-        if (fd < 0) {
-            status = errno_status(errno);
-            break;
+        if (!fh->is_link) {
+            /* the flush takes milliseconds and the other files must not wait for it, so it runs on a duplicate. */
+            int fd = dup(fh->fd);
+            if (fd < 0) {
+                status = errno_status(errno);
+            } else {
+                status = flush_fd(fd);
+                close(fd);
+            }
         }
-        status = flush_fd(fd);
-        close(fd);
-        return status;
+        fs_handle_put(vm, fh);
+        break;
     }
     case MIME_HC_FS_READ:
     case MIME_HC_FS_APPEND:
     case MIME_HC_FS_WRITE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
-        void *buf = mime_vm_phys(vm, a[3], a[4]);
-        if (!fh || !buf) {
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
+        uint8_t dummy = 0;
+        void *rbuf = nullptr;
+        const void *wbuf = nullptr;
+        if (nr == MIME_HC_FS_READ)
+            rbuf = a[4] ? mime_vm_phys_rw(vm, a[3], (size_t)a[4]) : &dummy;
+        else
+            wbuf = a[4] ? mime_vm_phys_ro(vm, a[3], (size_t)a[4]) : &dummy;
+        if (!fh || (nr == MIME_HC_FS_READ ? !rbuf : !wbuf)) {
+            fs_handle_put(vm, fh);
             status = MIME_HC_STATUS_INVALID;
             break;
         }
         if (fh->is_link) {
+            fs_handle_put(vm, fh);
             status = nr == MIME_HC_FS_WRITE ? MIME_HC_STATUS_ACCESS_DENIED : MIME_HC_STATUS_OK;
             break;
         }
         if (fh->is_dir) {
+            fs_handle_put(vm, fh);
             status = MIME_HC_STATUS_IS_DIRECTORY;
             break;
         }
-        if (nr != MIME_HC_FS_READ)
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        char fpath_buf[MIME_PATH_MAX];
+        const char *fpath = fs_copy_path(vm, fh, fpath_buf, sizeof(fpath_buf)) ? fpath_buf : nullptr;
+        if (nr != MIME_HC_FS_READ && fpath)
+            mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
         MimeFsStat before = {};
         MimeFsTimes kept = {};
         bool keeping = nr != MIME_HC_FS_READ && (fh->frozen & (MIME_FS_TIME_WRITE | MIME_FS_TIME_CHANGE)) &&
                        mime_fs_fstat(fh->fd, &before) == 0;
         if (keeping)
-            mime_fs_times(fh->host_path, fh->fd, &before, &kept);
+            mime_fs_times(fpath, fh->fd, &before, &kept);
         ssize_t n;
         if (nr == MIME_HC_FS_READ) {
-            n = pread(fh->fd, buf, (size_t)a[4], (off_t)a[2]);
+            n = 0;
+            while ((uint64_t)n < a[4]) {
+                ssize_t part = pread(fh->fd, (char *)rbuf + n, (size_t)(a[4] - (uint64_t)n),
+                                     (off_t)(a[2] + (uint64_t)n));
+                if (part < 0) {
+                    if (errno == EINTR)
+                        continue;
+                    if (n == 0)
+                        n = -1;
+                    break;
+                }
+                if (part == 0)
+                    break;
+                n += part;
+            }
+            if (n < 0)
+                status = errno_status(errno);
+            else
+                regs[1] = (uint64_t)n;
         } else if (nr == MIME_HC_FS_APPEND) {
             uint64_t start = 0;
-            n = append_write(fh, buf, (size_t)a[4], &start);
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+            n = append_write(fh, wbuf, (size_t)a[4], &start);
+            if (fpath)
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
             if (n > 0) {
                 if (keeping)
-                    times_after_write(fh, &before, &kept);
+                    times_after_write(fh, fpath, &before, &kept);
                 mime_fs_touch_access(fh, false);
                 if ((uint64_t)n < a[4])
                     mime_warn("fs: append of %llu bytes to %s stopped after %lld bytes: %s", (unsigned long long)a[4],
-                              fh->host_path, (long long)n, strerror(errno));
+                              fpath ? fpath : "", (long long)n, strerror(errno));
             }
             if (n < 0)
                 status = errno_status(errno);
             else
                 regs[1] = start;
-            break;
         } else {
             n = 0;
             /* a write that comes back short is asked again for the rest: the guest takes a short count for a full disk. */
             while ((uint64_t)n < a[4]) {
-                ssize_t part = pwrite(fh->fd, (const char *)buf + n, (size_t)(a[4] - (uint64_t)n),
+                ssize_t part = pwrite(fh->fd, (const char *)wbuf + n, (size_t)(a[4] - (uint64_t)n),
                                       (off_t)(a[2] + (uint64_t)n));
                 if (part < 0 && errno == EINTR)
                     continue;
@@ -1719,32 +2069,37 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             }
             if (n >= 0 && (uint64_t)n < a[4])
                 mime_warn("fs: write of %llu bytes at %llu to %s stopped after %lld bytes: %s", (unsigned long long)a[4],
-                          (unsigned long long)a[2], fh->host_path, (long long)n, strerror(errno));
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+                          (unsigned long long)a[2], fpath ? fpath : "", (long long)n, strerror(errno));
+            if (fpath)
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
             if (n > 0) {
                 if (keeping)
-                    times_after_write(fh, &before, &kept);
+                    times_after_write(fh, fpath, &before, &kept);
                 mime_fs_touch_access(fh, false);
             }
+            if (n < 0)
+                status = errno_status(errno);
+            else
+                regs[1] = (uint64_t)n;
         }
-        if (n < 0)
-            status = errno_status(errno);
-        else
-            regs[1] = (uint64_t)n;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_VOLUME_QUERY: {
-        MimeFsVolumeInfo *info = mime_vm_phys(vm, a[2], sizeof(*info));
+        MimeFsVolumeInfo *info = mime_vm_phys_rw(vm, a[2], sizeof(*info));
         char root[MIME_PATH_MAX];
         if (!info || !mime_fs_volume_root(vm, (uint32_t)a[1], root, sizeof(root))) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
         /* the volume of the file asked about, so Z:\home tells the free space of /home and not of /. */
-        MimeFsHandle *fh = get_handle(vm, a[3]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[3]);
         struct statfs volume;
-        if ((fh && fh->volume == a[1] && fh->fd >= 0 ? fstatfs(fh->fd, &volume) : statfs(root[0] ? root : "/", &volume)) != 0) {
-            status = errno_status(errno);
+        int sr = fh && fh->volume == a[1] && fh->fd >= 0 ? fstatfs(fh->fd, &volume) : statfs(root[0] ? root : "/", &volume);
+        int saved = errno;
+        fs_handle_put(vm, fh);
+        if (sr != 0) {
+            status = errno_status(saved);
             break;
         }
         memset(info, 0, sizeof(*info));
@@ -1755,31 +2110,38 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         break;
     }
     case MIME_HC_FS_QUERY: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
-        MimeFsInfo *info = mime_vm_phys(vm, a[2], sizeof(MimeFsInfo));
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
+        MimeFsInfo *info = mime_vm_phys_rw(vm, a[2], sizeof(MimeFsInfo));
         MimeFsStat st;
         if (!fh || !info) {
+            fs_handle_put(vm, fh);
             status = MIME_HC_STATUS_INVALID;
             break;
         }
         if (mime_fs_fstat(fh->fd, &st) != 0) {
             status = errno_status(errno);
-            break;
+        } else {
+            char fpath[MIME_PATH_MAX];
+            if (!fs_copy_path(vm, fh, fpath, sizeof(fpath)))
+                fpath[0] = 0;
+            const char *name = strrchr(fpath, '/');
+            fill_info(&st, fpath, fh->fd, name ? name + 1 : fpath, info);
         }
-        const char *name = strrchr(fh->host_path, '/');
-        fill_info(&st, fh->host_path, fh->fd, name ? name + 1 : fh->host_path, info);
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_READDIR: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         if (fh && fh->is_link) {
+            fs_handle_put(vm, fh);
             regs[1] = 0;
             break;
         }
         /* batch directory entries to avoid one guest exit per entry. */
         uint64_t want = a[4] ? MIME_MIN(a[4], 64u) : 1;
-        MimeFsDirEntry *de = mime_vm_phys(vm, a[3], want * sizeof(MimeFsDirEntry));
+        MimeFsDirEntry *de = mime_vm_phys_array_rw(vm, a[3], (size_t)want, sizeof(MimeFsDirEntry));
         if (!fh || !de || !fh->is_dir) {
+            fs_handle_put(vm, fh);
             status = MIME_HC_STATUS_INVALID;
             break;
         }
@@ -1787,7 +2149,7 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             free(fh->dir_entries);
             fh->dir_entries = nullptr;
             fh->dir_count = 0;
-            load_dir(fh);
+            load_dir(vm, fh);
             fh->dir_loaded = true;
         }
         uint64_t n = 0;
@@ -1802,49 +2164,67 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             }
         }
         regs[1] = n;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_SET_SIZE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
-        if (!fh || fh->is_dir || fh->is_link)
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
+        if (!fh || fh->is_dir || fh->is_link) {
             status = MIME_HC_STATUS_INVALID;
-        else {
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        } else {
+            char fpath_buf[MIME_PATH_MAX];
+            const char *fpath = fs_copy_path(vm, fh, fpath_buf, sizeof(fpath_buf)) ? fpath_buf : nullptr;
+            if (fpath)
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
             MimeFsStat before = {};
             MimeFsTimes kept = {};
             bool keeping = (fh->frozen & (MIME_FS_TIME_WRITE | MIME_FS_TIME_CHANGE)) && mime_fs_fstat(fh->fd, &before) == 0;
             if (keeping)
-                mime_fs_times(fh->host_path, fh->fd, &before, &kept);
-            if (ftruncate(fh->fd, (off_t)a[2]) != 0) {
+                mime_fs_times(fpath, fh->fd, &before, &kept);
+            int tr;
+            do {
+                tr = ftruncate(fh->fd, (off_t)a[2]);
+            } while (tr != 0 && errno == EINTR);
+            if (tr != 0) {
                 status = errno_status(errno);
             } else if (keeping) {
-                times_after_write(fh, &before, &kept);
+                times_after_write(fh, fpath, &before, &kept);
             } else {
                 /* a size set is a write even when the size stays, which the host would not count. */
                 struct timespec times[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_nsec = UTIME_NOW}};
                 clock_gettime(CLOCK_REALTIME, &times[1]);
                 futimens(fh->fd, times);
             }
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+            if (fpath)
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
         }
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_SPARSE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         status = fh ? fs_sparse(vm, fh, a[2], a[3], a[4], a[5], a[6], &regs[1]) : MIME_HC_STATUS_INVALID;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_SET_BASIC: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         status = fh ? fs_set_basic(vm, fh, a[2]) : MIME_HC_STATUS_INVALID;
-        if (status == MIME_HC_STATUS_OK && fh->host_path)
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        if (fh && status == MIME_HC_STATUS_OK) {
+            char fpath[MIME_PATH_MAX];
+            if (fs_copy_path(vm, fh, fpath, sizeof(fpath)))
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
+        }
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_WATCH: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
-        status = fh && fh->is_dir && fh->host_path ? mime_fswatch_add(vm, fh->host_path, (uint32_t)a[2], (uint32_t)a[3], a[4] != 0)
-                                                    : MIME_HC_STATUS_INVALID;
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
+        char fpath[MIME_PATH_MAX];
+        status = fh && fh->is_dir && fs_copy_path(vm, fh, fpath, sizeof(fpath))
+                     ? mime_fswatch_add(vm, fpath, (uint32_t)a[2], (uint32_t)a[3], a[4] != 0)
+                     : MIME_HC_STATUS_INVALID;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_UNWATCH:
@@ -1854,40 +2234,46 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         status = mime_fswatch_fetch(vm, a[1], a[2], &regs[1]);
         break;
     case MIME_HC_FS_GET_SD: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         pthread_mutex_lock(&vm->fs_lock);
-        status = fh ? fs_get_sd(vm, fh, a[2], a[3], a[4], &regs[1]) : MIME_HC_STATUS_INVALID;
+        status = fh && fh->host_path ? fs_get_sd(vm, fh, a[2], a[3], a[4], &regs[1]) : MIME_HC_STATUS_INVALID;
         pthread_mutex_unlock(&vm->fs_lock);
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_SET_SD: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         pthread_mutex_lock(&vm->fs_lock);
-        if (fh)
+        if (fh && fh->host_path)
             mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
-        status = fh ? fs_set_sd(vm, fh, a[2], a[3]) : MIME_HC_STATUS_INVALID;
-        if (fh)
+        status = fh && fh->host_path ? fs_set_sd(vm, fh, a[2], a[3]) : MIME_HC_STATUS_INVALID;
+        if (fh && fh->host_path)
             mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
         pthread_mutex_unlock(&vm->fs_lock);
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_DELETE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
+        char fpath[MIME_PATH_MAX];
         if (!fh)
             status = MIME_HC_STATUS_INVALID;
-        else if (a[2] && fh->is_dir && fh->host_path && !dir_empty(fh->host_path))
+        else if (a[2] && fh->is_dir && fs_copy_path(vm, fh, fpath, sizeof(fpath)) && !dir_empty(fpath))
             status = MIME_HC_STATUS_NOT_EMPTY;
         else
             fh->delete_on_close = a[2] != 0;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_RENAME:
         status = fs_rename(vm, a);
         break;
     case MIME_HC_FS_LINK: {
-        MimeFsHandle *src = get_handle(vm, a[1]), *dir = a[2] ? get_handle(vm, a[2]) : nullptr;
-        const uint16_t *wide = a[4] && a[4] < 256 ? mime_vm_phys(vm, a[3], a[4] * 2) : nullptr;
+        MimeFsHandle *src = fs_handle_get(vm, a[1]), *dir = a[2] ? fs_handle_get(vm, a[2]) : nullptr;
+        const uint16_t *wide = a[4] && a[4] < 256 ? mime_vm_phys_array_ro(vm, a[3], (size_t)a[4], sizeof(uint16_t)) : nullptr;
         if (!src || (a[2] && !dir) || !wide) {
+            fs_handle_put(vm, dir);
+            fs_handle_put(vm, src);
             status = MIME_HC_STATUS_INVALID;
             break;
         }
@@ -1895,20 +2281,26 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         mime_utf16_to_utf8(leaf, sizeof(leaf), wide, a[4]);
         uint32_t flags = (uint32_t)a[5];
         status = mime_fs_link(vm, src, dir, leaf, flags, &regs[1]);
-        if (status == MIME_HC_STATUS_OK && src->host_path)
-            mime_fs_times_changed(src->host_path, src->fd);
+        if (status == MIME_HC_STATUS_OK) {
+            char fpath[MIME_PATH_MAX];
+            if (fs_copy_path(vm, src, fpath, sizeof(fpath)))
+                mime_fs_times_changed(fpath, src->fd);
+        }
+        fs_handle_put(vm, dir);
+        fs_handle_put(vm, src);
         break;
     }
     case MIME_HC_FS_SET_REPARSE:
     case MIME_HC_FS_GET_REPARSE:
     case MIME_HC_FS_DELETE_REPARSE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         if (!fh) {
             status = MIME_HC_STATUS_INVALID;
             break;
         }
         if (nr == MIME_HC_FS_GET_REPARSE) {
             status = mime_fs_reparse_get(vm, fh, a[2]);
+            fs_handle_put(vm, fh);
             break;
         }
         pthread_mutex_lock(&vm->fs_lock);
@@ -1916,30 +2308,37 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         pthread_mutex_unlock(&vm->fs_lock);
         status = nr == MIME_HC_FS_SET_REPARSE ? mime_fs_reparse_set(vm, fh, a[2])
                                               : mime_fs_reparse_delete(vm, fh, (uint32_t)a[2]);
-        if (status == MIME_HC_STATUS_OK && fh->host_path)
-            mime_fswatch_self(fh->host_path, MIME_FSWATCH_MODIFY);
+        if (status == MIME_HC_STATUS_OK) {
+            char fpath[MIME_PATH_MAX];
+            if (fs_copy_path(vm, fh, fpath, sizeof(fpath)))
+                mime_fswatch_self(fpath, MIME_FSWATCH_MODIFY);
+        }
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_OBJECT_ID: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         pthread_mutex_lock(&vm->fs_lock);
         status = fh ? fs_object_id(vm, fh, a[2], a[3] != 0) : MIME_HC_STATUS_INVALID;
         pthread_mutex_unlock(&vm->fs_lock);
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_LINKS: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         status = fh ? mime_fs_links(vm, fh, a[2], a[3], &regs[1]) : MIME_HC_STATUS_INVALID;
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_MAP: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
+        MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         pthread_mutex_lock(WINDOW_LOCK(vm));
         status = fh && !fh->is_dir && !fh->is_link ? mime_window_map(vm, fh->fd, (a[2] & MIME_FS_MAP_WRITABLE) != 0, &regs[1])
                                     : MIME_HC_STATUS_INVALID;
         pthread_mutex_unlock(WINDOW_LOCK(vm));
         if (fh && status == MIME_HC_STATUS_OK && !fh->no_access_update)
             mime_fs_touch_access(fh, false);
+        fs_handle_put(vm, fh);
         break;
     }
     case MIME_HC_FS_WARM:
@@ -2000,12 +2399,21 @@ void mime_fs_close_all(MimeVm *vm)
     mime_fswatch_stop();
     mime_fs_drives_stop();
     for (uint32_t i = 0; i < vm->fs_handle_slots; i++) {
-        MimeFsHandle *fh = get_handle(vm, i + 1);
-        if (fh) {
+        MimeFsHandle *fh = nullptr;
+        pthread_mutex_lock(&vm->fs_lock);
+        MimeFsHandle **slot = mime_fs_handle_slot(vm, i);
+        fh = *slot;
+        *slot = nullptr;
+        if (fh)
             fh->delete_on_close = false;
-            free_handle(vm, i + 1);
-        }
+        pthread_mutex_unlock(&vm->fs_lock);
+        fs_handle_put(vm, fh);
     }
+#ifdef __linux__
+    int drive_c = __atomic_exchange_n(&vm->drive_c_fd_plus1, 0, __ATOMIC_ACQ_REL);
+    if (drive_c > 0)
+        close(drive_c - 1);
+#endif
     pthread_mutex_lock(WINDOW_LOCK(vm));
     mime_window_unmap_all(vm);
     pthread_mutex_unlock(WINDOW_LOCK(vm));

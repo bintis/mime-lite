@@ -18,6 +18,19 @@ struct COMPARTMENTS {
     ULONG Count, Capacity;
 };
 
+static LONG g_ime_compartments_used;
+
+BOOL CompartmentsImeUsed(void)
+{
+    return g_ime_compartments_used != 0;
+}
+
+static BOOL is_ime_compartment(REFGUID guid)
+{
+    return IsEqualGUID(guid, &GUID_COMPARTMENT_KEYBOARD_DISABLED) ||
+           IsEqualGUID(guid, &GUID_COMPARTMENT_EMPTYCONTEXT);
+}
+
 COMPARTMENTS *CompartmentsCreate(void)
 {
     COMPARTMENTS *comps = CtfAlloc(sizeof(*comps));
@@ -142,6 +155,12 @@ static HRESULT STDMETHODCALLTYPE cp_set_value(ITfCompartment *This, TfClientId t
         sink->lpVtbl->OnChange(sink, &guid);
     }
     SinksSnapshotFree(sinks, n);
+    if (is_ime_compartment(&guid)) {
+        InterlockedIncrement(&g_ime_compartments_used);
+        TM *tm = TmCurrent();
+        if (tm)
+            ServiceUpdateState(tm);
+    }
     return S_OK;
 }
 
@@ -223,7 +242,22 @@ HRESULT CompartmentsClear(COMPARTMENTS *comps, REFGUID guid)
         return E_INVALIDARG;
     VariantClear(&entry->Value);
     entry->Set = FALSE;
+    if (is_ime_compartment(guid)) {
+        TM *tm = TmCurrent();
+        if (tm)
+            ServiceUpdateState(tm);
+    }
     return S_OK;
+}
+
+LONG CompartmentsGetInt(COMPARTMENTS *comps, REFGUID guid)
+{
+    if (!comps || !guid)
+        return 0;
+    ENTRY *entry = find_entry(comps, guid);
+    if (!entry || !entry->Set || V_VT(&entry->Value) != VT_I4)
+        return 0;
+    return V_I4(&entry->Value);
 }
 
 HRESULT CompartmentsEnum(COMPARTMENTS *comps, IEnumGUID **out)
@@ -247,6 +281,11 @@ HRESULT CompartmentsEnum(COMPARTMENTS *comps, IEnumGUID **out)
 /* ------------------------------------------------------------------ the global compartments */
 
 static COMPARTMENTS *g_global;
+
+LONG GlobalCompartmentGetInt(REFGUID guid)
+{
+    return CompartmentsGetInt(g_global, guid);
+}
 
 typedef struct {
     ITfCompartmentMgr Iface;

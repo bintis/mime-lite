@@ -15,14 +15,103 @@
 #include <time.h>
 #include <unistd.h>
 
+const void *mime_vm_phys_ro(MimeVm *vm, uint64_t gpa, size_t len)
+{
+    if (!vm || len == 0)
+        return nullptr;
+    uint64_t end;
+    if (__builtin_add_overflow(gpa, (uint64_t)len, &end))
+        return nullptr;
+    if (vm->ram && gpa >= MIME_RAM_BASE && end - MIME_RAM_BASE <= vm->ram_size)
+        return vm->ram + (gpa - MIME_RAM_BASE);
+    size_t rom_size = mime_rom_size();
+    if (rom_size && gpa >= MIME_ROM_BASE && end - MIME_ROM_BASE <= (uint64_t)rom_size)
+        return mime_rom + (gpa - MIME_ROM_BASE);
+#ifdef __linux__
+    if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
+        const void *ptr = nullptr;
+        pthread_mutex_lock(&vm->window_lock);
+        uint32_t lo = 0, hi = vm->window_count;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (vm->windows[mid].ipa <= gpa)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo > 0) {
+            const MimeFileWindow *w = &vm->windows[lo - 1];
+            if (gpa >= w->ipa && end - w->ipa <= w->size)
+                ptr = vm->window_host + (gpa - MIME_WINDOW_BASE);
+        }
+        pthread_mutex_unlock(&vm->window_lock);
+        return ptr;
+    }
+#endif
+    return nullptr;
+}
+
+void *mime_vm_phys_rw(MimeVm *vm, uint64_t gpa, size_t len)
+{
+    if (!vm || len == 0)
+        return nullptr;
+    uint64_t end;
+    if (__builtin_add_overflow(gpa, (uint64_t)len, &end))
+        return nullptr;
+    if (vm->ram && gpa >= MIME_RAM_BASE && end - MIME_RAM_BASE <= vm->ram_size)
+        return vm->ram + (gpa - MIME_RAM_BASE);
+#ifdef __linux__
+    if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
+        void *ptr = nullptr;
+        pthread_mutex_lock(&vm->window_lock);
+        uint32_t lo = 0, hi = vm->window_count;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (vm->windows[mid].ipa <= gpa)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo > 0) {
+            const MimeFileWindow *w = &vm->windows[lo - 1];
+            if (w->writable && gpa >= w->ipa && end - w->ipa <= w->size)
+                ptr = vm->window_host + (gpa - MIME_WINDOW_BASE);
+        }
+        pthread_mutex_unlock(&vm->window_lock);
+        return ptr;
+    }
+#endif
+    return nullptr;
+}
+
+const void *mime_vm_phys_array_ro(MimeVm *vm, uint64_t gpa, size_t count, size_t elem)
+{
+    size_t bytes;
+    if (!count || !elem || __builtin_mul_overflow(count, elem, &bytes))
+        return nullptr;
+    return mime_vm_phys_ro(vm, gpa, bytes);
+}
+
+void *mime_vm_phys_array_rw(MimeVm *vm, uint64_t gpa, size_t count, size_t elem)
+{
+    size_t bytes;
+    if (!count || !elem || __builtin_mul_overflow(count, elem, &bytes))
+        return nullptr;
+    return mime_vm_phys_rw(vm, gpa, bytes);
+}
+
 void *mime_vm_phys(MimeVm *vm, uint64_t pa, uint64_t len)
 {
-    if (pa < MIME_RAM_BASE)
+    if (!vm)
         return nullptr;
-    uint64_t off = pa - MIME_RAM_BASE;
-    if (off > vm->ram_size || len > vm->ram_size - off)
+    if (len == 0) {
+        if (!vm->ram || pa < MIME_RAM_BASE || pa - MIME_RAM_BASE > vm->ram_size)
+            return nullptr;
+        return vm->ram + (pa - MIME_RAM_BASE);
+    }
+    if (len > SIZE_MAX)
         return nullptr;
-    return vm->ram + off;
+    return mime_vm_phys_rw(vm, pa, (size_t)len);
 }
 
 uint64_t mime_unix_to_filetime(struct timespec ts)

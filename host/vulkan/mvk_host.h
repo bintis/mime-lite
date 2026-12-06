@@ -31,6 +31,7 @@ struct MvkConnection {
 
     /* handle-table chunks never move, allowing recording threads to read while new handles are bound. */
     uint64_t **handle_chunks;
+    pthread_rwlock_t reverse_lock;
     struct {
         uint64_t handle, id;
     } *reverse;        /* host handle to guest id, open addressing. */
@@ -208,6 +209,7 @@ void mvk_share_export_memory(MvkCall *call);
 void mvk_share_import_memory(MvkCall *call);
 void mvk_share_export_semaphore(MvkCall *call);
 void mvk_share_import_semaphore(MvkCall *call);
+void mvk_share_free_all(void);
 void mvk_mirror_refresh(MvkConnection *c, VkSemaphore semaphore);
 /* stops watching a semaphore before it is destroyed, waiting out a watcher that may still read it. */
 void mvk_unwatch(MvkConnection *c, VkSemaphore semaphore);

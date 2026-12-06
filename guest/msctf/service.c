@@ -333,11 +333,85 @@ static SESSION *session_new(SERVICE *svc, CTX *ctx)
 
 /* ------------------------------------------------------------------ the sink window */
 
+static LONG doc_compartment_int(DOC *doc, REFGUID guid)
+{
+    if (!doc || !CompartmentsImeUsed())
+        return 0;
+    ITfDocumentMgr *iface = DocInterface(doc);
+    ITfCompartmentMgr *mgr = nullptr;
+    if (FAILED(iface->lpVtbl->QueryInterface(iface, &IID_ITfCompartmentMgr, (void **)&mgr)) || !mgr)
+        return 0;
+    ITfCompartment *comp = nullptr;
+    LONG out = 0;
+    if (SUCCEEDED(mgr->lpVtbl->GetCompartment(mgr, guid, &comp)) && comp) {
+        VARIANT v;
+        VariantInit(&v);
+        if (comp->lpVtbl->GetValue(comp, &v) == S_OK && V_VT(&v) == VT_I4)
+            out = V_I4(&v);
+        VariantClear(&v);
+        comp->lpVtbl->Release(comp);
+    }
+    mgr->lpVtbl->Release(mgr);
+    return out;
+}
+
+static ULONG doc_tsf_state(DOC *doc)
+{
+    if (!doc)
+        return MIME_TSF_NONE;
+    if (doc_compartment_int(doc, &GUID_COMPARTMENT_KEYBOARD_DISABLED) ||
+        doc_compartment_int(doc, &GUID_COMPARTMENT_EMPTYCONTEXT))
+        return MIME_TSF_DISABLED;
+    CTX *ctx = DocTopContext(doc);
+    if (!ctx || !ctx->Store)
+        return MIME_TSF_DISABLED;
+    if (CompartmentsGetInt(ctx->Compartments, &GUID_COMPARTMENT_KEYBOARD_DISABLED) ||
+        CompartmentsGetInt(ctx->Compartments, &GUID_COMPARTMENT_EMPTYCONTEXT))
+        return MIME_TSF_DISABLED;
+    return MIME_TSF_ACTIVE;
+}
+
+void ServiceUpdateWindow(TM *tm, HWND hwnd, DOC *doc)
+{
+    (void)tm;
+    if (!hwnd)
+        return;
+    ULONG state = doc ? doc_tsf_state(doc) : MIME_TSF_NONE;
+    NtUserMimeIme(MIME_IME_TSF, (ULONG_PTR)hwnd, MIME_TSF_SET_WINDOW | state, nullptr, 0);
+}
+
+void ServiceUpdateState(TM *tm)
+{
+    if (!tm)
+        return;
+    BOOL kb_disabled = GlobalCompartmentGetInt(&GUID_COMPARTMENT_KEYBOARD_DISABLED) != 0 ||
+                       CompartmentsGetInt(TmCompartments(tm), &GUID_COMPARTMENT_KEYBOARD_DISABLED) != 0;
+    DOC *focus = TmFocusField(tm);
+    ULONG state = focus ? doc_tsf_state(focus) : (TmFocusCleared(tm) ? MIME_TSF_DISABLED : MIME_TSF_NONE);
+    ULONG_PTR arg = state | (kb_disabled ? MIME_TSF_KB_DISABLED : 0);
+    NtUserMimeIme(MIME_IME_TSF, arg, MIME_TSF_SET_THREAD, nullptr, 0);
+    ULONG count = TmAssocCount(tm);
+    for (ULONG i = 0; i < count; i++) {
+        DOC *doc = nullptr;
+        HWND hwnd = TmAssocAt(tm, i, &doc);
+        if (hwnd)
+            ServiceUpdateWindow(tm, hwnd, doc);
+    }
+}
+
+void ServiceResetState(void)
+{
+    NtUserMimeIme(MIME_IME_TSF, MIME_TSF_NONE, MIME_TSF_SET_THREAD, nullptr, 0);
+}
+
 static LRESULT host_event(SERVICE *svc, UINT kind, LPARAM selection)
 {
+    if (GlobalCompartmentGetInt(&GUID_COMPARTMENT_KEYBOARD_DISABLED) ||
+        CompartmentsGetInt(TmCompartments(svc->Tm), &GUID_COMPARTMENT_KEYBOARD_DISABLED))
+        return 0;
     DOC *doc = TmFocusDoc(svc->Tm);
     CTX *ctx = doc ? DocTopContext(doc) : nullptr;
-    if (!ctx || !ctx->Store)
+    if (!ctx || !ctx->Store || doc_tsf_state(doc) == MIME_TSF_DISABLED)
         return 0;
     /* a composition does not follow the focus to another document. */
     if (svc->Context && svc->Context != ctx) {
@@ -433,6 +507,7 @@ void ServiceThreadAttach(TM *tm)
     SetWindowLongPtrW(svc->Window, GWLP_USERDATA, (LONG_PTR)svc);
     TmSetService(tm, svc);
     NtUserMimeIme(MIME_IME_TSF, (ULONG_PTR)svc->Window, 0, nullptr, 0);
+    ServiceUpdateState(tm);
 }
 
 void ServiceThreadDetach(TM *tm)
@@ -440,6 +515,12 @@ void ServiceThreadDetach(TM *tm)
     SERVICE *svc = TmService(tm);
     if (!svc)
         return;
+    ULONG count = TmAssocCount(tm);
+    for (ULONG i = 0; i < count; i++) {
+        HWND hwnd = TmAssocAt(tm, i, nullptr);
+        if (hwnd)
+            ServiceUpdateWindow(tm, hwnd, nullptr);
+    }
     NtUserMimeIme(MIME_IME_TSF, 0, 0, nullptr, 0);
     if (svc->Context) {
         CTX *ctx = svc->Context;
@@ -464,6 +545,7 @@ static void service_free(SERVICE *svc)
 
 void ServiceDocumentChanged(TM *tm)
 {
+    ServiceUpdateState(tm);
     SERVICE *svc = TmService(tm);
     if (!svc || !svc->Context)
         return;
