@@ -1,15 +1,5 @@
 ## Requirements
 
-### macOS >=26
-
-```sh
-xcode-select --install
-brew install llvm lld cmake ninja
-
-# apple's clang can't produce windows binaries so force to use the one from llvm.
-export PATH="$(brew --prefix llvm)/bin:$PATH"
-```
-
 ### Linux
 
 Running Mime requires x86_64 Linux with KVM enabled and RW access to `/dev/kvm`.
@@ -72,7 +62,7 @@ Each set of XDG directories gives a machine of its own, so machines started with
 
 ## Issues or PRs
 
-If you're on GitHub, you should use [code.vexcited.com](https://code.vexcited.com/mime/mime/issues) instead. GitHub is a read-only mirror.
+This repository is a personal fork. Open issues for this fork in this repository. Do not send them to the upstream projects.
 
 ## Commits
 
