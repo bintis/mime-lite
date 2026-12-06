@@ -2,9 +2,11 @@
 #include "vmm.h"
 #include "input_queue.h"
 
+#include "../firmware.h"
 #include "../gpu/gpu.h"
 #include "../identity.h"
 #include "../locale.h"
+#include "../microcode.h"
 #include "../rom.h"
 
 #include <stdio.h>
@@ -63,6 +65,7 @@ static void fill_identity(MimeVm *vm)
     const MimeHardwareProfile *hw = mime_hardware_profile();
     mime_strlcpy(boot->cpu_name, hw->cpu_name, sizeof(boot->cpu_name));
     boot->cpu_mhz = hw->cpu_mhz;
+    boot->cpu_platform = mime_host_platform();
     boot->cpu_midr = hw->cpu_midr;
     mime_strlcpy(boot->system_manufacturer, hw->manufacturer, sizeof(boot->system_manufacturer));
     mime_strlcpy(boot->system_product, hw->product, sizeof(boot->system_product));
@@ -92,7 +95,7 @@ static void fill_identity(MimeVm *vm)
 }
 
 /* the boot information at the start of RAM; the platform adds its timer and interrupt controller. */
-void mime_vm_init_boot(MimeVm *vm)
+bool mime_vm_init_boot(MimeVm *vm)
 {
     vm->shared = (MimeSharedPage *)(vm->ram + MIME_LAYOUT_SHARED);
     vm->boot = (MimeBootInfo *)(vm->ram + MIME_LAYOUT_BOOT_INFO);
@@ -111,6 +114,31 @@ void mime_vm_init_boot(MimeVm *vm)
     boot->cpu_count = vm->vcpu_count;
     boot->rom_phys = MIME_ROM_BASE;
     boot->rom_size = mime_rom_size();
+#if defined(__x86_64__)
+    if (mime_firmware_load(vm->paths, (MimeFirmware **)&vm->firmware, &vm->firmware_size)) {
+        if (vm->firmware_size <= MIME_FIRMWARE_MAX) {
+            /* the guest reads it through the direct map, so it lives in the ram the loader keeps free. */
+            memcpy(vm->ram + MIME_LAYOUT_FIRMWARE, vm->firmware, vm->firmware_size);
+            boot->firmware_phys = MIME_RAM_BASE + MIME_LAYOUT_FIRMWARE;
+            boot->firmware_size = (uint32_t)vm->firmware_size;
+            const MimeFirmware *firmware = (const MimeFirmware *)(vm->ram + MIME_LAYOUT_FIRMWARE);
+            if (firmware->edid_length == sizeof(boot->monitor_edid) &&
+                (uint64_t)firmware->edid_offset + firmware->edid_length <= vm->firmware_size) {
+                memcpy(boot->monitor_edid, (const uint8_t *)firmware + firmware->edid_offset, sizeof(boot->monitor_edid));
+                boot->monitor_edid_size = sizeof(boot->monitor_edid);
+            }
+            mime_info("firmware: %zu bytes of this machine (cached host ACPI/SMBIOS)", vm->firmware_size);
+        }
+        free(vm->firmware);
+        vm->firmware = nullptr;
+        vm->firmware_size = 0;
+    } else if (mime_firmware_require_strict()) {
+        mime_error("the firmware of this machine was not saved, run `sudo mime up` or `sudo mime hw-capture`");
+        return false;
+    } else {
+        mime_info("firmware: using fallback tables (run `sudo mime up` or `sudo mime hw-capture` to cache host ACPI/SMBIOS)");
+    }
+#endif
     mime_strlcpy(boot->system_root, "C:\\Windows", sizeof(boot->system_root));
     char feature_cache[MIME_PATH_MAX];
     mime_path_join(feature_cache, sizeof(feature_cache), vm->paths->cache, "features");
@@ -137,6 +165,7 @@ void mime_vm_init_boot(MimeVm *vm)
     }
     vm->boot_stack_top = MIME_KVA_PHYSMAP + boot->boot_stack_phys + MIME_LAYOUT_BOOT_STACK_SIZE;
     fill_identity(vm);
+    return true;
 }
 
 void mime_vm_request_stop(MimeVm *vm, int exit_code)

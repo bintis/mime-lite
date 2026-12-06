@@ -3,12 +3,14 @@
  * an irqfd routed as MSI; port-write hypercalls exchange registers through kvm_run.
  */
 #include "../vmm/vmm.h"
+#include "../vmm/pci.h"
 
 #include "../rom.h"
 #include "../audio/audio.h"
 #include "../camera/camera.h"
 #include "../gpu/gpu.h"
 #include "../identity.h"
+#include "../microcode.h"
 
 #include <errno.h>
 #include <sched.h>
@@ -59,6 +61,8 @@ enum {
 
 static int g_vcpu_mmap_size;
 static struct kvm_cpuid2 *g_cpuid;
+static uint32_t g_cpuid_room;
+static bool g_intel;
 static bool g_xapic;
 static bool g_mwaitx;
 static volatile bool g_dump_requested;
@@ -174,12 +178,21 @@ bool mime_kvm_set_slot(MimeVm *vm, uint32_t slot, uint64_t ipa, uint64_t size, v
     return set_slot(vm, slot, ipa, size, host, readonly);
 }
 
-/* the 12 characters of a hypervisor vendor in ebx, ecx and edx. */
-static void cpuid_vendor(struct kvm_cpuid_entry2 *e, const char *vendor)
+static void set_leaf(uint32_t function, uint32_t index, bool indexed, uint32_t eax, uint32_t ebx, uint32_t ecx,
+                     uint32_t edx)
 {
-    memcpy(&e->ebx, vendor, 4);
-    memcpy(&e->ecx, vendor + 4, 4);
-    memcpy(&e->edx, vendor + 8, 4);
+    struct kvm_cpuid_entry2 *e = nullptr;
+    for (uint32_t i = 0; i < g_cpuid->nent && !e; i++)
+        if (g_cpuid->entries[i].function == function && g_cpuid->entries[i].index == index)
+            e = &g_cpuid->entries[i];
+    if (!e) {
+        if (g_cpuid->nent >= g_cpuid_room)
+            return;
+        e = &g_cpuid->entries[g_cpuid->nent++];
+    }
+    *e = (struct kvm_cpuid_entry2){.function = function, .index = index,
+                                   .flags = indexed ? KVM_CPUID_FLAG_SIGNIFCANT_INDEX : 0,
+                                   .eax = eax, .ebx = ebx, .ecx = ecx, .edx = edx};
 }
 
 static void host_cpuid(uint32_t function, uint32_t index, uint32_t out[4])
@@ -234,111 +247,20 @@ static bool guest_runs_mwaitx(MimeVm *vm)
     return ioctl(vm->vm_fd, KVM_ENABLE_CAP, &cap) == 0;
 }
 
-/*
- * exposes KVM's Hyper-V interface with Microsoft's vendor and version, root-partition privileges for partition
- * creation and CPU management, and root-only hardware features. suppresses KVM-specific CPUID leaves.
- */
-static uint32_t add_hyperv_leaves(MimeVm *vm, struct kvm_cpuid_entry2 *out, uint32_t room)
+/* kvm leaves the brand string to the machine when it has the leaves; without them the guest would read zeros. */
+static void brand_leaves(void)
 {
-    struct kvm_cpuid2 *hv = calloc(1, sizeof(*hv) + 64 * sizeof(struct kvm_cpuid_entry2));
-    hv->nent = 64;
-    if (ioctl(vm->kvm_fd, KVM_CHECK_EXTENSION, KVM_CAP_SYS_HYPERV_CPUID) <= 0 ||
-        ioctl(vm->kvm_fd, KVM_GET_SUPPORTED_HV_CPUID, hv) != 0) {
-        free(hv);
-        return 0;
-    }
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < hv->nent && n < room; i++) {
-        struct kvm_cpuid_entry2 *e = &hv->entries[i];
-        if (e->function > 0x4000000B)
-            continue;
-        switch (e->function) {
-        case 0x40000000:
-            e->eax = 0x4000000B;
-            cpuid_vendor(e, "Microsoft Hv");
-            break;
-        case 0x40000002: /* build, version 10.0, update. */
-            e->eax = 26300;
-            e->ebx = 0x000A0000;
-            e->ecx = 0;
-            e->edx = 9457;
-            break;
-        case 0x40000003:
-            e->ebx |= 0x000039FF;
-            break;
-        }
-        out[n++] = *e;
-    }
-    free(hv);
-    if (n && n < room) {
-        /* apic overlay assist, MSR bitmaps, architectural counters, second level translation. */
-        struct kvm_cpuid_entry2 features = {.function = 0x40000006, .eax = 0x0000000F};
-        out[n++] = features;
-    }
-    return n;
-}
-
-/*
- * the guest reports the reference machine's processor instead of the host's: its vendor, family, model, stepping
- * and brand string. every feature bit stays the host's, since the guest runs the host's instructions, except the
- * avx512 bits, which the reference model does not have.
- */
-static void spoof_model(struct kvm_cpuid2 *cpuid)
-{
-    const MimeHardwareProfile *profile = mime_hardware_profile();
-    if (!profile || !profile->cpu_vendor || strlen(profile->cpu_vendor) != 12)
-        return;
-    for (uint32_t i = 0; i < cpuid->nent; i++) {
-        struct kvm_cpuid_entry2 *e = &cpuid->entries[i];
-        switch (e->function) {
-        case 0:
-            /* the processor vendor of leaf 0 runs through ebx, edx and ecx, unlike a hypervisor's. */
-            memcpy(&e->ebx, profile->cpu_vendor, 4);
-            memcpy(&e->edx, profile->cpu_vendor + 4, 4);
-            memcpy(&e->ecx, profile->cpu_vendor + 8, 4);
-            break;
-        case 1:
-            /* the low model nibble sits in bits 4-7, the high one in the extended model bits 16-19. */
-            e->eax = ((profile->cpu_family & 0xF) << 8) | ((profile->cpu_model & 0xF) << 4) | profile->cpu_stepping;
-            if (profile->cpu_family >= 0xF)
-                e->eax |= (profile->cpu_family - 0xF) << 20;
-            if (profile->cpu_family == 6 || profile->cpu_family == 0xF)
-                e->eax |= (profile->cpu_model >> 4) << 16;
-            break;
-        case 7:
-            if (e->index == 0) {
-                e->ebx &= ~((1u << 16) | (1u << 17) | (1u << 30) | (1u << 31)); /* avx512 f, dq, bw, ifma */
-                e->ecx &= ~((1u << 1) | (1u << 6) | (1u << 11) | (1u << 12) | (1u << 14) | (1u << 16) |
-                            (1u << 17) | (1u << 21));
-                e->edx &= ~((1u << 8) | (1u << 9) | (1u << 21) | (1u << 22) | (1u << 26) | (1u << 27) |
-                            (1u << 30) | (1u << 31));
-            }
-            break;
-        case 0x80000002:
-        case 0x80000003:
-        case 0x80000004: {
-            char brand[48] = {};
-            mime_strlcpy(brand, profile->cpu_name, sizeof(brand));
-            const size_t at = (size_t)(e->function - 0x80000002) * 16;
-            memcpy(&e->eax, brand + at, 4);
-            memcpy(&e->ebx, brand + at + 4, 4);
-            memcpy(&e->ecx, brand + at + 8, 4);
-            memcpy(&e->edx, brand + at + 12, 4);
-            break;
-        }
-        default:
-            break;
-        }
+    uint32_t host[4];
+    for (uint32_t leaf = 0x80000002; leaf <= 0x80000004; leaf++) {
+        host_cpuid(leaf, 0, host);
+        set_leaf(leaf, 0, false, host[0], host[1], host[2], host[3]);
     }
 }
 
 /*
- * exposes the host CPU features KVM supports, including x2APIC and TSC deadline timers. advertises Hyper-V when
- * supported, otherwise no hypervisor.
+ * the host's processor as kvm runs it for a guest: its vendor, family, model, brand and the features kvm passes. the
+ * leaves kvm empties or fills its own way answer as the host answers them, and no hypervisor is told.
  */
-/* a physical machine has no hypervisor: its leaf 1 bit 31 is clear and the 0x40000000 leaves are absent. */
-static bool g_expose_hypervisor;
-
 static bool load_cpuid(MimeVm *vm)
 {
     int n = 256;
@@ -355,36 +277,74 @@ static bool load_cpuid(MimeVm *vm)
         }
         n *= 2;
     }
+    g_cpuid_room = (uint32_t)n;
     const MimeHardwareProfile *model = mime_hardware_profile();
     bool intel = !model || !model->cpu_vendor || !strcmp(model->cpu_vendor, "GenuineIntel");
+    g_intel = intel;
+    uint32_t host[4];
     uint32_t out = 0;
     for (uint32_t i = 0; i < g_cpuid->nent; i++) {
         struct kvm_cpuid_entry2 *e = &g_cpuid->entries[i];
+        /* kvm's own leaves go, and with them the hypervisor bit of leaf 1: the host shows neither. */
         if (e->function >= 0x40000000 && e->function < 0x40010000)
             continue;
         /* an intel processor has no amd-only leaves, bits or svm. */
         if (intel && (e->function == 0x8000000A || (e->function >= 0x8000001E && e->function <= 0x80000022)))
             continue;
-        if (intel && e->function == 0x80000000)
-            e->eax = 0x80000008;
-        if (e->function == 1)
+        if (intel && e->function == 0x80000000) {
+            host_cpuid(0x80000000, 0, host);
+            e->eax = host[0];
+        }
+        if (e->function == 1) {
+            host_cpuid(1, 0, host);
+            e->ecx &= ~(1u << 31);
             e->ecx |= (1u << 21) | (1u << 24); /* x2apic, TSC deadline. */
+            /* a multi-thread package keeps HTT and MONITOR as the host processor reports them; kvm's supported set
+               clears both, which leaves an impossible single-thread multi-core cpu otherwise. */
+            e->edx |= host[3] & (1u << 28);
+            e->ecx |= host[2] & (1u << 3);
+        }
+        if (e->function == 7) {
+            /* kvm emulates features of its own, umip on this processor: the guest has none the host lacks. */
+            host_cpuid(7, e->index, host);
+            e->ebx &= host[1];
+            e->ecx &= host[2];
+            e->edx &= host[3];
+        }
+        if (intel && (e->function == 5 || e->function == 0x15 || e->function == 0x16)) {
+            /* the monitor, TSC and frequency leaves, which a real intel processor answers and kvm zeros here. */
+            host_cpuid(e->function, 0, host);
+            e->eax = host[0];
+            e->ebx = host[1];
+            e->ecx = host[2];
+            e->edx = host[3];
+        }
         if (intel && e->function == 0x80000001) {
-            e->ecx &= ~((1u << 2) | (1u << 6) | (1u << 7) | (1u << 8) | (1u << 22)); /* svm, sse4a, misalignsse, 3dnowprefetch, topology extensions. */
-            e->edx &= ~((1u << 22) | (1u << 30) | (1u << 31));                      /* mmxext, 3dnowext, 3dnow. */
+            e->ecx &= ~((1u << 2) | (1u << 6) | (1u << 7) | (1u << 22)); /* svm, sse4a, misalignsse, topology extensions. */
+            e->edx &= ~((1u << 22) | (1u << 30) | (1u << 31));           /* mmxext, 3dnowext, 3dnow. */
+        }
+        if (intel && e->function == 0x80000008) {
+            /* kvm adds the guest's address width and amd's names of the speculation controls, which no intel
+               processor reports. */
+            host_cpuid(0x80000008, 0, host);
+            e->eax &= 0xFF00FFFF;
+            e->ebx &= host[1];
         }
         g_cpuid->entries[out++] = *e;
     }
-    g_expose_hypervisor = getenv("MIME_EXPOSE_HYPERVISOR") != nullptr;
-    uint32_t hv = g_expose_hypervisor ? add_hyperv_leaves(vm, g_cpuid->entries + out, (uint32_t)n - out) : 0;
-    for (uint32_t i = 0; i < out; i++) {
-        struct kvm_cpuid_entry2 *e = &g_cpuid->entries[i];
-        if (e->function == 1)
-            e->ecx = (hv ? e->ecx | (1u << 31) : e->ecx & ~(1u << 31));
-    }
-    g_cpuid->nent = out + hv;
-    spoof_model(g_cpuid);
-    mime_info("processor: %s hypervisor", hv ? "microsoft's" : "hidden");
+    g_cpuid->nent = out;
+    /* kvm leaves the topology leaf empty. the host's levels stand: the apic id of a guest processor is its index,
+       and the thread and core widths of the host split those the way they split the host's own. */
+    if (intel)
+        for (uint32_t level = 0; level < 4; level++) {
+            host_cpuid(0xB, level, host);
+            set_leaf(0xB, level, true, host[0], host[1], host[2], 0);
+            if (!(host[1] & 0xFFFF))
+                break;
+        }
+    brand_leaves();
+    mime_info("processor: %s (%s), no hypervisor", model ? model->cpu_name : "unknown",
+              model ? model->cpu_vendor : "unknown");
     return true;
 }
 
@@ -520,7 +480,8 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     sigemptyset(&sa.sa_mask);
     sigaction(KICK_SIGNAL, &sa, nullptr);
 
-    mime_vm_init_boot(vm);
+    if (!mime_vm_init_boot(vm) || !mime_pci_init(vm))
+        return false;
     vm->boot->irq_intid = MIME_X64_IRQ_VECTOR;
     vm->boot->memory_block_shift = transparent_huge_pages(vm) ? 21 : 12;
     vm->boot->swap_size = host_swap_size();
@@ -588,6 +549,7 @@ void mime_vm_destroy(MimeVm *vm)
         close(vm->kvm_fd);
     if (vm->ram)
         munmap(vm->ram, vm->ram_size);
+    mime_pci_destroy(vm);
 }
 
 /* ------------------------------------------------------------------ vcpus */
@@ -745,6 +707,22 @@ static bool setup_vcpu(MimeVcpu *vcpu)
         ioctl(vcpu->fd, KVM_SET_MSRS, msrs);
         free(msrs);
     }
+    struct kvm_msrs *extra = calloc(1, sizeof(*extra) + 2 * sizeof(struct kvm_msr_entry));
+    if (extra) {
+        if (g_intel) {
+            /* vmx enabled outside smx and locked, as a real intel machine has it. */
+            extra->entries[extra->nmsrs].index = 0x3A;
+            extra->entries[extra->nmsrs++].data = 5;
+        }
+        uint64_t ucode = mime_host_microcode();
+        if (ucode) {
+            extra->entries[extra->nmsrs].index = 0x8B;
+            extra->entries[extra->nmsrs++].data = ucode;
+        }
+        if (extra->nmsrs)
+            ioctl(vcpu->fd, KVM_SET_MSRS, extra);
+        free(extra);
+    }
     return true;
 }
 
@@ -771,9 +749,12 @@ static bool handle_io(MimeVcpu *vcpu)
                 memcpy(&connection, data, sizeof(connection));
                 mime_vk_kick(connection);
             }
-        } else if (run->io.direction == KVM_EXIT_IO_IN) {
-            /* other ports have nothing behind them: reads see all ones. */
-            memset(data, 0xFF, (size_t)run->io.size * run->io.count);
+        } else {
+            bool write = run->io.direction == KVM_EXIT_IO_OUT;
+            /* a string instruction moves count elements through the one port. */
+            for (uint32_t i = 0; i < run->io.count; i++, data += run->io.size)
+                if (!mime_pci_io(vcpu->vm, run->io.port, run->io.size, write, data) && !write)
+                    memset(data, 0xFF, run->io.size); /* other ports have nothing behind them: reads see all ones. */
         }
         return true;
     }
@@ -896,17 +877,10 @@ static void *vcpu_main(void *arg)
         case KVM_EXIT_HLT:
             vcpu->exits_halt++;
             break;
-        case KVM_EXIT_HYPERV:
-            if (vcpu->run->hyperv.type == KVM_EXIT_HYPERV_HCALL) {
-                uint64_t regs[18] = {};
-                regs[0] = vcpu->run->hyperv.u.hcall.input;
-                regs[1] = vcpu->run->hyperv.u.hcall.params[0];
-                regs[2] = vcpu->run->hyperv.u.hcall.params[1];
-                mime_hv_dispatch(vcpu, true, regs);
-                vcpu->run->hyperv.u.hcall.result = regs[0];
-            }
-            break;
         case KVM_EXIT_MMIO:
+            if (mime_pci_mmio(vm, vcpu->run->mmio.phys_addr, vcpu->run->mmio.len, vcpu->run->mmio.is_write,
+                              vcpu->run->mmio.data))
+                break;
             if (!vcpu->run->mmio.is_write)
                 memset(vcpu->run->mmio.data, 0xFF, sizeof(vcpu->run->mmio.data));
             dump_state(vcpu, "guest accessed unmapped physical memory");

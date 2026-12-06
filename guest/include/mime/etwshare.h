@@ -165,20 +165,40 @@ typedef struct ETWS_RECORD {
 
 static ETWS_TABLE *g_etws_table;
 
-/* maps the table, creating the section when this is the first process to ask and the caller wants one. */
+/* maps the table, creating the section when this is the first process to ask and the caller wants one.
+ * SYSTEM creates EtwSessionsV3 first (e.g. services.exe UBPM), so grant Everyone map-read/map-write/query
+ * while retaining full control for SYSTEM; trace control rights remain enforced by may_control() in advapi32. */
 static inline ETWS_TABLE *etws_table(BOOLEAN create)
 {
     if (g_etws_table)
         return g_etws_table;
+    static const UCHAR etws_sd[92] = {
+        /* SECURITY_DESCRIPTOR_RELATIVE: Revision=1, Control=SE_SELF_RELATIVE|SE_DACL_PRESENT (0x8004), Dacl=20 */
+        0x01, 0x00, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x14, 0x00, 0x00, 0x00,
+        /* ACL: Revision=2, Size=72 (8 + 20 + 24 + 20), AceCount=3 */
+        0x02, 0x00, 0x48, 0x00, 0x03, 0x00, 0x00, 0x00,
+        /* ACE 0: ALLOW, Size=20, Mask=SECTION_ALL_ACCESS (0x000F001F), SID=S-1-5-18 (SYSTEM) */
+        0x00, 0x00, 0x14, 0x00, 0x1F, 0x00, 0x0F, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05,
+        0x12, 0x00, 0x00, 0x00,
+        /* ACE 1: ALLOW, Size=24, Mask=SECTION_ALL_ACCESS (0x000F001F), SID=S-1-5-32-544 (Administrators) */
+        0x00, 0x00, 0x18, 0x00, 0x1F, 0x00, 0x0F, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05,
+        0x20, 0x00, 0x00, 0x00, 0x20, 0x02, 0x00, 0x00,
+        /* ACE 2: ALLOW, Size=20, Mask=SECTION_QUERY|MAP_WRITE|MAP_READ (0x00000007), SID=S-1-1-0 (Everyone) */
+        0x00, 0x00, 0x14, 0x00, 0x07, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00,
+    };
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES attributes;
     RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\EtwSessionsV3");
-    InitializeObjectAttributes(&attributes, &name, OBJ_OPENIF, nullptr, nullptr);
+    InitializeObjectAttributes(&attributes, &name, OBJ_OPENIF, nullptr, create ? (PVOID)etws_sd : nullptr);
     LARGE_INTEGER size;
     size.QuadPart = sizeof(ETWS_TABLE);
     HANDLE section;
-    if (create ? !NT_SUCCESS(NtCreateSection(&section, SECTION_ALL_ACCESS, &attributes, &size, PAGE_READWRITE, SEC_COMMIT, nullptr))
-               : !NT_SUCCESS(NtOpenSection(&section, SECTION_ALL_ACCESS, &attributes)))
+    if (create ? !NT_SUCCESS(NtCreateSection(&section, 0x0007 /* SECTION_QUERY | SECTION_MAP_WRITE | SECTION_MAP_READ */,
+                                             &attributes, &size, PAGE_READWRITE, SEC_COMMIT, nullptr))
+               : !NT_SUCCESS(NtOpenSection(&section, 0x0007 /* SECTION_QUERY | SECTION_MAP_WRITE | SECTION_MAP_READ */,
+                                           &attributes)))
         return nullptr;
     PVOID base = nullptr;
     SIZE_T view = 0;

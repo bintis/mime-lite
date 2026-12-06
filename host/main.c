@@ -1,3 +1,4 @@
+#include "invoker.h"
 #include "instance.h"
 #include "mime_cli.h"
 #include "ui/app_identity.h"
@@ -12,7 +13,10 @@ static void usage(void)
     printf("usage: mime <command> [arguments]\n\n");
     printf("  setup                        prepare the drive and download the Windows system files programs need,\n");
     printf("                               which up and run also do the first time\n");
-    printf("  up                           start the machine\n");
+    printf("  up [--strict-hw]             start the machine (as root via sudo to capture host ACPI/SMBIOS/PCI,\n");
+    printf("                               or as the user reusing the cached host hardware snapshot)\n");
+    printf("  hw-capture                   capture this machine's ACPI/SMBIOS/EDID and 4 KiB PCI snapshot as root\n");
+    printf("                               and store it for subsequent non-root starts\n");
     printf("  down [--force]               shut the machine down, letting programs close first unless --force\n");
     printf("  status                       show the machine's state\n");
     printf("  run [--admin] <target> [args]\n");
@@ -58,6 +62,10 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
+    mime_invoker_adopt();
+    /* up and hw-capture need root briefly for firmware/PCI capture and drop it themselves; other commands drop at once. */
+    if (strcmp(argv[1], "up") != 0 && strcmp(argv[1], "hw-capture") != 0 && !mime_invoker_drop())
+        return 1;
     MimePaths paths;
     if (!mime_paths_init(&paths))
         return 1;
@@ -65,6 +73,8 @@ int main(int argc, char **argv)
     const char *cmd = argv[1];
     if (strcmp(cmd, "up") == 0)
         return mime_cmd_up(&paths, argc - 2, argv + 2);
+    if (strcmp(cmd, "hw-capture") == 0)
+        return mime_cmd_hw_capture(&paths, argc - 2, argv + 2);
     if (strcmp(cmd, "run") == 0)
         return mime_cmd_run(&paths, argc - 2, argv + 2);
     if (strcmp(cmd, "apps") == 0)

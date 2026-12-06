@@ -1,8 +1,11 @@
 /* machine lifecycle commands: up, run, down, status and config. */
+#include "firmware.h"
 #include "identity.h"
 #include "instance.h"
+#include "invoker.h"
 #include "ipc.h"
 #include "mime_cli.h"
+#include "vmm/pci.h"
 
 #include <mime/abi.h>
 
@@ -178,8 +181,79 @@ static int machine_up(const MimePaths *paths, bool quiet)
     return r;
 }
 
+#ifdef __linux__
+static int capture_host_hardware(const MimePaths *paths)
+{
+    MimeFirmware *firmware = nullptr;
+    size_t fw_size = 0;
+    if (!mime_firmware_build(&firmware, &fw_size))
+        return 1;
+    MimePciCapture *pci = nullptr;
+    size_t pci_size = 0;
+    if (!mime_pci_capture(&pci, &pci_size)) {
+        free(firmware);
+        return 1;
+    }
+    /* everything else, the files of the machine and the machine itself, belongs to the invoking user. */
+    bool saved = mime_invoker_drop() && mime_paths_ensure(paths) && mime_firmware_save(paths, firmware, fw_size) &&
+                 mime_pci_save(paths, pci, pci_size) && mime_firmware_save_meta(paths);
+    free(firmware);
+    free(pci);
+    return saved ? 0 : 1;
+}
+#endif
+
+int mime_cmd_hw_capture(const MimePaths *paths, int argc, char **argv)
+{
+    if (argc) {
+        fprintf(stderr, "usage: mime hw-capture\n");
+        return 2;
+    }
+#ifdef __linux__
+    if (geteuid() != 0) {
+        mime_error("capturing this machine's ACPI/SMBIOS and 4 KiB PCI config space requires root: run `sudo mime hw-capture`");
+        return 1;
+    }
+    int r = capture_host_hardware(paths);
+    if (r == 0)
+        printf("Captured host ACPI/SMBIOS/EDID and 4 KiB PCI snapshot into %s.\n", paths->state);
+    return r;
+#else
+    (void)paths;
+    printf("Host ACPI/PCI root capture is Linux x86_64 only.\n");
+    return 0;
+#endif
+}
+
 int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
 {
+    bool strict = mime_firmware_require_strict();
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--strict-hw") == 0) {
+            strict = true;
+            setenv("MIME_REQUIRE_HW_CAPTURE", "1", 1);
+        } else {
+            fprintf(stderr, "usage: mime up [--strict-hw]\n");
+            return 2;
+        }
+    }
+#ifdef __linux__
+    if (geteuid() == 0) {
+        int r = capture_host_hardware(paths);
+        if (r != 0)
+            return r;
+        return machine_up(paths, false);
+    }
+    if (!mime_firmware_snapshot_valid(paths)) {
+        if (strict) {
+            mime_error("no valid host firmware/PCI snapshot found; run `sudo mime up` or `sudo mime hw-capture`");
+            return 1;
+        }
+        mime_info("starting without root snapshot (fallback ACPI + 64-byte PCI); run `sudo mime up` or `sudo mime hw-capture` once for full host ACPI/SMBIOS/4 KiB PCI");
+    }
+#else
+    (void)strict;
+#endif
     return machine_up(paths, false);
 }
 

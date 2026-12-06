@@ -1,6 +1,7 @@
 /* system information and time services. */
 #include "../ntos.h"
 #include "../se/se.h"
+#include "firmware.h"
 #include <mime/harderror.h>
 #ifdef __aarch64__
 #include "acpi_tables.h"
@@ -390,7 +391,13 @@ static ULONG smb_build(PUCHAR buffer, ULONG capacity)
  */
 static void fit_madt(UCHAR *madt, ULONG size)
 {
-    ULONG cpus = HalBootInfo->cpu_count, n = 0;
+    ULONG cpus = HalBootInfo->cpu_count, n = 0, enabled = 0;
+    for (ULONG at = 44; at + 2 <= size && madt[at + 1] >= 2 && at + madt[at + 1] <= size; at += madt[at + 1])
+        if (madt[at] == 0 && madt[at + 1] >= 8 && (madt[at + 4] & 1))
+            enabled++;
+    /* a table that already has as many processors as the machine is the host's own and stands as it is. */
+    if (enabled == cpus)
+        return;
     for (ULONG at = 44; at + 2 <= size && madt[at + 1] >= 2 && at + madt[at + 1] <= size; at += madt[at + 1]) {
         if (madt[at] != 0 || madt[at + 1] < 8)
             continue;
@@ -412,13 +419,65 @@ static void fit_madt(UCHAR *madt, ULONG size)
     madt[9] = (UCHAR)-sum;
 }
 
+/* the host's own firmware, when it could read it: the guest then sees the machine it runs on, not a reference. */
+static const MimeFirmware *runtime_firmware(VOID)
+{
+    static const MimeFirmware *found;
+    static BOOLEAN looked;
+    if (!looked) {
+        looked = TRUE;
+        if (HalBootInfo->firmware_phys && HalBootInfo->firmware_size >= sizeof(MimeFirmware)) {
+            const MimeFirmware *firmware = (const MimeFirmware *)HalPhysmap(HalBootInfo->firmware_phys);
+            if (firmware && firmware->magic == MIME_FIRMWARE_MAGIC)
+                found = firmware;
+        }
+    }
+    return found;
+}
+
+ULONG KiFirmwareAcpiCount(VOID)
+{
+    const MimeFirmware *firmware = runtime_firmware();
+    return firmware ? firmware->count : ACPI_TABLE_COUNT;
+}
+
+const UCHAR *KiFirmwareAcpi(ULONG index, PULONG signature, PULONG size)
+{
+    const MimeFirmware *firmware = runtime_firmware();
+    if (firmware) {
+        if (index >= firmware->count)
+            return nullptr;
+        if ((ULONG64)firmware->tables[index].offset + firmware->tables[index].length > HalBootInfo->firmware_size)
+            return nullptr;
+        *signature = firmware->tables[index].signature;
+        *size = firmware->tables[index].length;
+        return (const UCHAR *)firmware + firmware->tables[index].offset;
+    }
+    if (index >= ACPI_TABLE_COUNT)
+        return nullptr;
+    *signature = acpi_tables[index].Signature;
+    *size = acpi_tables[index].Size;
+    return acpi_tables[index].Data;
+}
+
+const UCHAR *KiFirmwareSmbios(PULONG size)
+{
+    const MimeFirmware *firmware = runtime_firmware();
+    if (!firmware || !firmware->smbios_length ||
+        (ULONG64)firmware->smbios_offset + firmware->smbios_length > HalBootInfo->firmware_size)
+        return nullptr;
+    *size = firmware->smbios_length;
+    return (const UCHAR *)firmware + firmware->smbios_offset;
+}
+
 static NTSTATUS query_acpi_tables(PVOID info, ULONG length, ULONG header_size, SYSTEM_FIRMWARE_TABLE_INFORMATION *header,
                                   PULONG returned)
 {
+    ULONG count = KiFirmwareAcpiCount();
     if (header->Action == SystemFirmwareTable_Enumerate) {
-        ULONG need = header_size + ACPI_TABLE_COUNT * sizeof(ULONG);
-        if (header->TableBufferLength < ACPI_TABLE_COUNT * sizeof(ULONG) || length < need) {
-            header->TableBufferLength = ACPI_TABLE_COUNT * sizeof(ULONG);
+        ULONG need = header_size + count * sizeof(ULONG);
+        if (header->TableBufferLength < count * sizeof(ULONG) || length < need) {
+            header->TableBufferLength = count * sizeof(ULONG);
             NTSTATUS status = KiCopyToUser(info, header, header_size);
             if (NT_SUCCESS(status) && returned)
                 status = KiCopyToUser(returned, &need, sizeof(need));
@@ -427,10 +486,13 @@ static NTSTATUS query_acpi_tables(PVOID info, ULONG length, ULONG header_size, S
         UCHAR *out = ExAllocatePool2(POOL_FLAG_NON_PAGED, need, KI_TAG('A', 'c', 'p', 'E'));
         if (!out)
             return STATUS_INSUFFICIENT_RESOURCES;
-        header->TableBufferLength = ACPI_TABLE_COUNT * sizeof(ULONG);
+        header->TableBufferLength = count * sizeof(ULONG);
         memcpy(out, header, header_size);
-        for (ULONG i = 0; i < ACPI_TABLE_COUNT; i++)
-            memcpy(out + header_size + i * sizeof(ULONG), &acpi_tables[i].Signature, sizeof(ULONG));
+        for (ULONG i = 0; i < count; i++) {
+            ULONG sig = 0, sz = 0;
+            KiFirmwareAcpi(i, &sig, &sz);
+            memcpy(out + header_size + i * sizeof(ULONG), &sig, sizeof(ULONG));
+        }
         NTSTATUS status = copy_info(info, out, need, length, returned);
         ExFreePool(out);
         return status;
@@ -438,16 +500,23 @@ static NTSTATUS query_acpi_tables(PVOID info, ULONG length, ULONG header_size, S
 
     if (header->Action != SystemFirmwareTable_Get)
         return STATUS_INVALID_PARAMETER;
-    const ACPI_TABLE_INFO *table = nullptr;
-    for (ULONG i = 0; i < ACPI_TABLE_COUNT; i++)
-        if (acpi_tables[i].Signature == header->TableId)
-            table = &acpi_tables[i];
-    if (!table)
+    const UCHAR *table_data = nullptr;
+    ULONG table_sig = 0, table_size = 0;
+    for (ULONG i = 0; i < count; i++) {
+        ULONG sig = 0, sz = 0;
+        const UCHAR *data = KiFirmwareAcpi(i, &sig, &sz);
+        if (data && sig == header->TableId) {
+            table_data = data;
+            table_sig = sig;
+            table_size = sz;
+        }
+    }
+    if (!table_data)
         return STATUS_INVALID_PARAMETER;
 
-    ULONG need = header_size + table->Size;
-    if (header->TableBufferLength < table->Size || length < need) {
-        header->TableBufferLength = table->Size;
+    ULONG need = header_size + table_size;
+    if (header->TableBufferLength < table_size || length < need) {
+        header->TableBufferLength = table_size;
         NTSTATUS status = KiCopyToUser(info, header, header_size);
         if (NT_SUCCESS(status) && returned)
             status = KiCopyToUser(returned, &need, sizeof(need));
@@ -456,11 +525,11 @@ static NTSTATUS query_acpi_tables(PVOID info, ULONG length, ULONG header_size, S
     UCHAR *out = ExAllocatePool2(POOL_FLAG_NON_PAGED, need, KI_TAG('A', 'c', 'p', 'T'));
     if (!out)
         return STATUS_INSUFFICIENT_RESOURCES;
-    header->TableBufferLength = table->Size;
+    header->TableBufferLength = table_size;
     memcpy(out, header, header_size);
-    memcpy(out + header_size, table->Data, table->Size);
-    if (table->Signature == 0x43495041)
-        fit_madt(out + header_size, table->Size);
+    memcpy(out + header_size, table_data, table_size);
+    if (table_sig == 0x43495041)
+        fit_madt(out + header_size, table_size);
     NTSTATUS status = copy_info(info, out, need, length, returned);
     ExFreePool(out);
     return status;
@@ -531,10 +600,12 @@ static NTSTATUS query_firmware_tables(PVOID info, ULONG length, PULONG returned)
 
     UCHAR stack_table[2048];
     PUCHAR table = stack_table;
-    ULONG table_size = smb_build(table, sizeof(stack_table));
-    if (!table_size)
+    ULONG raw_size = 0;
+    const UCHAR *host_raw = KiFirmwareSmbios(&raw_size);
+    ULONG table_size = host_raw ? 0 : smb_build(table, sizeof(stack_table));
+    if (!host_raw && !table_size)
         return STATUS_INSUFFICIENT_RESOURCES;
-    ULONG data_size = offsetof(RAW_SMBIOS_DATA, SMBIOSTableData) + table_size;
+    ULONG data_size = host_raw ? raw_size : (offsetof(RAW_SMBIOS_DATA, SMBIOSTableData) + table_size);
     ULONG need = header_size + data_size;
     if (header.TableBufferLength < data_size || length < need) {
         header.TableBufferLength = data_size;
@@ -548,13 +619,17 @@ static NTSTATUS query_firmware_tables(PVOID info, ULONG length, PULONG returned)
         return STATUS_INSUFFICIENT_RESOURCES;
     header.TableBufferLength = data_size;
     memcpy(out, &header, header_size);
-    RAW_SMBIOS_DATA *raw = (RAW_SMBIOS_DATA *)(out + header_size);
-    raw->Used20CallingMethod = 1;
-    raw->SMBIOSMajorVersion = 3;
-    raw->SMBIOSMinorVersion = 4;
-    raw->DmiRevision = 0;
-    raw->Length = table_size;
-    memcpy(raw->SMBIOSTableData, table, table_size);
+    if (host_raw) {
+        memcpy(out + header_size, host_raw, data_size);
+    } else {
+        RAW_SMBIOS_DATA *raw = (RAW_SMBIOS_DATA *)(out + header_size);
+        raw->Used20CallingMethod = 1;
+        raw->SMBIOSMajorVersion = 3;
+        raw->SMBIOSMinorVersion = 4;
+        raw->DmiRevision = 0;
+        raw->Length = table_size;
+        memcpy(raw->SMBIOSTableData, table, table_size);
+    }
     status = copy_info(info, out, need, length, returned);
     ExFreePool(out);
     return status;

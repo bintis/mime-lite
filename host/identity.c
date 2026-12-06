@@ -47,25 +47,86 @@ static void make_machine_uuid(char *out, size_t size)
 
 #ifdef __linux__
 
-/* on PCs, exposes the host processor and firmware tables to the guest. */
+#include <cpuid.h>
+
+/* a line of the kernel's view of the firmware, which every user can read; empty when the firmware has none. */
+static void dmi_text(const char *name, char *out, size_t size)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "/sys/class/dmi/id/%s", name);
+    out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    if (!fgets(out, (int)size, f))
+        out[0] = 0;
+    fclose(f);
+    out[strcspn(out, "\n")] = 0;
+}
+
+/*
+ * the machine mime runs on: its processor, as cpuid names it, and its maker, model and firmware, as the dmi table
+ * names them. a guest runs the host's instructions, so any other processor would contradict what it executes. what
+ * the firmware leaves blank stays blank.
+ */
 const MimeHardwareProfile *mime_hardware_profile(void)
 {
-    static const MimeHardwareProfile profile = {
-        .cpu_name = "Intel(R) Core(TM) Ultra 7 165H",
-        .cpu_vendor = "GenuineIntel",
-        .cpu_mhz = 5000,
-        /* meteor lake: family 6, model 0xaa, stepping 3. */
-        .cpu_family = 6,
-        .cpu_model = 0xAA,
-        .cpu_stepping = 3,
-        .manufacturer = "Microsoft Corporation",
-        .product = "Microsoft Surface Laptop 6 for Business",
-        .family = "Surface",
-        .sku = "Surface_Laptop_6_for_Business_2033",
-        .bios_vendor = "Microsoft Corporation",
-        .bios_version = "1.11.138.0",
-        .bios_date = "03/12/2024",
+    static char vendor[13], name[49], manufacturer[64], product[64], family[64], sku[64], bios_vendor[64],
+        bios_version[64], bios_date[16];
+    static MimeHardwareProfile profile = {
+        .cpu_name = name,
+        .cpu_vendor = vendor,
+        .manufacturer = manufacturer,
+        .product = product,
+        .family = family,
+        .sku = sku,
+        .bios_vendor = bios_vendor,
+        .bios_version = bios_version,
+        .bios_date = bios_date,
     };
+    if (vendor[0])
+        return &profile;
+    unsigned int r[4] = {};
+    __get_cpuid(0, &r[0], &r[1], &r[2], &r[3]);
+    memcpy(vendor, &r[1], 4);
+    memcpy(vendor + 4, &r[3], 4);
+    memcpy(vendor + 8, &r[2], 4);
+    __get_cpuid(1, &r[0], &r[1], &r[2], &r[3]);
+    const uint32_t base = (r[0] >> 8) & 0xF;
+    profile.cpu_family = base == 0xF ? base + ((r[0] >> 20) & 0xFF) : base;
+    profile.cpu_model = ((r[0] >> 4) & 0xF) | (base == 6 || base == 0xF ? ((r[0] >> 16) & 0xF) << 4 : 0);
+    profile.cpu_stepping = r[0] & 0xF;
+    char brand[49] = {};
+    for (unsigned int i = 0; i < 3; i++)
+        if (__get_cpuid(0x80000002 + i, &r[0], &r[1], &r[2], &r[3]))
+            memcpy(brand + i * 16, r, 16);
+    size_t from = strspn(brand, " "), length = strlen(brand + from);
+    while (length && brand[from + length - 1] == ' ')
+        length--;
+    memcpy(name, brand + from, length);
+    FILE *f = fopen("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", "r");
+    unsigned long khz = 0;
+    if (f) {
+        if (fscanf(f, "%lu", &khz) != 1)
+            khz = 0;
+        fclose(f);
+    }
+    profile.cpu_mhz = (uint32_t)(khz / 1000);
+    static const struct {
+        const char *file;
+        char *out;
+        size_t size;
+    } fields[] = {
+        {"sys_vendor", manufacturer, sizeof(manufacturer)},
+        {"product_name", product, sizeof(product)},
+        {"product_family", family, sizeof(family)},
+        {"product_sku", sku, sizeof(sku)},
+        {"bios_vendor", bios_vendor, sizeof(bios_vendor)},
+        {"bios_version", bios_version, sizeof(bios_version)},
+        {"bios_date", bios_date, sizeof(bios_date)},
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++)
+        dmi_text(fields[i].file, fields[i].out, fields[i].size);
     return &profile;
 }
 #else

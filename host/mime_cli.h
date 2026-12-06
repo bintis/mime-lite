@@ -4,6 +4,7 @@
 #include "mime_host.h"
 
 int mime_cmd_up(const MimePaths *paths, int argc, char **argv);
+int mime_cmd_hw_capture(const MimePaths *paths, int argc, char **argv);
 int mime_cmd_run(const MimePaths *paths, int argc, char **argv);
 int mime_cmd_down(const MimePaths *paths, int argc, char **argv);
 int mime_cmd_status(const MimePaths *paths, int argc, char **argv);

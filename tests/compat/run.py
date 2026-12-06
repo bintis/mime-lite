@@ -102,6 +102,7 @@ CASES = {
     "batch9c-typed-headers-matrix": ["kernel32", "combase", "ole32", "msvcrt"],
     "batch9c-http-release": ["kernel32", "combase", "wininet", "msvcrt"],
     "batch9c-cache-zone-contract": ["kernel32", "combase", "ole32", "advapi32", "wininet", "msvcrt"],
+    "batch10-hw-and-wer": ["kernel32", "advapi32", "wtsapi32", "ntdll"],
     "batch9a-async64-contract": ["kernel32", "combase", "ole32", "msvcrt"],
     "batch9b-typelib-snapshot": ["kernel32", "user32", "ole32", "oleaut32", "msvcrt"],
     "batch9d-msi-contract": ["kernel32", "user32", "advapi32", "ole32", "shell32", "msi", "msvcrt"],

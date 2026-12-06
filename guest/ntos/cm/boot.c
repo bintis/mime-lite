@@ -7,11 +7,7 @@
 #define MIME_KERNEL_PNP
 #include <mime/pnp.h>
 #include <mime/gpu_identity.h>
-#ifdef __aarch64__
-#include "../ex/acpi_tables.h"
-#else
-#include "../ex/acpi_tables_x64.h"
-#endif
+#include "../ex/firmware.h"
 
 #define NT_CURRENT_VERSION L"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 #define NT_CURRENT_VERSION_32 L"\\REGISTRY\\MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows NT\\CurrentVersion"
@@ -519,14 +515,17 @@ static void acpi_description(void)
 {
     static const WCHAR root[] = L"\\REGISTRY\\MACHINE\\HARDWARE\\ACPI";
     CmpOpenPath(root, TRUE);
-    for (ULONG i = 0; i < ACPI_TABLE_COUNT; i++) {
-        const ACPI_TABLE_INFO *table = &acpi_tables[i];
+    for (ULONG i = 0; i < KiFirmwareAcpiCount(); i++) {
+        ULONG signature_word = 0, size = 0;
+        const UCHAR *data = KiFirmwareAcpi(i, &signature_word, &size);
+        if (!data || size < 36)
+            continue;
         char signature[5] = {};
-        memcpy(signature, &table->Signature, 4);
+        memcpy(signature, &signature_word, 4);
         WCHAR wide_sig[5], oem[7], table_id[9];
         widen(wide_sig, RTL_NUMBER_OF(wide_sig), signature);
-        widen(oem, RTL_NUMBER_OF(oem), (const char *)table->Data + 10);
-        widen(table_id, RTL_NUMBER_OF(table_id), (const char *)table->Data + 16);
+        widen(oem, RTL_NUMBER_OF(oem), (const char *)data + 10);
+        widen(table_id, RTL_NUMBER_OF(table_id), (const char *)data + 16);
         /* the instance, then the data key, where the four byte words of the header are named by their offset. */
         WCHAR instance[180] = {};
         _snwprintf(instance, RTL_NUMBER_OF(instance) - 1, L"%ls\\%ls\\%ls\\%ls\\00000001", root, wide_sig, oem, table_id);
@@ -538,7 +537,7 @@ static void acpi_description(void)
             WCHAR name[9];
             _snwprintf(name, RTL_NUMBER_OF(name), L"%08x", at);
             ULONG word;
-            memcpy(&word, table->Data + at, sizeof(word));
+            memcpy(&word, data + at, sizeof(word));
             set_dword(path, name, word);
         }
     }
@@ -559,13 +558,64 @@ static void acpi_description(void)
 static const GUID GUID_DEVINTERFACE_KEYBOARD = {0x884b96c3, 0x56ef, 0x11d1, {0xbc, 0x8c, 0x00, 0xa0, 0xc9, 0x14, 0x05, 0xdd}};
 static const GUID GUID_DEVINTERFACE_MOUSE = {0x378de44c, 0x56ef, 0x11d1, {0xbc, 0x8c, 0x00, 0xa0, 0xc9, 0x14, 0x05, 0xdd}};
 
+static void pnp_ids(PCWSTR instance, PCWSTR parent, PCWSTR desc, PCWSTR hardware, PCWSTR compatible, PCWSTR klass,
+                    PCWSTR guid, PCWSTR manufacturer, PCWSTR service, PCWSTR location)
+{
+    MIME_DEVICE_PROPERTIES p = {desc, hardware, compatible, klass, guid, manufacturer, service, location, L"", desc};
+    MimePnpAddDevice(instance, parent, &p);
+}
+
 static void pnp(PCWSTR instance, PCWSTR parent, PCWSTR desc, PCWSTR hardware, PCWSTR klass, PCWSTR guid,
                 PCWSTR manufacturer, PCWSTR service, PCWSTR location)
 {
-    MIME_DEVICE_PROPERTIES p = {desc, hardware, hardware, klass, guid, manufacturer, service, location, L"",
-                                desc};
-    MimePnpAddDevice(instance, parent, &p);
+    pnp_ids(instance, parent, desc, hardware, hardware, klass, guid, manufacturer, service, location);
 }
+
+#if !defined(__aarch64__)
+static const MimeBootGpu *pci_gpu(const IOP_PCI_DEVICE *d)
+{
+    for (ULONG i = 0; i < HalBootInfo->gpu_count && i < MIME_BOOT_GPUS; i++) {
+        const MimeBootGpu *gpu = &HalBootInfo->gpus[i];
+        if (gpu->bus == d->Bus && (gpu->slot & 0xFF) == d->Devfn && gpu->vendor == d->Vendor && gpu->device == d->Device)
+            return gpu;
+    }
+    return nullptr;
+}
+
+static BOOLEAN gpu_on_bus(const MimeBootGpu *gpu)
+{
+    const IOP_PCI_DEVICE *list;
+    ULONG count = IopPciDevices(&list);
+    for (ULONG i = 0; i < count; i++)
+        if (pci_gpu(&list[i]) == gpu)
+            return TRUE;
+    return FALSE;
+}
+
+static void pci_device(const IOP_PCI_DEVICE *list, const IOP_PCI_DEVICE *d, PCWSTR root)
+{
+    PCWSTR parent = d->Parent >= 0 ? list[d->Parent].Instance : root;
+    WCHAR location[64] = {};
+    _snwprintf(location, RTL_NUMBER_OF(location) - 1, L"PCI bus %u, device %u, function %u", d->Bus, d->Devfn >> 3,
+               d->Devfn & 7);
+    const MimeBootGpu *gpu = pci_gpu(d);
+    if (gpu) {
+        WCHAR name[128];
+        MimeGpuName(gpu->name, name, RTL_NUMBER_OF(name));
+        pnp_ids(d->Instance, parent, name, d->HardwareIds, d->CompatibleIds, L"Display", DISPLAY_CLASS,
+                MimeGpuProvider(gpu->vendor), gpu_service(gpu->vendor), location);
+        if (gpu == &HalBootInfo->gpus[0]) {
+            WCHAR path[240] = L"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\";
+            wcscat(path, d->Instance);
+            set_sz(path, L"Driver", REG_SZ, DISPLAY_DRIVER);
+        }
+        return;
+    }
+    pnp_ids(d->Instance, parent, d->Desc, d->HardwareIds, d->CompatibleIds, d->ClassName ? d->ClassName : L"",
+            d->ClassGuid ? d->ClassGuid : L"", d->Manufacturer ? d->Manufacturer : L"", d->Service ? d->Service : L"",
+            location);
+}
+#endif
 
 /* the host's gpus, real hardware in the machine, each where the host has it; the first is the display key's. */
 static void host_gpus(PCWSTR root)
@@ -573,6 +623,8 @@ static void host_gpus(PCWSTR root)
 #if !defined(__aarch64__)
     for (ULONG i = 0; i < HalBootInfo->gpu_count && i < MIME_BOOT_GPUS; i++) {
         const MimeBootGpu *gpu = &HalBootInfo->gpus[i];
+        if (gpu_on_bus(gpu))
+            continue;
         WCHAR instance[160], hardware[100] = {}, name[128], location[64] = {};
         gpu_instance(gpu, instance, RTL_NUMBER_OF(instance));
         gpu_hardware_id(gpu, hardware, RTL_NUMBER_OF(hardware) - 1);
@@ -591,32 +643,45 @@ static void host_gpus(PCWSTR root)
 }
 
 /*
- * the device tree of the reference machine, as its firmware presents it: the pci root bridge, the chipset and its
- * peripherals, the battery and thermal zone of a laptop. mime has no acpi or pci driver, so these are the enumeration
- * a program reads; the drivers of the devices themselves are win32k's or the host's own services.
+ * the device tree as the firmware presents it: on x64 the real functions scanned from the host PCI bus when present
+ * (falling back to the reference tree only when no host PCI devices were captured); arm64 keeps the reference tree.
  */
 static void devices(void)
 {
     static const WCHAR root[] = L"ACPI\\PNP0A08\\0";
     pnp(root, nullptr, L"PCI Express Root Complex", L"ACPI\\PNP0A08\0ACPI\\PNP0A03\0", L"System", SYSTEM_CLASS,
         L"Microsoft", L"pci", L"PCI bus 0");
-    pnp(L"PCI\\VEN_8086&DEV_7E00&SUBSYS_00000000&REV_01\\3&11583659&0&00", root, L"Intel(R) Host Bridge",
-        L"PCI\\VEN_8086&DEV_7E00&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"", L"PCI bus 0, device 0, function 0");
+    BOOLEAN has_pci = FALSE;
+#if !defined(__aarch64__)
+    const IOP_PCI_DEVICE *list;
+    ULONG count = IopPciDevices(&list);
+    if (count) {
+        has_pci = TRUE;
+        for (ULONG i = 0; i < count; i++)
+            pci_device(list, &list[i], root);
+    }
     host_gpus(root);
-    pnp(L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\\3&11583659&0&1F", root, L"Intel(R) LPC Controller",
-        L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"msisadrv",
-        L"PCI bus 0, device 31, function 0");
-    pnp(L"PCI\\VEN_8086&DEV_7E22&SUBSYS_00000000&REV_01\\3&11583659&0&1F4", root, L"Intel(R) SMBus Controller",
-        L"PCI\\VEN_8086&DEV_7E22&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"", L"PCI bus 0, device 31, function 4");
-    pnp(L"PCI\\VEN_8086&DEV_7E40&SUBSYS_00000000&REV_01\\3&11583659&0&14", root, L"Intel(R) Wi-Fi 7 BE200 320MHz",
-        L"PCI\\VEN_8086&DEV_7E40&SUBSYS_00000000&REV_01\0", L"Net", NET_CLASS, L"Intel Corporation", L"netwtw",
-        L"PCI bus 0, device 20, function 0");
-    pnp(L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\\3&11583659&0&1F3", root, L"Intel(R) Smart Sound Technology Audio Controller",
-        L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\0", L"Media", MEDIA_CLASS, L"Intel", L"IntcAudioBus",
-        L"PCI bus 0, device 31, function 3");
-    pnp(L"PCI\\VEN_144D&DEV_A80A&SUBSYS_00000000&REV_00\\3&11583659&0&1D", root, L"Samsung NVMe Controller",
-        L"PCI\\VEN_144D&DEV_A80A&SUBSYS_00000000&REV_00\0", L"DiskDrive", DISK_CLASS, L"Samsung",
-        L"stornvme", L"PCI bus 0, device 29, function 0");
+#endif
+    if (!has_pci) {
+        pnp(L"PCI\\VEN_8086&DEV_7E00&SUBSYS_00000000&REV_01\\3&11583659&0&00", root, L"Intel(R) Host Bridge",
+            L"PCI\\VEN_8086&DEV_7E00&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"",
+            L"PCI bus 0, device 0, function 0");
+        pnp(L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\\3&11583659&0&1F", root, L"Intel(R) LPC Controller",
+            L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"msisadrv",
+            L"PCI bus 0, device 31, function 0");
+        pnp(L"PCI\\VEN_8086&DEV_7E22&SUBSYS_00000000&REV_01\\3&11583659&0&1F4", root, L"Intel(R) SMBus Controller",
+            L"PCI\\VEN_8086&DEV_7E22&SUBSYS_00000000&REV_01\0", L"System", SYSTEM_CLASS, L"Intel", L"",
+            L"PCI bus 0, device 31, function 4");
+        pnp(L"PCI\\VEN_8086&DEV_7E40&SUBSYS_00000000&REV_01\\3&11583659&0&14", root, L"Intel(R) Wi-Fi 7 BE200 320MHz",
+            L"PCI\\VEN_8086&DEV_7E40&SUBSYS_00000000&REV_01\0", L"Net", NET_CLASS, L"Intel Corporation", L"netwtw",
+            L"PCI bus 0, device 20, function 0");
+        pnp(L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\\3&11583659&0&1F3", root,
+            L"Intel(R) Smart Sound Technology Audio Controller", L"PCI\\VEN_8086&DEV_7E28&SUBSYS_00000000&REV_01\0",
+            L"Media", MEDIA_CLASS, L"Intel", L"IntcAudioBus", L"PCI bus 0, device 31, function 3");
+        pnp(L"PCI\\VEN_144D&DEV_A80A&SUBSYS_00000000&REV_00\\3&11583659&0&1D", root, L"Samsung NVMe Controller",
+            L"PCI\\VEN_144D&DEV_A80A&SUBSYS_00000000&REV_00\0", L"DiskDrive", DISK_CLASS, L"Samsung", L"stornvme",
+            L"PCI bus 0, device 29, function 0");
+    }
     /* the keyboard and mouse every pc has, whose interfaces lead to the class devices the raw input names open. */
     pnp(KEYBOARD_INSTANCE, root, L"Standard PS/2 Keyboard", L"ACPI\\PNP0303\0*PNP0303\0", L"Keyboard", KEYBOARD_CLASS,
         L"(Standard keyboards)", L"i8042prt", L"plugged into keyboard port");
@@ -726,6 +791,25 @@ static void drivers(void)
     };
     for (ULONG i = 0; i < RTL_NUMBER_OF(names); i++)
         IoCreateDriver(names[i], empty_driver, nullptr);
+#if !defined(__aarch64__)
+    /* also create inbox drivers reported by the scanned PCI functions, skipping duplicates. */
+    const IOP_PCI_DEVICE *list;
+    ULONG count = IopPciDevices(&list);
+    for (ULONG i = 0; i < count; i++) {
+        if (!list[i].Service || !list[i].Service[0] || pci_gpu(&list[i]))
+            continue;
+        BOOLEAN made = FALSE;
+        for (ULONG k = 0; k < RTL_NUMBER_OF(names) && !made; k++)
+            made = !_wcsicmp(names[k] + 8, list[i].Service);
+        for (ULONG j = 0; j < i && !made; j++)
+            made = list[j].Service && !_wcsicmp(list[j].Service, list[i].Service);
+        if (made)
+            continue;
+        WCHAR drv_name[48] = L"\\Driver\\";
+        _snwprintf(drv_name + 8, RTL_NUMBER_OF(drv_name) - 9, L"%ls", list[i].Service);
+        IoCreateDriver(drv_name, empty_driver, nullptr);
+    }
+#endif
 }
 
 void CmpSpecialize(void)

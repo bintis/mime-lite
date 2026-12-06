@@ -18,8 +18,11 @@
 #define MIME_LAYOUT_BOOT_INFO 0x1000ull
 #define MIME_LAYOUT_BOOT_STACK 0x100000ull
 #define MIME_LAYOUT_BOOT_STACK_SIZE 0x10000ull
+/* the host's firmware, in the gap between the boot stack and the kernel at 0x200000. */
+#define MIME_LAYOUT_FIRMWARE 0x110000ull
 
 typedef struct MimeVm MimeVm;
+typedef struct MimePciBus MimePciBus;
 
 /* the time fields of struct stat are named alike on both hosts. */
 #ifdef __APPLE__
@@ -144,6 +147,9 @@ struct MimeVm {
     MimeSharedPage *shared;
     uint64_t kernel_entry;
     uint64_t boot_stack_top;
+    void *firmware;
+    size_t firmware_size;
+    MimePciBus *pci;
     uint32_t irq_intid;
     uint32_t vcpu_count;
     MimeVcpu vcpus[MIME_VMM_MAX_VCPUS];
@@ -211,7 +217,7 @@ static inline MimeFsHandle **mime_fs_handle_slot(MimeVm *vm, uint32_t index)
 
 /* machine.c, shared by every host. */
 uint64_t mime_unix_to_filetime(struct timespec ts);
-void mime_vm_init_boot(MimeVm *vm);
+bool mime_vm_init_boot(MimeVm *vm);
 
 /* vm.c on macOS, linux/kvm.c on linux. */
 void mime_host_volume_label(char *out, size_t size);
