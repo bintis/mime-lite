@@ -2308,7 +2308,23 @@ set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${CMAKE_SOURCE_DIR}/data/vulk
 
 # ===================================== color =====================================
 
-# the sRGB profile of the color folder is windows' own, from the image through the genuine manifest.
+add_executable(iccc host/iccc/iccc.c guest/lib/icc/build.c guest/lib/icc/math.c guest/lib/icc/profile.c)
+target_include_directories(iccc PRIVATE guest/lib/icc)
+target_compile_options(iccc PRIVATE -Wall -Wextra)
+if(NOT APPLE)
+    target_link_libraries(iccc PRIVATE m)
+endif()
+set_target_properties(iccc PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+set(MIME_SRGB_PROFILE "${MIME_BUILD_GEN}/wincolor/sRGB Color Space Profile.icm")
+add_custom_command(OUTPUT "${MIME_SRGB_PROFILE}"
+    COMMAND iccc "${MIME_SRGB_PROFILE}"
+    DEPENDS iccc COMMENT "Building sRGB Color Space Profile.icm" VERBATIM)
+set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES "${MIME_SRGB_PROFILE}")
+
+# ===================================== media =====================================
+
+set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${CMAKE_SOURCE_DIR}/data/winmedia/Desktop.ini)
 
 # ===================================== theme =====================================
 
@@ -2435,6 +2451,7 @@ else()
     pkg_check_modules(HOST_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon)
     pkg_check_modules(HOST_SDBUS IMPORTED_TARGET libsystemd)
     pkg_check_modules(HOST_FFMPEG IMPORTED_TARGET libavcodec libavutil libswresample libswscale)
+    pkg_check_modules(HOST_AVFORMAT IMPORTED_TARGET libavformat)
     find_package(Threads REQUIRED)
     mime_glob(host_sources host/*.c host/linux/*.c host/vmm/*.c host/camera/*.c guest/lib/png/*.c)
     list(FILTER host_sources EXCLUDE REGEX "/host/vmm/(vm|vcpu|lazy|loader|window)[.]c$")
@@ -2468,6 +2485,12 @@ else()
     target_link_libraries(mime PRIVATE PkgConfig::HOST_LIBS Threads::Threads m)
     # the client tells a machine of another build by it, see host/build_id.c.
     target_link_options(mime PRIVATE -Wl,--build-id=sha1)
+    find_program(MIME_LD_LLD ld.lld)
+    if(MIME_LD_LLD)
+        foreach(host_exe mime kimage regc nlsc iccc)
+            target_link_options(${host_exe} PRIVATE -fuse-ld=lld)
+        endforeach()
+    endif()
     if(HOST_SDBUS_FOUND)
         target_compile_definitions(mime PRIVATE MIME_HAVE_SDBUS=1)
         target_link_libraries(mime PRIVATE PkgConfig::HOST_SDBUS)
@@ -2477,6 +2500,10 @@ else()
     if(HOST_FFMPEG_FOUND)
         target_compile_definitions(mime PRIVATE MIME_HAS_FFMPEG=1)
         target_link_libraries(mime PRIVATE PkgConfig::HOST_FFMPEG)
+    endif()
+    if(HOST_AVFORMAT_FOUND)
+        target_compile_definitions(mime PRIVATE MIME_HAS_AVFORMAT=1)
+        target_link_libraries(mime PRIVATE PkgConfig::HOST_AVFORMAT)
     endif()
     # only the headers: the library is loaded at run time, so a host without PipeWire still starts, with no sound.
     pkg_check_modules(HOST_PIPEWIRE REQUIRED libpipewire-0.3)

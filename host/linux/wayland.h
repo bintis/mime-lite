@@ -166,6 +166,7 @@ MimeWlCursor *mime_wl_cursor_create(const uint8_t *pixels, int width, int height
 void mime_wl_cursor_destroy(MimeWlCursor *cursor);
 /* a cursor of the caller, or a shape of the theme when it is null. a shape of MIME_WL_SHAPES or more hides it. */
 void mime_wl_cursor_set(MimeWlCursor *cursor, uint32_t shape);
+void mime_wl_cursor_theme_changed(const char *theme, int size);
 
 /* a buffer of the window's size in pixels, premultiplied alpha, blue first in memory. */
 typedef struct MimeWlFrame {

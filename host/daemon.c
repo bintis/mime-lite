@@ -28,6 +28,7 @@
 extern char **environ;
 #endif
 #ifdef __linux__
+#include "linux/host_assets.h"
 #include <sys/prctl.h>
 #include <ucontext.h>
 #endif
@@ -796,6 +797,9 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
      */
     mime_ui_init(on_input, nullptr);
     mime_ui_desktop_start(g_paths);
+#ifdef __linux__
+    mime_host_assets_watch_start(g_paths);
+#endif
     /*
      * overlaps the driver's roughly 200 ms startup with guest boot and application startup. begin after loading
      * desktop libraries to avoid the driver's 15 ms loader lock delay.
@@ -811,6 +815,9 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     pthread_detach(t);
 
     mime_ui_run();
+#ifdef __linux__
+    mime_host_assets_watch_stop();
+#endif
     int restart_tpm_fd = g_vm.tpm_fd;
     g_vm.tpm_fd = -1;
     mime_vm_shutdown(&g_vm);
