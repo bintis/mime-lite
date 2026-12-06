@@ -11,16 +11,8 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       llvm = pkgs.llvmPackages_latest;
-      mime = pkgs.callPackage ./nix/package.nix { };
     in
     {
-      packages.${system} = {
-        inherit mime;
-        default = mime;
-      };
-
-      nixosModules.default = import ./nix/module.nix self;
-
       devShells.${system}.default = pkgs.mkShell.override { stdenv = llvm.stdenv; } {
         nativeBuildInputs = [
           pkgs.cmake
