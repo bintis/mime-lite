@@ -347,6 +347,11 @@ static VkResult acquire_next_direct(D3dSwapChain *sc, UINT *out_index)
     D3dVk *vk = &device->vk;
     D3dContext *c = device->immediate;
     UINT slot = sc->acquire_count % SEMAPHORES;
+    if (sc->acquire_serial[slot] >= device->next_serial) {
+        D3dContextFlush(c);
+        if (sc->acquire_serial[slot] >= device->next_serial)
+            D3dSubmit(device, VK_NULL_HANDLE, nullptr, nullptr);
+    }
     D3dWaitSerial(device, sc->acquire_serial[slot]);
     if (!sc->acquire[slot]) {
         VkSemaphoreCreateInfo sem = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -362,15 +367,18 @@ static VkResult acquire_next_direct(D3dSwapChain *sc, UINT *out_index)
     if (index >= sc->image_count)
         return VK_ERROR_SURFACE_LOST_KHR;
 
-    D3dContextFlush(c);
+    /* coalesce the layout transition and acquire semaphore wait into the next frame's command buffer. */
     VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
     if (!cmd)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    barrier.srcAccessMask = 0;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                            VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |
+                            VK_ACCESS_2_SHADER_WRITE_BIT;
     barrier.oldLayout = sc->image_presented[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
     barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -384,12 +392,10 @@ static VkResult acquire_next_direct(D3dSwapChain *sc, UINT *out_index)
         /* match D3D11 textures: first acquisition starts zeroed. */
         VkClearColorValue zero = {{0}};
         vk->vkCmdClearColorImage(cmd, sc->images[index], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &barrier.subresourceRange);
+        D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
-    VkSemaphoreSubmitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-    wait.semaphore = sc->acquire[slot];
-    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    UINT64 serial = D3dContextSubmit(c, &wait, nullptr);
-    sc->acquire_serial[slot] = serial;
+    D3dQueueWait(device, sc->acquire[slot], 0);
+    sc->acquire_serial[slot] = device->next_serial;
     sc->acquire_count++;
     sc->current_image = index;
     if (out_index)

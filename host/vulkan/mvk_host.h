@@ -51,10 +51,18 @@ struct MvkConnection {
     VkDevice device;
     VkPhysicalDevice physical_device;
     MvkDispatch fn;
-    bool host_import; /* the device imports guest memory. */
-    bool pageable;    /* the device enabled pageable device-local memory. */
-    bool timelines;   /* the device has timeline semaphores, whether the guest asked for them or not. */
-    bool hdr_metadata; /* and VK_EXT_hdr_metadata. */
+    bool host_import;     /* the device imports guest memory. */
+    bool dmabuf_aperture; /* HOST_VISIBLE allocations are DMA-BUF GEM BOs mapped in SLOT_VK. */
+    bool pageable;        /* the device enabled pageable device-local memory. */
+    bool timelines;       /* the device has timeline semaphores, whether the guest asked for them or not. */
+    bool hdr_metadata;    /* and VK_EXT_hdr_metadata. */
+    PFN_vkGetMemoryFdKHR get_memory_fd;
+    struct {
+        VkDeviceMemory memory;
+        uint64_t ipa;
+        uint64_t size;
+    } *aperture_maps;
+    size_t aperture_count, aperture_cap;
     pthread_mutex_t queue_lock; /* WSI/video presenter lock; ordered before queues[i].lock. */
     uint32_t queue_count;
     MvkQueueEntry queues[64];

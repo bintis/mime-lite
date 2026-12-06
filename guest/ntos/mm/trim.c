@@ -112,7 +112,10 @@ static void sweep_when_quiet(void)
         g_sweep_quiet = 0;
     else if (freed >= SWEEP_MIN_PAGES && ++g_sweep_quiet >= SWEEP_QUIET_POLLS) {
         MmDrainKernelStackCache();
-        MmReleaseFreeMemory();
+        if (g_level == MIME_MEMORY_NORMAL)
+            MmDiscardHugeFree();
+        else
+            MmReleaseFreeMemory();
         g_sweep_quiet = 0;
     }
     g_sweep_seen = MmFreedSinceSweep();

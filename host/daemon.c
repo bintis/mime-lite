@@ -801,6 +801,8 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     }
 
 #ifdef __linux__
+    /* prioritize the UI/Wayland compositor loop above background workloads when RLIMIT_NICE permits. */
+    (void)setpriority(PRIO_PROCESS, 0, -15);
     /* should the host run out of memory anyway, the kernel ends the machine before the desktop and its programs. */
     int oom = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
     if (oom >= 0) {

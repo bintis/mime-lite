@@ -18,6 +18,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -190,9 +193,166 @@ static int by_kind(const void *a, const void *b)
     return (int)x->kind - (int)y->kind;
 }
 
+#if defined(__linux__) && defined(__x86_64__)
+typedef struct VkApertureSpan {
+    uint64_t start;
+    uint64_t size;
+} VkApertureSpan;
+
+static pthread_mutex_t g_vk_aperture_lock = PTHREAD_MUTEX_INITIALIZER;
+static VkApertureSpan *g_vk_free;
+static size_t g_vk_free_count, g_vk_free_cap;
+static bool g_vk_free_init;
+
+static bool vk_free_reserve(size_t need)
+{
+    if (need <= g_vk_free_cap)
+        return true;
+    size_t cap = g_vk_free_cap ? g_vk_free_cap * 2 : 64;
+    while (cap < need)
+        cap *= 2;
+    VkApertureSpan *next = realloc(g_vk_free, cap * sizeof(*next));
+    if (!next)
+        return false;
+    g_vk_free = next;
+    g_vk_free_cap = cap;
+    return true;
+}
+
+static uint64_t vk_aperture_alloc(uint64_t size)
+{
+    if (!size)
+        return 0;
+    size = MIME_ALIGN_UP(size, 0x10000ull);
+    uint64_t align = size >= (2ull << 20) ? (2ull << 20) : 0x10000ull;
+    uint64_t out = 0;
+    pthread_mutex_lock(&g_vk_aperture_lock);
+    if (!g_vk_free_init) {
+        if (vk_free_reserve(1)) {
+            g_vk_free[0] = (VkApertureSpan){MIME_VK_BASE, MIME_VK_SIZE};
+            g_vk_free_count = 1;
+            g_vk_free_init = true;
+        }
+    }
+    for (size_t i = 0; i < g_vk_free_count; i++) {
+        uint64_t s = g_vk_free[i].start;
+        uint64_t end = s + g_vk_free[i].size;
+        uint64_t aligned = MIME_ALIGN_UP(s, align);
+        if (aligned < s || aligned > end || end - aligned < size)
+            continue;
+        uint64_t tail = aligned + size;
+        bool has_head = aligned > s;
+        bool has_tail = tail < end;
+        if (has_head && has_tail) {
+            if (!vk_free_reserve(g_vk_free_count + 1))
+                break;
+            if (i + 1 < g_vk_free_count)
+                memmove(&g_vk_free[i + 2], &g_vk_free[i + 1], (g_vk_free_count - i - 1) * sizeof(*g_vk_free));
+            g_vk_free[i] = (VkApertureSpan){s, aligned - s};
+            g_vk_free[i + 1] = (VkApertureSpan){tail, end - tail};
+            g_vk_free_count++;
+        } else if (has_head) {
+            g_vk_free[i].size = aligned - s;
+        } else if (has_tail) {
+            g_vk_free[i] = (VkApertureSpan){tail, end - tail};
+        } else {
+            if (i + 1 < g_vk_free_count)
+                memmove(&g_vk_free[i], &g_vk_free[i + 1], (g_vk_free_count - i - 1) * sizeof(*g_vk_free));
+            g_vk_free_count--;
+        }
+        out = aligned;
+        break;
+    }
+    pthread_mutex_unlock(&g_vk_aperture_lock);
+    return out;
+}
+
+static void vk_aperture_free(MimeVm *vm, uint64_t ipa, uint64_t size)
+{
+    if (!ipa || !size || ipa < MIME_VK_BASE || ipa - MIME_VK_BASE >= MIME_VK_SIZE)
+        return;
+    if (vm && vm->vk_host && (ipa - MIME_VK_BASE) + size <= vm->vk_size) {
+        void *dst = vm->vk_host + (ipa - MIME_VK_BASE);
+        void *r = mmap(dst, (size_t)size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        if (r == MAP_FAILED)
+            mime_warn("vulkan: SLOT_VK PROT_NONE restore failed at %#llx (%llu bytes): %s",
+                      (unsigned long long)ipa, (unsigned long long)size, strerror(errno));
+    }
+    pthread_mutex_lock(&g_vk_aperture_lock);
+    size_t i = 0;
+    while (i < g_vk_free_count && g_vk_free[i].start < ipa)
+        i++;
+    bool merge_prev = i > 0 && g_vk_free[i - 1].start + g_vk_free[i - 1].size == ipa;
+    bool merge_next = i < g_vk_free_count && ipa + size == g_vk_free[i].start;
+    if (merge_prev && merge_next) {
+        g_vk_free[i - 1].size += size + g_vk_free[i].size;
+        if (i + 1 < g_vk_free_count)
+            memmove(&g_vk_free[i], &g_vk_free[i + 1], (g_vk_free_count - i - 1) * sizeof(*g_vk_free));
+        g_vk_free_count--;
+    } else if (merge_prev) {
+        g_vk_free[i - 1].size += size;
+    } else if (merge_next) {
+        g_vk_free[i].start = ipa;
+        g_vk_free[i].size += size;
+    } else if (vk_free_reserve(g_vk_free_count + 1)) {
+        if (i < g_vk_free_count)
+            memmove(&g_vk_free[i + 1], &g_vk_free[i], (g_vk_free_count - i) * sizeof(*g_vk_free));
+        g_vk_free[i] = (VkApertureSpan){ipa, size};
+        g_vk_free_count++;
+    }
+    pthread_mutex_unlock(&g_vk_aperture_lock);
+}
+
+static bool aperture_track(MvkConnection *c, VkDeviceMemory mem, uint64_t ipa, uint64_t size)
+{
+    if (c->aperture_count == c->aperture_cap) {
+        size_t cap = c->aperture_cap ? c->aperture_cap * 2 : 32;
+        typeof(c->aperture_maps) next = realloc(c->aperture_maps, cap * sizeof(*next));
+        if (!next)
+            return false;
+        c->aperture_maps = next;
+        c->aperture_cap = cap;
+    }
+    c->aperture_maps[c->aperture_count++] = (typeof(*c->aperture_maps)){mem, ipa, size};
+    return true;
+}
+
+static void aperture_unmap_memory(MvkConnection *c, VkDeviceMemory mem)
+{
+    for (size_t i = 0; i < c->aperture_count; i++) {
+        if (c->aperture_maps[i].memory == mem) {
+            uint64_t ipa = c->aperture_maps[i].ipa;
+            uint64_t size = c->aperture_maps[i].size;
+            c->aperture_maps[i] = c->aperture_maps[--c->aperture_count];
+            vk_aperture_free(c->vm, ipa, size);
+            return;
+        }
+    }
+}
+
+static void aperture_unmap_all(MvkConnection *c)
+{
+    for (size_t i = 0; i < c->aperture_count; i++)
+        vk_aperture_free(c->vm, c->aperture_maps[i].ipa, c->aperture_maps[i].size);
+    c->aperture_count = 0;
+}
+#else
+static void aperture_unmap_memory(MvkConnection *c, VkDeviceMemory mem)
+{
+    (void)c;
+    (void)mem;
+}
+
+static void aperture_unmap_all(MvkConnection *c)
+{
+    (void)c;
+}
+#endif
+
 /* with the device idle, destroys objects the process left alive before destroying the device. */
 static void destroy_leftovers(MvkConnection *c)
 {
+    aperture_unmap_all(c);
     pthread_mutex_lock(&c->live_lock);
     size_t n = 0;
     for (size_t i = 0; i < c->live_size; i++)
@@ -857,13 +1017,116 @@ static bool has_pageable(MvkConnection *c, VkPhysicalDevice physical, const VkEx
     return pageable.pageableDeviceLocalMemory;
 }
 
-/* creates a temporary device to query which memory types can import host memory for guest mappings. */
+/* creates a temporary device to query which memory types can be exposed zero-copy via SLOT_VK DMA-BUF or host import. */
 static uint32_t probe_importable_types(MvkConnection *c, VkPhysicalDevice physical)
 {
     uint32_t count = 0;
     c->fn.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
     VkExtensionProperties *list = calloc(count ? count : 1, sizeof(*list));
     c->fn.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, list);
+#if defined(__linux__) && defined(__x86_64__)
+    const char *no_aperture = getenv("MIME_VK_NO_DMABUF_APERTURE");
+    bool has_dmabuf = (!no_aperture || strcmp(no_aperture, "1") != 0) &&
+                      host_has(list, count, VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME) &&
+                      host_has(list, count, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+                      host_has(list, count, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+    if (has_dmabuf) {
+        VkPhysicalDeviceMemoryProperties mem_props = {};
+        c->fn.vkGetPhysicalDeviceMemoryProperties(physical, &mem_props);
+        uint32_t cached_bits = 0, coherent_bits = 0;
+        for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 31; i++) {
+            VkMemoryPropertyFlags f = mem_props.memoryTypes[i].propertyFlags;
+            if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                continue;
+            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                      VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
+                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+                cached_bits |= 1u << i;
+            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+                coherent_bits |= 1u << i;
+        }
+        uint32_t cand = cached_bits ? cached_bits : coherent_bits;
+        if (cand) {
+            float priority = 1.0f;
+            VkDeviceQueueCreateInfo queue = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, 0, 1, &priority};
+            const char *exts[] = {
+                VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+                VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+                VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+            };
+            VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &queue, 0, nullptr, 3, exts,
+                                       nullptr};
+            VkDevice device = VK_NULL_HANDLE;
+            if (c->fn.vkCreateDevice(physical, &info, nullptr, &device) == VK_SUCCESS) {
+                PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)c->gipa(c->instance, "vkGetDeviceProcAddr");
+                PFN_vkCreateBuffer create_buf = (PFN_vkCreateBuffer)gdpa(device, "vkCreateBuffer");
+                PFN_vkGetBufferMemoryRequirements get_req =
+                    (PFN_vkGetBufferMemoryRequirements)gdpa(device, "vkGetBufferMemoryRequirements");
+                PFN_vkDestroyBuffer destroy_buf = (PFN_vkDestroyBuffer)gdpa(device, "vkDestroyBuffer");
+                PFN_vkAllocateMemory alloc_mem = (PFN_vkAllocateMemory)gdpa(device, "vkAllocateMemory");
+                PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)gdpa(device, "vkFreeMemory");
+                PFN_vkGetMemoryFdKHR get_fd = (PFN_vkGetMemoryFdKHR)gdpa(device, "vkGetMemoryFdKHR");
+                PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(device, "vkDestroyDevice");
+                uint32_t dmabuf_bits = 0;
+                if (create_buf && get_req && destroy_buf && alloc_mem && free_mem && get_fd) {
+                    VkExternalMemoryBufferCreateInfo ext_buf = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+                                                                nullptr,
+                                                                VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+                    VkBufferCreateInfo bci = {
+                        VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                        &ext_buf,
+                        0,
+                        65536,
+                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                        VK_SHARING_MODE_EXCLUSIVE,
+                        0,
+                        nullptr,
+                    };
+                    VkBuffer buf = VK_NULL_HANDLE;
+                    if (create_buf(device, &bci, nullptr, &buf) == VK_SUCCESS) {
+                        VkMemoryRequirements req = {};
+                        get_req(device, buf, &req);
+                        destroy_buf(device, buf, nullptr);
+                        cand &= req.memoryTypeBits;
+                        for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 31; i++) {
+                            if (!(cand & (1u << i)))
+                                continue;
+                            VkExportMemoryAllocateInfo exp = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, nullptr,
+                                                              VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+                            VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &exp, 65536, i};
+                            VkDeviceMemory mem = VK_NULL_HANDLE;
+                            if (alloc_mem(device, &mai, nullptr, &mem) != VK_SUCCESS)
+                                continue;
+                            VkMemoryGetFdInfoKHR fi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, mem,
+                                                       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+                            int fd = -1;
+                            if (get_fd(device, &fi, &fd) == VK_SUCCESS && fd >= 0) {
+                                void *p = mmap(nullptr, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+                                close(fd);
+                                if (p != MAP_FAILED) {
+                                    *(volatile uint32_t *)p = 0x5a5a5a5au;
+                                    munmap(p, 65536);
+                                    dmabuf_bits |= 1u << i;
+                                }
+                            }
+                            free_mem(device, mem, nullptr);
+                        }
+                    }
+                }
+                if (destroy)
+                    destroy(device, nullptr);
+                if (dmabuf_bits) {
+                    free(list);
+                    return dmabuf_bits | MVK_IMPORT_DMABUF_APERTURE;
+                }
+            }
+        }
+    }
+#endif
     bool has = host_has(list, count, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     free(list);
     if (!has)
@@ -909,7 +1172,7 @@ static pthread_mutex_t g_importable_lock = PTHREAD_MUTEX_INITIALIZER;
  * lines and only append to the file.
  */
 #define IMPORT_CACHE_NAME "vulkan-import-cache"
-#define IMPORT_CACHE_HEADER "mime vulkan import cache 1"
+#define IMPORT_CACHE_HEADER "mime vulkan import cache 2"
 
 static void import_cache_path(char *out, size_t size)
 {
@@ -963,8 +1226,14 @@ static void import_cache_add(const VkPhysicalDeviceProperties *props, const char
 {
     char path[MIME_PATH_MAX];
     import_cache_path(path, sizeof(path));
-    bool fresh = access(path, F_OK) != 0;
-    FILE *f = fopen(path, "a");
+    bool fresh = true;
+    FILE *check = fopen(path, "r");
+    if (check) {
+        char line[128];
+        fresh = !(fgets(line, sizeof(line), check) && !strncmp(line, IMPORT_CACHE_HEADER, strlen(IMPORT_CACHE_HEADER)));
+        fclose(check);
+    }
+    FILE *f = fopen(path, fresh ? "w" : "a");
     if (!f)
         return;
     if (fresh)
@@ -976,12 +1245,14 @@ static void import_cache_add(const VkPhysicalDeviceProperties *props, const char
 
 static uint32_t importable_types(MvkConnection *c, VkPhysicalDevice physical)
 {
+    const char *no_aperture = getenv("MIME_VK_NO_DMABUF_APERTURE");
+    bool skip_cache = no_aperture && !strcmp(no_aperture, "1");
     VkPhysicalDeviceProperties props;
     c->fn.vkGetPhysicalDeviceProperties(physical, &props);
     char uuids[2 * VK_UUID_SIZE * 2 + 1];
     import_uuids(c, physical, uuids);
     pthread_mutex_lock(&g_importable_lock);
-    for (uint32_t i = 0; i < g_importable_count; i++) {
+    for (uint32_t i = 0; !skip_cache && i < g_importable_count; i++) {
         if (g_importable[i].vendor == props.vendorID && g_importable[i].device == props.deviceID &&
             g_importable[i].driver == props.driverVersion && !strcmp(g_importable[i].name, props.deviceName) &&
             !strcmp(g_importable[i].uuids, uuids)) {
@@ -991,10 +1262,12 @@ static uint32_t importable_types(MvkConnection *c, VkPhysicalDevice physical)
         }
     }
     uint32_t bits = 0;
-    bool known = import_cache_find(&props, uuids, &bits);
+    bool known = !skip_cache && import_cache_find(&props, uuids, &bits);
     pthread_mutex_unlock(&g_importable_lock);
     if (!known) {
         bits = probe_importable_types(c, physical);
+        if (skip_cache)
+            return bits;
         pthread_mutex_lock(&g_importable_lock);
         import_cache_add(&props, uuids, bits);
     } else {
@@ -1083,9 +1356,10 @@ static pthread_mutex_t g_import_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     VkDevice device;
     PFN_vkCreateBuffer create;
+    VkExternalMemoryHandleTypeFlags handle_types;
 } g_import_devices[IMPORT_DEVICES];
 
-static bool import_device_add(VkDevice device, PFN_vkCreateBuffer create)
+static bool import_device_add(VkDevice device, PFN_vkCreateBuffer create, VkExternalMemoryHandleTypeFlags handle_types)
 {
     bool added = false;
     pthread_mutex_lock(&g_import_lock);
@@ -1093,6 +1367,7 @@ static bool import_device_add(VkDevice device, PFN_vkCreateBuffer create)
         if (!g_import_devices[i].device) {
             g_import_devices[i].device = device;
             g_import_devices[i].create = create;
+            g_import_devices[i].handle_types = handle_types;
             added = true;
         }
     pthread_mutex_unlock(&g_import_lock);
@@ -1113,10 +1388,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL create_importable_buffer(VkDevice device, 
                                                                VkBuffer *buffer)
 {
     PFN_vkCreateBuffer create = nullptr;
+    VkExternalMemoryHandleTypeFlags handle_types = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
     pthread_mutex_lock(&g_import_lock);
     for (int i = 0; i < IMPORT_DEVICES && !create; i++)
-        if (g_import_devices[i].device == device)
+        if (g_import_devices[i].device == device) {
             create = g_import_devices[i].create;
+            handle_types = g_import_devices[i].handle_types;
+        }
     pthread_mutex_unlock(&g_import_lock);
     if (!create)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -1124,7 +1402,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL create_importable_buffer(VkDevice device, 
         if (s->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO)
             return create(device, info, allocator, buffer);
     VkExternalMemoryBufferCreateInfo external = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, info->pNext,
-                                                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
+                                                 handle_types};
     VkBufferCreateInfo copy = *info;
     copy.pNext = &external;
     return create(device, &copy, allocator, buffer);
@@ -1337,7 +1615,15 @@ static VkResult device_create(MvkConnection *c, MvkDecoder *d, VkPhysicalDevice 
             c->timelines = timeline.timelineSemaphore && c->fn.vkWaitSemaphores && c->fn.vkSignalSemaphore &&
                            c->fn.vkGetSemaphoreCounterValue;
             mvk_budget_hook(c);
-            if (c->host_import && c->fn.vkCreateBuffer && import_device_add(c->device, c->fn.vkCreateBuffer))
+            c->dmabuf_aperture = (importable_types(c, physical) & MVK_IMPORT_DMABUF_APERTURE) != 0;
+            c->get_memory_fd = (PFN_vkGetMemoryFdKHR)gdpa(c->device, "vkGetMemoryFdKHR");
+            if (c->dmabuf_aperture && !c->get_memory_fd)
+                c->dmabuf_aperture = false;
+            VkExternalMemoryHandleTypeFlags buf_handle_types =
+                c->dmabuf_aperture ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT
+                                   : VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+            if ((c->dmabuf_aperture || c->host_import) && c->fn.vkCreateBuffer &&
+                import_device_add(c->device, c->fn.vkCreateBuffer, buf_handle_types))
                 c->fn.vkCreateBuffer = create_importable_buffer;
             mvk_share_device_created(c);
             if (video)
@@ -1614,6 +1900,8 @@ static void device_adopt(MvkConnection *c, MvkDecoder *d, uint64_t id, MvkConnec
     c->physical_device = s->physical_device;
     c->timelines = s->timelines;
     c->host_import = s->host_import;
+    c->dmabuf_aperture = s->dmabuf_aperture;
+    c->get_memory_fd = s->get_memory_fd;
     c->pageable = s->pageable;
     c->hdr_metadata = s->hdr_metadata;
     c->import_alignment = s->import_alignment;
@@ -1921,6 +2209,9 @@ static void destroy_device(MvkCall *call)
     c->fn.vkDeviceWaitIdle(c->device);
     mvk_video_close(c);
     destroy_leftovers(c);
+    free(c->aperture_maps);
+    c->aperture_maps = nullptr;
+    c->aperture_count = c->aperture_cap = 0;
     mvk_budget_forget(c->device);
     import_device_forget(c->device);
     c->fn.vkDestroyDevice(c->device, nullptr);
@@ -1990,7 +2281,7 @@ static void prefault(void *host, uint64_t span)
     }
 }
 
-/* mapped guest memory is contiguous guest RAM imported by the host; other allocations belong to the driver. */
+/* mapped guest memory is either a DMA-BUF GEM BO mapped into SLOT_VK or guest RAM imported by host pointer. */
 static void allocate_memory(MvkCall *call)
 {
     MvkConnection *c = call->conn;
@@ -2003,9 +2294,65 @@ static void allocate_memory(MvkCall *call)
     MvkEncoder *e = mvk_reply_begin(call);
     VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint64_t vk_ipa = 0;
     VkImportMemoryHostPointerInfoEXT import = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+    VkExportMemoryAllocateInfo export_info = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
     if (!d->error && c->device) {
-        if (pa) {
+        if (pa == MVK_ALLOC_HOST_APERTURE) {
+#if defined(__linux__) && defined(__x86_64__)
+            uint64_t aligned = MIME_ALIGN_UP(span ? span : info.allocationSize, 0x10000ull);
+            if (c->dmabuf_aperture && c->get_memory_fd && c->vm && c->vm->vk_host && aligned &&
+                aligned <= c->vm->vk_size) {
+                bool has_export = false;
+                for (VkBaseOutStructure *s = (VkBaseOutStructure *)info.pNext; s; s = s->pNext)
+                    if (s->sType == VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO) {
+                        ((VkExportMemoryAllocateInfo *)s)->handleTypes |=
+                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+                        has_export = true;
+                    }
+                if (!has_export) {
+                    export_info.pNext = info.pNext;
+                    export_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+                    info.pNext = &export_info;
+                }
+                info.allocationSize = aligned;
+                result = c->fn.vkAllocateMemory(c->device, &info, nullptr, &memory);
+                if (result == VK_SUCCESS) {
+                    VkMemoryGetFdInfoKHR get_fd = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, memory,
+                                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+                    int fd = -1;
+                    result = c->get_memory_fd(c->device, &get_fd, &fd);
+                    if (result == VK_SUCCESS && fd >= 0) {
+                        vk_ipa = vk_aperture_alloc(aligned);
+                        void *mapped = MAP_FAILED;
+                        if (vk_ipa) {
+                            void *dst = c->vm->vk_host + (vk_ipa - MIME_VK_BASE);
+                            mapped = mmap(dst, (size_t)aligned, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+                        }
+                        close(fd);
+                        if (mapped == MAP_FAILED || !aperture_track(c, memory, vk_ipa, aligned)) {
+                            if (vk_ipa)
+                                vk_aperture_free(c->vm, vk_ipa, aligned);
+                            vk_ipa = 0;
+                            c->fn.vkFreeMemory(c->device, memory, nullptr);
+                            memory = VK_NULL_HANDLE;
+                            result = VK_ERROR_MEMORY_MAP_FAILED;
+                        }
+                    } else {
+                        if (fd >= 0)
+                            close(fd);
+                        c->fn.vkFreeMemory(c->device, memory, nullptr);
+                        memory = VK_NULL_HANDLE;
+                        if (result == VK_SUCCESS)
+                            result = VK_ERROR_MEMORY_MAP_FAILED;
+                    }
+                }
+                if (result != VK_SUCCESS)
+                    mime_warn("vulkan: SLOT_VK DMA-BUF alloc failed for %llu bytes (type %u): %d",
+                              (unsigned long long)aligned, info.memoryTypeIndex, (int)result);
+            }
+#endif
+        } else if (pa) {
             void *host = span ? mime_vm_phys_rw(c->vm, pa, (size_t)span) : nullptr;
             if (host && c->host_import && span % c->import_alignment == 0 && span >= info.allocationSize) {
                 prefault(host, span);
@@ -2028,6 +2375,7 @@ static void allocate_memory(MvkCall *call)
         }
     }
     mvk_put_u32(e, (uint32_t)result);
+    mvk_put_u64(e, vk_ipa);
     mvk_reply_end(call);
 }
 
@@ -2037,6 +2385,7 @@ static void free_memory(MvkCall *call)
     uint64_t id = mvk_get_u64(&call->in);
     VkDeviceMemory memory = (VkDeviceMemory)lookup(c, id);
     if (memory && c->device) {
+        aperture_unmap_memory(c, memory);
         c->fn.vkFreeMemory(c->device, memory, nullptr);
         mvk_forget(c, (uint64_t)memory);
     }
@@ -2122,7 +2471,7 @@ static pthread_cond_t g_record_work = PTHREAD_COND_INITIALIZER;
 static MvkRecord *g_record_first, *g_record_last;
 static uint32_t g_recorders;
 
-#define ARENA_KEEP_BYTES (1u << 20)
+#define ARENA_KEEP_BYTES (16u << 20)
 
 static void trim_arena_tail(uint8_t *arena, size_t used)
 {
@@ -2329,6 +2678,9 @@ static void *recorder_main(void *arg)
 {
     (void)arg;
     mime_set_thread_name("mime-vk-record");
+#ifdef __linux__
+    (void)setpriority(PRIO_PROCESS, 0, -10);
+#endif
     t_recorder = true;
     uint8_t *arena = malloc(ARENA_SIZE);
     for (;;) {
@@ -3070,6 +3422,9 @@ static void *pool_main(void *arg)
 {
     (void)arg;
     mime_set_thread_name("mime-pipelines");
+#ifdef __linux__
+    (void)setpriority(PRIO_PROCESS, 0, 0);
+#endif
     for (;;) {
         pthread_mutex_lock(&g_pool_lock);
         while (!g_pool_first)
@@ -3332,6 +3687,9 @@ static void *watcher_main(void *arg)
 {
     MvkConnection *c = arg;
     mime_set_thread_name("mime-vk-watch");
+#ifdef __linux__
+    (void)setpriority(PRIO_PROCESS, 0, -15);
+#endif
     VkSemaphore *semaphores = nullptr;
     uint64_t *values = nullptr;
     uint32_t capacity = 0;
@@ -3754,6 +4112,9 @@ static void *connection_main(void *arg)
 {
     MvkConnection *c = arg;
     mime_set_thread_name("mime-vulkan");
+#ifdef __linux__
+    (void)setpriority(PRIO_PROCESS, 0, -15);
+#endif
     MvkHeader *h = c->header;
     uint64_t get = h->get;
     for (;;) {
@@ -4078,6 +4439,8 @@ void mime_vk_close(uint64_t index)
         c->fn.vkDestroyDevice(c->device, nullptr);
         mime_gpu_teardown_leave();
     }
+    aperture_unmap_all(c);
+    free(c->aperture_maps);
     free(c->live);
     if (c->host_instance)
         instance_release(c->host_instance);
@@ -4316,6 +4679,9 @@ static bool g_warm_ended;
 static void *warm_main(void *arg)
 {
     mime_set_thread_name("mime-vk-warm");
+#ifdef __linux__
+    (void)setpriority(PRIO_PROCESS, 0, 0);
+#endif
     warm_run();
     pthread_mutex_lock(&g_warm_lock);
     g_warm_ended = true;

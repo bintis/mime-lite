@@ -26,6 +26,7 @@
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/sysmacros.h>
 #include <sys/uio.h>
 #ifndef FS_IOC_FIEMAP
@@ -2135,6 +2136,7 @@ static void *fs_uring_worker(void *arg)
     MimeVm *vm = ctx->vm;
     MimeFsRing *gr = ctx->guest_ring;
     mime_set_thread_name("mime-fs-uring");
+    (void)setpriority(PRIO_PROCESS, 0, -15);
 
     while (!atomic_load_explicit(&ctx->stop, memory_order_acquire)) {
         __atomic_store_n(&gr->host_idle, 0, __ATOMIC_RELEASE);

@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <liburing.h>
+#include <linux/kvm.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -18,16 +19,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
+#include <vulkan/vulkan.h>
 #include <xf86drm.h>
 
 #include "../include/mime/abi.h"
 #include "../include/mime/mvk_wire.h"
 #include "../host/vmm/vmm.h"
+#include "../gen/vulkan/mvk_protocol.h"
 
 static uint64_t now_ns(void)
 {
@@ -798,9 +802,16 @@ static void bench_security_regressions(void)
     /* Read-only SLOT_ROM rejection on _rw, allowed on _ro */
     assert(mime_vm_phys_rw(&vm, MIME_ROM_BASE, 16) == NULL);
     assert(mime_vm_phys_ro(&vm, MIME_ROM_BASE, 16) == mime_rom);
-    /* SLOT_GDI and SLOT_RAM writable */
+    /* SLOT_GDI, SLOT_VK, and SLOT_RAM writable */
+    vm.vk_size = 64u << 10;
+    vm.vk_host = calloc(1, vm.vk_size);
+    assert(vm.vk_host);
     assert(mime_vm_phys_rw(&vm, MIME_GDI_BASE, 4096) == vm.gdi_host);
+    assert(mime_vm_phys_rw(&vm, MIME_VK_BASE, 4096) == vm.vk_host);
+    assert(mime_vm_phys_ro(&vm, MIME_VK_BASE, 4096) == vm.vk_host);
+    assert(mime_vm_phys_rw(&vm, MIME_VK_BASE + vm.vk_size - 8, 16) == NULL);
     assert(mime_vm_phys_rw(&vm, MIME_RAM_BASE + 4096, 4096) == vm.ram + 4096);
+    free(vm.vk_host);
     free(vm.ram);
     free(vm.gdi_host);
 
@@ -830,9 +841,369 @@ static void bench_security_regressions(void)
     free(tab);
 
     printf("[BENCH 4] Security & Lifetime Regressions:\n");
-    printf("  GPA overflow/OOB rejected, SLOT_ROM write rejected, SLOT_GDI RW OK\n");
+    printf("  GPA overflow/OOB rejected, SLOT_ROM write rejected, SLOT_GDI & SLOT_VK RW OK\n");
     printf("  mvk_alloc overflow chain OK (no static scratch[64])\n");
     printf("  1,000,000 reverse_put/del cycles -> reverse_used=%u, table_cap=%u | PASS\n", used, cap);
+}
+
+/* =========================================================================
+ * Bench 5: Real RX 9070 XT Submit Latency:
+ *          8 x 64 MiB (512 MiB) AMDGPU_GEM_USERPTR vs SLOT_VK DMA-BUF GTT BOs
+ *          + DEVICE_LOCAL buffer compatibility + /dev/kvm SLOT_VK memslot check
+ * ========================================================================= */
+static void bench_slot_vk_vs_userptr_submit(void)
+{
+    void *lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    assert(lib && "libvulkan.so.1 not found");
+    PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
+    assert(gipa);
+    PFN_vkCreateInstance pCreateInstance = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
+    const char *inst_exts[] = {
+        VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
+        VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
+    };
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3};
+    VkInstanceCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &app,
+        .enabledExtensionCount = 2,
+        .ppEnabledExtensionNames = inst_exts,
+    };
+    VkInstance inst = VK_NULL_HANDLE;
+    assert(pCreateInstance(&ici, NULL, &inst) == VK_SUCCESS);
+
+    PFN_vkEnumeratePhysicalDevices pEnumPD = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties pGetProps = (PFN_vkGetPhysicalDeviceProperties)gipa(inst, "vkGetPhysicalDeviceProperties");
+    PFN_vkGetPhysicalDeviceMemoryProperties pGetMemProps = (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
+    PFN_vkCreateDevice pCreateDevice = (PFN_vkCreateDevice)gipa(inst, "vkCreateDevice");
+    PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
+    PFN_vkDestroyInstance pDestroyInstance = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
+
+    uint32_t pd_count = 8;
+    VkPhysicalDevice pds[8];
+    assert(pEnumPD(inst, &pd_count, pds) == VK_SUCCESS && pd_count > 0);
+    VkPhysicalDevice pd = pds[0];
+    VkPhysicalDeviceProperties props;
+    pGetProps(pd, &props);
+    VkPhysicalDeviceMemoryProperties mp;
+    pGetMemProps(pd, &mp);
+
+    float prio = 1.0f;
+    VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &prio};
+    const char *dev_exts[] = {
+        VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
+        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+        VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME,
+    };
+    VkDeviceCreateInfo dci = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .queueCreateInfoCount = 1,
+        .pQueueCreateInfos = &qci,
+        .enabledExtensionCount = 4,
+        .ppEnabledExtensionNames = dev_exts,
+    };
+    VkDevice dev = VK_NULL_HANDLE;
+    assert(pCreateDevice(pd, &dci, NULL, &dev) == VK_SUCCESS);
+
+    PFN_vkGetDeviceQueue pGetQueue = (PFN_vkGetDeviceQueue)gdpa(dev, "vkGetDeviceQueue");
+    PFN_vkCreateBuffer pCreateBuf = (PFN_vkCreateBuffer)gdpa(dev, "vkCreateBuffer");
+    PFN_vkDestroyBuffer pDestroyBuf = (PFN_vkDestroyBuffer)gdpa(dev, "vkDestroyBuffer");
+    PFN_vkGetBufferMemoryRequirements pGetBufReq = (PFN_vkGetBufferMemoryRequirements)gdpa(dev, "vkGetBufferMemoryRequirements");
+    PFN_vkAllocateMemory pAllocMem = (PFN_vkAllocateMemory)gdpa(dev, "vkAllocateMemory");
+    PFN_vkFreeMemory pFreeMem = (PFN_vkFreeMemory)gdpa(dev, "vkFreeMemory");
+    PFN_vkBindBufferMemory pBindBuf = (PFN_vkBindBufferMemory)gdpa(dev, "vkBindBufferMemory");
+    PFN_vkGetMemoryFdKHR pGetMemFd = (PFN_vkGetMemoryFdKHR)gdpa(dev, "vkGetMemoryFdKHR");
+    PFN_vkGetMemoryHostPointerPropertiesEXT pGetHostProps = (PFN_vkGetMemoryHostPointerPropertiesEXT)gdpa(dev, "vkGetMemoryHostPointerPropertiesEXT");
+    PFN_vkCreateCommandPool pCreatePool = (PFN_vkCreateCommandPool)gdpa(dev, "vkCreateCommandPool");
+    PFN_vkDestroyCommandPool pDestroyPool = (PFN_vkDestroyCommandPool)gdpa(dev, "vkDestroyCommandPool");
+    PFN_vkAllocateCommandBuffers pAllocCmd = (PFN_vkAllocateCommandBuffers)gdpa(dev, "vkAllocateCommandBuffers");
+    PFN_vkBeginCommandBuffer pBeginCmd = (PFN_vkBeginCommandBuffer)gdpa(dev, "vkBeginCommandBuffer");
+    PFN_vkEndCommandBuffer pEndCmd = (PFN_vkEndCommandBuffer)gdpa(dev, "vkEndCommandBuffer");
+    PFN_vkCmdCopyBuffer pCmdCopy = (PFN_vkCmdCopyBuffer)gdpa(dev, "vkCmdCopyBuffer");
+    PFN_vkQueueSubmit pQueueSubmit = (PFN_vkQueueSubmit)gdpa(dev, "vkQueueSubmit");
+    PFN_vkQueueWaitIdle pQueueWaitIdle = (PFN_vkQueueWaitIdle)gdpa(dev, "vkQueueWaitIdle");
+    PFN_vkDestroyDevice pDestroyDevice = (PFN_vkDestroyDevice)gdpa(dev, "vkDestroyDevice");
+
+    VkQueue queue = VK_NULL_HANDLE;
+    pGetQueue(dev, 0, 0, &queue);
+
+    /* 5A: Compatibility check: bind non-exported DEVICE_LOCAL memory to a DMA_BUF-external VkBuffer */
+    VkExternalMemoryBufferCreateInfo ext_dmabuf = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+    };
+    VkBufferCreateInfo dst_bci = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .pNext = &ext_dmabuf,
+        .size = 65536,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VkBuffer dst_buf = VK_NULL_HANDLE;
+    assert(pCreateBuf(dev, &dst_bci, NULL, &dst_buf) == VK_SUCCESS);
+    VkMemoryRequirements dst_req = {0};
+    pGetBufReq(dev, dst_buf, &dst_req);
+    uint32_t dev_local_type = UINT32_MAX;
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
+        if ((dst_req.memoryTypeBits & (1u << i)) &&
+            (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+            dev_local_type = i;
+            break;
+        }
+    }
+    assert(dev_local_type != UINT32_MAX);
+    VkMemoryAllocateInfo dst_mai = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = dst_req.size,
+        .memoryTypeIndex = dev_local_type,
+    };
+    VkDeviceMemory dst_mem = VK_NULL_HANDLE;
+    assert(pAllocMem(dev, &dst_mai, NULL, &dst_mem) == VK_SUCCESS);
+    VkResult bind_res = pBindBuf(dev, dst_buf, dst_mem, 0);
+    assert(bind_res == VK_SUCCESS);
+
+    /* 5B: 8 x 64 MiB (512 MiB) USERPTR vs SLOT_VK DMA-BUF GTT BOs across 200 vkQueueSubmits */
+    enum { NBUFS = 8, SUBMITS = 200 };
+    const size_t buf_sz = 64ull << 20;
+    const size_t total_sz = (size_t)NBUFS * buf_sz;
+
+    /* Reserve a single contiguous 512 MiB + 64 KiB anonymous SLOT_RAM-like mapping (4 KiB pages) */
+    uint8_t *anon_ram = mmap(NULL, total_sz + 65536, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(anon_ram != MAP_FAILED);
+    madvise(anon_ram, total_sz + 65536, MADV_NOHUGEPAGE);
+    for (size_t off = 0; off < total_sz + 65536; off += 4096)
+        anon_ram[off] = (uint8_t)(off >> 12);
+
+    VkMemoryHostPointerPropertiesEXT hp = {.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+    assert(pGetHostProps(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, anon_ram, &hp) == VK_SUCCESS);
+    uint32_t userptr_type = (uint32_t)__builtin_ctz(hp.memoryTypeBits);
+
+    VkExternalMemoryBufferCreateInfo ext_host = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+    };
+    VkBuffer up_bufs[NBUFS];
+    VkDeviceMemory up_mems[NBUFS];
+    for (int i = 0; i < NBUFS; i++) {
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = &ext_host,
+            .size = buf_sz,
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        assert(pCreateBuf(dev, &bci, NULL, &up_bufs[i]) == VK_SUCCESS);
+        VkImportMemoryHostPointerInfoEXT imp = {
+            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
+            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+            .pHostPointer = anon_ram + (size_t)i * buf_sz,
+        };
+        VkMemoryAllocateInfo mai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = &imp,
+            .allocationSize = buf_sz,
+            .memoryTypeIndex = userptr_type,
+        };
+        assert(pAllocMem(dev, &mai, NULL, &up_mems[i]) == VK_SUCCESS);
+        assert(pBindBuf(dev, up_bufs[i], up_mems[i], 0) == VK_SUCCESS);
+    }
+
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = 0};
+    assert(pCreatePool(dev, &pci, NULL, &pool) == VK_SUCCESS);
+    VkCommandBuffer cmds[2];
+    VkCommandBufferAllocateInfo cbai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 2,
+    };
+    assert(pAllocCmd(dev, &cbai, cmds) == VK_SUCCESS);
+
+    VkCommandBufferBeginInfo cbbi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT,
+    };
+    assert(pBeginCmd(cmds[0], &cbbi) == VK_SUCCESS);
+    for (int i = 0; i < NBUFS; i++) {
+        VkBufferCopy region = {0, (VkDeviceSize)i * 64, 64};
+        pCmdCopy(cmds[0], up_bufs[i], dst_buf, 1, &region);
+    }
+    assert(pEndCmd(cmds[0]) == VK_SUCCESS);
+
+    /* Warm up once */
+    VkSubmitInfo sub_a = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmds[0]};
+    assert(pQueueSubmit(queue, 1, &sub_a, VK_NULL_HANDLE) == VK_SUCCESS);
+    pQueueWaitIdle(queue);
+
+    /* Case A1: USERPTR steady-state */
+    uint64_t t0 = now_ns();
+    for (int it = 0; it < SUBMITS; it++)
+        assert(pQueueSubmit(queue, 1, &sub_a, VK_NULL_HANDLE) == VK_SUCCESS);
+    pQueueWaitIdle(queue);
+    uint64_t dt_up_steady = now_ns() - t0;
+
+    /* Case A2: USERPTR with 1 unrelated 4 KiB MADV_DONTNEED in SLOT_RAM per submit (models guest memory reclaim/discard) */
+    t0 = now_ns();
+    for (int it = 0; it < SUBMITS; it++) {
+        madvise(anon_ram + total_sz, 4096, MADV_DONTNEED);
+        anon_ram[total_sz] = (uint8_t)it;
+        assert(pQueueSubmit(queue, 1, &sub_a, VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+    pQueueWaitIdle(queue);
+    uint64_t dt_up_inval = now_ns() - t0;
+
+    /* Clean up Case A before Case B */
+    for (int i = 0; i < NBUFS; i++) {
+        pDestroyBuf(dev, up_bufs[i], NULL);
+        pFreeMem(dev, up_mems[i], NULL);
+    }
+
+    /* Case B: SLOT_VK DMA-BUF HOST_CACHED GTT GEM BOs mapped into PROT_NONE reservation */
+    uint32_t dmabuf_type = UINT32_MAX;
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
+        VkMemoryPropertyFlags f = mp.memoryTypes[i].propertyFlags;
+        if (!(f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
+            (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                  VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
+                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+            dmabuf_type = i;
+            break;
+        }
+    }
+    assert(dmabuf_type != UINT32_MAX);
+
+    uint8_t *slot_vk = mmap(NULL, total_sz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    assert(slot_vk != MAP_FAILED);
+
+    VkBuffer db_bufs[NBUFS];
+    VkDeviceMemory db_mems[NBUFS];
+    for (int i = 0; i < NBUFS; i++) {
+        VkBufferCreateInfo bci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = &ext_dmabuf,
+            .size = buf_sz,
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        };
+        assert(pCreateBuf(dev, &bci, NULL, &db_bufs[i]) == VK_SUCCESS);
+        VkExportMemoryAllocateInfo exp = {
+            .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+            .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        };
+        VkMemoryAllocateInfo mai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = &exp,
+            .allocationSize = buf_sz,
+            .memoryTypeIndex = dmabuf_type,
+        };
+        assert(pAllocMem(dev, &mai, NULL, &db_mems[i]) == VK_SUCCESS);
+        assert(pBindBuf(dev, db_bufs[i], db_mems[i], 0) == VK_SUCCESS);
+        VkMemoryGetFdInfoKHR fg = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+            .memory = db_mems[i],
+            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        };
+        int fd = -1;
+        assert(pGetMemFd(dev, &fg, &fd) == VK_SUCCESS && fd >= 0);
+        void *m = mmap(slot_vk + (size_t)i * buf_sz, buf_sz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+        close(fd);
+        assert(m == slot_vk + (size_t)i * buf_sz);
+        ((volatile uint32_t *)m)[0] = 0xA5000000u + (uint32_t)i;
+        assert(((volatile uint32_t *)m)[0] == 0xA5000000u + (uint32_t)i);
+    }
+
+    /* 5C: Verify Linux KVM accepts SLOT_VK DMA-BUF memslot & pre-fault cleanly */
+    const char *kvm_status = "skipped (/dev/kvm unavailable)";
+    int kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (kvm_fd >= 0) {
+        int vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0);
+        assert(vm_fd >= 0);
+        struct kvm_userspace_memory_region reg = {
+            .slot = MIME_KVM_SLOT_VK,
+            .flags = 0,
+            .guest_phys_addr = MIME_VK_BASE,
+            .memory_size = total_sz,
+            .userspace_addr = (uint64_t)(uintptr_t)slot_vk,
+        };
+        assert(ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &reg) == 0);
+        int vcpu_fd = ioctl(vm_fd, KVM_CREATE_VCPU, 0);
+        assert(vcpu_fd >= 0);
+#ifdef KVM_PRE_FAULT_MEMORY
+        struct kvm_pre_fault_memory pf = {.gpa = MIME_VK_BASE, .size = 65536, .flags = 0};
+        if (ioctl(vcpu_fd, KVM_PRE_FAULT_MEMORY, &pf) == 0 && pf.size == 0)
+            kvm_status = "KVM_SET_USER_MEMORY_REGION + KVM_PRE_FAULT_MEMORY(64KiB) OK";
+        else
+            kvm_status = "KVM_SET_USER_MEMORY_REGION OK (pre_fault unsupported/partial)";
+#else
+        kvm_status = "KVM_SET_USER_MEMORY_REGION OK";
+#endif
+        close(vcpu_fd);
+        close(vm_fd);
+        close(kvm_fd);
+    }
+
+    assert(pBeginCmd(cmds[1], &cbbi) == VK_SUCCESS);
+    for (int i = 0; i < NBUFS; i++) {
+        VkBufferCopy region = {0, (VkDeviceSize)i * 64, 64};
+        pCmdCopy(cmds[1], db_bufs[i], dst_buf, 1, &region);
+    }
+    assert(pEndCmd(cmds[1]) == VK_SUCCESS);
+
+    VkSubmitInfo sub_b = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmds[1]};
+    assert(pQueueSubmit(queue, 1, &sub_b, VK_NULL_HANDLE) == VK_SUCCESS);
+    pQueueWaitIdle(queue);
+
+    t0 = now_ns();
+    for (int it = 0; it < SUBMITS; it++)
+        assert(pQueueSubmit(queue, 1, &sub_b, VK_NULL_HANDLE) == VK_SUCCESS);
+    pQueueWaitIdle(queue);
+    uint64_t dt_db_steady = now_ns() - t0;
+
+    t0 = now_ns();
+    for (int it = 0; it < SUBMITS; it++) {
+        madvise(anon_ram + total_sz, 4096, MADV_DONTNEED);
+        anon_ram[total_sz] = (uint8_t)it;
+        assert(pQueueSubmit(queue, 1, &sub_b, VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+    pQueueWaitIdle(queue);
+    uint64_t dt_db_inval = now_ns() - t0;
+
+    /* Restore PROT_NONE before vkFreeMemory (exact SLOT_VK teardown order) */
+    for (int i = 0; i < NBUFS; i++) {
+        void *r = mmap(slot_vk + (size_t)i * buf_sz, buf_sz, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+        assert(r != MAP_FAILED);
+        pDestroyBuf(dev, db_bufs[i], NULL);
+        pFreeMem(dev, db_mems[i], NULL);
+    }
+    munmap(slot_vk, total_sz);
+    munmap(anon_ram, total_sz + 65536);
+
+    pDestroyPool(dev, pool, NULL);
+    pDestroyBuf(dev, dst_buf, NULL);
+    pFreeMem(dev, dst_mem, NULL);
+    pDestroyDevice(dev, NULL);
+    pDestroyInstance(inst, NULL);
+    dlclose(lib);
+
+    printf("[BENCH 5] Real GPU 512 MiB (8x64MiB) Submit Latency & SLOT_VK Verification (%s):\n", props.deviceName);
+    printf("  DEVICE_LOCAL (type %u) bind to DMA_BUF-external VkBuffer : VK_SUCCESS\n", dev_local_type);
+    printf("  KVM SLOT_VK DMA-BUF memslot check                       : %s\n", kvm_status);
+    printf("  USERPTR steady (%d submits)                             : %7.2f ms (%.1f us/submit)\n",
+           SUBMITS, (double)dt_up_steady / 1e6, (double)dt_up_steady / (1e3 * SUBMITS));
+    printf("  SLOT_VK DMA-BUF steady (%d submits, type %u)            : %7.2f ms (%.1f us/submit) [%.2fx]\n",
+           SUBMITS, dmabuf_type, (double)dt_db_steady / 1e6, (double)dt_db_steady / (1e3 * SUBMITS),
+           (double)dt_up_steady / (double)dt_db_steady);
+    printf("  USERPTR + SLOT_RAM MADV_DONTNEED (%d submits)           : %7.2f ms (%.1f us/submit)\n",
+           SUBMITS, (double)dt_up_inval / 1e6, (double)dt_up_inval / (1e3 * SUBMITS));
+    printf("  SLOT_VK DMA-BUF + MADV_DONTNEED (%d submits)            : %7.2f ms (%.1f us/submit) [%.2fx]\n",
+           SUBMITS, (double)dt_db_inval / 1e6, (double)dt_db_inval / (1e3 * SUBMITS),
+           (double)dt_up_inval / (double)dt_db_inval);
 }
 
 int main(void)
@@ -842,6 +1213,7 @@ int main(void)
     bench_vulkan_wire();
     bench_radv_dmabuf_syncobj();
     bench_security_regressions();
+    bench_slot_vk_vs_userptr_submit();
     printf("=== ALL BENCHMARKS & REGRESSIONS PASSED ===\n");
     return 0;
 }

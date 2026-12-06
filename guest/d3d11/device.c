@@ -210,18 +210,29 @@ VkCommandBuffer D3dTakeInitCommands(D3dDevice *device)
     return device->init_cmd.buffer;
 }
 
-/* a full memory barrier: earlier writes are visible to everything after. */
-void D3dBarrier(VkCommandBuffer cmd, D3dDevice *device)
+#define D3D_ALL_WORK_STAGES                                                                                            \
+    (VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |                                   \
+     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT)
+
+void D3dBarrierScoped(VkCommandBuffer cmd, D3dDevice *device, VkPipelineStageFlags2 src_stages,
+                      VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access)
 {
     VkMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.srcStageMask = src_stages ? src_stages : D3D_ALL_WORK_STAGES;
+    barrier.srcAccessMask = src_access ? src_access : VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.dstStageMask = dst_stages ? dst_stages : D3D_ALL_WORK_STAGES;
+    barrier.dstAccessMask = dst_access ? dst_access : (VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
     VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     dep.memoryBarrierCount = 1;
     dep.pMemoryBarriers = &barrier;
     device->vk.vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+/* a full D3D11 memory barrier: earlier graphics/compute/transfer writes are visible to everything after. */
+void D3dBarrier(VkCommandBuffer cmd, D3dDevice *device)
+{
+    D3dBarrierScoped(cmd, device, D3D_ALL_WORK_STAGES, VK_ACCESS_2_MEMORY_WRITE_BIT, D3D_ALL_WORK_STAGES,
+                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 }
 
 /* ------------------------------------------------------------------ creation */

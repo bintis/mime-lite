@@ -31,6 +31,8 @@ const void *mime_vm_phys_ro(MimeVm *vm, uint64_t gpa, size_t len)
 #ifdef __x86_64__
     if (vm->gdi_host && gpa >= MIME_GDI_BASE && end - MIME_GDI_BASE <= vm->gdi_size)
         return vm->gdi_host + (gpa - MIME_GDI_BASE);
+    if (vm->vk_host && gpa >= MIME_VK_BASE && end - MIME_VK_BASE <= vm->vk_size)
+        return vm->vk_host + (gpa - MIME_VK_BASE);
 #endif
     if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
         const void *ptr = nullptr;
@@ -68,6 +70,8 @@ void *mime_vm_phys_rw(MimeVm *vm, uint64_t gpa, size_t len)
 #ifdef __x86_64__
     if (vm->gdi_host && gpa >= MIME_GDI_BASE && end - MIME_GDI_BASE <= vm->gdi_size)
         return vm->gdi_host + (gpa - MIME_GDI_BASE);
+    if (vm->vk_host && gpa >= MIME_VK_BASE && end - MIME_VK_BASE <= vm->vk_size)
+        return vm->vk_host + (gpa - MIME_VK_BASE);
 #endif
     if (vm->window_host && gpa >= MIME_WINDOW_BASE && end - MIME_WINDOW_BASE <= MIME_WINDOW_SIZE) {
         void *ptr = nullptr;
@@ -118,6 +122,8 @@ void *mime_vm_phys(MimeVm *vm, uint64_t pa, uint64_t len)
 #if defined(__linux__) && defined(__x86_64__)
         if (vm->gdi_host && pa >= MIME_GDI_BASE && pa - MIME_GDI_BASE <= vm->gdi_size)
             return vm->gdi_host + (pa - MIME_GDI_BASE);
+        if (vm->vk_host && pa >= MIME_VK_BASE && pa - MIME_VK_BASE <= vm->vk_size)
+            return vm->vk_host + (pa - MIME_VK_BASE);
 #endif
         return nullptr;
     }

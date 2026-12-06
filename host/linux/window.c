@@ -402,7 +402,19 @@ uint64_t mime_window_map(MimeVm *vm, int file, bool writable, uint64_t *ipa_out)
     static uint64_t next_id;
     vm->windows[at] = (MimeFileWindow){.ipa = ipa, .size = size, .id = ++next_id, .fd = -1, .watch = -1, .lost_from = size, .writable = writable};
     start_watching(vm);
-    if (__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE)) {
+    bool skip_watch = false;
+    if (!writable && vm->paths && vm->paths->cache[0]) {
+        char fd_link[64], target[MIME_PATH_MAX];
+        snprintf(fd_link, sizeof(fd_link), "/proc/self/fd/%d", file);
+        ssize_t n = readlink(fd_link, target, sizeof(target) - 1);
+        if (n > 0) {
+            target[n] = '\0';
+            size_t clen = strlen(vm->paths->cache);
+            if (strncmp(target, vm->paths->cache, clen) == 0 && (target[clen] == '/' || target[clen] == '\0'))
+                skip_watch = true;
+        }
+    }
+    if (!skip_watch && __atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE)) {
         /* the pages of a file that is shortened must not be touched unannounced, so it is watched from now on. */
         int fd = dup(file);
         if (fd >= 0) {

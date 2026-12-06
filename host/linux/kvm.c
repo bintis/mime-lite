@@ -28,6 +28,7 @@
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <x86intrin.h>
@@ -60,6 +61,7 @@ enum {
     SLOT_ROM = 1,
     SLOT_WINDOW = MIME_KVM_SLOT_WINDOW,
     SLOT_GDI = MIME_KVM_SLOT_GDI,
+    SLOT_VK = MIME_KVM_SLOT_VK,
 };
 
 static int g_vcpu_mmap_size;
@@ -562,6 +564,22 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     if (!set_slot(vm, SLOT_GDI, MIME_GDI_BASE, MIME_GDI_SIZE, vm->gdi_host, false))
         return false;
     mime_wl_set_gdi_fd(vm->gdi_fd, vm->gdi_host, vm->gdi_size);
+#ifdef __x86_64__
+    /* pre-register a 64 GiB PROT_NONE aperture for zero-copy host Vulkan DMA-BUF GEM BOs (eliminates userptr HMM). */
+    void *vk_map = mmap(nullptr, MIME_VK_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (vk_map == MAP_FAILED) {
+        mime_error("cannot reserve SLOT_VK aperture (%llu bytes): %s", (unsigned long long)MIME_VK_SIZE,
+                   strerror(errno));
+        return false;
+    }
+    madvise(vk_map, MIME_VK_SIZE, MADV_DONTDUMP);
+    if (!set_slot(vm, SLOT_VK, MIME_VK_BASE, MIME_VK_SIZE, vk_map, false)) {
+        munmap(vk_map, MIME_VK_SIZE);
+        return false;
+    }
+    vm->vk_host = vk_map;
+    vm->vk_size = MIME_VK_SIZE;
+#endif
     if (!create_irq(vm))
         return false;
 
@@ -591,10 +609,19 @@ void mime_vm_discard(MimeVm *vm, uint64_t pa, uint64_t len)
 /* sparse metadata stays in small pages: one touch would otherwise commit a whole huge page. */
 void mime_vm_advise(MimeVm *vm, uint64_t pa, uint64_t len, uint32_t advice)
 {
+    if (advice != MIME_MEM_SPARSE)
+        return;
+    if (vm->huge_pages) {
+        /* only mark complete 2 MiB-aligned interior ranges so neighboring guest RAM huge pages are never split. */
+        uint64_t start = MIME_ALIGN_UP(pa, 2ull << 20);
+        uint64_t end = MIME_ALIGN_DOWN(pa + len, 2ull << 20);
+        if (end > start)
+            madvise(vm->ram + (start - MIME_RAM_BASE), end - start, MADV_NOHUGEPAGE);
+        return;
+    }
     uint64_t start = MIME_ALIGN_DOWN(pa, (uint64_t)MIME_HOST_PAGE);
     uint64_t end = MIME_ALIGN_UP(pa + len, (uint64_t)MIME_HOST_PAGE);
-    if (advice == MIME_MEM_SPARSE)
-        madvise(vm->ram + (start - MIME_RAM_BASE), end - start, MADV_NOHUGEPAGE);
+    madvise(vm->ram + (start - MIME_RAM_BASE), end - start, MADV_NOHUGEPAGE);
 }
 
 void mime_vm_raise_irq(MimeVm *vm, uint32_t bits)
@@ -660,6 +687,11 @@ void mime_vm_destroy(MimeVm *vm)
     if (vm->gdi_fd >= 0) {
         close(vm->gdi_fd);
         vm->gdi_fd = -1;
+    }
+    if (vm->vk_host) {
+        munmap(vm->vk_host, vm->vk_size);
+        vm->vk_host = nullptr;
+        vm->vk_size = 0;
     }
     if (vm->ram) {
         munmap(vm->ram, vm->ram_size);
@@ -942,6 +974,29 @@ static void *vcpu_main(void *arg)
     MimeVcpu *vcpu = arg;
     MimeVm *vm = vcpu->vm;
     mime_set_thread_name("mime-vcpu");
+    {
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        if (pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed) == 0) {
+            int n_cpus = CPU_COUNT(&allowed);
+            if (n_cpus > 0) {
+                uint32_t target = vcpu->index % (uint32_t)n_cpus;
+                uint32_t seen = 0;
+                for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+                    if (!CPU_ISSET(cpu, &allowed))
+                        continue;
+                    if (seen++ == target) {
+                        cpu_set_t pin;
+                        CPU_ZERO(&pin);
+                        CPU_SET(cpu, &pin);
+                        (void)pthread_setaffinity_np(pthread_self(), sizeof(pin), &pin);
+                        break;
+                    }
+                }
+            }
+        }
+        (void)setpriority(PRIO_PROCESS, 0, -10);
+    }
 
     vcpu->fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, (unsigned long)vcpu->index);
     if (vcpu->fd < 0) {

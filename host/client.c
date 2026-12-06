@@ -19,6 +19,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -189,6 +190,10 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
         mime_error("the machine starts as root so the guest sees this machine's firmware, run `sudo mime up`");
         return 1;
     }
+    /* raise limits while root so the dropped-privilege daemon can pin vCPUs, renice render/UI threads, and open FDs. */
+    (void)setrlimit(RLIMIT_NOFILE, &(struct rlimit){524288, 524288});
+    (void)setrlimit(RLIMIT_NICE, &(struct rlimit){40, 40});
+    (void)setrlimit(RLIMIT_MEMLOCK, &(struct rlimit){RLIM_INFINITY, RLIM_INFINITY});
     /* the guest shows this machine and nothing made up, so a machine that cannot be read is not started. */
     MimeFirmware *firmware = nullptr;
     size_t size = 0;

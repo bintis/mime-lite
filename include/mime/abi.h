@@ -29,6 +29,8 @@
 #define MIME_GDI_MAX_SLOTS 1024u
 #define MIME_RAM_BASE 0x100000000ull
 #define MIME_APIC_BASE 0xFEE00000ull /* the local apic registers, also mapped at physmap + this. */
+#define MIME_VK_BASE 0x3000000000ull /* 64 GiB zero-copy host Vulkan DMA-BUF GEM BO aperture, below MIME_WINDOW_BASE. */
+#define MIME_VK_SIZE 0x1000000000ull
 /*
  * host files placed read only by MIME_HC_FS_MAP, above RAM, mapped from
  * the host page cache. it ends at 512 GiB since intel client processors address 39 bits and KVM refuses

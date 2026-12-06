@@ -219,8 +219,9 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(VkDevice device, const VkDeviceQueu
 /* ------------------------------------------------------------------ memory */
 
 typedef struct Memory {
-    void *base;      /* guest ram the host imported, NULL when the guest cannot map it. */
+    void *base;      /* guest ram or SLOT_VK aperture mapping, NULL when the guest cannot map it. */
     VkDeviceSize size;
+    BOOL aperture;
 } Memory;
 
 static Map g_memory;
@@ -239,12 +240,17 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
     ULONG64 pa = 0;
     VkDeviceSize span = 0;
     if (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
-        /* fresh kernel pages come zeroed, and d3d12 relies on that for its buffers. */
         span = (info->allocationSize + 0xFFFF) & ~(VkDeviceSize)0xFFFF;
-        m->base = mvk_block_alloc((SIZE_T)span, &pa);
-        if (!m->base) {
-            zfree(m);
-            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (physical->dmabuf_aperture) {
+            pa = MVK_ALLOC_HOST_APERTURE;
+            m->aperture = TRUE;
+        } else {
+            /* fresh kernel pages come zeroed, and d3d12 relies on that for its buffers. */
+            m->base = mvk_block_alloc((SIZE_T)span, &pa);
+            if (!m->base) {
+                zfree(m);
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
         }
     }
     uint64_t id = mvk_new_id();
@@ -255,7 +261,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
     mvk_put_u64(e, span);
     MvkDecoder *d = mvk_call_wait(e);
     VkResult r = d ? (VkResult)mvk_get_u32(d) : VK_ERROR_DEVICE_LOST;
+    uint64_t vk_ipa = d ? mvk_get_u64(d) : 0;
     mvk_call_done(d);
+    if (r == VK_SUCCESS && m->aperture) {
+        m->base = vk_ipa ? mvk_aperture_map((SIZE_T)span, vk_ipa) : nullptr;
+        if (!m->base) {
+            MvkEncoder *fe = mvk_call_begin(MVK_OP_FREE_MEMORY);
+            mvk_put_u64(fe, id);
+            mvk_call_end(fe);
+            zfree(m);
+            mvk_free_id(id);
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    }
     if (r != VK_SUCCESS) {
         if (m->base)
             mvk_block_free(m->base);
@@ -286,11 +304,16 @@ VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, 
     if (!memory)
         return;
     Memory *m = map_take(&g_memory, (uint64_t)memory);
+    /* SLOT_VK aperture mappings belong to the host BO: unmap guest PTEs before the host can recycle vk_ipa. */
+    if (m && m->base && m->aperture) {
+        mvk_block_free(m->base);
+        m->base = nullptr;
+    }
     MvkEncoder *e = mvk_call_begin(MVK_OP_FREE_MEMORY);
     mvk_put_u64(e, (uint64_t)memory);
     mvk_call_end(e);
     mvk_memory_changed();
-    /* the ram is released once the host freed its import. */
+    /* guest RAM imports are released once the host freed its import. */
     if (m && m->base)
         mvk_block_free_after(m->base, mvk_last_serial());
     zfree(m);

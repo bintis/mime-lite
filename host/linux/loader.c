@@ -95,6 +95,16 @@ static void map_windows(TableAlloc *ta, uint64_t root)
     }
 }
 
+/* host Vulkan DMA-BUF GEM BO aperture, read/write in 1 GiB pages (reuses PML4 slot 256 PDPT). */
+static void map_vk_aperture(TableAlloc *ta, uint64_t root)
+{
+    for (uint64_t pa = MIME_VK_BASE; pa < MIME_VK_BASE + MIME_VK_SIZE; pa += 1ull << 30) {
+        uint64_t va = MIME_KVA_PHYSMAP + pa;
+        uint64_t *pdpt = walk(ta, root, va, 1);
+        pdpt[(va >> 30) & 0x1FF] = pa | PTE_P | PTE_RW | PTE_PS | PTE_G | PTE_NX | PTE_A | PTE_D;
+    }
+}
+
 /* the system files, read only, at physmap + rom_phys. */
 static void map_rom(TableAlloc *ta, uint64_t root, uint64_t pa, uint64_t size)
 {
@@ -230,6 +240,7 @@ bool mime_vm_load_kernel(MimeVm *vm)
     map_physmap(&ta, root, boot->ram_base, boot->ram_size);
     map_physmap(&ta, root, MIME_GDI_BASE, MIME_GDI_SIZE);
     map_rom(&ta, root, boot->rom_phys, MIME_ALIGN_UP(boot->rom_size, MIME_PAGE_SIZE));
+    map_vk_aperture(&ta, root);
     map_windows(&ta, root);
     /* the local apic registers, for a guest the host leaves in xapic mode. */
     map_page(&ta, root, MIME_KVA_PHYSMAP + MIME_APIC_BASE, MIME_APIC_BASE, PTE_RW | PTE_G | PTE_NX | PTE_D);

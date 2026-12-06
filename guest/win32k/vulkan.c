@@ -119,16 +119,42 @@ NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base)
     return MimeCopyToUser(base, &user, sizeof(user));
 }
 
-/* shared process memory for mapped buffers or command streams. */
+/* shared process memory for mapped buffers or command streams, or a host-backed SLOT_VK aperture mapping. */
 NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa)
 {
-    if (size < 0x1000 || size > (256u << 20))
+    ULONG64 req_pa = 0;
+    if (!NT_SUCCESS(MimeCopyFromUser(&req_pa, pa, sizeof(req_pa))))
+        return STATUS_ACCESS_VIOLATION;
+    BOOLEAN is_aperture = FALSE;
+#ifdef MIME_VK_BASE
+    if (req_pa >= MIME_VK_BASE && req_pa < MIME_VK_BASE + MIME_VK_SIZE)
+        is_aperture = TRUE;
+#endif
+    if (size < 0x1000 || size > (is_aperture ? (SIZE_T)(4ull << 30) : (SIZE_T)(256u << 20)))
         return STATUS_INVALID_PARAMETER;
     size = (size + 0xFFFF) & ~(SIZE_T)0xFFFF;
+#ifdef MIME_VK_BASE
+    if (is_aperture && ((req_pa & 0xFFF) != 0 || size > (MIME_VK_BASE + MIME_VK_SIZE) - req_pa))
+        return STATUS_INVALID_PARAMETER;
+#endif
     if (!process_vk())
         return STATUS_INVALID_DEVICE_STATE;
     VK_BLOCK *b = W32Alloc(sizeof(VK_BLOCK));
-    NTSTATUS status = b ? alloc_block(b, size) : STATUS_NO_MEMORY;
+    NTSTATUS status = STATUS_NO_MEMORY;
+    if (b) {
+        if (is_aperture) {
+            memset(b, 0, sizeof(*b));
+            b->Size = size;
+            b->Pa = req_pa;
+            status = MmCreatePhysicalSection(b->Pa, size, &b->Section);
+            if (NT_SUCCESS(status))
+                status = MmMapSharedSectionUser(b->Section, PsGetCurrentProcess(), &b->User, TRUE);
+            if (!NT_SUCCESS(status))
+                free_block(b, TRUE);
+        } else {
+            status = alloc_block(b, size);
+        }
+    }
     UserEnter();
     W32VK *v = process_vk();
     if (NT_SUCCESS(status) && v) {

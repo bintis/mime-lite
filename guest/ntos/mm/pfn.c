@@ -570,6 +570,19 @@ ULONG64 MmReleaseFreeMemory(void)
     return report_free(HOST_PAGE_ORDER, 0, FALSE, TRUE);
 }
 
+/*
+ * returns only whole host memory blocks (2 MiB huge pages when THP is enabled) so idle sweeps never shatter
+ * active huge pages under normal memory pressure.
+ */
+ULONG64 MmDiscardHugeFree(void)
+{
+    __atomic_store_n(&g_freed_since_sweep, 0, __ATOMIC_RELAXED);
+    g_sweep_woken = FALSE;
+    drain_all_caches();
+    ULONG order = g_block_order > g_discard_min_order ? g_block_order : g_discard_min_order;
+    return report_free(order, 0, TRUE, TRUE);
+}
+
 SIZE_T MmFreedSinceSweep(void)
 {
     return __atomic_load_n(&g_freed_since_sweep, __ATOMIC_RELAXED);

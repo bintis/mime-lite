@@ -912,8 +912,17 @@ struct D3dContext {
     UINT buffer_count;
     D3dCommandBuffer *cmd;
     BOOL rendering;
-    /* rendering ended after a draw that wrote views, so the next draws reload the targets. */
+    /* accumulated source stages/accesses for the next barrier before a render pass, transfer, or compute dispatch. */
     BOOL pending_barrier;
+    VkPipelineStageFlags2 barrier_src_stages;
+    VkAccessFlags2 barrier_src_access;
+    BOOL pass_wrote_xfb;
+    BOOL pass_wrote_uav;
+    /* pending full-view clears on currently bound RTVs/DSV, folded into begin_rendering loadOp=CLEAR. */
+    UINT rtv_clear_mask;
+    VkClearColorValue rtv_clear_values[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    VkImageAspectFlags dsv_clear_aspects;
+    VkClearDepthStencilValue dsv_clear_value;
     BOOL state_dirty;
     /* the dynamic state set in the command buffer, so draws set only what changed. */
     struct {
@@ -1065,6 +1074,15 @@ void *D3dMultithreadInterface(D3dContext *context);
 BOOL D3dSetProtected(D3dContext *context, BOOL protect);
 /* records into the context's command buffer, ending rendering for transfers. */
 VkCommandBuffer D3dContextCommands(D3dContext *context, BOOL transfer);
+void D3dContextEndRendering(D3dContext *context);
+void D3dContextFlushClears(D3dContext *context);
+VkExtent2D D3dContextRenderArea(D3dContext *context, UINT *layers);
+static inline void D3dContextNoteWrite(D3dContext *context, VkPipelineStageFlags2 stages, VkAccessFlags2 access)
+{
+    context->pending_barrier = TRUE;
+    context->barrier_src_stages |= stages;
+    context->barrier_src_access |= access;
+}
 void D3dContextFlush(D3dContext *context);
 void D3dContextUnbindResource(D3dContext *context, D3dResource *resource);
 UINT64 D3dContextSubmit(D3dContext *context, const VkSemaphoreSubmitInfo *wait, const VkSemaphoreSubmitInfo *signal);
@@ -1086,6 +1104,8 @@ const D3dRingSlice *D3dContextListDiscard(D3dContext *context, D3dResource *reso
 void D3dContextBufferRange(const D3dContext *context, const D3dResource *resource, VkBuffer *buffer,
                            VkDeviceSize *offset);
 void D3dBarrier(VkCommandBuffer cmd, D3dDevice *device);
+void D3dBarrierScoped(VkCommandBuffer cmd, D3dDevice *device, VkPipelineStageFlags2 src_stages,
+                      VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access);
 
 /* states.c, shader.c, query.c: creation. */
 HRESULT D3dCreateBlendState(D3dDevice *device, const D3D11_BLEND_DESC1 *desc, D3dBlendState **out);

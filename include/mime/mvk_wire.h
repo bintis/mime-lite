@@ -41,6 +41,10 @@ size_t strlen(const char *s);
 #define MVK_MIRRORS 384
 /* set on the slot of MVK_OP_MIRROR_SEMAPHORE for internal queue fence timelines watched lazily. */
 #define MVK_MIRROR_LAZY 0x80000000u
+/* bit 31 of importable memoryTypeBits: host allocates HOST_VISIBLE memory as DMA-BUF GEM BOs in SLOT_VK. */
+#define MVK_IMPORT_DMABUF_APERTURE (1u << 31)
+/* sentinel pa in MVK_OP_ALLOCATE_MEMORY requesting host-side SLOT_VK DMA-BUF allocation. */
+#define MVK_ALLOC_HOST_APERTURE (~0ull)
 
 /* extra flags passed in MVK_OP_CREATE_SWAPCHAIN (after compositeAlpha). */
 #define MVK_SWAPCHAIN_FLAG_MUTABLE_FORMAT (1u << 0)

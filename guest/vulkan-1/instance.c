@@ -167,9 +167,11 @@ static VkResult load_physical_devices(VkInstance instance)
         if (p->properties.apiVersion > MVK_API_VERSION)
             p->properties.apiVersion = MVK_API_VERSION;
         mvk_raw_vkGetPhysicalDeviceMemoryProperties(p, &p->memory);
-        /* the guest cannot map memory the host cannot import from guest ram. */
+        p->dmabuf_aperture = (importable[i] & MVK_IMPORT_DMABUF_APERTURE) != 0;
+        uint32_t mappable = importable[i] & ~MVK_IMPORT_DMABUF_APERTURE;
+        /* the guest cannot map memory the host cannot expose through SLOT_VK or guest RAM import. */
         for (uint32_t t = 0; t < p->memory.memoryTypeCount; t++)
-            if (!(importable[i] & (1u << t)))
+            if (!(mappable & (1u << t)))
                 p->memory.memoryTypes[t].propertyFlags &=
                     ~(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                       VK_MEMORY_PROPERTY_HOST_CACHED_BIT);

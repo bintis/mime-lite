@@ -127,7 +127,17 @@ static Deferred *g_deferred;
 void *mvk_block_alloc(SIZE_T size, ULONG64 *pa)
 {
     PVOID base = nullptr;
+    *pa = 0;
     if (!mvk_connect() || !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, pa)))
+        return nullptr;
+    return base;
+}
+
+void *mvk_aperture_map(SIZE_T size, ULONG64 vk_ipa)
+{
+    PVOID base = nullptr;
+    ULONG64 pa = vk_ipa;
+    if (!vk_ipa || !mvk_connect() || !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, &pa)))
         return nullptr;
     return base;
 }

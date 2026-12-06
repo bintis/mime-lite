@@ -12,7 +12,11 @@
 
 #define MIME_VMM_MAX_VCPUS 64
 #define MIME_VMM_FALLBACK_RAM (4ull << 30)
+#ifdef __x86_64__
+#define MIME_VMM_MAX_RAM (MIME_VK_BASE - MIME_RAM_BASE)
+#else
 #define MIME_VMM_MAX_RAM (MIME_WINDOW_BASE - MIME_RAM_BASE)
+#endif
 
 /* physical layout used by the loader at the start of guest ram. */
 #define MIME_LAYOUT_SHARED 0x0000ull
@@ -114,6 +118,7 @@ typedef struct MimeLazyRegion {
 #ifdef __linux__
 #define MIME_KVM_SLOT_WINDOW 2
 #define MIME_KVM_SLOT_GDI 3
+#define MIME_KVM_SLOT_VK 4
 
 /* a host file mapped into the guest from the page cache, inside the pre-registered window range. */
 typedef struct MimeFileWindow {
@@ -147,6 +152,8 @@ struct MimeVm {
     int gdi_fd; /* memfd backing SLOT_GDI zero-copy Wayland wl_shm_pool, or -1. */
     uint8_t *gdi_host;
     uint64_t gdi_size;
+    uint8_t *vk_host; /* pre-registered 64 GiB SLOT_VK reservation for zero-copy Vulkan DMA-BUF GEM BOs. */
+    uint64_t vk_size;
     uint64_t tsc_hz;
     bool huge_pages;      /* RAM is backed by transparent huge pages. */
     int drive_c_fd_plus1; /* cached O_RDONLY|O_DIRECTORY fd + 1 for openat2 fast path, 0 unopened, <0 unavailable. */

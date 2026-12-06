@@ -206,8 +206,9 @@ ULONG64 MiSectionSwPte(ULONG protect)
 ULONG64 MiSectionPteAttrs(PSECTION s, ULONG protect, ULONG64 pa, BOOLEAN shared)
 {
     ULONG64 attrs = MiProtectToPte(protect, TRUE) | (shared ? MM_PTE_SW_SHARED : 0);
-    /* writes to a file's writable window go straight to the file. */
-    if (!MiGetPfn(pa) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) && !(s->Flags & MI_SECTION_WRITABLE_WINDOW))
+    /* writes to a file's writable window or an explicit physical section (e.g. SLOT_VK) go straight through. */
+    if (!MiGetPfn(pa) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) &&
+        !(s->Flags & (MI_SECTION_WRITABLE_WINDOW | MI_SECTION_PHYSICAL)))
         attrs = MI_PTE_SET_RO(attrs) | MM_PTE_SW_COW;
     return attrs;
 }

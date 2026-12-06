@@ -1521,6 +1521,13 @@ void mvk_wsi_acquire(MvkCall *call)
             wait_val = s->last_acq_point[index];
             wait_tl = true;
         }
+        if (wait_tl && c->wsi && c->wsi->GetSemaphoreCounter) {
+            uint64_t done_pt = 0;
+            if (c->wsi->GetSemaphoreCounter(c->device, wait_sem, &done_pt) == VK_SUCCESS && done_pt >= wait_val) {
+                wait_sem = VK_NULL_HANDLE;
+                wait_tl = false;
+            }
+        }
     }
 
     if (!wait_sem && !semaphore && !fence) {

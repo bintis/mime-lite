@@ -146,7 +146,7 @@ void D3dCtxUnmap(D3dContext *c, ID3D11Resource *resource, UINT sub)
     UINT count;
     D3dImageCopyRegions(r, sub, base, regions, &count);
     device->vk.vkCmdCopyBufferToImage(cmd, source, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, count, regions);
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     if (c->type != D3D11_DEVICE_CONTEXT_DEFERRED)
         r->tex.dirty--;
     D3dContextUse(c, r);
@@ -206,7 +206,7 @@ static void update_buffer(D3dContext *c, D3dResource *r, UINT offset, UINT size,
         VkBufferCopy copy = {slice.offset, r->buf.offset + offset, size};
         device->vk.vkCmdCopyBuffer(cmd, slice.buffer, r->buf.buffer, 1, &copy);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, r);
 }
 
@@ -257,7 +257,7 @@ static void update_texture(D3dContext *c, D3dResource *r, UINT sub, const D3D11_
         if (!cmd)
             return;
         device->vk.vkCmdCopyBufferToImage(cmd, packed.buffer, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, 2, copies);
-        c->pending_barrier = TRUE;
+        D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         D3dContextUse(c, r);
         return;
     }
@@ -279,7 +279,7 @@ static void update_texture(D3dContext *c, D3dResource *r, UINT sub, const D3D11_
     copy.imageOffset = (VkOffset3D){b.left, b.top, b.front};
     copy.imageExtent = (VkExtent3D){width, height, depth};
     device->vk.vkCmdCopyBufferToImage(cmd, slice.buffer, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, r);
 }
 
@@ -357,7 +357,7 @@ static void copy_planar(D3dContext *c, D3dResource *dst, UINT dst_sub, D3dResour
                              D3D_MIN(src->tex.sub_slice_pitch[src_sub], dst->tex.sub_slice_pitch[dst_sub])};
         vk->vkCmdCopyBuffer(cmd, src->tex.staging.buffer, dst->tex.staging.buffer, 1, &copy);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, src);
     D3dContextUse(c, dst);
 }
@@ -432,7 +432,7 @@ static void copy_texture(D3dContext *c, D3dResource *dst, UINT dst_sub, UINT x, 
                 vk->vkCmdCopyBuffer(cmd, src->tex.staging.buffer, dst->tex.staging.buffer, 1, &copy);
             }
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, src);
     D3dContextUse(c, dst);
 }
@@ -456,13 +456,15 @@ static void copy_buffer(D3dContext *c, D3dResource *dst, UINT x, D3dResource *sr
             return;
         VkBufferCopy first = {from, slice.offset, size}, second = {slice.offset, to, size};
         device->vk.vkCmdCopyBuffer(cmd, src->buf.buffer, slice.buffer, 1, &first);
-        D3dBarrier(cmd, device);
+        D3dBarrierScoped(cmd, device, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
         device->vk.vkCmdCopyBuffer(cmd, slice.buffer, dst->buf.buffer, 1, &second);
     } else {
         VkBufferCopy copy = {from, to, size};
         device->vk.vkCmdCopyBuffer(cmd, src->buf.buffer, dst->buf.buffer, 1, &copy);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, src);
     D3dContextUse(c, dst);
 }
@@ -504,7 +506,7 @@ void D3dCtxCopyStructureCount(D3dContext *c, ID3D11Buffer *dst, UINT offset, ID3
         return;
     VkBufferCopy copy = {v->counter.offset, d->buf.offset + offset, 4};
     c->child.device->vk.vkCmdCopyBuffer(cmd, v->counter.buffer, d->buf.buffer, 1, &copy);
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, d);
 }
 
@@ -534,6 +536,35 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
 {
     D3dDevice *device = c->child.device;
     D3dVk *vk = &device->vk;
+    /* close a stale pass whose targets were already changed so upcoming clears can fold into the new pass. */
+    if (c->rendering && c->targets_dirty)
+        D3dContextEndRendering(c);
+    /* fold full-view clears of currently bound targets into begin_rendering LOAD_OP_CLEAR for native DCC/HTILE fast-clear. */
+    if (!rects && !c->rendering && c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        UINT layers = 0;
+        VkExtent2D area = D3dContextRenderArea(c, &layers);
+        if (area.width == view->extent.width && area.height == view->extent.height &&
+            layers == view->range.layerCount) {
+            if (view->kind == D3D_VIEW_RTV) {
+                BOOL matched = FALSE;
+                for (UINT i = 0; i < c->rtv_count; i++)
+                    if (c->rtv[i] == view) {
+                        c->rtv_clear_mask |= (1u << i);
+                        c->rtv_clear_values[i] = value->color;
+                        matched = TRUE;
+                    }
+                if (matched)
+                    return;
+            } else if (c->dsv == view) {
+                c->dsv_clear_aspects |= aspects;
+                if (aspects & VK_IMAGE_ASPECT_DEPTH_BIT)
+                    c->dsv_clear_value.depth = value->depthStencil.depth;
+                if (aspects & VK_IMAGE_ASPECT_STENCIL_BIT)
+                    c->dsv_clear_value.stencil = value->depthStencil.stencil;
+                return;
+            }
+        }
+    }
     /* a target bound to the open rendering clears inside it. */
     BOOL bound = FALSE;
     UINT index = 0;
@@ -547,6 +578,51 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
     VkCommandBuffer cmd = bound ? c->cmd->buffer : D3dContextCommands(c, TRUE);
     if (!cmd)
         return;
+    if (!bound && !rects) {
+        VkRenderingAttachmentInfo color_info = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        VkRenderingAttachmentInfo depth_info = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        VkRenderingAttachmentInfo stencil_info = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        VkRenderingInfo rendering = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea.extent = (VkExtent2D){view->extent.width, view->extent.height};
+        rendering.layerCount = view->range.layerCount;
+        if (view->kind == D3D_VIEW_RTV) {
+            color_info.imageView = view->image_view;
+            color_info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            color_info.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            color_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            color_info.clearValue = *value;
+            rendering.colorAttachmentCount = 1;
+            rendering.pColorAttachments = &color_info;
+        } else {
+            if (view->range.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+                depth_info.imageView = view->image_view;
+                depth_info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                depth_info.loadOp = (aspects & VK_IMAGE_ASPECT_DEPTH_BIT) ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                                                                          : VK_ATTACHMENT_LOAD_OP_LOAD;
+                depth_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                depth_info.clearValue = *value;
+                rendering.pDepthAttachment = &depth_info;
+            }
+            if (view->range.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) {
+                stencil_info.imageView = view->image_view;
+                stencil_info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                stencil_info.loadOp = (aspects & VK_IMAGE_ASPECT_STENCIL_BIT) ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                                                                              : VK_ATTACHMENT_LOAD_OP_LOAD;
+                stencil_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                stencil_info.clearValue = *value;
+                rendering.pStencilAttachment = &stencil_info;
+            }
+        }
+        vk->vkCmdBeginRendering(cmd, &rendering);
+        vk->vkCmdEndRendering(cmd);
+        D3dContextNoteWrite(c,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        D3dContextUse(c, view->resource);
+        return;
+    }
     VkClearRect clear_rects[16];
     UINT count = rects ? D3D_MIN(rect_count, 16) : 1;
     for (UINT i = 0; i < count; i++) {
@@ -589,7 +665,11 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
     vk->vkCmdBeginRendering(cmd, &rendering);
     vk->vkCmdClearAttachments(cmd, 1, &attachment, count, clear_rects);
     vk->vkCmdEndRendering(cmd);
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c,
+                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     D3dContextUse(c, view->resource);
 }
 
@@ -690,7 +770,7 @@ static void clear_uav(D3dContext *c, D3dView *view, const UINT *uints, const FLO
             return;
         device->vk.vkCmdClearColorImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &view->range);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, r);
 }
 
@@ -773,7 +853,7 @@ static void clear_uav_view(D3dContext *c, D3dView *view, const FLOAT color[4], c
             }
         }
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, r);
 }
 
@@ -819,9 +899,11 @@ void D3dCtxGenerateMips(D3dContext *c, ID3D11ShaderResourceView *iface)
         blit.dstOffsets[1] = (VkOffset3D){d.width, d.height, d.depth};
         device->vk.vkCmdBlitImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                                   &blit, VK_FILTER_LINEAR);
-        D3dBarrier(cmd, device);
+        D3dBarrierScoped(cmd, device, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, r);
 }
 
@@ -845,7 +927,7 @@ void D3dCtxResolveSubresource(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, 
                                               VK_IMAGE_LAYOUT_GENERAL, 1, &resolve);
     else
         copy_texture(c, d, dst_sub, 0, 0, 0, s, src_sub, nullptr);
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, s);
     D3dContextUse(c, d);
 }
@@ -894,7 +976,7 @@ void D3dCtxBlit(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, const RECT *ds
         vk->vkCmdBlitImage(cmd, s->tex.image, VK_IMAGE_LAYOUT_GENERAL, d->tex.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
                            linear && aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
-    c->pending_barrier = TRUE;
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, s);
     D3dContextUse(c, d);
 }
