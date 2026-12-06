@@ -127,6 +127,7 @@ typedef struct AFD_SOCKET {
     KMUTEX Lock;
     volatile LONG Refs;
     volatile LONG NativeRead;
+    volatile LONG NativeDisconnect;
     volatile LONG NativeWrite;
     volatile LONG NativeConnect;
     ULONG Host; /* the host socket, 0 before IOCTL_AFD_CREATE */
@@ -1194,8 +1195,12 @@ static void wake_pollers(void)
 static ULONG native_interest(AFD_SOCKET *socket)
 {
     ULONG interest = 0;
-    if (__atomic_load_n(&socket->NativeRead, __ATOMIC_ACQUIRE) > 0)
+    BOOLEAN ended = socket->Hup || socket->Broken;
+    if (__atomic_load_n(&socket->NativeRead, __ATOMIC_ACQUIRE) > 0 && !ended)
         interest |= MIME_NET_READ;
+    if (__atomic_load_n(&socket->NativeDisconnect, __ATOMIC_ACQUIRE) > 0 && !ended && !socket->PeerClosed &&
+        !socket->ShutRead)
+        interest |= (socket->PollRevents & MIME_NET_READ) ? MIME_NET_RDHUP : (MIME_NET_READ | MIME_NET_RDHUP);
     if (__atomic_load_n(&socket->NativeWrite, __ATOMIC_ACQUIRE) > 0 ||
         (__atomic_load_n(&socket->NativeConnect, __ATOMIC_ACQUIRE) > 0 &&
          socket->State == MIME_AFD_STATE_CONNECTING))
@@ -1210,8 +1215,10 @@ static void adjust_native_interest(AFD_NATIVE_POLL *poll, LONG delta)
         if (!entry->File || !entry->File->FsContext)
             continue;
         AFD_SOCKET *s = entry->File->FsContext;
-        if (entry->Events & (AFD_POLL_RECEIVE | AFD_POLL_DISCONNECT | AFD_POLL_ABORT | AFD_POLL_ACCEPT))
+        if (entry->Events & (AFD_POLL_RECEIVE | AFD_POLL_ACCEPT))
             __atomic_fetch_add(&s->NativeRead, delta, __ATOMIC_RELEASE);
+        if (entry->Events & (AFD_POLL_DISCONNECT | AFD_POLL_ABORT))
+            __atomic_fetch_add(&s->NativeDisconnect, delta, __ATOMIC_RELEASE);
         if (entry->Events & AFD_POLL_SEND)
             __atomic_fetch_add(&s->NativeWrite, delta, __ATOMIC_RELEASE);
         if (entry->Events & (AFD_POLL_CONNECT | AFD_POLL_CONNECT_FAIL))
@@ -1238,8 +1245,10 @@ static ULONG native_events(AFD_SOCKET *socket, ULONG wanted, NTSTATUS *status)
     if (socket->Closed)
         return AFD_POLL_LOCAL_CLOSE;
     ULONG interest = 0, events = 0;
-    if (wanted & (AFD_POLL_RECEIVE | AFD_POLL_DISCONNECT | AFD_POLL_ABORT | AFD_POLL_ACCEPT))
+    if (wanted & (AFD_POLL_RECEIVE | AFD_POLL_ACCEPT))
         interest |= MIME_NET_READ;
+    if (wanted & (AFD_POLL_DISCONNECT | AFD_POLL_ABORT))
+        interest |= MIME_NET_READ | MIME_NET_RDHUP;
     if ((wanted & AFD_POLL_SEND) ||
         ((wanted & (AFD_POLL_CONNECT | AFD_POLL_CONNECT_FAIL)) && socket->State == MIME_AFD_STATE_CONNECTING))
         interest |= MIME_NET_WRITE;
@@ -1254,7 +1263,7 @@ static ULONG native_events(AFD_SOCKET *socket, ULONG wanted, NTSTATUS *status)
         events |= AFD_POLL_CONNECT;
     if (socket->State == MIME_AFD_STATE_LISTENING && (ready & MIME_NET_READ))
         events |= AFD_POLL_ACCEPT;
-    if (socket->Hup || socket->ShutRead)
+    if (socket->Hup || socket->PeerClosed || socket->ShutRead)
         events |= AFD_POLL_DISCONNECT;
     if (socket->Broken)
         events |= AFD_POLL_ABORT;
@@ -1518,6 +1527,7 @@ static void NTAPI worker(PVOID context)
                 break;
         }
         lock();
+        service_native_polls();
         wake_pollers();
         unlock();
     }
@@ -2176,8 +2186,10 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
                     hp[i].socket = s->Host;
                     /* prepare arm events under s->Lock in case we sleep below. */
                     ULONG asked = e->Events;
-                    if (asked & (MIME_AFD_POLL_READ | MIME_AFD_POLL_HUP | MIME_AFD_POLL_ERROR))
+                    if (asked & MIME_AFD_POLL_READ)
                         hp[i].events |= MIME_NET_READ;
+                    if ((asked & MIME_AFD_POLL_HUP) && !s->Hup && !s->PeerClosed && !s->Broken)
+                        hp[i].events |= (hp[i].revents & MIME_NET_READ) ? MIME_NET_RDHUP : (MIME_NET_READ | MIME_NET_RDHUP);
                     if ((asked & MIME_AFD_POLL_WRITE) ||
                         ((asked & (MIME_AFD_POLL_EXCEPT | MIME_AFD_POLL_ERROR)) &&
                          s->State == MIME_AFD_STATE_CONNECTING))

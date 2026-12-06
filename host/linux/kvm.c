@@ -974,29 +974,7 @@ static void *vcpu_main(void *arg)
     MimeVcpu *vcpu = arg;
     MimeVm *vm = vcpu->vm;
     mime_set_thread_name("mime-vcpu");
-    {
-        cpu_set_t allowed;
-        CPU_ZERO(&allowed);
-        if (pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed) == 0) {
-            int n_cpus = CPU_COUNT(&allowed);
-            if (n_cpus > 0) {
-                uint32_t target = vcpu->index % (uint32_t)n_cpus;
-                uint32_t seen = 0;
-                for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
-                    if (!CPU_ISSET(cpu, &allowed))
-                        continue;
-                    if (seen++ == target) {
-                        cpu_set_t pin;
-                        CPU_ZERO(&pin);
-                        CPU_SET(cpu, &pin);
-                        (void)pthread_setaffinity_np(pthread_self(), sizeof(pin), &pin);
-                        break;
-                    }
-                }
-            }
-        }
-        (void)setpriority(PRIO_PROCESS, 0, -10);
-    }
+    (void)setpriority(PRIO_PROCESS, 0, -10);
 
     vcpu->fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, (unsigned long)vcpu->index);
     if (vcpu->fd < 0) {

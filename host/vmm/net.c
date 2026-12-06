@@ -324,6 +324,7 @@ static void push_ring_locked(uint32_t id)
 static void *watch_thread(void *arg)
 {
     (void)arg;
+    mime_set_thread_name("mime-net");
 #ifdef __APPLE__
     struct kevent events[64];
 #else
@@ -1112,11 +1113,13 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         NetSocket *s = socks[i];
         pthread_mutex_lock(&s->lock);
         if (!atomic_load_explicit(&s->closed, memory_order_acquire)) {
-            struct epoll_event ev = {.events = EPOLLONESHOT | EPOLLRDHUP, .data.u64 = s->id};
+            struct epoll_event ev = {.events = EPOLLONESHOT, .data.u64 = s->id};
             if (mask & MIME_NET_READ)
                 ev.events |= EPOLLIN;
             if (mask & MIME_NET_WRITE)
                 ev.events |= EPOLLOUT;
+            if (mask & MIME_NET_RDHUP)
+                ev.events |= EPOLLRDHUP;
             if (s->epoll_added) {
                 if (epoll_ctl(kq, EPOLL_CTL_MOD, s->fd, &ev) != 0 && errno == ENOENT) {
                     if (epoll_ctl(kq, EPOLL_CTL_ADD, s->fd, &ev) == 0)
