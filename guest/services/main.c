@@ -1559,6 +1559,7 @@ void entry(void)
         CloseHandle(thread);
     ShutdownInit();
     TriggerStart();
+    DpapiStart();
 
     /* clients wait on this event. it is created here or already was by the first client. */
     HANDLE ready = SvcCreateWorldEvent(SCM_START_EVENT);

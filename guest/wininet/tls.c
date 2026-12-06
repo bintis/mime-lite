@@ -19,6 +19,15 @@
 #define SP_PROT_TLS1_3_CLIENT 0x00002000
 
 #define INET_TLS_RAW 65536
+#define SECBUFFER_APPLICATION_PROTOCOLS_ 18
+#define SECPKG_ATTR_APPLICATION_PROTOCOL_ 35
+
+typedef struct {
+    ULONG ProtoNegoStatus;
+    ULONG ProtoNegoExt;
+    UCHAR ProtocolIdSize;
+    UCHAR ProtocolId[255];
+} INET_APPLICATION_PROTOCOL;
 
 /* SCH_CREDENTIALS: schannel gives tls 1.3 to this form only. */
 typedef struct {
@@ -126,20 +135,33 @@ static DWORD SendToken(INET_CONN *conn, SecBuffer *token)
 }
 
 /* continue InitializeSecurityContext with received bytes until the handshake ends. */
-static DWORD Negotiate(INET_CONN *conn, LPCWSTR host, BOOL initial, DWORD timeout)
+static DWORD Negotiate(INET_CONN *conn, LPCWSTR host, BOOL initial, BOOL allow_http2, DWORD timeout)
 {
     ULONG flags = ISC_REQ_SEQUENCE_DETECT | ISC_REQ_REPLAY_DETECT | ISC_REQ_CONFIDENTIALITY | ISC_REQ_EXTENDED_ERROR |
                   ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_STREAM | ISC_REQ_MANUAL_CRED_VALIDATION;
+    /* SEC_APPLICATION_PROTOCOLS: total_list_bytes(4) + ALPN ext=2(4) + wire_len=12(2) + "\x02h2\x08http/1.1" */
+    BYTE alpn_buf[4 + 4 + 2 + 12];
+    ULONG list_bytes = 6 + 12;
+    ULONG ext_alpn = 2;
+    USHORT wire_len = 12;
+    memcpy(alpn_buf, &list_bytes, 4);
+    memcpy(alpn_buf + 4, &ext_alpn, 4);
+    memcpy(alpn_buf + 8, &wire_len, 2);
+    static const BYTE h2_wire[12] = {2, 'h', '2', 8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
+    memcpy(alpn_buf + 10, h2_wire, sizeof(h2_wire));
     BOOL first = initial;
     while (TRUE) {
+        SecBuffer alpn_in[1] = {{sizeof(alpn_buf), SECBUFFER_APPLICATION_PROTOCOLS_, alpn_buf}};
+        SecBufferDesc alpn_desc = {SECBUFFER_VERSION, 1, alpn_in};
         SecBuffer in[2] = {{conn->RawUsed, SECBUFFER_TOKEN, conn->Raw}, {0, SECBUFFER_EMPTY, nullptr}};
         SecBufferDesc in_desc = {SECBUFFER_VERSION, 2, in};
+        SecBufferDesc *input = first ? (allow_http2 ? &alpn_desc : nullptr) : &in_desc;
         SecBuffer out[1] = {{0, SECBUFFER_TOKEN, nullptr}};
         SecBufferDesc out_desc = {SECBUFFER_VERSION, 1, out};
         ULONG attributes = 0;
         SECURITY_STATUS status = Table->InitializeSecurityContextW(
             &conn->Credentials, first ? nullptr : &conn->Context, (SEC_WCHAR *)host, flags, 0, 0,
-            first ? nullptr : &in_desc, 0, first ? &conn->Context : nullptr, &out_desc, &attributes, nullptr);
+            input, 0, first ? &conn->Context : nullptr, &out_desc, &attributes, nullptr);
         if (first && status != SEC_I_CONTINUE_NEEDED && status != SEC_E_OK) {
             if (out[0].pvBuffer)
                 Table->FreeContextBuffer(out[0].pvBuffer);
@@ -256,7 +278,7 @@ static DWORD Validate(INET_CONN *conn, LPCWSTR host, DWORD security_flags)
     return error;
 }
 
-DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, DWORD timeout)
+DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, BOOL allow_http2, DWORD timeout)
 {
     LoadLibraries();
     if (!Table)
@@ -282,7 +304,7 @@ DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, DWOR
             if (!((*p >= '0' && *p <= '9') || *p == '.'))
                 literal = FALSE;
     }
-    DWORD error = Negotiate(conn, literal ? nullptr : host, TRUE, timeout);
+    DWORD error = Negotiate(conn, literal ? nullptr : host, TRUE, allow_http2, timeout);
     if (error) {
         if (!conn->Tls)
             Table->FreeCredentialsHandle(&conn->Credentials);
@@ -316,6 +338,19 @@ DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, DWOR
     if ((error = Validate(conn, host, security_flags))) {
         InetTlsClose(conn);
         return error;
+    }
+    conn->Http2 = FALSE;
+    if (allow_http2) {
+        INET_APPLICATION_PROTOCOL alpn = {0};
+        if (Table->QueryContextAttributesW(&conn->Context, SECPKG_ATTR_APPLICATION_PROTOCOL_, &alpn) == SEC_E_OK &&
+            alpn.ProtoNegoStatus == 1 && alpn.ProtocolIdSize == 2 && !memcmp(alpn.ProtocolId, "h2", 2)) {
+            conn->Http2 = TRUE;
+            conn->H2NextStreamId = 1;
+            conn->H2PeerMaxFrameSize = 16384;
+            conn->H2PeerInitialWindow = 65535;
+            conn->H2SendConnWindow = 65535;
+            conn->H2SendStreamWindow = 65535;
+        }
     }
     return ERROR_SUCCESS;
 }
@@ -390,7 +425,7 @@ DWORD InetTlsFill(INET_CONN *conn, DWORD timeout)
                     return ERROR_SUCCESS;
                 }
                 if (status == SEC_I_RENEGOTIATE) {
-                    DWORD error = Negotiate(conn, nullptr, FALSE, timeout);
+                    DWORD error = Negotiate(conn, nullptr, FALSE, FALSE, timeout);
                     if (error)
                         return error;
                 }

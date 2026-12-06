@@ -155,6 +155,22 @@ void RpcpBindingKey(const BINDING *b, WCHAR *key, SIZE_T count)
     RpcpAppendNumber(key, count, b->ImpersonationType);
     RpcpAppend(key, count, L"|");
     RpcpAppend(key, count, b->Principal ? b->Principal : L"");
+    HANDLE token = nullptr;
+    BYTE statistics[64] = {};
+    ULONG returned = 0;
+    NTSTATUS token_status = NtOpenThreadToken(NtCurrentThread(), 8, TRUE, &token);
+    if (token_status == (NTSTATUS)0xc000007c)
+        token_status = NtOpenProcessToken(NtCurrentProcess(), 8, &token);
+    if (token_status >= 0) {
+        if (NtQueryInformationToken(token, 10, statistics, sizeof(statistics), &returned) >= 0) {
+            ULONG *id = (ULONG *)statistics;
+            RpcpAppend(key, count, L"|token:");
+            RpcpAppendNumber(key, count, id[0]);
+            RpcpAppend(key, count, L":");
+            RpcpAppendNumber(key, count, id[1]);
+        }
+        NtClose(token);
+    }
     for (WCHAR *p = key; *p; p++)
         if (*p >= L'A' && *p <= L'Z')
             *p += L'a' - L'A';

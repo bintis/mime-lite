@@ -8,10 +8,12 @@ static DWORD service_error;
 
 static void check(BOOL ok, const char *message)
 {
+    DWORD error = GetLastError();
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     WriteFile(output, ok ? "PASS " : "FAIL ", 5, nullptr, nullptr);
     WriteFile(output, message, lstrlenA(message), nullptr, nullptr);
     WriteFile(output, "\r\n", 2, nullptr, nullptr);
+    if (!ok) { char text[64]; int n = _snprintf(text, sizeof(text), "  error=%lu\r\n", error); WriteFile(output, text, n, nullptr, nullptr); }
     failures += !ok;
 }
 

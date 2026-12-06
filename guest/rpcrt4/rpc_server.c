@@ -72,6 +72,9 @@ typedef struct SCONN {
     unsigned char *Assembly;
     ULONG AssemblyHave;
     ULONG AssemblyCapacity;
+    ULONG64 AssemblyToken;
+    ULONG AssemblyCallId;
+    USHORT AssemblyContext, AssemblyOpnum;
 } SCONN;
 
 typedef struct SCALL {
@@ -1354,7 +1357,23 @@ static void handle_request(SCONN *c, unsigned char *pdu, ULONG length)
         serve(c, r->Header.CallId, r->ContextId, r->Opnum, has_object ? &object : nullptr, stub, n, drep);
         return;
     }
+    ULONG64 sender = 0;
+    IO_STATUS_BLOCK io = {};
+    static const char attr[] = "MimeClientTokenId";
+    NTSTATUS queried = NtFsControlFile(c->Stream.Handle, nullptr, nullptr, nullptr, &io, 0x00110030,
+                                       (void *)attr, sizeof(attr), &sender, sizeof(sender));
+    if (queried < 0 || !sender || (!first && (sender != c->AssemblyToken ||
+        c->AssemblyCallId != r->Header.CallId || c->AssemblyContext != r->ContextId || c->AssemblyOpnum != r->Opnum))) {
+        RpcpBufferFree(c->Assembly);
+        c->Assembly = nullptr;
+        send_fault(c, r->Header.CallId, r->ContextId, RPC_S_ACCESS_DENIED, TRUE);
+        return;
+    }
     if (first) {
+        c->AssemblyToken = sender;
+        c->AssemblyCallId = r->Header.CallId;
+        c->AssemblyContext = r->ContextId;
+        c->AssemblyOpnum = r->Opnum;
         RpcpBufferFree(c->Assembly);
         c->AssemblyCapacity = max(n * 2, min(r->AllocHint + n, 0x1000000u));
         c->Assembly = RpcpBufferAlloc(c->AssemblyCapacity ? c->AssemblyCapacity : 1);

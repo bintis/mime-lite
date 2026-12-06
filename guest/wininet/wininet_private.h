@@ -62,9 +62,22 @@ typedef struct INET_CONN {
     DWORD CertErrors;
     DWORD Protocol;
     DWORD CipherStrength;
+    /* HTTP/2 (ALPN "h2") state. */
+    BOOL Http2;
+    BOOL Http2Allowed;
+    BOOL H2PrefaceSent;
+    BOOL H2GoAway;
+    DWORD H2NextStreamId;
+    DWORD H2PeerMaxFrameSize;
+    DWORD H2PeerInitialWindow;
+    LONG H2SendConnWindow;
+    LONG H2SendStreamWindow;
+    DWORD H2RecvConnConsumed;
+    DWORD H2RecvStreamConsumed;
+    struct INET_HPACK *H2Dec;
 } INET_CONN;
 
-enum { INET_BODY_NONE, INET_BODY_LENGTH, INET_BODY_CHUNKED, INET_BODY_CLOSE, INET_BODY_MEMORY };
+enum { INET_BODY_NONE, INET_BODY_LENGTH, INET_BODY_CHUNKED, INET_BODY_CLOSE, INET_BODY_MEMORY, INET_BODY_HTTP2 };
 
 /* request states. */
 enum { INET_OPENED, INET_SENDING, INET_RECEIVED };
@@ -85,6 +98,14 @@ typedef struct INET_OBJECT {
     BOOL WideCallback;
     DWORD Timeouts[INET_TIMEOUT_COUNT];
     BOOL Decoding;
+    DWORD HttpProtocols;
+    DWORD ProtocolUsed;
+    DWORD H2StreamId;
+    BYTE *H2Data;
+    DWORD H2DataStart;
+    DWORD H2DataEnd;
+    DWORD H2DataSize;
+    BOOL H2EndStream;
     DWORD ReadBufferSize;
     DWORD WriteBufferSize;
     /* connection or request credential options. */
@@ -257,16 +278,25 @@ BOOL InetConnAppend(INET_CONN *conn, const void *data, DWORD size);
 DWORD InetConnBuffered(INET_CONN *conn);
 DWORD InetConnReadLine(INET_CONN *conn, char **line, DWORD limit, DWORD timeout, DWORD *total);
 void InetConnClose(INET_OBJECT *notify, INET_CONN *conn);
-INET_CONN *InetPoolTake(LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR proxy, INTERNET_PORT proxy_port);
+INET_CONN *InetPoolTake(LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR proxy, INTERNET_PORT proxy_port,
+                        BOOL allow_http2);
 void InetPoolPut(INET_CONN *conn);
 
 /* tls.c. */
-DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, DWORD timeout);
+DWORD InetTlsHandshake(INET_CONN *conn, LPCWSTR host, DWORD security_flags, BOOL allow_http2, DWORD timeout);
 DWORD InetTlsSend(INET_CONN *conn, const void *data, DWORD size, DWORD timeout);
 DWORD InetTlsFill(INET_CONN *conn, DWORD timeout);
 void InetTlsClose(INET_CONN *conn);
 /* INTERNET_CERTIFICATE_INFOW with LocalAlloc strings. */
 BOOL InetCertificateInfo(PCCERT_CONTEXT certificate, DWORD strength, INTERNET_CERTIFICATE_INFOW *info);
+
+/* http2.c. */
+void InetH2Close(INET_CONN *conn);
+DWORD InetH2SendRequest(INET_OBJECT *request, DWORD timeout);
+DWORD InetH2WriteData(INET_OBJECT *request, const void *data, DWORD size, BOOL end_stream, DWORD timeout);
+DWORD InetH2ReadHead(INET_OBJECT *request, DWORD timeout);
+DWORD InetH2Available(INET_OBJECT *request, BOOL wait, DWORD *available, DWORD timeout);
+DWORD InetH2Consume(INET_OBJECT *request, BYTE *buffer, DWORD size);
 
 /* proxy.c. */
 /* read Internet Explorer proxy and bypass lists; FALSE means no proxy. */

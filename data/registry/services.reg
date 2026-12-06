@@ -227,10 +227,11 @@
 
 ; the key isolation service, which services that use keys of cng depend on. it runs in svchost, not in the security authority.
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso]
-"Description"="The CNG key isolation service is hosted in the LSA process. It provides key process isolation to private keys and associated cryptographic operations as required by the Common Criteria."
-"DisplayName"="CNG Key Isolation"
+"DependOnService"=multi:"RpcSs"
+"Description"="@keyiso.dll,-101"
+"DisplayName"="@keyiso.dll,-100"
 "ErrorControl"=dword:00000001
-"ImagePath"=expand:"%systemroot%\\system32\\svchost.exe -k netsvcs -p"
+"ImagePath"=expand:"%SystemRoot%\\system32\\lsass.exe"
 "ObjectName"="LocalSystem"
 "Start"=dword:00000003
 "Type"=dword:00000020
@@ -312,3 +313,22 @@
 "Action"=dword:00000001
 "GUID"=hex:d8,ea,6e,e4,54,0c,89,44,98,98,8f,a7,9d,05,9e,0e
 "Type"=dword:00000014
+
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc]
+"DependOnService"=multi:"rpcss"
+"Description"="@%SystemRoot%\\system32\\vaultsvc.dll,-1004"
+"DisplayName"="@%SystemRoot%\\system32\\vaultsvc.dll,-1003"
+"ErrorControl"=dword:00000001
+"ImagePath"=expand:"%SystemRoot%\\system32\\lsass.exe"
+"ObjectName"="LocalSystem"
+"RequiredPrivileges"=multi:"SeTcbPrivilege","SeTakeOwnershipPrivilege"
+"Start"=dword:00000003
+"Type"=dword:00000020
+
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Parameters]
+"ServiceDll"="C:\\Windows\\System32\\vaultsvc.dll"
+
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Security]
+"Security"=hex:01,00,14,80,e0,00,00,00,ec,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,b0,00,08,00,00,00,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,00,00,14,00,00,01,00,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,14,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,13,00,00,00,00,00,18,00,14,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
+
+; the cryptographic services, which crypt32 asks to keep the protected roots of a user. as on windows 11 26300.

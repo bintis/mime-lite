@@ -375,7 +375,7 @@ static BOOL vault_file(WCHAR *path, DWORD capacity)
     WCHAR root[MAX_PATH];
     DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", root, RTL_NUMBER_OF(root));
     return length && length < RTL_NUMBER_OF(root) &&
-           _snwprintf(path, capacity, L"%ls\\Microsoft\\Vault\\Vault.bin", root) >= 0;
+           _snwprintf(path, capacity, L"%ls\\Microsoft\\Vault\\4bf4c442-9b8a-41a0-b380-dd4a704ddb28\\Policy.vpol", root) >= 0;
 }
 
 static BOOL corrupt_store_is_rejected(void *v)
@@ -446,40 +446,18 @@ static BOOL size_limits(void *v, void *f)
     return ok;
 }
 
-static volatile LONG mutex_held;
-
-static DWORD WINAPI hold_vault_mutex(void *argument)
+static BOOL service_endpoint(void *v)
 {
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\MimePasswordVault");
-    if (!mutex)
-        return 1;
-    WaitForSingleObject(mutex, INFINITE);
-    InterlockedExchange(&mutex_held, 1);
-    Sleep(11000);
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-    return 0;
-}
-
-static BOOL lock_timeout(void *v)
-{
-    static const WCHAR resource[] = L"mime-batch9c-password-vault";
-    static const WCHAR user[] = L"fixture@mime.invalid";
-    HANDLE thread = CreateThread(nullptr, 0, hold_vault_mutex, nullptr, 0, nullptr);
-    if (!thread)
+    HANDLE pipe = CreateFileW(L"\\\\.\\pipe\\lrpc-Vault", 0x12019b, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    for (int i = 0; i < 100 && !mutex_held; i++)
-        Sleep(10);
-    HSTRING r = string(resource), u = string(user);
-    void *out = nullptr;
-    HRESULT hr = CALL(v, 8, VAULT_RETRIEVE)(v, r, u, &out);
-    WindowsDeleteString(r);
-    WindowsDeleteString(u);
-    WaitForSingleObject(thread, INFINITE);
-    CloseHandle(thread);
-    BOOL ok = hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT) && mutex_held &&
-              retrieve_has(v, resource, user, L"fixture-secret");
-    release(out);
+    ULONG pid = 0, authority = 0;
+    IO_STATUS_BLOCK io = {};
+    static const char attribute[] = "MimeAuthorityId";
+    BOOL ok = GetNamedPipeServerProcessId(pipe, &pid) && pid && pid != GetCurrentProcessId() &&
+        NtFsControlFile(pipe, nullptr, nullptr, nullptr, &io, 0x00110030, (void *)attribute, sizeof(attribute),
+                        &authority, sizeof(authority)) >= 0 && authority == 2;
+    CloseHandle(pipe);
     return ok;
 }
 
@@ -576,8 +554,9 @@ static BOOL appcontainer_isolation(void *v, void *f)
              !retrieve_has(v, package_a, user, password);
         revert_identity();
     }
-    ok = ok && retrieve_has(v, desktop, user, password) && retrieve_has(v, package_a, user, password) &&
-         retrieve_has(v, package_b, user, password);
+    /* A desktop request without PackageSid addresses the desktop namespace. */
+    ok = ok && retrieve_has(v, desktop, user, password) && !retrieve_has(v, package_a, user, password) &&
+         !retrieve_has(v, package_b, user, password);
     if (a) {
         void *credential_object = credential(f, package_b, user, L"unused");
         ok = ok && impersonate(a) && credential_object &&
@@ -605,6 +584,24 @@ void mainCRTStartup(void)
     void *iface = nullptr, *v = vault(&iface), *f = factory(L"Windows.Security.Credentials.PasswordCredential",
                                                             &credential_factory);
     check(v && f, "activate PasswordVault and credential factory");
+    if (has_word(GetCommandLineW(), L" legacy-seed")) {
+        HRESULT hr = v && f ? add(v, f, resource, user, password) : E_FAIL;
+        check(SUCCEEDED(hr), "legacy seed write");
+        check(!failures, "BATCH9C PASSWORD VAULT REGRESSION PASS");
+        ExitProcess(failures ? 1 : 0);
+    }
+    if (has_word(GetCommandLineW(), L" legacy-read")) {
+        check(v && f && retrieve_has(v, resource, user, password), "legacy ciphertext imports into authority vault");
+        if (v && f) remove_item(v, f, resource, user);
+        check(v && !retrieve_has(v, resource, user, password), "removed migrated item is not resurrected");
+        check(!failures, "BATCH9C PASSWORD VAULT REGRESSION PASS");
+        ExitProcess(failures ? 1 : 0);
+    }
+    if (has_word(GetCommandLineW(), L" legacy-removed")) {
+        check(v && !retrieve_has(v, resource, user, password), "migration marker prevents revival after restart");
+        check(!failures, "BATCH9C PASSWORD VAULT REGRESSION PASS");
+        ExitProcess(failures ? 1 : 0);
+    }
     if (v && f) {
         remove_item(v, f, resource, user);
         result("add a credential", add(v, f, resource, user, password));
@@ -617,7 +614,7 @@ void mainCRTStartup(void)
         check(size_limits(v, f), "the sealed file stays below one MiB and refuses an oversized item");
         check(corrupt_store_is_rejected(v), "a corrupted vault file is rejected and can be restored");
         check(appcontainer_isolation(v, f), "app containers see only their own package items");
-        check(lock_timeout(v), "a held vault lock returns ERROR_TIMEOUT");
+        check(service_endpoint(v), "Vault RPC endpoint belongs to the kernel-verified LSASS authority");
         remove_item(v, f, resource, user);
         check(!retrieve_has(v, resource, user, password), "removed item is not found");
     }

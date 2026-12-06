@@ -101,9 +101,12 @@ static void unmarshal_in(PMIDL_STUB_MESSAGE m, const NDR_PROC *p, ARENA *arena)
             }
             continue;
         }
+        PFORMAT_STRING effective = p->Types + prm.TypeOffset;
+        if (effective[0] == FC_BLKHOLE)
+            effective += 2 + *(const short *)(effective + 2);
         if (prm.Attrs >= 0x2000)
             *(uchar **)slot = arena_alloc(arena, 8 * (prm.Attrs >> PA_SERVER_ALLOC_SHIFT));
-        else if (p->Types[prm.TypeOffset] == FC_BIND_CONTEXT && (p->Types[prm.TypeOffset + 1] & HANDLE_PARAM_IS_VIA_PTR) &&
+        else if (effective[0] == FC_BIND_CONTEXT && (effective[1] & HANDLE_PARAM_IS_VIA_PTR) &&
                  !*(uchar **)slot)
             *(uchar **)slot = arena_alloc(arena, sizeof(void *));
         param_walk(m, NDR_UNMARSHAL, p, &prm, slot);

@@ -31,6 +31,9 @@ void mainCRTStartup(void) {
   if (!valid)
     ExitProcess(1);
   check(!valid((LPARAM)timer), "unregistered callback invalid");
+  MSG unregistered = {.message = WM_TIMER, .lParam = (LPARAM)timer};
+  DispatchMessageW(&unregistered);DispatchMessageA(&unregistered);
+  check(calls == 0, "A/W dispatch reject unregistered callback");
   UINT_PTR id = SetTimer(0, 0, 60000, timer);
   check(id != 0, "register timer callback");
   check(valid((LPARAM)timer), "registered callback valid");
@@ -38,8 +41,13 @@ void mainCRTStartup(void) {
   DispatchMessageW(&m);
   check(calls == 1, "self-developed dispatch still delivers valid callback");
   check(!valid((LPARAM)other), "different callback invalid");
+  MSG wrong = m;wrong.lParam = (LPARAM)other;
+  DispatchMessageW(&wrong);DispatchMessageA(&wrong);
+  check(calls == 1, "A/W dispatch reject a different callback");
   KillTimer(0, id);
   check(!valid((LPARAM)timer), "removed callback invalid");
+  DispatchMessageW(&m);DispatchMessageA(&m);
+  check(calls == 1, "A/W dispatch reject removed callback");
   ready = CreateEventW(0, TRUE, FALSE, 0);
   stop = CreateEventW(0, TRUE, FALSE, 0);
   HANDLE thread = CreateThread(0, 0, worker, 0, 0, 0);
@@ -55,6 +63,8 @@ void mainCRTStartup(void) {
     CloseHandle(thread);
   }
   check(!valid((LPARAM)timer), "exited thread callback invalid");
+  DispatchMessageW(&m);DispatchMessageA(&m);
+  check(calls == 2, "A/W dispatch reject callback after owner thread exits");
   CloseHandle(ready);
   CloseHandle(stop);
   FreeLibrary(module);

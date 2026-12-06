@@ -755,5 +755,6 @@ BOOLAPI GopherGetAttributeW(HINTERNET connect, LPCWSTR locator, LPCWSTR name, LP
                             LPDWORD returned, GOPHER_ATTRIBUTE_ENUMERATOR enumerator, DWORD_PTR context);
 
 #define INTERNET_OPTION_ENABLE_HTTP_PROTOCOL 148
+#define INTERNET_OPTION_HTTP_PROTOCOL_USED 149
 #define HTTP_PROTOCOL_FLAG_HTTP2 0x2
 #endif

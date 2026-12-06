@@ -12,6 +12,7 @@
  * writers of a full pipe.
  */
 #include "../ntos.h"
+#include "../se/se.h"
 
 #define STATUS_PIPE_NOT_AVAILABLE ((NTSTATUS)0xC00000ACL)
 #define STATUS_INVALID_PIPE_STATE ((NTSTATUS)0xC00000ADL)
@@ -60,6 +61,7 @@ typedef struct NP_DATA {
     LIST_ENTRY Links;
     ULONG Length;
     ULONG Offset; /* bytes of the message already read. */
+    struct _TOKEN *Token;
     UCHAR Data[];
 } NP_DATA;
 
@@ -97,6 +99,7 @@ typedef struct NP_INSTANCE {
     LIST_ENTRY Listeners;
     ULONG ReadMode[2];       /* by end: server, client. */
     ULONG CompletionMode[2];
+    ULONG Authority; /* kernel-attested creator: 1 SCM, 2 LSASS; never supplied by a client. */
     ULONG ProcessId[2];      /* the process that opened each end. */
     ULONG SessionId[2];
     struct _TOKEN *ClientToken; /* the identity the client end acts with, referenced. */
@@ -167,10 +170,27 @@ static void init_queue(NP_QUEUE *q)
     q->Bytes = q->Messages = 0;
 }
 
+static void free_data(NP_DATA *d)
+{
+    if (d->Token)
+        ObDereferenceObject(d->Token);
+    ExFreePool(d);
+}
+
+static void read_identity(NP_INSTANCE *in, NP_QUEUE *q, const NP_DATA *d)
+{
+    if (q == &in->ToServer && d->Token) {
+        ObReferenceObject(d->Token);
+        if (in->ClientToken)
+            ObDereferenceObject(in->ClientToken);
+        in->ClientToken = d->Token;
+    }
+}
+
 static void flush_queue(NP_QUEUE *q)
 {
     while (!IsListEmpty(&q->Data))
-        ExFreePool(CONTAINING_RECORD(RemoveHeadList(&q->Data), NP_DATA, Links));
+        free_data(CONTAINING_RECORD(RemoveHeadList(&q->Data), NP_DATA, Links));
     q->Bytes = q->Messages = 0;
 }
 
@@ -400,7 +420,7 @@ void NpfsDumpState(void)
 /* ------------------------------------------------------------ data */
 
 /* moves data from q into a reader's buffer; returns the read status and the bytes moved. */
-static NTSTATUS take_data(NP_QUEUE *q, ULONG mode, PEPROCESS process, PUCHAR buffer, ULONG length, ULONG *moved)
+static NTSTATUS take_data(NP_INSTANCE *in, NP_QUEUE *q, ULONG mode, PEPROCESS process, PUCHAR buffer, ULONG length, ULONG *moved)
 {
     ULONG done = 0;
     NTSTATUS status = STATUS_SUCCESS;
@@ -413,12 +433,13 @@ static NTSTATUS take_data(NP_QUEUE *q, ULONG mode, PEPROCESS process, PUCHAR buf
             n = length - done;
         if (!NT_SUCCESS(copy_to_process(process, buffer + done, d->Data + d->Offset, n)))
             return STATUS_ACCESS_VIOLATION;
+        read_identity(in, q, d);
         done += n;
         d->Offset += n;
         q->Bytes -= n;
         if (d->Offset == d->Length) {
             RemoveEntryList(&d->Links);
-            ExFreePool(d);
+            free_data(d);
             q->Messages--;
             if (mode == FILE_PIPE_MESSAGE_MODE)
                 break;
@@ -432,8 +453,9 @@ static NTSTATUS take_data(NP_QUEUE *q, ULONG mode, PEPROCESS process, PUCHAR buf
     if (mode == FILE_PIPE_MESSAGE_MODE && !done && !IsListEmpty(&q->Data)) {
         NP_DATA *d = CONTAINING_RECORD(q->Data.Flink, NP_DATA, Links);
         if (d->Length == 0) {
+            read_identity(in, q, d);
             RemoveEntryList(&d->Links);
-            ExFreePool(d);
+            free_data(d);
             q->Messages--;
         }
     }
@@ -446,7 +468,7 @@ static void serve_readers(NP_INSTANCE *in, NP_QUEUE *q, ULONG mode)
     while (!IsListEmpty(&q->Readers) && !IsListEmpty(&q->Data)) {
         NP_REQUEST *r = CONTAINING_RECORD(RemoveHeadList(&q->Readers), NP_REQUEST, Links);
         ULONG moved;
-        NTSTATUS status = take_data(q, mode, r->Process, r->Buffer, r->Length, &moved);
+        NTSTATUS status = take_data(in, q, mode, r->Process, r->Buffer, r->Length, &moved);
         complete_request(r, status, moved);
     }
 }
@@ -620,6 +642,18 @@ static NTSTATUS create_server(PFILE_OBJECT file, const NP_CREATE *c, SD_BLOB *cr
     in->CompletionMode[0] = c->CompletionMode;
     in->ProcessId[0] = (ULONG)(ULONG_PTR)PsCurrentProcess()->UniqueProcessId;
     in->SessionId[0] = PsCurrentProcess()->SessionId;
+    PEPROCESS authority_process = PsCurrentProcess();
+    PTOKEN primary = SepReferencePrimaryToken(authority_process);
+    if (primary && SepIsSystemToken(primary)) {
+        UNICODE_STRING scm = RTL_CONSTANT_STRING(L"C:\\Windows\\System32\\services.exe");
+        UNICODE_STRING lsa = RTL_CONSTANT_STRING(L"C:\\Windows\\System32\\lsass.exe");
+        if (RtlEqualUnicodeString(&authority_process->ImagePath, &scm, TRUE))
+            in->Authority = 1;
+        else if (RtlEqualUnicodeString(&authority_process->ImagePath, &lsa, TRUE))
+            in->Authority = 2;
+    }
+    if (primary)
+        ObDereferenceObject(primary);
     InsertTailList(&p->InstanceList, &in->Links);
     p->Instances++;
     wake_pipe_waiters();
@@ -706,7 +740,7 @@ static void host_pump(NP_INSTANCE *in)
         out->Bytes -= (ULONG)sent;
         if (d->Offset == d->Length) {
             RemoveEntryList(&d->Links);
-            ExFreePool(d);
+            free_data(d);
             out->Messages--;
         }
     }
@@ -722,6 +756,7 @@ static void host_pump(NP_INSTANCE *in)
             break;
         }
         memcpy(d->Data, g_host_buffer, got);
+        d->Token = nullptr;
         d->Length = (ULONG)got;
         d->Offset = 0;
         InsertTailList(&back->Data, &d->Links);
@@ -1199,14 +1234,6 @@ NTSTATUS NpfsReadWrite(PFILE_OBJECT file, BOOLEAN write, HANDLE event, PVOID apc
                 ExFreePool(copy);
             return call_done(&call, st, 0);
         }
-        /* a client that impersonates, or stopped doing so, sends its current identity with the next data. */
-        if (!server && (PsCurrentThread()->ImpersonationToken || in->ClientImpersonating)) {
-            struct _TOKEN *now = SepReferenceEffectiveToken(PsCurrentThread());
-            if (in->ClientToken)
-                ObDereferenceObject(in->ClientToken);
-            in->ClientToken = now;
-            in->ClientImpersonating = PsCurrentThread()->ImpersonationToken != nullptr;
-        }
         NP_QUEUE *q = write_queue(in, file);
         /* byte streams without readers skip empty writes; messages keep them. */
         if (length || in->Pipe->Type == FILE_PIPE_MESSAGE_TYPE) {
@@ -1216,6 +1243,7 @@ NTSTATUS NpfsReadWrite(PFILE_OBJECT file, BOOLEAN write, HANDLE event, PVOID apc
                 unlock();
                 return call_done(&call, STATUS_INSUFFICIENT_RESOURCES, 0);
             }
+            d->Token = server ? nullptr : SepReferenceEffectiveToken(PsCurrentThread());
             d->Length = length;
             d->Offset = 0;
             InsertTailList(&q->Data, &d->Links);
@@ -1233,7 +1261,7 @@ NTSTATUS NpfsReadWrite(PFILE_OBJECT file, BOOLEAN write, HANDLE event, PVOID apc
     ULONG mode = in->ReadMode[end_index(file)];
     if (!IsListEmpty(&q->Data)) {
         ULONG moved;
-        status = take_data(q, mode, call.Process, buffer, length, &moved);
+        status = take_data(in, q, mode, call.Process, buffer, length, &moved);
         unlock();
         return call_done(&call, status, moved);
     }
@@ -1306,6 +1334,7 @@ static NTSTATUS peek(NP_REQUEST *r, NP_INSTANCE *in, PFILE_OBJECT file, PVOID ou
             n = room - done;
         if (!NT_SUCCESS(copy_to_process(r->Process, dst + done, d->Data + d->Offset, n)))
             return immediate(r, STATUS_ACCESS_VIOLATION, 0);
+        read_identity(in, q, d);
         done += n;
         if (in->Pipe->Type == FILE_PIPE_MESSAGE_TYPE)
             break;
@@ -1337,9 +1366,10 @@ static NTSTATUS transceive(NP_REQUEST *r, NP_INSTANCE *in, PFILE_OBJECT file, PV
         return immediate(r, STATUS_INSUFFICIENT_RESOURCES, 0);
     NTSTATUS status = KiCopyFromUser(d->Data, input, in_len);
     if (!NT_SUCCESS(status)) {
-        ExFreePool(d);
+        free_data(d);
         return immediate(r, status, 0);
     }
+    d->Token = server ? nullptr : SepReferenceEffectiveToken(PsCurrentThread());
     d->Length = in_len;
     d->Offset = 0;
     NP_QUEUE *wq = write_queue(in, file);
@@ -1349,7 +1379,7 @@ static NTSTATUS transceive(NP_REQUEST *r, NP_INSTANCE *in, PFILE_OBJECT file, PV
     serve_readers(in, wq, reader_mode(in, wq));
     if (!IsListEmpty(&rq->Data)) {
         ULONG moved;
-        status = take_data(rq, FILE_PIPE_MESSAGE_MODE, r->Process, r->Buffer, r->Length, &moved);
+        status = take_data(in, rq, FILE_PIPE_MESSAGE_MODE, r->Process, r->Buffer, r->Length, &moved);
         return immediate(r, status, moved);
     }
     InsertTailList(&rq->Readers, &r->Links);
@@ -1526,11 +1556,20 @@ NTSTATUS NpfsFsControl(PFILE_OBJECT file, HANDLE event, PVOID apc_routine, PVOID
         status = in_len && in_len < sizeof(name) ? KiCopyFromUser(name, input, in_len) : STATUS_INVALID_PARAMETER;
         if (NT_SUCCESS(status) && name[in_len - 1])
             status = STATUS_INVALID_PARAMETER;
+        if (NT_SUCCESS(status) && !strcmp(name, "MimeClientTokenId")) {
+            ULONG64 id = in->ClientToken ? in->ClientToken->TokenId : 0;
+            status = file->FsContext2 != END_SERVER ? STATUS_ACCESS_DENIED :
+                out_len < sizeof(id) ? STATUS_BUFFER_TOO_SMALL : KiCopyToUser(output, &id, sizeof(id));
+            unlock();
+            return immediate(r, status, NT_SUCCESS(status) ? sizeof(id) : 0);
+        }
         if (NT_SUCCESS(status)) {
             if (!strcmp(name, "ClientProcessId"))
                 value = in->ProcessId[1];
             else if (!strcmp(name, "ServerProcessId"))
                 value = in->ProcessId[0];
+            else if (!strcmp(name, "MimeAuthorityId"))
+                value = in->ServerOpen ? in->Authority : 0;
             else if (!strcmp(name, "ClientSessionId"))
                 value = in->SessionId[1];
             else if (!strcmp(name, "ServerSessionId"))

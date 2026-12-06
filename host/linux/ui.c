@@ -3556,6 +3556,7 @@ void mime_ui_run(void)
         while (!g_stop)
             pthread_cond_wait(&g_stop_cond, &g_stop_lock);
         pthread_mutex_unlock(&g_stop_lock);
+        mime_presence_shutdown();
         return;
     }
     while (!g_stop) {
@@ -3574,6 +3575,7 @@ void mime_ui_run(void)
     for (int i = 0; i < MAX_WINDOWS; i++)
         if (g_windows[i].used)
             destroy_host_window(&g_windows[i]);
+    mime_presence_shutdown();
     mime_color_stop();
     mime_wl_quit();
 }

@@ -383,6 +383,7 @@ void TimerInit(void);
 /* main.c */
 void MainWake(void);
 void MainCollect(void);
+void DpapiStart(void);
 void entry(void);
 
 /* the FailureActions registry value. */

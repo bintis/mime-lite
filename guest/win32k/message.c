@@ -595,8 +595,18 @@ static TIMER *find_timer(W32THREAD *t, HWND hwnd, UINT_PTR id, BOOLEAN system)
 UINT_PTR TimerSet(W32THREAD *t, HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc, BOOLEAN system)
 {
     WND *w = hwnd ? WndLookup(hwnd) : nullptr;
-    if ((hwnd && (!w || w->Thread != t)) || !t)
+    if (!t || (hwnd && (!w || !w->Thread || w->Thread->Destroying || (w->Flags & WNDF_DESTROYING)))) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
+    }
+    if (w) {
+        if (w->Thread->Process != t->Process) {
+            W32SetLastError(ERROR_ACCESS_DENIED);
+            return 0;
+        }
+        /* Window timers belong to the window's queue, even when another thread of this process sets them. */
+        t = w->Thread;
+    }
     if (elapse < USER_TIMER_MINIMUM)
         elapse = USER_TIMER_MINIMUM;
     if (elapse > USER_TIMER_MAXIMUM)
@@ -628,6 +638,15 @@ UINT_PTR TimerSet(W32THREAD *t, HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC p
 
 BOOLEAN TimerKill(W32THREAD *t, HWND hwnd, UINT_PTR id, BOOLEAN system)
 {
+    WND *w = hwnd ? WndLookup(hwnd) : nullptr;
+    if (!t || (hwnd && (!w || !w->Thread))) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (w && w->Thread->Process != t->Process) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     TIMER *tm = find_timer(t, hwnd, id, system);
     if (tm) {
         tm->Thread->TimerDueValid = FALSE;

@@ -57,7 +57,8 @@ static void FinishConnection(INET_OBJECT *request)
     INET_CONN *conn = TakeConn(request);
     if (!conn)
         return;
-    if (request->KeepAlive && !conn->Eof && !InetConnBuffered(conn) && !request->Closed)
+    if (request->KeepAlive && !conn->Eof && !conn->H2GoAway && (!InetConnBuffered(conn) || conn->Http2) &&
+        !request->Closed)
         InetPoolPut(conn);
     else
         InetConnClose(request, conn);
@@ -87,6 +88,7 @@ void InetRequestCleanup(INET_OBJECT *request)
     InetFree(request->StatusText);
     InetFree(request->VersionText);
     InetFree(request->Memory);
+    InetFree(request->H2Data);
     InetFree(request->CacheBuf);
     InetFree(request->Optional);
     InetFree(request->Op.Headers);
@@ -135,8 +137,11 @@ static DWORD Connect(INET_OBJECT *request, BOOL allow_reuse)
     INTERNET_PORT proxy_port = 0;
     if (!InetPickProxy(request, request->Host, request->Secure, proxy, ARRAYSIZE(proxy), &proxy_port))
         proxy[0] = 0;
-    INET_CONN *conn = allow_reuse ? InetPoolTake(request->Host, request->HostPort, request->Secure, proxy, proxy_port)
-                                  : nullptr;
+    BOOL allow_http2 =
+        request->Secure && ((request->HttpProtocols | InetSession(request)->HttpProtocols) & HTTP_PROTOCOL_FLAG_HTTP2) != 0;
+    INET_CONN *conn = allow_reuse
+                          ? InetPoolTake(request->Host, request->HostPort, request->Secure, proxy, proxy_port, allow_http2)
+                          : nullptr;
     request->ConnReused = conn != nullptr;
     if (!conn) {
         DWORD error = InetConnOpen(request, proxy[0] ? proxy : request->Host,
@@ -146,6 +151,7 @@ static DWORD Connect(INET_OBJECT *request, BOOL allow_reuse)
         lstrcpynW(conn->Host, request->Host, ARRAYSIZE(conn->Host));
         conn->Port = request->HostPort;
         conn->Secure = request->Secure;
+        conn->Http2Allowed = allow_http2;
         lstrcpyW(conn->Proxy, proxy);
         conn->ProxyPort = proxy_port;
         SetConn(request, conn);
@@ -157,7 +163,8 @@ static DWORD Connect(INET_OBJECT *request, BOOL allow_reuse)
                 flags |= SECURITY_FLAG_IGNORE_CERT_CN_INVALID;
             if (request->Flags & INTERNET_FLAG_IGNORE_CERT_DATE_INVALID)
                 flags |= SECURITY_FLAG_IGNORE_CERT_DATE_INVALID;
-            error = InetTlsHandshake(conn, request->Host, flags, INET_TIMEOUT(request, INTERNET_OPTION_CONNECT_TIMEOUT));
+            error = InetTlsHandshake(conn, request->Host, flags, allow_http2,
+                                     INET_TIMEOUT(request, INTERNET_OPTION_CONNECT_TIMEOUT));
             request->CertErrors |= conn->CertErrors;
             if (error)
                 return error;
@@ -423,9 +430,14 @@ static DWORD Transmit(INET_OBJECT *request)
         }
         InetNotify(request, INTERNET_STATUS_SENDING_REQUEST, nullptr, 0);
         InetEtwRequestSent(request, out.Data, head_length);
-        error = InetConnSend(request->Conn, out.Data, out.Length, SendTimeout(request));
         DWORD sent = out.Length;
-        InetFree(out.Data);
+        if (request->Conn->Http2) {
+            InetFree(out.Data);
+            error = InetH2SendRequest(request, SendTimeout(request));
+        } else {
+            error = InetConnSend(request->Conn, out.Data, out.Length, SendTimeout(request));
+            InetFree(out.Data);
+        }
         if (error && request->ConnReused && !request->Closed)
             continue;
         if (error)
@@ -473,6 +485,8 @@ static void ResetResponse(INET_OBJECT *request)
     request->BodyMode = INET_BODY_NONE;
     request->BodyLeft = 0;
     request->BodyDone = FALSE;
+    request->H2DataStart = request->H2DataEnd = 0;
+    request->H2EndStream = FALSE;
     request->KeepAlive = FALSE;
     request->Position = 0;
     InetFree(request->CacheBuf);
@@ -487,6 +501,8 @@ static void ResetResponse(INET_OBJECT *request)
 static DWORD ReadHead(INET_OBJECT *request)
 {
     INET_CONN *conn = request->Conn;
+    if (conn && conn->Http2)
+        return InetH2ReadHead(request, ReceiveTimeout(request));
     char *line = nullptr;
     DWORD total = 0;
     InetNotify(request, INTERNET_STATUS_RECEIVING_RESPONSE, nullptr, 0);
@@ -580,6 +596,18 @@ static DWORD ReadHead(INET_OBJECT *request)
 
 static void SetupBody(INET_OBJECT *request)
 {
+    if (request->Conn && request->Conn->Http2) {
+        DWORD code = request->StatusCode;
+        request->KeepAlive = !request->Conn->H2GoAway;
+        if (VerbIs(request, L"HEAD") || code == 204 || code == 304 || (code >= 100 && code < 200)) {
+            request->BodyMode = INET_BODY_NONE;
+            request->BodyDone = TRUE;
+        } else {
+            request->BodyMode = INET_BODY_HTTP2;
+            request->BodyDone = request->H2EndStream && request->H2DataStart == request->H2DataEnd;
+        }
+        return;
+    }
     const char *connection = InetHeadersFind(&request->Response, "Connection", 0);
     if (!connection)
         connection = InetHeadersFind(&request->Response, "Proxy-Connection", 0);
@@ -658,6 +686,14 @@ static DWORD Available(INET_OBJECT *request, BOOL wait, DWORD *available)
         *available = request->MemorySize - request->MemoryOffset;
         return ERROR_SUCCESS;
     }
+    if (request->BodyMode == INET_BODY_HTTP2) {
+        DWORD error = InetH2Available(request, wait, available, ReceiveTimeout(request));
+        if (error)
+            return Cancelled(request, error);
+        if (request->BodyDone && request->Conn)
+            FinishConnection(request);
+        return ERROR_SUCCESS;
+    }
     while (!request->BodyDone) {
         INET_CONN *conn = request->Conn;
         if (!conn)
@@ -708,6 +744,8 @@ static DWORD Consume(INET_OBJECT *request, BYTE *buffer, DWORD size)
         request->MemoryOffset += count;
         return count;
     }
+    if (request->BodyMode == INET_BODY_HTTP2)
+        return InetH2Consume(request, buffer, size);
     INET_CONN *conn = request->Conn;
     DWORD count = InetConnBuffered(conn);
     if (count > size)
@@ -1315,6 +1353,8 @@ DWORD InetPrepareSend(INET_OBJECT *request, LPCWSTR headers, DWORD headers_lengt
     request->Redirects = 0;
     request->AuthTried = request->ProxyAuthTried = FALSE;
     request->Written = 0;
+    request->ProtocolUsed = 0;
+    request->H2StreamId = 0;
     DropConnection(request);
     ResetResponse(request);
     request->State = INET_OPENED;
@@ -1365,6 +1405,13 @@ DWORD InetEndRequest(INET_OBJECT *request)
 {
     if (request->State != INET_SENDING || !request->SendEx || !request->Conn)
         return ERROR_INTERNET_INCORRECT_HANDLE_STATE;
+    if (request->Conn->Http2) {
+        DWORD error = InetH2WriteData(request, nullptr, 0, TRUE, SendTimeout(request));
+        if (error) {
+            request->SendEx = FALSE;
+            return Cancelled(request, error);
+        }
+    }
     DWORD error = ReceiveResponse(request);
     request->SendEx = FALSE;
     return error;
@@ -1375,7 +1422,9 @@ DWORD InetWrite(INET_OBJECT *request, const void *buffer, DWORD size, DWORD *wri
     *written = 0;
     if (request->State != INET_SENDING || !request->SendEx || !request->Conn)
         return ERROR_INTERNET_INCORRECT_HANDLE_STATE;
-    DWORD error = InetConnSend(request->Conn, buffer, size, INET_TIMEOUT(request, INTERNET_OPTION_DATA_SEND_TIMEOUT));
+    DWORD timeout = INET_TIMEOUT(request, INTERNET_OPTION_DATA_SEND_TIMEOUT);
+    DWORD error = request->Conn->Http2 ? InetH2WriteData(request, buffer, size, FALSE, timeout)
+                                       : InetConnSend(request->Conn, buffer, size, timeout);
     if (error)
         return Cancelled(request, error);
     request->Written += size;

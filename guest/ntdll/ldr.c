@@ -1074,21 +1074,55 @@ static NTSTATUS snap_descriptor(PLDR_DATA_TABLE_ENTRY module, IMAGE_IMPORT_DESCR
     return first_failure;
 }
 
+/* A suspended process may have a new import table in committed memory following its image (for example Detours).
+ * Other image directories retain their image bounds; this table must be readable and terminated within its size. */
+static BOOLEAN readable_import_table(PVOID base, ULONG rva, ULONG size)
+{
+    ULONG_PTR start = (ULONG_PTR)base + rva, end = start + size;
+    if (start < (ULONG_PTR)base || end < start)
+        return FALSE;
+    while (start < end) {
+        MEMORY_BASIC_INFORMATION info;
+        if (NtQueryVirtualMemory(NtCurrentProcess(), (PVOID)start, MemoryBasicInformation, &info, sizeof(info), nullptr) < 0 ||
+            info.State != MEM_COMMIT || (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+            !(info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                              PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            return FALSE;
+        ULONG_PTR next = (ULONG_PTR)info.BaseAddress + info.RegionSize;
+        if (next <= start)
+            return FALSE;
+        start = next;
+    }
+    return TRUE;
+}
+
 static NTSTATUS snap_imports(PLDR_DATA_TABLE_ENTRY module, LOAD_CONTEXT *ctx)
 {
     if (skips_native_code(module))
         return STATUS_SUCCESS;
-    ULONG size;
-    IMAGE_IMPORT_DESCRIPTOR *desc = LdrpImageDirectory(module->DllBase, IMAGE_DIRECTORY_ENTRY_IMPORT, &size);
+    ULONG size = 0;
+    IMAGE_IMPORT_DESCRIPTOR *desc = RtlImageDirectoryEntryToData(module->DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &size);
     if (!desc)
         return STATUS_SUCCESS;
+    ULONG_PTR offset = (PUCHAR)desc - (PUCHAR)module->DllBase;
+    PIMAGE_NT_HEADERS nt = LdrpNtHeaders(module->DllBase);
+    ULONG image_size = nt ? nt->OptionalHeader.SizeOfImage : 0;
+    if (offset > 0xffffffffu || size < sizeof(*desc) ||
+        !image_size || (offset < image_size && size > image_size - offset) ||
+        !readable_import_table(module->DllBase, (ULONG)offset, size))
+        return STATUS_INVALID_IMAGE_FORMAT;
+    ULONG descriptors = size / sizeof(*desc), count = 0;
+    while (count < descriptors && desc[count].Name)
+        count++;
+    if (count == descriptors)
+        return STATUS_INVALID_IMAGE_FORMAT;
     /*
      * each page of thunks is opened and given its protection back. an image without an iat directory would else
      * get one protection over all of it, which leaves its writable data read only.
      */
     NTSTATUS first_failure = STATUS_SUCCESS;
-    for (; desc->Name; desc++) {
-        NTSTATUS result = snap_descriptor(module, desc, ctx);
+    for (ULONG i = 0; i < count; i++) {
+        NTSTATUS result = snap_descriptor(module, &desc[i], ctx);
         if (!NT_SUCCESS(result)) {
             first_failure = NT_SUCCESS(first_failure) ? result : first_failure;
             /* a library that cannot be loaded is not asked about its names, the rest still say what they lack. */

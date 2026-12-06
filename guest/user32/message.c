@@ -330,7 +330,14 @@ static LRESULT dispatch(const MSG *msg)
     }
     /* timer procedures run directly in the receiving thread. */
     if ((msg->message == WM_TIMER || msg->message == WM_SYSTIMER) && msg->lParam) {
-        ((TIMERPROC)msg->lParam)(msg->hwnd, msg->message, msg->wParam, GetTickCount());
+        if (msg->message == WM_TIMER && !NtUserValidateTimerCallback(msg->lParam))
+            return 0;
+        BOOL suppress = TRUE;
+        GetUserObjectInformationW(GetCurrentProcess(), 7, &suppress, sizeof(suppress), nullptr);
+        __try {
+            ((TIMERPROC)msg->lParam)(msg->hwnd, msg->message, msg->wParam, GetTickCount());
+        } __except (suppress ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        }
         return 0;
     }
     if (!msg->hwnd)

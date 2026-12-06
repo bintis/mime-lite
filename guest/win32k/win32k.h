@@ -537,6 +537,7 @@ void UserDereference(USER_OBJECT *object);
 
 typedef struct W32PROCESS {
     UCHAR MouseInPointer;
+    BOOLEAN TimerExceptionsEnabled; /* inverse of UOI_TIMERPROC_EXCEPTION_SUPPRESSION; default suppressed. */
     DWORD ClipboardSequence;
     PEPROCESS Process;
     HANDLE Pid;

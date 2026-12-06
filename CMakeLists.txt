@@ -764,6 +764,7 @@ list(APPEND MIME_EXTRA_DLLS msdelta:0x7FEB3000000 qwave:0x7FEB2000000 wintypes:0
 
 list(APPEND MIME_EXTRA_DLLS iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000 windows.system.diagnostics:0x7FEA60000000 actxprxy:0x7FEA30000000)
 list(APPEND MIME_EXTRA_DLLS wersvc:0x7FEA20000000)
+list(APPEND MIME_EXTRA_DLLS vaultsvc:0x7FEA30000000)
 list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000 windows.web.diagnostics:0x7FEA40000000)
 
 list(APPEND MIME_EXTRA_DLLS windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000
@@ -834,6 +835,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_bcrypt ${arch}-lib-crypto)
     set(objects_combase ${arch}-lib-crypto:guest/lib/crypto/hash.c)
     set(includes_combase guest/lib)
+    set(libs_crypt32 ${MIME_LIB_${arch}}/rpcrt4.lib)
     set(objects_crypt32 ${arch}-lib-crypto ${arch}-lib-compound ${arch}-lib-cabinet)
     set(objects_secur32 ${arch}-lib-crypto)
     set(objects_advapi32 ${arch}-lib-crypto:guest/lib/crypto/hash.c ${arch}-lib-crypto:guest/lib/crypto/stream.c
@@ -940,7 +942,11 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
     list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib ${MIME_LIB_${arch}}/crypt32.lib)
     list(APPEND libs_certenroll ${MIME_LIB_${arch}}/crypt32.lib)
-    list(APPEND libs_vaultcli ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/crypt32.lib)
+    list(APPEND libs_vaultcli ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib)
+    set(objects_vaultsvc ${arch}-lib-crypto:guest/lib/crypto/aes.c ${arch}-lib-crypto:guest/lib/crypto/hash.c
+        ${arch}-lib-crypto:guest/lib/crypto/modes.c)
+    set(includes_vaultsvc guest/lib)
+    set(libs_vaultsvc ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/crypt32.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
@@ -1027,10 +1033,18 @@ set(services_arch ${MIME_GUEST_ARCH})
 mime_objects(${services_arch}-services ${services_arch} SOURCES ${services_sources} INCLUDES guest/services guest/lib)
 mime_link(${MIME_OUT_${services_arch}}/services.exe ${services_arch}
     OBJECTS ${services_arch}-services ${services_arch}-chkstk ${services_arch}-lib-crypto:guest/lib/crypto/hash.c
+        ${services_arch}-lib-crypto:guest/lib/crypto/hmac.c ${services_arch}-lib-crypto:guest/lib/crypto/aes.c
+        ${services_arch}-lib-crypto:guest/lib/crypto/modes.c ${services_arch}-lib-crypto:guest/lib/crypto/kdf.c
     LIBS ${MIME_LIB_${services_arch}}/ntdll.lib ${MIME_LIB_${services_arch}}/kernel32.lib
-        ${MIME_LIB_${services_arch}}/advapi32.lib
+        ${MIME_LIB_${services_arch}}/advapi32.lib ${MIME_LIB_${services_arch}}/rpcrt4.lib
     FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6A8000000 /highentropyva /dynamicbase /stack:0x100000,0x4000
     RESOURCE services.exe ROM ${MIME_ROM_${services_arch}}/services.exe GROUPS guest)
+
+mime_objects(${MIME_GUEST_ARCH}-lsass ${MIME_GUEST_ARCH} SOURCES guest/lsass/main.c)
+mime_link(${MIME_OUT_${MIME_GUEST_ARCH}}/lsass.exe ${MIME_GUEST_ARCH} OBJECTS ${MIME_GUEST_ARCH}-lsass ${MIME_GUEST_ARCH}-chkstk
+    LIBS ${MIME_LIB_${MIME_GUEST_ARCH}}/ntdll.lib ${MIME_LIB_${MIME_GUEST_ARCH}}/kernel32.lib ${MIME_LIB_${MIME_GUEST_ARCH}}/advapi32.lib
+    FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6A7000000 /highentropyva /dynamicbase /stack:0x100000,0x4000
+    RESOURCE lsass.exe ROM ${MIME_ROM_${MIME_GUEST_ARCH}}/lsass.exe GROUPS guest)
 
 mime_glob(svchost_sources guest/svchost/*.c)
 foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
@@ -1376,7 +1390,7 @@ set(MIME_X86_DLLS
     shlwapi:0x71900000:all_five shell32:0x71780000:shell32_imports winmm:0x71680000:all_five version:0x71600000:all_five
     advapi32:0x71400000:all_five sechost:0x71380000:base ws2_32:0x71280000:all_five uxtheme:0x71180000:all_five
     netapi32:0x71100000:all_five wtsapi32:0x71080000:all_five secur32:0x70f00000:secur32_imports
-    crypt32:0x70d00000:all_five userenv:0x70c80000:all_five ole32:0x70b00000:ole32_imports oleaut32:0x70880000:oleaut32_imports
+    crypt32:0x70d00000:crypt32_imports userenv:0x70c80000:all_five ole32:0x70b00000:ole32_imports oleaut32:0x70880000:oleaut32_imports
     rpcrt4:0x70780000:rpcrt4_imports imm32:0x70700000:all_five comctl32:0x70580000:comctl comdlg32:0x70480000:dialog_imports
     msi:0x70280000:msi_imports mpr:0x70200000:base wintrust:0x70080000:crypt odbc32:0x70000000:user
     gdiplus:0x6fd00000:gdiplus_imports d2d1:0x6f800000:d2d1_imports msvbvm60:0x6f680000:msvbvm60_imports wininet:0x6f580000:wininet_imports urlmon:0x6f480000:urlmon_imports msimg32:0x6f400000:gdi
@@ -1445,6 +1459,7 @@ set(objects_zipfldr x86-lib-png:guest/lib/png/inflate.c x86-div)
 set(avifil32_imports ntdll kernel32 user32 gdi32 win32u ole32 msacm32)
 set(objects_avifil32 x86-div)
 set(includes_zipfldr guest/lib)
+set(crypt32_imports ntdll kernel32 user32 gdi32 win32u rpcrt4 msvcrt)
 set(rpcrt4_imports ntdll kernel32 user32 gdi32 win32u msvcrt)
 set(ole32_imports ntdll kernel32 user32 gdi32 win32u rpcrt4 msvcrt)
 set(oleaut32_imports ntdll kernel32 user32 gdi32 win32u ole32 rpcrt4 msvcrt)
@@ -1574,7 +1589,7 @@ set(json_imports ntdll kernel32 user32 gdi32 win32u combase ucrtbase)
 set(http_native_imports ntdll kernel32 user32 gdi32 win32u combase wininet crypt32)
 set(certenroll_native_imports ntdll kernel32 user32 gdi32 win32u combase crypt32)
 list(APPEND MIME_X86_DLLS iertutil:0x1A000000:iertutil_native_imports windows.web:0x1A400000:json_imports windows.web.http:0x1A800000:http_native_imports certenroll:0x1AC00000:certenroll_native_imports windows.system.diagnostics:0x1BC00000:uri_imports actxprxy:0x1B400000:proxy_imports)
-set(vaultcli_imports ${iertutil_native_imports} crypt32)
+set(vaultcli_imports ${iertutil_native_imports} rpcrt4 msvcrt)
 set(web_diagnostics_imports ntdll kernel32 user32 gdi32 win32u combase advapi32 tdh ole32 rpcrt4)
 list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports windows.web.diagnostics:0x1C400000:web_diagnostics_imports)
 foreach(runtime iertutil windows.web windows.web.http certenroll windows.system.diagnostics vaultcli windows.web.diagnostics)

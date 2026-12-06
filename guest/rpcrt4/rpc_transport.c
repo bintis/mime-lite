@@ -77,6 +77,23 @@ static RPC_STATUS map_io_error(RPC_STREAM *stream, DWORD error)
     }
 }
 
+/* Authority endpoints use the connected pipe's kernel-owned process identity. */
+static BOOL authority_endpoint(const BINDING *b)
+{
+    return !_wcsicmp(b->Protseq, L"ncalrpc") &&
+           (!_wcsicmp(b->Endpoint, L"Vault") || !_wcsicmp(b->Endpoint, L"protected_storage"));
+}
+
+static BOOL authority_server(HANDLE pipe, const BINDING *b)
+{
+    IO_STATUS_BLOCK io = {};
+    ULONG authority = 0;
+    static const char attribute[] = "MimeAuthorityId";
+    NTSTATUS status = NtFsControlFile(pipe, nullptr, nullptr, nullptr, &io, 0x00110030,
+                                      (void *)attribute, sizeof(attribute), &authority, sizeof(authority));
+    return status >= 0 && authority == (!_wcsicmp(b->Endpoint, L"Vault") ? 2u : 1u);
+}
+
 RPC_STATUS RpcpStreamConnect(const BINDING *b, RPC_STREAM *stream)
 {
     memset(stream, 0, sizeof(*stream));
@@ -89,7 +106,7 @@ RPC_STATUS RpcpStreamConnect(const BINDING *b, RPC_STREAM *stream)
         return status;
     HANDLE pipe = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 20; attempt++) {
-        pipe = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+        pipe = CreateFileW(name, authority_endpoint(b) ? 0x12019b : GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, nullptr);
         if (pipe != INVALID_HANDLE_VALUE)
             break;
@@ -109,6 +126,10 @@ RPC_STATUS RpcpStreamConnect(const BINDING *b, RPC_STREAM *stream)
     }
     if (pipe == INVALID_HANDLE_VALUE)
         return RPC_S_SERVER_TOO_BUSY;
+    if (authority_endpoint(b) && !authority_server(pipe, b)) {
+        CloseHandle(pipe);
+        return RPC_S_ACCESS_DENIED;
+    }
     DWORD mode = PIPE_READMODE_MESSAGE;
     SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
     stream->Handle = pipe;

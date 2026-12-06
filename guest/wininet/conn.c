@@ -169,6 +169,7 @@ void InetConnClose(INET_OBJECT *notify, INET_CONN *conn)
         return;
     if (notify)
         InetNotify(notify, INTERNET_STATUS_CLOSING_CONNECTION, nullptr, 0);
+    InetH2Close(conn);
     InetTlsClose(conn);
     closesocket(conn->Socket);
     if (notify)
@@ -181,13 +182,15 @@ void InetConnClose(INET_OBJECT *notify, INET_CONN *conn)
 /* the pool. */
 
 static BOOL SameKey(INET_CONN *conn, LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR proxy,
-                    INTERNET_PORT proxy_port)
+                    INTERNET_PORT proxy_port, BOOL allow_http2)
 {
     return conn->Port == port && conn->Secure == secure && conn->ProxyPort == proxy_port &&
-           !lstrcmpiW(conn->Host, host) && !lstrcmpiW(conn->Proxy, proxy ? proxy : L"");
+           conn->Http2Allowed == allow_http2 && !lstrcmpiW(conn->Host, host) &&
+           !lstrcmpiW(conn->Proxy, proxy ? proxy : L"");
 }
 
-INET_CONN *InetPoolTake(LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR proxy, INTERNET_PORT proxy_port)
+INET_CONN *InetPoolTake(LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR proxy, INTERNET_PORT proxy_port,
+                        BOOL allow_http2)
 {
     INET_CONN *found = nullptr, *stale = nullptr;
     DWORD now = GetTickCount();
@@ -201,7 +204,7 @@ INET_CONN *InetPoolTake(LPCWSTR host, INTERNET_PORT port, BOOL secure, LPCWSTR p
             stale = conn;
             continue;
         }
-        if (!found && SameKey(conn, host, port, secure, proxy, proxy_port)) {
+        if (!found && SameKey(conn, host, port, secure, proxy, proxy_port, allow_http2)) {
             *link = conn->Next;
             IdleCount--;
             found = conn;

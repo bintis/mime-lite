@@ -372,6 +372,7 @@ HINTERNET InetOpenRequest(INET_OBJECT *parent, LPCWSTR verb, LPCWSTR object, LPC
     if (!request)
         return nullptr;
     request->Flags = flags | (InetSession(parent)->Flags & INTERNET_FLAG_ASYNC);
+    request->HttpProtocols = InetSession(parent)->HttpProtocols;
     request->Context = context;
     request->Secure = (flags & INTERNET_FLAG_SECURE) != 0;
     request->HostPort = parent->Port ? parent->Port
@@ -824,6 +825,10 @@ DECLSPEC_EXPORT BOOL WINAPI InternetQueryOptionW(HINTERNET handle, DWORD option,
                                                                    : object->ProxyPassword;
         ok = object->Type == INTERNET_HANDLE_TYPE_INTERNET ? InetFail(ERROR_INTERNET_INCORRECT_HANDLE_TYPE)
                                                            : QueryString(value ? value : L"", buffer, length);
+    } else if (option == INTERNET_OPTION_ENABLE_HTTP_PROTOCOL) {
+        ok = object->Type == INTERNET_HANDLE_TYPE_INTERNET || IsRequest(object)
+                 ? QueryDword(object->HttpProtocols, buffer, length)
+                 : InetFail(ERROR_INTERNET_INCORRECT_HANDLE_TYPE);
     } else if (!IsRequest(object)) {
         ok = InetFail(option == INTERNET_OPTION_URL || option == INTERNET_OPTION_REQUEST_FLAGS ||
                               option == INTERNET_OPTION_SECURITY_FLAGS ||
@@ -831,9 +836,12 @@ DECLSPEC_EXPORT BOOL WINAPI InternetQueryOptionW(HINTERNET handle, DWORD option,
                               option == INTERNET_OPTION_SECURITY_CERTIFICATE ||
                               option == INTERNET_OPTION_SECURITY_KEY_BITNESS ||
                               option == INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT ||
+                              option == INTERNET_OPTION_HTTP_PROTOCOL_USED ||
                               option == INTERNET_OPTION_DATAFILE_NAME || option == INTERNET_OPTION_KEEP_CONNECTION
                           ? ERROR_INTERNET_INCORRECT_HANDLE_TYPE
                           : ERROR_INTERNET_INVALID_OPTION);
+    } else if (option == INTERNET_OPTION_HTTP_PROTOCOL_USED) {
+        ok = QueryDword(object->ProtocolUsed, buffer, length);
     } else if (option == INTERNET_OPTION_URL) {
         PWSTR url = InetRequestUrl(object);
         ok = url ? QueryString(url, buffer, length) : InetFail(ERROR_NOT_ENOUGH_MEMORY);
@@ -917,7 +925,7 @@ DECLSPEC_EXPORT BOOL WINAPI InternetSetOptionW(HINTERNET handle, DWORD option, L
                     option == INTERNET_OPTION_MAX_CONNS_PER_SERVER ||
                     option == INTERNET_OPTION_MAX_CONNS_PER_1_0_SERVER || option == INTERNET_OPTION_SECURITY_FLAGS ||
                     option == INTERNET_OPTION_READ_BUFFER_SIZE || option == INTERNET_OPTION_WRITE_BUFFER_SIZE ||
-                    option == INTERNET_OPTION_HTTP_DECODING;
+                    option == INTERNET_OPTION_HTTP_DECODING || option == INTERNET_OPTION_ENABLE_HTTP_PROTOCOL;
     if (is_dword && (!buffer || length < sizeof(DWORD))) {
         ok = InetFail(buffer ? ERROR_INTERNET_BAD_OPTION_LENGTH : ERROR_INVALID_PARAMETER);
     } else if (option >= INET_TIMEOUT_FIRST && option <= INET_TIMEOUT_LAST) {
@@ -951,8 +959,14 @@ DECLSPEC_EXPORT BOOL WINAPI InternetSetOptionW(HINTERNET handle, DWORD option, L
                option == INTERNET_OPTION_SECURITY_CERTIFICATE_STRUCT ||
                option == INTERNET_OPTION_SECURITY_CERTIFICATE || option == INTERNET_OPTION_SECURITY_KEY_BITNESS ||
                option == INTERNET_OPTION_PARENT_HANDLE || option == INTERNET_OPTION_REQUEST_FLAGS ||
-               option == INTERNET_OPTION_EXTENDED_ERROR || option == INTERNET_OPTION_DATAFILE_NAME) {
+               option == INTERNET_OPTION_EXTENDED_ERROR || option == INTERNET_OPTION_DATAFILE_NAME ||
+               option == INTERNET_OPTION_HTTP_PROTOCOL_USED) {
         ok = InetFail(ERROR_INTERNET_OPTION_NOT_SETTABLE);
+    } else if (option == INTERNET_OPTION_ENABLE_HTTP_PROTOCOL) {
+        if (!object || (object->Type != INTERNET_HANDLE_TYPE_INTERNET && !IsRequest(object)))
+            ok = InetFail(ERROR_INTERNET_INCORRECT_HANDLE_TYPE);
+        else
+            object->HttpProtocols = *(DWORD *)buffer & HTTP_PROTOCOL_FLAG_HTTP2;
     } else if (option == INTERNET_OPTION_HTTP_VERSION) {
         if (!buffer || length < sizeof(HTTP_VERSION_INFO))
             ok = InetFail(ERROR_INTERNET_BAD_OPTION_LENGTH);

@@ -33,6 +33,38 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static Shadow g_shadows[MAX_SHADOWS];
 static Window g_windows[MAX_WINDOWS];
 
+/* Reap only our helpers, off the window-destruction path. The queue is bounded; shutdown drains it. */
+static pthread_cond_t g_reap_cond = PTHREAD_COND_INITIALIZER;
+static pthread_t g_reaper;
+static bool g_reaper_started, g_stopping;
+static pid_t g_reap[MAX_SHADOWS];
+static unsigned g_reap_head, g_reap_count;
+
+static void reap_child(pid_t pid)
+{
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+}
+
+static void *reaper_main(void *unused)
+{
+    pthread_mutex_lock(&g_lock);
+    for (;;) {
+        while (!g_reap_count && !g_stopping)
+            pthread_cond_wait(&g_reap_cond, &g_lock);
+        if (!g_reap_count && g_stopping)
+            break;
+        pid_t pid = g_reap[g_reap_head];
+        g_reap_head = (g_reap_head + 1) % MAX_SHADOWS;
+        g_reap_count--;
+        pthread_mutex_unlock(&g_lock);
+        reap_child(pid);
+        pthread_mutex_lock(&g_lock);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return nullptr;
+}
+
+
 int mime_ui_presence_helper(int argc, char **argv)
 {
     if (!getenv(PRESENCE_VARIABLE) || argc < 1)
@@ -64,6 +96,8 @@ static bool system_image(const uint16_t *image, uint32_t chars)
  */
 static void start_shadow(Shadow *s, const uint16_t *image, uint32_t chars)
 {
+    if (!g_reaper_started && !g_stopping)
+        g_reaper_started = pthread_create(&g_reaper, nullptr, reaper_main, nullptr) == 0;
     char path[1536];
     mime_utf16_to_utf8(path, sizeof(path), image, chars);
     s->host = -1;
@@ -93,9 +127,17 @@ static void start_shadow(Shadow *s, const uint16_t *image, uint32_t chars)
 static void stop_shadow(Shadow *s)
 {
     if (s->host > 0) {
-        close(s->fd);
+        /* Terminate immediately; retaining the exact child PID prevents reaping another subsystem's process. */
         kill(s->host, SIGKILL);
-        while (waitpid(s->host, nullptr, 0) < 0 && errno == EINTR) {}
+        close(s->fd);
+        if (g_reaper_started && g_reap_count < MAX_SHADOWS) {
+            g_reap[(g_reap_head + g_reap_count) % MAX_SHADOWS] = s->host;
+            g_reap_count++;
+            pthread_cond_signal(&g_reap_cond);
+        } else {
+            /* Thread creation failure or backpressure cannot leak a child. */
+            reap_child(s->host);
+        }
     }
     s->used = false;
 }
@@ -122,6 +164,10 @@ void mime_presence_window(uint32_t id, uint32_t pid, const uint16_t *image, uint
     if (!pid || !chars || chars > 512 || system_image(image, chars))
         return;
     pthread_mutex_lock(&g_lock);
+    if (g_stopping) {
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
     Window *w = nullptr, *free_window = nullptr;
     for (int i = 0; i < MAX_WINDOWS && !w; i++) {
         if (g_windows[i].used && g_windows[i].id == id)
@@ -166,4 +212,20 @@ void mime_presence_process_gone(uint32_t pid)
         if (g_windows[i].used && g_windows[i].pid == pid)
             forget_window(&g_windows[i]);
     pthread_mutex_unlock(&g_lock);
+}
+
+/* No helper or zombie survives orderly VM shutdown, including processes still owning windows. */
+void mime_presence_shutdown(void)
+{
+    pthread_mutex_lock(&g_lock);
+    g_stopping = true;
+    for (unsigned i = 0; i < MAX_SHADOWS; i++)
+        if (g_shadows[i].used)
+            stop_shadow(&g_shadows[i]);
+    memset(g_windows, 0, sizeof(g_windows));
+    bool join = g_reaper_started;
+    pthread_cond_signal(&g_reap_cond);
+    pthread_mutex_unlock(&g_lock);
+    if (join)
+        pthread_join(g_reaper, nullptr);
 }
