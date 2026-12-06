@@ -139,6 +139,7 @@ CASES = {
     "batch8a-compat": ["kernel32", "user32", "gdi32", "gdiplus", "ws2_32"],
     "winhttp-tls-protocols": ["kernel32", "ws2_32", "winhttp"],
     "wsarecvmsg": ["kernel32", "ws2_32"],
+    "net-epoll-stall-contract": ["kernel32", "ws2_32"],
     "batch4-kernel": ["kernel32", "ntdll", "user32"],
     "batch7a-pages": ["kernel32"],
     "batch7b-abi": ["kernel32", "ntdll", "ws2_32"],

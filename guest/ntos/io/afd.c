@@ -134,6 +134,7 @@ typedef struct AFD_SOCKET {
     BOOLEAN Closed;
     BOOLEAN Bound;
     BOOLEAN NonBlocking;
+    BOOLEAN UdpConnReset;
     BOOLEAN ShutRead;
     BOOLEAN ShutWrite;
     BOOLEAN Hup;    /* the peer ended the stream */
@@ -686,6 +687,9 @@ static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
         if (e == WSAEMSGSIZE && !stream && !want_control) {
             got = chunk;
             status = STATUS_BUFFER_OVERFLOW;
+        } else if (!stream && !s->UdpConnReset && e == 10054) {
+            /* SIO_UDP_CONNRESET disabled: swallow ICMP port unreachable and keep reading. */
+            continue;
         } else if (e) {
             if (stream && !s->Broken) {
                 s->Broken = TRUE;
@@ -1402,13 +1406,14 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
         r->Total = c.Length;
     }
     lock();
+    BOOLEAN dgram_disconnect = s->Type == SOCK_DGRAM && c.Address.Family == 0;
     if (!s->Host || s->Closed)
         status = MimeAfdStatus(WSAENOTSOCK);
-    else
+    else if (!dgram_disconnect)
         status = check_address(&c.Address, s);
     if (!NT_SUCCESS(status))
         ;
-    else if (s->State == MIME_AFD_STATE_CONNECTED)
+    else if (s->State == MIME_AFD_STATE_CONNECTED && s->Type != SOCK_DGRAM)
         status = MimeAfdStatus(WSAEISCONN);
     else if (s->State == MIME_AFD_STATE_CONNECTING)
         status = MimeAfdStatus((c.AfdFlags & MIME_AFD_OVERLAPPED) ? WSAEINVAL : WSAEALREADY);
@@ -1423,6 +1428,15 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
     if (e && e != WSAEWOULDBLOCK) {
         unlock();
         return immediate(r, MimeAfdStatus(e), 0);
+    }
+    if (dgram_disconnect) {
+        s->State = MIME_AFD_STATE_OPEN;
+        s->ConnectTime = 0;
+        s->ConnectFailed = FALSE;
+        s->ConnectReport = FALSE;
+        service(s);
+        unlock();
+        return immediate(r, STATUS_SUCCESS, 0);
     }
     s->Bound = TRUE;
     s->ConnectFailed = FALSE;
@@ -1623,7 +1637,7 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
         for (ULONG i = 0; i < head.Count; i++) {
             ULONG asked = p->Entries[i].Events;
             AFD_SOCKET *s = files[i] ? files[i]->FsContext : nullptr;
-            hp[i].events = 0;
+            hp[i].events = s && !s->Closed ? (uint16_t)wants(s) : 0;
             if (asked & (MIME_AFD_POLL_READ | MIME_AFD_POLL_HUP | MIME_AFD_POLL_ERROR))
                 hp[i].events |= MIME_NET_READ;
             if ((asked & MIME_AFD_POLL_WRITE) || ((asked & (MIME_AFD_POLL_EXCEPT | MIME_AFD_POLL_ERROR)) && s &&
@@ -1914,6 +1928,12 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
             else if (o->Set)
                 s->NonBlocking = o->Value != 0;
             value = s->NonBlocking;
+        } else if (o->Option == MIME_AFD_OPTION_UDP_CONNRESET) {
+            if (s->Type != SOCK_DGRAM)
+                e = WSAEINVAL;
+            else if (o->Set)
+                s->UdpConnReset = o->Value != 0;
+            value = s->UdpConnReset;
         } else if (o->Option == MIME_NET_OPT_ERROR && !o->Set && s->SoError) {
             value = (ULONG)s->SoError;
             s->SoError = 0;
@@ -1964,7 +1984,6 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
         for (int i = 0; i < 10; i++)
             ev.Errors[i] = (s->Recorded & (1u << i)) ? s->Errors[i] : 0;
         s->Recorded = 0;
-        unlock();
         if (in_len >= sizeof(ULONG64) && *(ULONG64 *)in) {
             PKEVENT event;
             if (NT_SUCCESS(ObReferenceHandle((HANDLE)(ULONG_PTR) * (ULONG64 *)in, ExEventType, UserMode,
@@ -1973,6 +1992,7 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
                 ObDereferenceObject(event);
             }
         }
+        unlock();
         status = KiCopyToUser(output, &ev, sizeof(ev));
         *information = sizeof(ev);
         return status;
@@ -2163,6 +2183,7 @@ static NTSTATUS NTAPI afd_create(PDEVICE_OBJECT device, PIRP irp)
     InitializeListHead(&s->Senders);
     InitializeListHead(&s->Connects);
     InitializeListHead(&s->Accepters);
+    s->UdpConnReset = TRUE;
     s->Enabled = FD_ALL;
     s->ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
     lock();

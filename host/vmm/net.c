@@ -62,6 +62,9 @@ typedef struct NetSocket {
     bool queued; /* in the ring. */
     bool remote;  /* connected, or connecting, to another host than this one. */
     bool severed; /* a remote connection aborted when the machine went offline. */
+#ifndef __APPLE__
+    uint16_t armed; /* MIME_NET_READ | MIME_NET_WRITE currently armed on Linux epoll. */
+#endif
     uint64_t polled; /* the poll that listed it first, and where. */
     uint32_t polled_at;
     uint8_t recv_info; /* the MIME_NET_OPT_RECV_* asked, a bit each from the first. */
@@ -285,13 +288,14 @@ static uint32_t socket_id(const NetSocket *s)
     return (s->gen << 12) | (uint32_t)(s - g_sockets);
 }
 
-static void push_ring(uint32_t id)
+static bool push_ring(uint32_t id)
 {
     uint32_t next = (g_ring_head + 1) % NET_RING;
     if (next == g_ring_tail)
-        return;
+        return false;
     g_ring[g_ring_head] = id;
     g_ring_head = next;
+    return true;
 }
 
 static void *watch_thread(void *arg)
@@ -329,10 +333,15 @@ static void *watch_thread(void *arg)
             }
             NetSocket *s = lookup(events[i].data.u64);
 #endif
-            if (s && !s->queued) {
-                s->queued = true;
-                push_ring(socket_id(s));
-                raise = true;
+            if (s) {
+#ifndef __APPLE__
+                s->armed = 0;
+#endif
+                if (!s->queued) {
+                    if (push_ring(socket_id(s)))
+                        s->queued = true;
+                    raise = true;
+                }
             }
         }
         pthread_mutex_unlock(&g_lock);
@@ -403,6 +412,9 @@ static NetSocket *add_socket(int fd, bool stream)
         s->queued = false;
         s->remote = false;
         s->severed = false;
+#ifndef __APPLE__
+        s->armed = 0;
+#endif
         s->recv_info = 0;
         return s;
     }
@@ -441,6 +453,9 @@ static void close_socket(NetSocket *s)
     close(s->fd);
     s->fd = -1;
     s->queued = false;
+#ifndef __APPLE__
+    s->armed = 0;
+#endif
 }
 
 /* ------------------------------------------------------------ operations. */
@@ -774,6 +789,7 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
         *error = 10053;
         return MIME_NET_ERROR;
     }
+    int peek_err = 0;
     if (revents & POLLIN) {
         if (!s->stream || s->listening) {
             r |= MIME_NET_READ;
@@ -788,8 +804,11 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
                     r |= MIME_NET_READ;
                 else if (got == 0)
                     r |= MIME_NET_HUP;
-                else if (errno != EWOULDBLOCK && errno != EINTR)
+                else if (errno != EWOULDBLOCK && errno != EINTR) {
+                    /* Linux recv(MSG_PEEK) clears sk_err when returning it; keep errno for SO_ERROR below. */
+                    peek_err = errno;
                     revents |= POLLERR;
+                }
             }
         }
     }
@@ -798,7 +817,11 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
     if (revents & (POLLERR | POLLHUP)) {
         int e = 0;
         socklen_t el = sizeof(e);
-        if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) == 0 && e) {
+        if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) != 0)
+            e = 0;
+        if (!e)
+            e = peek_err;
+        if (e) {
             r |= MIME_NET_ERROR;
             *error = wsa_error(e);
         } else if ((revents & POLLHUP) && s->stream && !s->listening && !(r & MIME_NET_READ)) {
@@ -847,12 +870,21 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
 #ifdef __APPLE__
     struct kevent changes[2 * NET_MAX_POLL];
     int nchanges = 0;
+#else
+    uint16_t arm_events[NET_MAX_POLL];
+    if (arm && count)
+        memset(arm_events, 0, count * sizeof(arm_events[0]));
 #endif
     for (uint64_t i = 0; i < count; i++) {
         MimeNetPoll *e = &entries[i];
-        int32_t error = 0;
-        e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
-        e->error = error;
+        if (socks[i] && socks[i]->polled_at != i) {
+            e->revents = entries[socks[i]->polled_at].revents;
+            e->error = entries[socks[i]->polled_at].error;
+        } else {
+            int32_t error = 0;
+            e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
+            e->error = error;
+        }
         bool read_done = e->revents & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
         bool write_done = e->revents & (MIME_NET_WRITE | MIME_NET_ERROR | MIME_NET_INVALID);
         if (((e->events & MIME_NET_READ) && read_done) || ((e->events & MIME_NET_WRITE) && write_done))
@@ -867,20 +899,33 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         if (e->events & MIME_NET_WRITE)
             EV_SET(&changes[nchanges++], fds[i].fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, udata);
 #else
-        /* one watch per descriptor: both directions at once, until it fires. */
-        struct epoll_event ev = {.events = EPOLLONESHOT | EPOLLRDHUP, .data.u64 = e->socket};
-        if (e->events & MIME_NET_READ)
-            ev.events |= EPOLLIN;
-        if (e->events & MIME_NET_WRITE)
-            ev.events |= EPOLLOUT;
-        if ((e->events & (MIME_NET_READ | MIME_NET_WRITE)) &&
-            epoll_ctl(g_kq, EPOLL_CTL_MOD, fds[i].fd, &ev) != 0 && errno == ENOENT)
-            epoll_ctl(g_kq, EPOLL_CTL_ADD, fds[i].fd, &ev);
+        arm_events[socks[i]->polled_at] |= (uint16_t)(e->events & (MIME_NET_READ | MIME_NET_WRITE));
 #endif
     }
 #ifdef __APPLE__
     if (nchanges)
         kevent(g_kq, changes, nchanges, nullptr, 0, nullptr);
+#else
+    if (arm) {
+        for (uint64_t i = 0; i < count; i++) {
+            NetSocket *s = socks[i];
+            if (!s || s->polled_at != i || !arm_events[i])
+                continue;
+            /*
+             * Linux epoll has one event mask per descriptor, unlike kqueue's separate read and write filters.
+             * Merge across duplicate poll entries and concurrent waiters until the oneshot fires.
+             */
+            uint16_t want = (uint16_t)(s->armed | arm_events[i]);
+            struct epoll_event ev = {.events = EPOLLONESHOT | EPOLLRDHUP, .data.u64 = socket_id(s)};
+            if (want & MIME_NET_READ)
+                ev.events |= EPOLLIN;
+            if (want & MIME_NET_WRITE)
+                ev.events |= EPOLLOUT;
+            if (epoll_ctl(g_kq, EPOLL_CTL_MOD, s->fd, &ev) == 0 ||
+                (errno == ENOENT && epoll_ctl(g_kq, EPOLL_CTL_ADD, s->fd, &ev) == 0))
+                s->armed = want;
+        }
+    }
 #endif
     *value = ready;
     return MIME_HC_STATUS_OK;
@@ -1312,6 +1357,17 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         socklen_t sl;
         if (!a) {
             status = MIME_HC_STATUS_INVALID;
+        } else if (!s->stream && a->family == 0) {
+            struct sockaddr unspec = {.sa_family = AF_UNSPEC};
+            int r = connect(s->fd, &unspec, sizeof(unspec));
+#ifdef __APPLE__
+            if (r < 0 && errno == EAFNOSUPPORT)
+                r = 0;
+#endif
+            if (r < 0)
+                status = fail_errno(&value);
+            else
+                s->remote = false;
         } else if (!to_host(a, &ss, &sl)) {
             status = fail(&value, 10047);
         } else if (s->severed) {
@@ -1432,8 +1488,8 @@ void mime_net_set_offline(bool offline)
         s->severed = true;
         shutdown(s->fd, SHUT_RDWR);
         if (!s->queued) {
-            s->queued = true;
-            push_ring(socket_id(s));
+            if (push_ring(socket_id(s)))
+                s->queued = true;
             raise = true;
         }
     }

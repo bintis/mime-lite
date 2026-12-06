@@ -548,10 +548,16 @@ int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen)
         return WsFail(error);
     MIME_AFD_CONNECT c;
     memset(&c, 0, sizeof(c));
-    if ((error = to_address(sock, name, namelen, &c.Address)))
-        return fail(sock, error);
-    if (sock->type == SOCK_STREAM && address_is_any(&c.Address))
-        return fail(sock, WSAEADDRNOTAVAIL);
+    if (sock->type == SOCK_DGRAM && name && namelen >= (int)sizeof(SOCKADDR_IN) && name->sa_family == AF_UNSPEC) {
+        c.Address.Family = AF_UNSPEC;
+    } else {
+        if ((error = to_address(sock, name, namelen, &c.Address)))
+            return fail(sock, error);
+        if (sock->type == SOCK_STREAM && address_is_any(&c.Address))
+            return fail(sock, WSAEADDRNOTAVAIL);
+        if (sock->type == SOCK_DGRAM && address_is_any(&c.Address) && ((const SOCKADDR_IN *)&c.Address)->sin_port == 0)
+            memset(&c.Address, 0, sizeof(c.Address));
+    }
     error = MimeAfdError(socket_call(sock, IOCTL_AFD_CONNECT, &c, sizeof(c), nullptr, 0, nullptr));
     return error ? fail(sock, error) : succeed(sock);
 }
@@ -1623,8 +1629,13 @@ static int udp_reset_ioctl(WS_SOCKET *sock, DWORD code, const void *in, DWORD in
     if (sock->type != SOCK_DGRAM)
         return WSAEINVAL;
     /* WSPIoctl consumes just the first byte, even for a BOOL-sized input. */
-    if (code == SIO_UDP_CONNRESET)
-        sock->connreset = *(const BYTE *)in != 0;
+    if (code == SIO_UDP_CONNRESET) {
+        BOOL on = *(const BYTE *)in != 0;
+        int error = host_option(sock, MIME_AFD_OPTION_UDP_CONNRESET, TRUE, on, nullptr);
+        if (error)
+            return error;
+        sock->connreset = on;
+    }
     return 0;
 }
 

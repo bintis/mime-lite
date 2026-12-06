@@ -106,6 +106,7 @@ MIME_STATIC_ASSERT(sizeof(MIME_AFD_TRANSFER) == 64, "afd transfer layout is shar
 #define MIME_AFD_OPT_RECV_FIRST 17
 #define MIME_AFD_OPT_RECV_LAST 24
 #define MIME_AFD_OPTION_NONBLOCKING 0x100 /* the FIONBIO mode, kept by the driver */
+#define MIME_AFD_OPTION_UDP_CONNRESET 0x101 /* the SIO_UDP_CONNRESET mode, kept by the driver */
 
 typedef struct MIME_AFD_OPTION {
     ULONG Option; /* MIME_NET_OPT_* or MIME_AFD_OPTION_* */
