@@ -135,21 +135,34 @@ BOOL tbs_context_valid(TBS_HCONTEXT context)
     return ((const TBS_CONTEXT_STATE *)context)->Magic == CONTEXT_MAGIC;
 }
 
+#define IOCTL_MIME_TPM_PRESENT   0x00222000u
+#define IOCTL_MIME_TPM_SUBMIT    0x00222004u
+#define IOCTL_TPM_GET_DEVICEINFO 0x0022C01Cu
+
+static HANDLE host_tpm_handle(void);
+
 TBS_RESULT WINAPI Tbsi_GetDeviceInfo(UINT32 size, PVOID info)
 {
     if (!info || size < sizeof(TPM_DEVICE_INFO))
         return TBS_E_BAD_PARAMETER;
+    HANDLE hw = host_tpm_handle();
+    if (hw == INVALID_HANDLE_VALUE)
+        return TBS_E_TPM_NOT_FOUND;
     TPM_DEVICE_INFO *device = info;
+    DWORD got = 0;
+    if (DeviceIoControl(hw, IOCTL_TPM_GET_DEVICEINFO, nullptr, 0, device, sizeof(*device), &got, nullptr) &&
+        got >= sizeof(*device) && device->tpmVersion)
+        return TBS_SUCCESS;
     device->structVersion = 1;
     device->tpmVersion = 2; /* TPM_VERSION_20 */
-    device->tpmInterfaceType = 2; /* a firmware tpm of the soc */
+    device->tpmInterfaceType = MIME_TPM_INTERFACE_TYPE;
     device->tpmImpRevision = 0;
     return TBS_SUCCESS;
 }
 
 BOOL WINAPI Tbsi_Is_Tpm_Present(void)
 {
-    return TRUE;
+    return host_tpm_handle() != INVALID_HANDLE_VALUE;
 }
 
 /* the context asks for the kind of tpm there is: version one is for a 1.2 chip and version two names the families. */
@@ -415,9 +428,6 @@ static ULONG tpm_execute(const BYTE *command, UINT32 size, TBS_WRITER *w)
         return TPM_RC_COMMAND_CODE;
     }
 }
-
-#define IOCTL_MIME_TPM_PRESENT 0x00222000u
-#define IOCTL_MIME_TPM_SUBMIT  0x00222004u
 
 static HANDLE host_tpm_handle(void)
 {

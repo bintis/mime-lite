@@ -829,10 +829,53 @@ BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS status)
         KbSetError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* the reference machine is a laptop on the mains with its battery in and charging. */
+    struct {
+        BOOLEAN AcOnLine;
+        BOOLEAN BatteryPresent;
+        BOOLEAN Charging;
+        BOOLEAN Discharging;
+        BOOLEAN Spare1[3];
+        UCHAR Tag;
+        ULONG MaxCapacity;
+        ULONG RemainingCapacity;
+        ULONG Rate;
+        ULONG EstimatedTime;
+        ULONG DefaultAlert1;
+        ULONG DefaultAlert2;
+    } bs = {};
+    typedef NTSTATUS (NTAPI *PFN_NT_POWER_INFO)(ULONG, PVOID, ULONG, PVOID, ULONG);
+    PFN_NT_POWER_INFO fn = (PFN_NT_POWER_INFO)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                     "NtPowerInformation");
+    if (fn && NT_SUCCESS(fn(5 /* SystemBatteryState */, nullptr, 0, &bs, sizeof(bs)))) {
+        status->ACLineStatus = bs.AcOnLine ? 1 : 0;
+        status->SystemStatusFlag = 0;
+        status->BatteryFullLifeTime = (DWORD)-1;
+        if (!bs.BatteryPresent) {
+            status->BatteryFlag = 128;
+            status->BatteryLifePercent = 255;
+            status->BatteryLifeTime = (DWORD)-1;
+        } else {
+            ULONG pct = bs.MaxCapacity ? (ULONG)((ULONGLONG)bs.RemainingCapacity * 100ull / bs.MaxCapacity) : 100;
+            if (pct > 100)
+                pct = 100;
+            BYTE flag = 0;
+            if (pct > 66)
+                flag |= 1;
+            else if (pct < 5)
+                flag |= 4;
+            else if (pct < 33)
+                flag |= 2;
+            if (bs.Charging)
+                flag |= 8;
+            status->BatteryFlag = flag;
+            status->BatteryLifePercent = (BYTE)pct;
+            status->BatteryLifeTime = bs.EstimatedTime;
+        }
+        return TRUE;
+    }
     status->ACLineStatus = 1;
-    status->BatteryFlag = 8;
-    status->BatteryLifePercent = 87;
+    status->BatteryFlag = 128;
+    status->BatteryLifePercent = 255;
     status->SystemStatusFlag = 0;
     status->BatteryLifeTime = (DWORD)-1;
     status->BatteryFullLifeTime = (DWORD)-1;

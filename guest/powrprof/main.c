@@ -57,6 +57,14 @@ static NTSTATUS power_information(POWER_INFORMATION_LEVEL level, PVOID input, UL
     case SystemBatteryState: {
         if (output_size < sizeof(SYSTEM_BATTERY_STATE))
             return STATUS_BUFFER_TOO_SMALL;
+        typedef NTSTATUS (NTAPI *PFN_NT_POWER_INFO)(ULONG, PVOID, ULONG, PVOID, ULONG);
+        PFN_NT_POWER_INFO fn = (PFN_NT_POWER_INFO)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                         "NtPowerInformation");
+        if (fn) {
+            NTSTATUS st = fn(5, nullptr, 0, output, output_size);
+            if (st == STATUS_SUCCESS)
+                return STATUS_SUCCESS;
+        }
         SYSTEM_BATTERY_STATE *state = output;
         memset(state, 0, sizeof(*state));
         state->AcOnLine = TRUE;
@@ -101,11 +109,16 @@ static NTSTATUS power_information(POWER_INFORMATION_LEVEL level, PVOID input, UL
             return STATUS_BUFFER_TOO_SMALL;
         *(ULONG *)output = 0;
         return STATUS_SUCCESS;
-    case PlatformRole:
+    case PlatformRole: {
         if (output_size < sizeof(ULONG))
             return STATUS_BUFFER_TOO_SMALL;
-        *(ULONG *)output = PlatformRoleDesktop;
+        SYSTEM_BATTERY_STATE bs = {};
+        if (power_information(SystemBatteryState, nullptr, 0, &bs, sizeof(bs)) == STATUS_SUCCESS && bs.BatteryPresent)
+            *(ULONG *)output = PlatformRoleMobile;
+        else
+            *(ULONG *)output = PlatformRoleDesktop;
         return STATUS_SUCCESS;
+    }
     case PlatformInformation:
         if (output_size < sizeof(BOOLEAN))
             return STATUS_BUFFER_TOO_SMALL;

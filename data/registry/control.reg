@@ -187,6 +187,9 @@
 "Class"="PnpPrinters"
 [HKLM\SYSTEM\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc}]
 "Class"="PrintQueue"
+; the setup class the firmware tpm and its device interface are enumerated under.
+[HKLM\SYSTEM\CurrentControlSet\Control\Class\{d94ee5d8-d189-4994-83d2-f68d7d41b0e6}]
+"Class"="SecurityDevices"
 
 ; the sort orders of the locales and the dll of each sorting version, as the SYSTEM hive of the image 26300 has them.
 ; kernelbase takes the dll of the default version, kernel32.dll, which maps Globalization\Sorting\SortDefault.nls.
@@ -324,5 +327,16 @@
 "FF0502xx"="SortWindows6Compat.dll"
 
 [HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State]
-"UEFISecureBootEnabled"=dword:00000001
+"UEFISecureBootEnabled"=dword:00000000
 "PolicyPublisher"="{77fa9abd-0359-4d32-bd60-28f4e78f784b}"
+"PolicyVersion"=dword:00000001
+
+[HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard]
+"EnableVirtualizationBasedSecurity"=dword:00000000
+"RequirePlatformSecurityFeatures"=dword:00000000
+"Locked"=dword:00000000
+
+[HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity]
+"Enabled"=dword:00000000
+"WasEnabledBy"=dword:00000000
+"Locked"=dword:00000000

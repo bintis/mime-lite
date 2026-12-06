@@ -13,7 +13,9 @@
 #include "../identity.h"
 #include "../microcode.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <sched.h>
 #include <fcntl.h>
 #include <linux/futex.h>
@@ -27,6 +29,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <x86intrin.h>
 
@@ -67,9 +70,562 @@ static bool g_xapic;
 static bool g_mwaitx;
 static volatile bool g_dump_requested;
 
+static bool mount_source_dev(const char *target, dev_t *out);
+
+static void unescape_udev_label(const char *src, char *out, size_t size)
+{
+    size_t j = 0;
+    for (size_t i = 0; src[i] && j + 1 < size; i++) {
+        if (src[i] == '\\' && src[i + 1] == 'x' && src[i + 2] && src[i + 3]) {
+            unsigned int v = 0;
+            if (sscanf(src + i + 2, "%2x", &v) == 1) {
+                out[j++] = (char)v;
+                i += 3;
+                continue;
+            }
+        }
+        out[j++] = src[i];
+    }
+    out[j] = 0;
+}
+
 void mime_host_volume_label(char *out, size_t size)
 {
-    mime_strlcpy(out, "Data", size);
+    if (!size)
+        return;
+    out[0] = 0;
+    dev_t dev = 0;
+    if (!mount_source_dev("/", &dev))
+        return;
+    DIR *d = opendir("/dev/disk/by-label");
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char full[PATH_MAX];
+        snprintf(full, sizeof(full), "/dev/disk/by-label/%s", e->d_name);
+        struct stat st;
+        if (stat(full, &st) == 0 && S_ISBLK(st.st_mode) && st.st_rdev == dev) {
+            unescape_udev_label(e->d_name, out, size);
+            break;
+        }
+    }
+    closedir(d);
+}
+
+static bool read_sysfs_str(const char *path, char *out, size_t size)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return false;
+    char buf[256];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return false;
+    buf[n] = 0;
+    char *s = buf;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    size_t len = strlen(s);
+    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n'))
+        s[--len] = 0;
+    if (!len)
+        return false;
+    mime_strlcpy(out, s, size);
+    return true;
+}
+
+static bool read_sysfs_u64(const char *path, int base, uint64_t *out)
+{
+    char buf[64];
+    if (!read_sysfs_str(path, buf, sizeof(buf)))
+        return false;
+    char *end = nullptr;
+    unsigned long long val = strtoull(buf, &end, base);
+    if (end == buf)
+        return false;
+    *out = (uint64_t)val;
+    return true;
+}
+
+static bool mount_source_dev(const char *target, dev_t *out)
+{
+    char resolved[PATH_MAX];
+    if (!realpath(target, resolved))
+        return false;
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    if (!f)
+        return false;
+    char line[4096], best_src[PATH_MAX] = {};
+    size_t best_len = 0, target_len = strlen(resolved);
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        for (int field = 0; field < 4 && p; field++) {
+            p = strchr(p, ' ');
+            if (p)
+                p++;
+        }
+        if (!p)
+            continue;
+        char *mp_end = strchr(p, ' ');
+        if (!mp_end)
+            continue;
+        size_t mp_len = (size_t)(mp_end - p);
+        if (mp_len > target_len || memcmp(resolved, p, mp_len) != 0)
+            continue;
+        if (mp_len > 1 && resolved[mp_len] != 0 && resolved[mp_len] != '/')
+            continue;
+        char *sep = strstr(mp_end, " - ");
+        if (!sep)
+            continue;
+        char *fstype = sep + 3;
+        char *src = strchr(fstype, ' ');
+        if (!src)
+            continue;
+        src++;
+        char *src_end = strchr(src, ' ');
+        if (src_end)
+            *src_end = 0;
+        if (mp_len >= best_len && src[0] == '/') {
+            best_len = mp_len;
+            mime_strlcpy(best_src, src, sizeof(best_src));
+        }
+    }
+    fclose(f);
+    if (!best_src[0])
+        return false;
+    struct stat st;
+    if (stat(best_src, &st) != 0 || !S_ISBLK(st.st_mode))
+        return false;
+    *out = st.st_rdev;
+    return true;
+}
+
+static bool resolve_whole_disk(dev_t dev, char *sysdir, size_t size)
+{
+    char link[128], cur[PATH_MAX];
+    snprintf(link, sizeof(link), "/sys/dev/block/%u:%u", major(dev), minor(dev));
+    if (!realpath(link, cur))
+        return false;
+    for (int depth = 0; depth < 8; depth++) {
+        char probe[PATH_MAX + 64];
+        snprintf(probe, sizeof(probe), "%s/partition", cur);
+        if (access(probe, F_OK) == 0) {
+            char *slash = strrchr(cur, '/');
+            if (!slash || slash == cur)
+                break;
+            *slash = 0;
+            continue;
+        }
+        snprintf(probe, sizeof(probe), "%s/slaves", cur);
+        DIR *d = opendir(probe);
+        if (!d)
+            break;
+        char next[PATH_MAX] = {};
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.')
+                continue;
+            char slave[PATH_MAX + 320];
+            snprintf(slave, sizeof(slave), "%s/%s", probe, e->d_name);
+            if (realpath(slave, next))
+                break;
+        }
+        closedir(d);
+        if (!next[0])
+            break;
+        mime_strlcpy(cur, next, sizeof(cur));
+    }
+    mime_strlcpy(sysdir, cur, size);
+    return true;
+}
+
+static bool parse_eui(const char *text, uint8_t out[8])
+{
+    unsigned v[8];
+    if (sscanf(text, "%2x %2x %2x %2x %2x %2x %2x %2x",
+               &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 8)
+        return false;
+    for (int i = 0; i < 8; i++)
+        out[i] = (uint8_t)v[i];
+    return true;
+}
+
+static uint32_t millicelsius_to_kelvin(uint64_t mc)
+{
+    return mc ? (uint32_t)((mc + 500) / 1000 + 273) : 0;
+}
+
+static void read_nvme_hwmon(const char *sysdir, MimeBootDrive *out)
+{
+    char devdir[PATH_MAX + 32];
+    snprintf(devdir, sizeof(devdir), "%s/device", sysdir);
+    DIR *d = opendir(devdir);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "hwmon", 5) != 0)
+            continue;
+        char tp[PATH_MAX + 320];
+        uint64_t v = 0;
+        snprintf(tp, sizeof(tp), "%s/%s/temp1_input", devdir, e->d_name);
+        if (!read_sysfs_u64(tp, 10, &v) || !v)
+            continue;
+        out->temp_kelvin = millicelsius_to_kelvin(v);
+        snprintf(tp, sizeof(tp), "%s/%s/temp1_max", devdir, e->d_name);
+        if (read_sysfs_u64(tp, 10, &v))
+            out->wctemp_kelvin = millicelsius_to_kelvin(v);
+        snprintf(tp, sizeof(tp), "%s/%s/temp1_crit", devdir, e->d_name);
+        if (read_sysfs_u64(tp, 10, &v))
+            out->cctemp_kelvin = millicelsius_to_kelvin(v);
+        snprintf(tp, sizeof(tp), "%s/%s/temp1_alarm", devdir, e->d_name);
+        if (read_sysfs_u64(tp, 10, &v))
+            out->temp_alarm = v ? 1 : 0;
+        snprintf(tp, sizeof(tp), "%s/%s/temp2_input", devdir, e->d_name);
+        if (read_sysfs_u64(tp, 10, &v))
+            out->temp_sensor1_kelvin = millicelsius_to_kelvin(v);
+        snprintf(tp, sizeof(tp), "%s/%s/temp3_input", devdir, e->d_name);
+        if (read_sysfs_u64(tp, 10, &v))
+            out->temp_sensor2_kelvin = millicelsius_to_kelvin(v);
+        break;
+    }
+    closedir(d);
+}
+
+static bool fill_drive_from_sysdir(const char *sysdir, MimeBootDrive *out)
+{
+    char p[PATH_MAX + 64];
+    snprintf(p, sizeof(p), "%s/device/model", sysdir);
+    if (!read_sysfs_str(p, out->model, sizeof(out->model)))
+        return false;
+    snprintf(p, sizeof(p), "%s/device/serial", sysdir);
+    read_sysfs_str(p, out->serial, sizeof(out->serial));
+    snprintf(p, sizeof(p), "%s/device/firmware_rev", sysdir);
+    if (!read_sysfs_str(p, out->firmware, sizeof(out->firmware))) {
+        snprintf(p, sizeof(p), "%s/device/rev", sysdir);
+        read_sysfs_str(p, out->firmware, sizeof(out->firmware));
+    }
+    snprintf(p, sizeof(p), "%s/device/subsysnqn", sysdir);
+    read_sysfs_str(p, out->subsysnqn, sizeof(out->subsysnqn));
+    uint64_t val = 0;
+    snprintf(p, sizeof(p), "%s/size", sysdir);
+    if (read_sysfs_u64(p, 10, &val))
+        out->size_bytes = val * 512ull;
+    snprintf(p, sizeof(p), "%s/nuse", sysdir);
+    if (read_sysfs_u64(p, 10, &val))
+        out->nuse_blocks = val;
+    snprintf(p, sizeof(p), "%s/queue/logical_block_size", sysdir);
+    if (read_sysfs_u64(p, 10, &val) && val)
+        out->sector_size = (uint32_t)val;
+    snprintf(p, sizeof(p), "%s/queue/physical_block_size", sysdir);
+    if (read_sysfs_u64(p, 10, &val) && val)
+        out->physical_sector_size = (uint32_t)val;
+    snprintf(p, sizeof(p), "%s/queue/rotational", sysdir);
+    if (read_sysfs_u64(p, 10, &val))
+        out->rotational = val ? 1 : 0;
+    snprintf(p, sizeof(p), "%s/queue/discard_max_bytes", sysdir);
+    if (read_sysfs_u64(p, 10, &val))
+        out->trim_supported = val ? 1 : 0;
+    const char *base = strrchr(sysdir, '/');
+    base = base ? base + 1 : sysdir;
+    snprintf(p, sizeof(p), "%s/device/transport", sysdir);
+    out->is_nvme = (access(p, F_OK) == 0 || strncmp(base, "nvme", 4) == 0) ? 1 : 0;
+    snprintf(p, sizeof(p), "%s/device/device/vendor", sysdir);
+    if (read_sysfs_u64(p, 16, &val))
+        out->vendor_id = (uint16_t)val;
+    snprintf(p, sizeof(p), "%s/device/device/subsystem_vendor", sysdir);
+    if (read_sysfs_u64(p, 16, &val))
+        out->subsystem_vendor_id = (uint16_t)val;
+    snprintf(p, sizeof(p), "%s/device/cntlid", sysdir);
+    if (read_sysfs_u64(p, 10, &val))
+        out->cntlid = (uint16_t)val;
+    char eui_buf[64];
+    snprintf(p, sizeof(p), "%s/eui", sysdir);
+    if (read_sysfs_str(p, eui_buf, sizeof(eui_buf)) && parse_eui(eui_buf, out->eui))
+        out->has_eui = 1;
+    read_nvme_hwmon(sysdir, out);
+    return true;
+}
+
+static bool parse_guid_le(const char *text, uint8_t out[16])
+{
+    uint32_t d1 = 0, d2 = 0, d3 = 0, d4a = 0, d4b = 0, d4c = 0;
+    if (sscanf(text, "%8x-%4x-%4x-%4x-%4x%8x", &d1, &d2, &d3, &d4a, &d4b, &d4c) != 6)
+        return false;
+    /* Windows GUID layout: Data1/Data2/Data3 little-endian, Data4 big-endian. */
+    out[0] = (uint8_t)d1;
+    out[1] = (uint8_t)(d1 >> 8);
+    out[2] = (uint8_t)(d1 >> 16);
+    out[3] = (uint8_t)(d1 >> 24);
+    out[4] = (uint8_t)d2;
+    out[5] = (uint8_t)(d2 >> 8);
+    out[6] = (uint8_t)d3;
+    out[7] = (uint8_t)(d3 >> 8);
+    out[8] = (uint8_t)(d4a >> 8);
+    out[9] = (uint8_t)d4a;
+    out[10] = (uint8_t)(d4b >> 8);
+    out[11] = (uint8_t)d4b;
+    out[12] = (uint8_t)(d4c >> 24);
+    out[13] = (uint8_t)(d4c >> 16);
+    out[14] = (uint8_t)(d4c >> 8);
+    out[15] = (uint8_t)d4c;
+    return true;
+}
+
+static bool find_dev_uuid(dev_t dev, uint8_t out[16])
+{
+    static const char *const dirs[] = {"/dev/disk/by-partuuid", "/dev/disk/by-uuid"};
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        DIR *d = opendir(dirs[i]);
+        if (!d)
+            continue;
+        struct dirent *e;
+        bool found = false;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.')
+                continue;
+            char full[PATH_MAX];
+            snprintf(full, sizeof(full), "%s/%s", dirs[i], e->d_name);
+            struct stat st;
+            if (stat(full, &st) == 0 && S_ISBLK(st.st_mode) && st.st_rdev == dev && parse_guid_le(e->d_name, out)) {
+                found = true;
+                break;
+            }
+        }
+        closedir(d);
+        if (found)
+            return true;
+    }
+    return false;
+}
+
+void mime_host_drive_info(const char *path, MimeBootDrive *out)
+{
+    memset(out, 0, sizeof(*out));
+    dev_t root_dev = 0;
+    if (mount_source_dev("/", &root_dev) && find_dev_uuid(root_dev, out->host_part_uuid))
+        out->has_host_part_uuid = 1;
+    char sysdir[PATH_MAX] = {};
+    struct stat st;
+    if (path && stat(path, &st) == 0) {
+        dev_t dev = st.st_dev;
+        if (major(dev) == 0)
+            mount_source_dev(path, &dev);
+        if (major(dev) != 0) {
+            if (find_dev_uuid(dev, out->part_uuid))
+                out->has_part_uuid = 1;
+            if (resolve_whole_disk(dev, sysdir, sizeof(sysdir)) && fill_drive_from_sysdir(sysdir, out))
+                return;
+        }
+    }
+    DIR *d = opendir("/sys/block");
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || strncmp(e->d_name, "loop", 4) == 0 || strncmp(e->d_name, "zram", 4) == 0 ||
+            strncmp(e->d_name, "dm-", 3) == 0)
+            continue;
+        char blk[PATH_MAX];
+        snprintf(blk, sizeof(blk), "/sys/block/%s", e->d_name);
+        if (realpath(blk, sysdir) && fill_drive_from_sysdir(sysdir, out))
+            break;
+    }
+    closedir(d);
+}
+
+void mime_host_sb_vars(uint8_t *ram, uint64_t ram_base, MimeBootEfiVar out[4])
+{
+    memset(out, 0, 4 * sizeof(*out));
+    static const char *const paths[4] = {
+        "/sys/firmware/efi/efivars/PK-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+        "/sys/firmware/efi/efivars/KEK-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+        "/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f",
+        "/sys/firmware/efi/efivars/dbx-d719b2cb-3d3a-4596-a3bc-dad00e67656f",
+    };
+    uint64_t at = 0;
+    for (int i = 0; i < 4; i++) {
+        int fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        uint32_t attrs = 0;
+        ssize_t n = read(fd, &attrs, sizeof(attrs));
+        if (n != (ssize_t)sizeof(attrs)) {
+            close(fd);
+            continue;
+        }
+        uint64_t aligned = (at + 7ull) & ~7ull;
+        if (aligned >= MIME_LAYOUT_SBKEYS_MAX) {
+            close(fd);
+            break;
+        }
+        uint8_t *dst = ram + MIME_LAYOUT_SBKEYS + aligned;
+        size_t cap = (size_t)(MIME_LAYOUT_SBKEYS_MAX - aligned);
+        size_t total = 0;
+        while (total < cap && (n = read(fd, dst + total, cap - total)) > 0)
+            total += (size_t)n;
+        close(fd);
+        if (!total)
+            continue;
+        out[i].phys = ram_base + MIME_LAYOUT_SBKEYS + aligned;
+        out[i].size = (uint32_t)total;
+        out[i].attributes = attrs;
+        at = aligned + total;
+    }
+}
+
+static bool read_efivar_u8(const char *path, uint8_t *out)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    uint8_t buf[5];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (n < 5)
+        return false;
+    *out = buf[4];
+    return true;
+}
+
+void mime_host_uefi_state(MimeBootInfo *boot)
+{
+    boot->host_uefi = access("/sys/firmware/efi", F_OK) == 0 ? 1 : 0;
+    boot->sb_enabled = 0;
+    boot->sb_setup_mode = 0;
+    boot->sb_audit_mode = 0;
+    boot->sb_deployed_mode = 0;
+    boot->sb_vendor_keys = 0;
+    boot->sb_flags = 0;
+    if (!boot->host_uefi)
+        return;
+    static const struct {
+        const char *path;
+        uint8_t bit;
+    } vars[5] = {
+        {"/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", 1u << 0},
+        {"/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c", 1u << 1},
+        {"/sys/firmware/efi/efivars/AuditMode-8be4df61-93ca-11d2-aa0d-00e098032b8c", 1u << 2},
+        {"/sys/firmware/efi/efivars/DeployedMode-8be4df61-93ca-11d2-aa0d-00e098032b8c", 1u << 3},
+        {"/sys/firmware/efi/efivars/VendorKeys-8be4df61-93ca-11d2-aa0d-00e098032b8c", 1u << 4},
+    };
+    uint8_t *dst[5] = {
+        &boot->sb_enabled, &boot->sb_setup_mode, &boot->sb_audit_mode, &boot->sb_deployed_mode, &boot->sb_vendor_keys,
+    };
+    for (int i = 0; i < 5; i++) {
+        uint8_t v = 0;
+        if (read_efivar_u8(vars[i].path, &v)) {
+            *dst[i] = v;
+            boot->sb_flags |= vars[i].bit;
+        }
+    }
+    /* host IOMMU presence from /sys/class/iommu. */
+    boot->host_iommu = 0;
+    DIR *iommu = opendir("/sys/class/iommu");
+    if (iommu) {
+        struct dirent *e;
+        while ((e = readdir(iommu))) {
+            if (e->d_name[0] != '.') {
+                boot->host_iommu = 1;
+                break;
+            }
+        }
+        closedir(iommu);
+    }
+    /* host battery and AC status from /sys/class/power_supply. */
+    boot->host_battery_present = 0;
+    boot->host_ac_online = 1;
+    boot->host_battery_charging = 0;
+    DIR *ps = opendir("/sys/class/power_supply");
+    if (ps) {
+        struct dirent *e;
+        bool saw_ac = false, ac_on = false;
+        while ((e = readdir(ps))) {
+            if (e->d_name[0] == '.')
+                continue;
+            char p[PATH_MAX], type[32] = {};
+            snprintf(p, sizeof(p), "/sys/class/power_supply/%s/type", e->d_name);
+            if (!read_sysfs_str(p, type, sizeof(type)))
+                continue;
+            if (strcmp(type, "Mains") == 0) {
+                uint64_t on = 0;
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/online", e->d_name);
+                if (read_sysfs_u64(p, 10, &on)) {
+                    saw_ac = true;
+                    if (on)
+                        ac_on = true;
+                }
+            } else if (strcmp(type, "Battery") == 0 && !boot->host_battery_present) {
+                uint64_t pres = 1;
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/present", e->d_name);
+                read_sysfs_u64(p, 10, &pres);
+                if (!pres)
+                    continue;
+                boot->host_battery_present = 1;
+                uint64_t v = 0, vmin = 0, e_des = 0, e_full = 0, e_now = 0, p_now = 0;
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/voltage_now", e->d_name);
+                read_sysfs_u64(p, 10, &v);
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/voltage_min_design", e->d_name);
+                read_sysfs_u64(p, 10, &vmin);
+                if (!v)
+                    v = vmin;
+                boot->host_battery_voltage_mv = (uint32_t)(v / 1000ull);
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/energy_full_design", e->d_name);
+                if (read_sysfs_u64(p, 10, &e_des)) {
+                    boot->host_battery_design_mwh = (uint32_t)(e_des / 1000ull);
+                    snprintf(p, sizeof(p), "/sys/class/power_supply/%s/energy_full", e->d_name);
+                    if (read_sysfs_u64(p, 10, &e_full))
+                        boot->host_battery_full_mwh = (uint32_t)(e_full / 1000ull);
+                    snprintf(p, sizeof(p), "/sys/class/power_supply/%s/energy_now", e->d_name);
+                    if (read_sysfs_u64(p, 10, &e_now))
+                        boot->host_battery_now_mwh = (uint32_t)(e_now / 1000ull);
+                } else if (v) {
+                    snprintf(p, sizeof(p), "/sys/class/power_supply/%s/charge_full_design", e->d_name);
+                    if (read_sysfs_u64(p, 10, &e_des))
+                        boot->host_battery_design_mwh = (uint32_t)((e_des * (v / 1000ull)) / 1000000ull);
+                    snprintf(p, sizeof(p), "/sys/class/power_supply/%s/charge_full", e->d_name);
+                    if (read_sysfs_u64(p, 10, &e_full))
+                        boot->host_battery_full_mwh = (uint32_t)((e_full * (v / 1000ull)) / 1000000ull);
+                    snprintf(p, sizeof(p), "/sys/class/power_supply/%s/charge_now", e->d_name);
+                    if (read_sysfs_u64(p, 10, &e_now))
+                        boot->host_battery_now_mwh = (uint32_t)((e_now * (v / 1000ull)) / 1000000ull);
+                }
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/power_now", e->d_name);
+                if (read_sysfs_u64(p, 10, &p_now))
+                    boot->host_battery_rate_mw = (uint32_t)(p_now / 1000ull);
+                char st[32] = {};
+                snprintf(p, sizeof(p), "/sys/class/power_supply/%s/status", e->d_name);
+                if (read_sysfs_str(p, st, sizeof(st)) && strcmp(st, "Charging") == 0)
+                    boot->host_battery_charging = 1;
+            }
+        }
+        if (saw_ac)
+            boot->host_ac_online = ac_on ? 1 : 0;
+        closedir(ps);
+    }
+    /* host TPM version, ACPI HID, and interface type (FIFO vs CRB). */
+    uint64_t tpm_ver = 0;
+    if (read_sysfs_u64("/sys/class/tpm/tpm0/tpm_version_major", 10, &tpm_ver))
+        boot->host_tpm_version = (uint8_t)tpm_ver;
+    if (!read_sysfs_str("/sys/class/tpm/tpm0/device/firmware_node/hid", boot->host_tpm_hid,
+                        sizeof(boot->host_tpm_hid))) {
+        read_sysfs_str("/sys/class/tpm/tpm0/device/hid", boot->host_tpm_hid, sizeof(boot->host_tpm_hid));
+    }
+    char drv_link[PATH_MAX] = {};
+    ssize_t dl = readlink("/sys/class/tpm/tpm0/device/driver", drv_link, sizeof(drv_link) - 1);
+    if (dl > 0) {
+        drv_link[dl] = 0;
+        if (strstr(drv_link, "crb"))
+            boot->host_tpm_interface = 2; /* CRB fTPM */
+        else
+            boot->host_tpm_interface = 1; /* FIFO/TIS discrete */
+    } else if (boot->host_tpm_version) {
+        boot->host_tpm_interface = 1;
+    }
 }
 
 void mime_host_wait_word(uint32_t *word, uint32_t value, uint64_t timeout_ns)
@@ -336,15 +892,38 @@ static bool load_cpuid(MimeVm *vm)
         g_cpuid->entries[out++] = *e;
     }
     g_cpuid->nent = out;
-    /* kvm leaves the topology leaf empty. the host's levels stand: the apic id of a guest processor is its index,
-       and the thread and core widths of the host split those the way they split the host's own. */
-    if (intel)
+    /* kvm leaves the topology leaves empty. copy the host's 0xB, 0x1F (V2 topology), and 0x1A (hybrid) on Intel,
+       and 0x8000001E (SMT ThreadsPerCore) on AMD so guest topology matches real silicon. */
+    if (intel) {
+        uint32_t max_std[4] = {};
+        host_cpuid(0, 0, max_std);
         for (uint32_t level = 0; level < 4; level++) {
             host_cpuid(0xB, level, host);
             set_leaf(0xB, level, true, host[0], host[1], host[2], 0);
             if (!(host[1] & 0xFFFF))
                 break;
         }
+        if (max_std[0] >= 0x1A) {
+            host_cpuid(0x1A, 0, host);
+            if (host[0])
+                set_leaf(0x1A, 0, false, host[0], host[1], host[2], host[3]);
+        }
+        if (max_std[0] >= 0x1F) {
+            for (uint32_t level = 0; level < 6; level++) {
+                host_cpuid(0x1F, level, host);
+                set_leaf(0x1F, level, true, host[0], host[1], host[2], 0);
+                if (!((host[2] >> 8) & 0xFF))
+                    break;
+            }
+        }
+    } else {
+        uint32_t max_ext[4] = {};
+        host_cpuid(0x80000000, 0, max_ext);
+        if (max_ext[0] >= 0x8000001E) {
+            host_cpuid(0x8000001E, 0, host);
+            set_leaf(0x8000001E, 0, false, host[0], host[1], host[2], host[3]);
+        }
+    }
     brand_leaves();
     return true;
 }
@@ -677,9 +1256,12 @@ static bool setup_vcpu(MimeVcpu *vcpu)
             e->ebx = (e->ebx & 0x00FFFFFF) | vcpu->index << 24;
         if (e->function == 0xB || e->function == 0x1F)
             e->edx = vcpu->index;
-        /* one thread a core: the core id is the apic id. */
-        if (e->function == 0x8000001E)
-            e->eax = e->ebx = vcpu->index;
+        /* preserve real AMD ThreadsPerCore (ebx[15:8]) and compute core id from it. */
+        if (e->function == 0x8000001E) {
+            uint32_t tpc = ((e->ebx >> 8) & 0xFFu) + 1u;
+            e->eax = vcpu->index;
+            e->ebx = (e->ebx & 0xFF00u) | ((vcpu->index / tpc) & 0xFFu);
+        }
     }
     int r = ioctl(vcpu->fd, KVM_SET_CPUID2, cpuid);
     free(cpuid);

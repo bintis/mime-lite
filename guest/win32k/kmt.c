@@ -671,8 +671,19 @@ static NTSTATUS query_adapter_info_impl(const KMT_QUERYADAPTERINFO *q_in, const 
     case KMTQAITYPE_ADAPTERGUID:
     case KMTQAITYPE_ADAPTERGUID_RENDER:
     case KMTQAITYPE_ADAPTER_UNIQUE_GUID: {
-        ULONG guid[4] = {0x4D494D45u, a.Luid, a.Vendor, a.Device};
-        return answer(q.Data, q.Size, guid, sizeof(guid));
+        UCHAR b[16];
+        memcpy(b, HalBootInfo->system_uuid, 16);
+        ULONG mix[4] = {a.Vendor ^ (a.Device << 16), a.Luid ^ 0x9E3779B9u, a.Device ^ (a.Luid << 8),
+                        a.Vendor ^ 0x85EBCA6Bu};
+        for (ULONG i = 0; i < 4; i++) {
+            ULONG w;
+            memcpy(&w, b + i * 4, 4);
+            w ^= mix[i];
+            memcpy(b + i * 4, &w, 4);
+        }
+        b[6] = (UCHAR)((b[6] & 0x0Fu) | 0x40u);
+        b[8] = (UCHAR)((b[8] & 0x3Fu) | 0x80u);
+        return answer(q.Data, q.Size, b, sizeof(b));
     }
     case KMTQAITYPE_FLIPQUEUEINFO: {
         ULONG fq[3] = {3, 0, 0};
@@ -687,11 +698,20 @@ static NTSTATUS query_adapter_info_impl(const KMT_QUERYADAPTERINFO *q_in, const 
         if (q.Size != sizeof(dm) || !NT_SUCCESS(MimeCopyFromUser(&dm.VidPnSourceId, q.Data, sizeof(UINT))))
             return STATUS_INVALID_PARAMETER;
         SURFACE *disp = GdiDisplayBitmap();
-        dm.Width = disp && disp->Width > 0 ? (UINT)disp->Width : 1920u;
-        dm.Height = disp && disp->Height > 0 ? (UINT)disp->Height : 1080u;
+        MIME_MONITOR_INFO mon = {};
+        BOOLEAN has_mon = MonitorGet(dm.VidPnSourceId, &mon);
+        UINT w = has_mon && mon.Rect.right > mon.Rect.left ? (UINT)(mon.Rect.right - mon.Rect.left)
+               : disp && disp->Width > 0                   ? (UINT)disp->Width
+                                                           : (HalBootInfo->display.width ? HalBootInfo->display.width : 1920u);
+        UINT h = has_mon && mon.Rect.bottom > mon.Rect.top ? (UINT)(mon.Rect.bottom - mon.Rect.top)
+               : disp && disp->Height > 0                  ? (UINT)disp->Height
+                                                           : (HalBootInfo->display.height ? HalBootInfo->display.height : 1080u);
+        UINT hz = has_mon && mon.RefreshHz ? mon.RefreshHz : (W32Display.RefreshHz ? W32Display.RefreshHz : 60u);
+        dm.Width = w;
+        dm.Height = h;
         dm.Format = 21; /* D3DDDIFMT_A8R8G8B8 */
-        dm.IntegerRefreshRate = 60;
-        dm.RefreshNum = 60;
+        dm.IntegerRefreshRate = hz;
+        dm.RefreshNum = hz;
         dm.RefreshDen = 1;
         dm.ScanLineOrdering = 1;
         dm.Orientation = 1;

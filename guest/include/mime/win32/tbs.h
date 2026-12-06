@@ -28,6 +28,15 @@ typedef UINT32 TBS_COMMAND_PRIORITY;
 #define TBS_CONTEXT_VERSION_ONE 1
 #define TBS_CONTEXT_VERSION_TWO 2
 
+/*
+ * the interface a tpm is reached through, as the id the device info carries. a machine's own chip is discrete, a
+ * firmware tpm of the platform is named the other. mime hands through the chip of the machine it runs on, so the
+ * device info, the tpm device class and the device driver all name the same interface.
+ */
+#define TPM_IFACE_DISCRETE 1
+#define TPM_IFACE_FIRMWARE 2
+#define MIME_TPM_INTERFACE_TYPE TPM_IFACE_DISCRETE
+
 typedef struct tdTBS_CONTEXT_PARAMS {
     UINT32 version;
 } TBS_CONTEXT_PARAMS, *PTBS_CONTEXT_PARAMS;

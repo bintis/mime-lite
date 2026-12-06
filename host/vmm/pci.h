@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MIME_PCI_MAGIC 0x49435046u /* 'FPCI' */
+#define MIME_PCI_MAGIC 0x49435047u /* 'GPCI' */
 #define MIME_PCI_CONFIG 4096
 #define MIME_PCI_ROOT 0xFFFFu
 
@@ -15,8 +15,10 @@ typedef struct MimeVm MimeVm;
 typedef struct MimePciBus MimePciBus;
 
 typedef struct MimePciHostFunction {
+    uint16_t domain;
     uint8_t bus, devfn;
-    uint16_t parent;  /* bus << 8 | devfn of the bridge above it, MIME_PCI_ROOT on a root bus. */
+    uint16_t parent;  /* bus << 8 | devfn of the bridge above it in the same domain, MIME_PCI_ROOT on a root bus. */
+    uint16_t reserved;
     uint32_t length;  /* bytes of configuration read: 64 as a user, 256 or 4096 as root. */
     uint64_t sizes[7]; /* what each bar and the rom decode, zero where nothing. */
     uint8_t config[MIME_PCI_CONFIG];

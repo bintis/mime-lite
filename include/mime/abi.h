@@ -366,6 +366,43 @@ typedef struct MimeBootGpu {
     uint64_t memory;         /* what dxgi tells as its dedicated memory. */
 } MimeBootGpu;
 
+typedef struct MimeBootDrive {
+    char model[48];
+    char serial[32];
+    char firmware[16];
+    char subsysnqn[256];
+    uint64_t size_bytes;
+    uint64_t nuse_blocks;
+    uint16_t vendor_id;
+    uint16_t subsystem_vendor_id;
+    uint16_t cntlid;
+    uint8_t eui[8];
+    uint8_t has_eui;
+    uint8_t is_nvme;
+    uint8_t rotational;
+    uint8_t trim_supported;
+    uint8_t temp_alarm;
+    uint8_t pad[3];
+    uint32_t sector_size;
+    uint32_t physical_sector_size;
+    uint32_t temp_kelvin;
+    uint32_t wctemp_kelvin;
+    uint32_t cctemp_kelvin;
+    uint32_t temp_sensor1_kelvin;
+    uint32_t temp_sensor2_kelvin;
+    uint8_t part_uuid[16];      /* GUID of the host partition backing C:. */
+    uint8_t host_part_uuid[16]; /* GUID of the host root partition backing Z:. */
+    uint8_t has_part_uuid;
+    uint8_t has_host_part_uuid;
+    uint8_t pad2[2];
+} MimeBootDrive;
+
+typedef struct MimeBootEfiVar {
+    uint64_t phys;
+    uint32_t size;
+    uint32_t attributes;
+} MimeBootEfiVar;
+
 typedef struct MimeBootInfo {
     uint64_t magic;
     uint32_t version;
@@ -385,7 +422,7 @@ typedef struct MimeBootInfo {
     uint64_t firmware_phys; /* MimeFirmware, also mapped read only at physmap + firmware_phys; zero without one. */
     uint32_t firmware_size;
     uint32_t firmware_padding;
-    uint8_t monitor_edid[128]; /* the host panel's edid, empty when it has none. */
+    uint8_t monitor_edid[256]; /* the host panel's edid (128 or 256 bytes), empty when it has none. */
     uint32_t monitor_edid_size;
 
     uint64_t ttbr1_phys;  /* kernel translation tables built by the vmm. */
@@ -474,6 +511,31 @@ typedef struct MimeBootInfo {
     uint32_t pad2;
     /* the drivers a boot broke in while they started, "service:timestamp:size" lines the kernel leaves out. */
     char blocked_drivers[1024];
+    /* identity of the host block device backing C:, zeroed when unavailable. */
+    MimeBootDrive drive;
+    /* host UEFI Secure Boot databases in order: PK, KEK, db, dbx; size == 0 when unavailable. */
+    MimeBootEfiVar sb_vars[4];
+    /* host UEFI firmware and Secure Boot runtime state from /sys/firmware/efi/efivars. */
+    uint8_t host_uefi;
+    uint8_t sb_enabled;
+    uint8_t sb_setup_mode;
+    uint8_t sb_audit_mode;
+    uint8_t sb_deployed_mode;
+    uint8_t sb_vendor_keys;
+    uint8_t sb_flags; /* bit 0=SecureBoot, 1=SetupMode, 2=AuditMode, 3=DeployedMode, 4=VendorKeys present. */
+    uint8_t host_iommu;
+    /* host battery and AC state from /sys/class/power_supply. */
+    uint8_t host_battery_present;
+    uint8_t host_ac_online;
+    uint8_t host_battery_charging;
+    uint8_t host_tpm_interface; /* 0=unknown, 1=discrete FIFO/TIS, 2=CRB fTPM. */
+    uint8_t host_tpm_version;
+    uint32_t host_battery_design_mwh;
+    uint32_t host_battery_full_mwh;
+    uint32_t host_battery_now_mwh;
+    uint32_t host_battery_voltage_mv;
+    uint32_t host_battery_rate_mw;
+    char host_tpm_hid[16];
 } MimeBootInfo;
 
 /* MIME_HC_TPM operations. */
@@ -972,6 +1034,7 @@ typedef struct MimeNetLink {
     uint8_t dhcp_server[4];
     uint32_t dhcp_lease;    /* seconds the lease lasts. */
     uint64_t dhcp_obtained; /* seconds since 1970. */
+    char description[64];   /* host NIC hardware description from PCI/sysfs, empty when virtual/unknown. */
 } MimeNetLink;
 
 enum {
@@ -1007,6 +1070,16 @@ typedef struct MimeNetRoute {
     MimeNetAddr gateway;
 } MimeNetRoute;
 
+typedef struct MimeNetNeighbor {
+    uint32_t index; /* of the link. */
+    uint8_t state;  /* NL_NEIGHBOR_STATE: 2=Incomplete, 3=Probe, 4=Delay, 5=Stale, 6=Reachable, 7=Permanent. */
+    uint8_t flags;  /* bit 0 = IsRouter. */
+    uint8_t mac_length;
+    uint8_t pad;
+    uint8_t mac[8];
+    MimeNetAddr addr;
+} MimeNetNeighbor;
+
 #define MIME_NET_MAX_DNS 8
 
 typedef struct MimeNetConfig {
@@ -1015,11 +1088,12 @@ typedef struct MimeNetConfig {
     uint32_t addresses;
     uint32_t routes;
     uint32_t servers;
-    uint32_t pad;
+    uint32_t neighbors;
+    uint8_t seed[16]; /* host machine UUID seed for deterministic per-machine network/loopback GUIDs. */
     char domain[256]; /* UTF-8, the resolver's domain. */
     char search[256]; /* the search domains, separated by spaces. */
     MimeNetAddr server[MIME_NET_MAX_DNS];
-    /* MimeNetLink link[links], MimeNetAddress address[addresses], MimeNetRoute route[routes]. */
+    /* MimeNetLink[links], MimeNetAddress[addresses], MimeNetRoute[routes], MimeNetNeighbor[neighbors]. */
 } MimeNetConfig;
 
 enum {

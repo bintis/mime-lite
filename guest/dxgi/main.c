@@ -64,6 +64,44 @@ static void identify(const VkPhysicalDeviceProperties *p, DXGI_ADAPTER_DESC3 *de
     desc->SubSysId = 0;
 }
 
+static void query_pci_ids(LUID luid, UINT *subsys_out, UINT *rev_out)
+{
+    typedef LONG(WINAPI *OPEN_LUID_FN)(void *);
+    typedef LONG(WINAPI *QUERY_INFO_FN)(void *);
+    typedef LONG(WINAPI *CLOSE_FN)(void *);
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi)
+        gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi)
+        return;
+    OPEN_LUID_FN open_fn = (OPEN_LUID_FN)GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid");
+    QUERY_INFO_FN query_fn = (QUERY_INFO_FN)GetProcAddress(gdi, "D3DKMTQueryAdapterInfo");
+    CLOSE_FN close_fn = (CLOSE_FN)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    if (!open_fn || !query_fn || !close_fn)
+        return;
+    struct {
+        LUID AdapterLuid;
+        UINT hAdapter;
+    } open_arg = {.AdapterLuid = luid};
+    if (open_fn(&open_arg) != 0 || !open_arg.hAdapter)
+        return;
+    UINT ids[7] = {};
+    struct {
+        UINT hAdapter;
+        UINT Type;
+        void *PrivateDriverData;
+        UINT PrivateDriverDataSize;
+    } q = {open_arg.hAdapter, 31 /* KMTQAITYPE_PHYSICALADAPTERDEVICEIDS */, ids, sizeof(ids)};
+    if (query_fn(&q) == 0) {
+        *subsys_out = (ids[4] << 16) | (ids[3] & 0xFFFFu);
+        *rev_out = ids[5];
+    }
+    struct {
+        UINT hAdapter;
+    } close_arg = {open_arg.hAdapter};
+    close_fn(&close_arg);
+}
+
 static void describe(DxgiGpu *gpu, UINT index)
 {
     DXGI_ADAPTER_DESC3 *desc = &gpu->desc;
@@ -87,6 +125,8 @@ static void describe(DxgiGpu *gpu, UINT index)
         desc->SharedSystemMemory = (SIZE_T)(status.ullTotalPhys / 2);
     /* adapters keep their luid across processes: shared resources name them by it. */
     desc->AdapterLuid.LowPart = 0x0000D3D0 + index;
+    if (!MimeArm64Machine())
+        query_pci_ids(desc->AdapterLuid, &desc->SubSysId, &desc->Revision);
     desc->Flags = DXGI_ADAPTER_FLAG3_SUPPORT_MONITORED_FENCES | DXGI_ADAPTER_FLAG3_SUPPORT_NON_MONITORED_FENCES |
                   DXGI_ADAPTER_FLAG3_KEYED_MUTEX_CONFORMANCE;
     desc->GraphicsPreemptionGranularity = DXGI_GRAPHICS_PREEMPTION_PIXEL_BOUNDARY;
