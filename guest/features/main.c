@@ -300,15 +300,40 @@ static int change(const OPTIONS *o, const FEATURE_DEF *feature)
     }
     WCHAR display[96];
     WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
+    BOOL tty_out = tu_is_console(TU_STDOUT);
+    BOOL tty_err = tu_is_console(TU_STDERR);
+
     if (!error) {
-        if (!dialogs && !o->HideUi)
-            tu_print(remove ? L"%ls is turned off.\n" : L"%ls is turned on.\n", display);
-    } else if (!dialogs || (error != FEATURE_ERROR_CANCELLED && error != FEATURE_ERROR_ABANDONED)) {
-        WCHAR message[300];
-        ErrorMessage(error, message, RTL_NUMBER_OF(message));
-        tu_eprint(L"features: %ls could not be turned %ls: %ls (0x%08X)\n", display, remove ? L"off" : L"on", message, error);
+      if (!dialogs && !o->HideUi) {
+        if (tty_out) {
+          tu_print(remove ? L"\x1b[1;92m✓\x1b[0m \x1b[97m%ls disabled.\x1b[0m\n"
+                          : L"\x1b[1;92m✓\x1b[0m \x1b[97m%ls enabled.\x1b[0m\n",
+                   display);
+        }
+        else {
+          tu_print(remove ? L"%ls disabled.\n" : L"%ls enabled.\n", display);
+        }
+      }
+    }
+    else if (!dialogs || (error != FEATURE_ERROR_CANCELLED &&
+                          error != FEATURE_ERROR_ABANDONED)) {
+      WCHAR message[300];
+      ErrorMessage(error, message, RTL_NUMBER_OF(message));
+
+      if (tty_err) {
+        tu_eprint(L"\x1b[1;91m✗\x1b[0m \x1b[97mCould not %ls %ls: %ls.\x1b[0m\n",
+                  remove ? L"disable" : L"enable", display, message);
+
         if (run.Detail[0])
-            tu_eprint(L"features: %ls\n", run.Detail);
+          tu_eprint(L"  \x1b[90m%ls\x1b[0m\n", run.Detail);
+      }
+      else {
+        tu_eprint(L"features: could not %ls %ls: %ls (0x%08X)\n",
+                  remove ? L"disable" : L"enable", display, message, error);
+
+        if (run.Detail[0])
+          tu_eprint(L"features: %ls\n", run.Detail);
+      }
     }
     tu_flush();
     return run.Told ? MIME_FEATURE_FONT_MISSING : (int)error;
@@ -327,54 +352,206 @@ static PCWSTR state_text(RUN *run, const FEATURE_DEF *feature, FEATURE_STATE *re
     return *recorded == FEATURE_STATE_DISABLED ? L"Disabled" : L"Not installed";
 }
 
+static void print_padded(const WCHAR *color, const WCHAR *text, int width,
+                         BOOL last)
+{
+  if (color && color[0])
+    tu_print(L"%ls%ls\x1b[0m", color, text);
+  else
+    tu_print(L"%ls", text);
+
+  if (last)
+    return;
+
+  for (int n = (int)wcslen(text); n < width + 2; n++)
+    tu_print(L" ");
+}
+
+static void print_state_badge(PCWSTR state, int width, BOOL last)
+{
+  const WCHAR *color = L"\x1b[90m";
+  const WCHAR *glyph = L"○";
+
+  if (!wcscmp(state, L"Enabled")) {
+    color = L"\x1b[92m";
+    glyph = L"●";
+  }
+  else if (!wcscmp(state, L"Disabled")) {
+    color = L"\x1b[93m";
+    glyph = L"○";
+  }
+  else if (!wcscmp(state, L"Unavailable")) {
+    color = L"\x1b[91m";
+    glyph = L"✗";
+  }
+
+  tu_print(L"%ls%ls %ls\x1b[0m", color, glyph, state);
+
+  if (last)
+    return;
+
+  int visible = 2 + (int)wcslen(state);
+
+  for (int n = visible; n < width + 2; n++)
+    tu_print(L" ");
+}
+
 static int list_features(void)
 {
-    static const TU_COLUMN columns[] = {{L"Feature", 0, FALSE}, {L"State", 0, FALSE}, {L"Version", 0, FALSE}, {L"Description", 0, FALSE}};
+  if (!tu_is_console(TU_STDOUT)) {
+    static const TU_COLUMN columns[] = {
+      {L"Feature", 0, FALSE},
+      {L"State", 0, FALSE},
+      {L"Version", 0, FALSE},
+      {L"Description", 0, FALSE},
+    };
     TU_TABLE table;
     tu_table_init(&table, columns, 4);
+
     for (size_t i = 0; i < FeatureCount(); i++) {
-        const FEATURE_DEF *feature = FeatureAt(i);
-        RUN run;
-        RunInit(&run, feature);
-        FEATURE_STATE recorded;
-        WCHAR name[64], display[96], version[64];
-        WidenName(feature->Name, name, RTL_NUMBER_OF(name));
-        WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
-        PCWSTR state = state_text(&run, feature, &recorded);
-        FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
-        const WCHAR *cells[] = {name, state, version, display};
-        tu_table_row(&table, cells);
+      const FEATURE_DEF *feature = FeatureAt(i);
+      RUN run;
+      RunInit(&run, feature);
+      FEATURE_STATE recorded;
+      WCHAR name[64], display[96], version[64];
+      WidenName(feature->Name, name, RTL_NUMBER_OF(name));
+      WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
+      PCWSTR state = state_text(&run, feature, &recorded);
+      FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
+      const WCHAR *cells[] = {name, state, version, display};
+      tu_table_row(&table, cells);
     }
+
     tu_table_print(&table, TU_FMT_TABLE, FALSE);
     tu_table_free(&table);
-    tu_print(L"\nA feature that is not installed is fetched from Microsoft when a program needs it.\n");
+    tu_print(L"\nMissing features are downloaded from Microsoft when needed.\n");
     return 0;
+  }
+
+  int w_name = 7, w_state = 15, w_ver = 7;
+
+  for (size_t i = 0; i < FeatureCount(); i++) {
+    const FEATURE_DEF *feature = FeatureAt(i);
+    RUN run;
+    RunInit(&run, feature);
+    WCHAR name[64], version[64];
+    WidenName(feature->Name, name, RTL_NUMBER_OF(name));
+    FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
+    int nl = (int)wcslen(name);
+    int vl = (int)wcslen(version);
+
+    if (nl > w_name)
+      w_name = nl;
+
+    if (vl > w_ver)
+      w_ver = vl;
+  }
+
+  int term_w = tu_console_width();
+  int prefix_w = 2 + (w_name + 2) + (w_state + 2) + (w_ver + 2);
+  int desc_max = term_w - prefix_w;
+
+  tu_print(L"\x1b[90m//\x1b[0m \x1b[1;97mWINDOWS FEATURES\x1b[0m\n\n  ");
+  print_padded(L"\x1b[90m", L"FEATURE", w_name, FALSE);
+  print_padded(L"\x1b[90m", L"STATE", w_state, FALSE);
+  print_padded(L"\x1b[90m", L"VERSION", w_ver, desc_max < 12);
+
+  if (desc_max >= 12)
+    tu_print(L"\x1b[90mDESCRIPTION\x1b[0m");
+
+  tu_print(L"\n");
+
+  for (size_t i = 0; i < FeatureCount(); i++) {
+    const FEATURE_DEF *feature = FeatureAt(i);
+    RUN run;
+    RunInit(&run, feature);
+    FEATURE_STATE recorded;
+    WCHAR name[64], display[96], version[64];
+    WidenName(feature->Name, name, RTL_NUMBER_OF(name));
+    WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
+    PCWSTR state = state_text(&run, feature, &recorded);
+    FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
+    BOOL enabled = !wcscmp(state, L"Enabled");
+
+    tu_print(L"  ");
+    print_padded(enabled ? L"\x1b[96m" : L"\x1b[97m", name, w_name, FALSE);
+    print_state_badge(state, w_state, FALSE);
+    print_padded(L"\x1b[90m", version, w_ver, desc_max < 12);
+
+    if (desc_max >= 12) {
+      int dl = (int)wcslen(display);
+
+      if (dl > desc_max) {
+        int cut = desc_max > 3 ? desc_max - 3 : desc_max;
+        tu_print(L"\x1b[37m%.*ls...\x1b[0m", cut, display);
+      }
+      else {
+        tu_print(L"\x1b[37m%ls\x1b[0m", display);
+      }
+    }
+
+    tu_print(L"\n");
+  }
+
+  tu_print(L"\n  \x1b[90mEnable a feature:\x1b[0m \x1b[96mmime features "
+           L"enable <name>\x1b[0m\n");
+  return 0;
 }
 
 static int show_status(const FEATURE_DEF *feature)
 {
-    RUN run;
-    RunInit(&run, feature);
-    FEATURE_STATE recorded;
-    DWORD error;
-    WCHAR name[64], display[96], version[64], vendor[96];
-    WidenName(feature->Name, name, RTL_NUMBER_OF(name));
-    WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
-    WidenName(feature->Vendor, vendor, RTL_NUMBER_OF(vendor));
-    PCWSTR state = state_text(&run, feature, &recorded);
-    FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
-    FeatureLoadState(feature, &recorded, &error);
-    tu_print(L"Feature name : %ls\nDisplay name : %ls\nVendor       : %ls\nVersion      : %ls\nState        : %ls\n", name, display,
-             vendor, version, state);
+  RUN run;
+  RunInit(&run, feature);
+  FEATURE_STATE recorded;
+  DWORD error;
+  WCHAR name[64], display[96], version[64], vendor[96];
+  WidenName(feature->Name, name, RTL_NUMBER_OF(name));
+  WidenName(feature->DisplayName, display, RTL_NUMBER_OF(display));
+  WidenName(feature->Vendor, vendor, RTL_NUMBER_OF(vendor));
+  PCWSTR state = state_text(&run, feature, &recorded);
+  FeatureInstalledVersion(&run, feature, version, RTL_NUMBER_OF(version));
+  FeatureLoadState(feature, &recorded, &error);
+  DWORD requests = FeatureRequestCount(feature);
+
+  if (!tu_is_console(TU_STDOUT)) {
+    tu_print(L"Feature name : %ls\nDisplay name : %ls\nVendor       : %ls\n"
+             L"Version      : %ls\nState        : %ls\n",
+             name, display, vendor, version, state);
+
     if (error) {
-        WCHAR message[300];
-        ErrorMessage(error, message, RTL_NUMBER_OF(message));
-        tu_print(L"Last error   : %ls (0x%08X)\n", message, error);
+      WCHAR message[300];
+      ErrorMessage(error, message, RTL_NUMBER_OF(message));
+      tu_print(L"Last error   : %ls (0x%08X)\n", message, error);
     }
-    DWORD requests = FeatureRequestCount(feature);
+
     if (requests)
-        tu_print(L"Requests     : %lu\n", requests);
+      tu_print(L"Requests     : %lu\n", requests);
+
     return 0;
+  }
+
+  tu_print(L"\x1b[90m//\x1b[0m \x1b[1;97m%ls\x1b[0m\n\n", name);
+  tu_print(L"  \x1b[90m%-11ls\x1b[0m \x1b[97m%ls\x1b[0m\n", L"Name", display);
+  tu_print(L"  \x1b[90m%-11ls\x1b[0m \x1b[37m%ls\x1b[0m\n", L"Vendor", vendor);
+  tu_print(L"  \x1b[90m%-11ls\x1b[0m \x1b[37m%ls\x1b[0m\n", L"Version",
+           version[0] ? version : L"-");
+  tu_print(L"  \x1b[90m%-11ls\x1b[0m ", L"State");
+  print_state_badge(state, 0, TRUE);
+  tu_print(L"\n");
+
+  if (error) {
+    WCHAR message[300];
+    ErrorMessage(error, message, RTL_NUMBER_OF(message));
+    tu_print(L"  \x1b[90m%-11ls\x1b[0m \x1b[91m%ls\x1b[0m\n", L"Last error",
+             message);
+  }
+
+  if (requests) {
+    tu_print(L"  \x1b[90m%-11ls\x1b[0m \x1b[90m%lu\x1b[0m\n", L"Requests",
+             requests);
+  }
+
+  return 0;
 }
 
 int tool_main(void)
@@ -394,11 +571,28 @@ int tool_main(void)
     narrow(o.Name, name, sizeof(name));
     const FEATURE_DEF *feature = o.Action == ACTION_FONT ? FeatureFindProviding(name) : FeatureFind(name);
     if (!feature) {
-        if (o.Action != ACTION_FONT || !o.HideUi)
-            tu_eprint(o.Action == ACTION_FONT ? L"features: no feature has the font '%ls'.\n"
-                                              : L"features: '%ls' is not a feature, `features list` shows them.\n",
-                      o.Name);
-        return FEATURE_ERROR_NOT_FOUND;
+      if (o.Action != ACTION_FONT || !o.HideUi) {
+        if (tu_is_console(TU_STDERR)) {
+          if (o.Action == ACTION_FONT) {
+            tu_eprint(L"\x1b[1;91m✗\x1b[0m \x1b[97mNo feature provides the "
+                      L"font '%ls'.\x1b[0m\n", o.Name);
+          }
+          else {
+            tu_eprint(L"\x1b[1;91m✗\x1b[0m \x1b[97mUnknown feature "
+                      L"'%ls'.\x1b[0m\n", o.Name);
+            tu_eprint(L"  \x1b[90mList features:\x1b[0m \x1b[96mmime "
+                      L"features\x1b[0m\n");
+          }
+        }
+        else {
+          tu_eprint(o.Action == ACTION_FONT
+                      ? L"features: no feature provides the font '%ls'.\n"
+                      : L"features: unknown feature '%ls'.\n",
+                    o.Name);
+        }
+      }
+
+      return FEATURE_ERROR_NOT_FOUND;
     }
     if (o.Action == ACTION_STATUS)
         return show_status(feature);

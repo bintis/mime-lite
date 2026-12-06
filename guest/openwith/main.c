@@ -29,47 +29,140 @@
 
 /* ------------------------------------------------------------------ output */
 
+#define ANSI_RESET L"\x1b[0m"
+#define ANSI_BOLD L"\x1b[1m"
+#define ANSI_BRIGHT L"\x1b[97m"
+#define ANSI_SOFT L"\x1b[37m"
+#define ANSI_MUTED L"\x1b[90m"
+#define ANSI_GREEN L"\x1b[92m"
+#define ANSI_RED L"\x1b[91m"
+#define ANSI_CYAN L"\x1b[96m"
+
+static BOOL is_console(DWORD which)
+{
+  DWORD mode;
+  return GetConsoleMode(GetStdHandle(which), &mode) != 0;
+}
+
 static void write_text(DWORD which, const WCHAR *text, SIZE_T length)
 {
-    HANDLE handle = GetStdHandle(which);
-    DWORD mode, written;
-    if (GetConsoleMode(handle, &mode)) {
-        WriteConsoleW(handle, text, (DWORD)length, &written, nullptr);
-        return;
-    }
-    int bytes = WideCharToMultiByte(CP_UTF8, 0, text, (int)length, nullptr, 0, nullptr, nullptr);
-    char *utf8 = bytes > 0 ? HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bytes) : nullptr;
-    if (!utf8)
-        return;
-    WideCharToMultiByte(CP_UTF8, 0, text, (int)length, utf8, bytes, nullptr, nullptr);
-    WriteFile(handle, utf8, (DWORD)bytes, &written, nullptr);
-    HeapFree(GetProcessHeap(), 0, utf8);
+  HANDLE handle = GetStdHandle(which);
+  DWORD mode, written;
+
+  if (GetConsoleMode(handle, &mode)) {
+    WriteConsoleW(handle, text, (DWORD)length, &written, nullptr);
+    return;
+  }
+
+  int bytes = WideCharToMultiByte(CP_UTF8, 0, text, (int)length, nullptr, 0,
+                                  nullptr, nullptr);
+  char *utf8 = bytes > 0 ? HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bytes)
+                         : nullptr;
+  if (!utf8)
+    return;
+
+  WideCharToMultiByte(CP_UTF8, 0, text, (int)length, utf8, bytes, nullptr,
+                      nullptr);
+  WriteFile(handle, utf8, (DWORD)bytes, &written, nullptr);
+  HeapFree(GetProcessHeap(), 0, utf8);
 }
 
 static void print_to(DWORD which, const WCHAR *format, va_list arguments)
 {
-    WCHAR text[2048];
-    int n = _vsnwprintf(text, RTL_NUMBER_OF(text) - 1, format, arguments);
-    if (n < 0 || n > (int)RTL_NUMBER_OF(text) - 1)
-        n = RTL_NUMBER_OF(text) - 1;
-    text[n] = 0;
-    write_text(which, text, (SIZE_T)n);
+  WCHAR text[2048];
+  int n = _vsnwprintf(text, RTL_NUMBER_OF(text) - 1, format, arguments);
+
+  if (n < 0 || n > (int)RTL_NUMBER_OF(text) - 1)
+    n = RTL_NUMBER_OF(text) - 1;
+
+  text[n] = 0;
+  write_text(which, text, (SIZE_T)n);
 }
 
 static void out(const WCHAR *format, ...)
 {
-    va_list arguments;
-    va_start(arguments, format);
-    print_to(STD_OUTPUT_HANDLE, format, arguments);
-    va_end(arguments);
+  va_list arguments;
+  va_start(arguments, format);
+  print_to(STD_OUTPUT_HANDLE, format, arguments);
+  va_end(arguments);
 }
 
 static void err(const WCHAR *format, ...)
 {
-    va_list arguments;
-    va_start(arguments, format);
-    print_to(STD_ERROR_HANDLE, format, arguments);
-    va_end(arguments);
+  va_list arguments;
+  va_start(arguments, format);
+  print_to(STD_ERROR_HANDLE, format, arguments);
+  va_end(arguments);
+}
+
+static void err_msg(const WCHAR *format, ...)
+{
+  WCHAR body[1536];
+  va_list arguments;
+  va_start(arguments, format);
+  int n = _vsnwprintf(body, RTL_NUMBER_OF(body) - 1, format, arguments);
+  va_end(arguments);
+
+  if (n < 0 || n > (int)RTL_NUMBER_OF(body) - 1)
+    n = RTL_NUMBER_OF(body) - 1;
+
+  body[n] = 0;
+
+  if (is_console(STD_ERROR_HANDLE)) {
+    err(ANSI_BOLD ANSI_RED L"✗" ANSI_RESET L" " ANSI_BRIGHT L"%ls" ANSI_RESET
+        L"\n", body);
+  }
+  else {
+    err(L"mime: %ls\n", body);
+  }
+}
+
+static void err_hint(const WCHAR *label, const WCHAR *cmd)
+{
+  if (is_console(STD_ERROR_HANDLE)) {
+    err(L"  " ANSI_MUTED L"%ls" ANSI_RESET L" " ANSI_CYAN L"%ls" ANSI_RESET
+        L"\n", label, cmd);
+  }
+  else {
+    err(L"  %ls %ls\n", label, cmd);
+  }
+}
+
+static void out_tip(const WCHAR *label, const WCHAR *cmd)
+{
+  if (!is_console(STD_OUTPUT_HANDLE))
+    return;
+
+  out(L"  " ANSI_MUTED L"%ls" ANSI_RESET L" " ANSI_CYAN L"%ls" ANSI_RESET L"\n",
+      label, cmd);
+}
+
+static void out_section(const WCHAR *title)
+{
+  if (!is_console(STD_OUTPUT_HANDLE))
+    return;
+
+  out(ANSI_MUTED L"//" ANSI_RESET L" " ANSI_BOLD ANSI_BRIGHT L"%ls" ANSI_RESET
+      L"\n\n", title);
+}
+
+static void column_styled(const WCHAR *color, const WCHAR *text, SIZE_T width,
+                          BOOL last)
+{
+  BOOL tty = is_console(STD_OUTPUT_HANDLE);
+
+  if (tty && color && color[0])
+    out(L"%ls%ls" ANSI_RESET, color, text);
+  else
+    out(L"%ls", text);
+
+  if (last) {
+    out(L"\n");
+    return;
+  }
+
+  for (SIZE_T n = wcslen(text); n < width + 2; n++)
+    out(L" ");
 }
 
 /* the system's text for an error, without its line break. */
@@ -84,18 +177,6 @@ static const WCHAR *error_text(DWORD error, WCHAR *text, DWORD chars)
     else
         text[n] = 0;
     return text;
-}
-
-/* pads a column to width characters, the last column is not padded. */
-static void column(const WCHAR *text, SIZE_T width, BOOL last)
-{
-    out(L"%ls", text);
-    if (last) {
-        out(L"\n");
-        return;
-    }
-    for (SIZE_T n = wcslen(text); n < width + 2; n++)
-        out(L" ");
 }
 
 /* ------------------------------------------------------------------ memory */
@@ -205,12 +286,15 @@ static int finish(HANDLE process, BOOL wait)
 
 static int shell_open(const WCHAR *file, const WCHAR *parameters, BOOL wait)
 {
-    HANDLE process = nullptr;
-    if (shell_execute(file, parameters, &process))
-        return finish(process, wait);
-    WCHAR text[256];
-    err(L"openwith: cannot open '%ls': %ls\n", file, error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
-    return EXIT_FAILED;
+  HANDLE process = nullptr;
+
+  if (shell_execute(file, parameters, &process))
+    return finish(process, wait);
+
+  WCHAR text[256];
+  err_msg(L"Could not open '%ls': %ls.", file,
+          error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
+  return EXIT_FAILED;
 }
 
 /* ------------------------------------------------------------------ apps */
@@ -347,34 +431,70 @@ static ENTRY *find_by_name(MENU *menu, const WCHAR *name, UINT *matches)
 
 static void list_ids_named(MENU *menu, const WCHAR *name)
 {
-    for (UINT i = 0; i < menu->Count; i++)
-        if (has_name(&menu->Entries[i], name))
-            err(L"  %ls\n", menu->Entries[i].Id);
+  BOOL tty = is_console(STD_ERROR_HANDLE);
+
+  for (UINT i = 0; i < menu->Count; i++) {
+    if (!has_name(&menu->Entries[i], name))
+      continue;
+
+    if (tty)
+      err(L"  " ANSI_CYAN L"%ls" ANSI_RESET L"\n", menu->Entries[i].Id);
+    else
+      err(L"  %ls\n", menu->Entries[i].Id);
+  }
 }
 
 static int command_apps(int argc, WCHAR **argv)
 {
-    if (argc) {
-        err(L"usage: openwith apps\n");
-        return EXIT_USAGE;
+  if (argc) {
+    err(L"usage: mime apps\n");
+    return EXIT_USAGE;
+  }
+
+  MENU menu;
+  list_menu(&menu);
+  BOOL tty = is_console(STD_OUTPUT_HANDLE);
+
+  if (!menu.Count) {
+    if (tty) {
+      out(ANSI_MUTED L"○" ANSI_RESET L" " ANSI_SOFT
+          L"No apps in the Start Menu yet." ANSI_RESET L"\n");
+      out_tip(L"Install a program:", L"mime run ~/setup.exe");
     }
-    MENU menu;
-    list_menu(&menu);
-    if (!menu.Count) {
-        out(L"No apps are in the start menu.\n");
-        return 0;
+    else {
+      out(L"No apps in the Start Menu.\n");
     }
-    SIZE_T id = 2;
-    for (UINT i = 0; i < menu.Count; i++)
-        id = MAX(id, wcslen(menu.Entries[i].Id));
-    column(L"ID", id, FALSE);
-    column(L"NAME", 0, TRUE);
-    for (UINT i = 0; i < menu.Count; i++) {
-        column(menu.Entries[i].Id, id, FALSE);
-        column(menu.Entries[i].Name, 0, TRUE);
-    }
-    HeapFree(GetProcessHeap(), 0, menu.Entries);
+
     return 0;
+  }
+
+  SIZE_T id = 2;
+  for (UINT i = 0; i < menu.Count; i++)
+    id = MAX(id, wcslen(menu.Entries[i].Id));
+
+  out_section(L"APPS");
+
+  if (tty)
+    out(L"  ");
+
+  column_styled(ANSI_MUTED, L"ID", id, FALSE);
+  column_styled(ANSI_MUTED, L"NAME", 0, TRUE);
+
+  for (UINT i = 0; i < menu.Count; i++) {
+    if (tty)
+      out(L"  ");
+
+    column_styled(ANSI_CYAN, menu.Entries[i].Id, id, FALSE);
+    column_styled(ANSI_BRIGHT, menu.Entries[i].Name, 0, TRUE);
+  }
+
+  if (tty) {
+    out(L"\n");
+    out_tip(L"Launch an app:", L"mime run <id>");
+  }
+
+  HeapFree(GetProcessHeap(), 0, menu.Entries);
+  return 0;
 }
 
 /*
@@ -413,14 +533,15 @@ static int command_open(int argc, WCHAR **argv)
         result = finish(process, wait);
     } else if (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
         WCHAR text[256];
-        err(L"openwith: cannot open '%ls': %ls\n", target, error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
+        err_msg(L"Could not open '%ls': %ls.", target, error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
     } else if ((entry = find_by_name(&menu, target, &matches)) && matches == 1) {
         result = shell_open(entry->Path, parameters, wait);
     } else if (matches > 1) {
-        err(L"openwith: '%ls' names several apps, use one of their ids:\n", target);
+        err_msg(L"'%ls' matches multiple apps. Pick one of these IDs:", target);
         list_ids_named(&menu, target);
     } else {
-        err(L"openwith: no app, program or file is named '%ls', see `mime apps`\n", target);
+        err_msg(L"Could not find an app, program, or file named '%ls'.", target);
+        err_hint(L"List available apps:", L"mime apps");
     }
     HeapFree(GetProcessHeap(), 0, menu.Entries);
     return result;
@@ -599,60 +720,112 @@ static int command_schemes(int argc, WCHAR **argv)
         }
         RegCloseKey(classes);
     }
+    BOOL tty = is_console(STD_OUTPUT_HANDLE);
+
     if (!count) {
-        out(L"No url protocols are registered.\n");
-        return 0;
+      if (tty) {
+        out(ANSI_MUTED L"○" ANSI_RESET L" " ANSI_SOFT
+            L"No URL protocols registered yet." ANSI_RESET L"\n");
+      }
+      else {
+        out(L"No URL protocols registered.\n");
+      }
+
+      return 0;
     }
-    /* by name, the few there are. */
-    for (UINT i = 1; i < count; i++)
-        for (UINT k = i; k && _wcsicmp(schemes[k - 1].Name, schemes[k].Name) > 0; k--) {
-            SCHEME swap = schemes[k];
-            schemes[k] = schemes[k - 1];
-            schemes[k - 1] = swap;
-        }
+
+    for (UINT i = 1; i < count; i++) {
+      for (UINT k = i; k && _wcsicmp(schemes[k - 1].Name, schemes[k].Name) > 0;
+           k--) {
+        SCHEME swap = schemes[k];
+        schemes[k] = schemes[k - 1];
+        schemes[k - 1] = swap;
+      }
+    }
+
     SIZE_T width = 6;
     for (UINT i = 0; i < count; i++)
-        width = MAX(width, wcslen(schemes[i].Name));
-    column(L"SCHEME", width, FALSE);
-    column(L"COMMAND", 0, TRUE);
+      width = MAX(width, wcslen(schemes[i].Name));
+
+    out_section(L"URL PROTOCOLS");
+
+    if (tty)
+      out(L"  ");
+
+    column_styled(ANSI_MUTED, L"SCHEME", width, FALSE);
+    column_styled(ANSI_MUTED, L"COMMAND", 0, TRUE);
+
     for (UINT i = 0; i < count; i++) {
-        column(schemes[i].Name, width, FALSE);
-        column(schemes[i].Command, 0, TRUE);
+      if (tty)
+        out(L"  ");
+
+      column_styled(ANSI_CYAN, schemes[i].Name, width, FALSE);
+      column_styled(ANSI_SOFT, schemes[i].Command, 0, TRUE);
     }
+
     HeapFree(GetProcessHeap(), 0, schemes);
     return 0;
 }
 
 static int command_installed(int argc, WCHAR **argv)
 {
-    if (argc) {
-        err(L"usage: openwith installed\n");
-        return EXIT_USAGE;
+  if (argc) {
+    err(L"usage: mime apps --installed\n");
+    return EXIT_USAGE;
+  }
+
+  UINT count;
+  PROGRAM *programs = list_programs(&count);
+  BOOL tty = is_console(STD_OUTPUT_HANDLE);
+
+  if (!count) {
+    if (tty) {
+      out(ANSI_MUTED L"○" ANSI_RESET L" " ANSI_SOFT
+          L"No programs installed yet." ANSI_RESET L"\n");
+      out_tip(L"Install a program:", L"mime run ~/setup.exe");
     }
-    UINT count;
-    PROGRAM *programs = list_programs(&count);
-    if (!count) {
-        out(L"No programs are installed.\n");
-        return 0;
+    else {
+      out(L"No programs installed.\n");
     }
-    SIZE_T id = 2, name = 4, version = 7;
-    for (UINT i = 0; i < count; i++) {
-        id = MAX(id, wcslen(programs[i].Id));
-        name = MAX(name, wcslen(programs[i].Name));
-        version = MAX(version, wcslen(programs[i].Version));
-    }
-    column(L"ID", id, FALSE);
-    column(L"NAME", name, FALSE);
-    column(L"VERSION", version, FALSE);
-    column(L"PUBLISHER", 0, TRUE);
-    for (UINT i = 0; i < count; i++) {
-        column(programs[i].Id, id, FALSE);
-        column(programs[i].Name, name, FALSE);
-        column(programs[i].Version, version, FALSE);
-        column(programs[i].Publisher, 0, TRUE);
-    }
-    HeapFree(GetProcessHeap(), 0, programs);
+
     return 0;
+  }
+
+  SIZE_T id = 2, name = 4, version = 7;
+
+  for (UINT i = 0; i < count; i++) {
+    id = MAX(id, wcslen(programs[i].Id));
+    name = MAX(name, wcslen(programs[i].Name));
+    version = MAX(version, wcslen(programs[i].Version));
+  }
+
+  out_section(L"INSTALLED PROGRAMS");
+
+  if (tty)
+    out(L"  ");
+
+  column_styled(ANSI_MUTED, L"ID", id, FALSE);
+  column_styled(ANSI_MUTED, L"NAME", name, FALSE);
+  column_styled(ANSI_MUTED, L"VERSION", version, FALSE);
+  column_styled(ANSI_MUTED, L"PUBLISHER", 0, TRUE);
+
+  for (UINT i = 0; i < count; i++) {
+    if (tty)
+      out(L"  ");
+
+    column_styled(ANSI_CYAN, programs[i].Id, id, FALSE);
+    column_styled(ANSI_BRIGHT, programs[i].Name, name, FALSE);
+    column_styled(ANSI_SOFT, programs[i].Version, version, FALSE);
+    column_styled(ANSI_MUTED, programs[i].Publisher, 0, TRUE);
+  }
+
+  if (tty) {
+    out(L"\n");
+    out_tip(L"Remove a program:", L"mime uninstall <id>");
+  }
+
+  HeapFree(GetProcessHeap(), 0, programs);
+  return 0;
 }
 
 /* ------------------------------------------------------------------ uninstall */
@@ -739,8 +912,9 @@ static PROGRAM *find_owner(PROGRAM *programs, UINT count, const ENTRY *entry)
     if (com)
         CoUninitialize();
     if (!target[0]) {
-        err(L"openwith: the app '%ls' does not point to a program, see `mime apps --installed`\n", entry->Id);
-        return nullptr;
+      err_msg(L"App '%ls' does not point to an installed program.", entry->Id);
+      err_hint(L"See installed programs:", L"mime apps --installed");
+      return nullptr;
     }
     PROGRAM *owner = nullptr;
     SIZE_T best = 0;
@@ -756,15 +930,26 @@ static PROGRAM *find_owner(PROGRAM *programs, UINT count, const ENTRY *entry)
         }
     }
     if (!owner) {
-        err(L"openwith: no installed program owns the app '%ls', see `mime apps --installed`\n", entry->Id);
-        return nullptr;
+      err_msg(L"No installed program owns the app '%ls'.", entry->Id);
+      err_hint(L"See installed programs:", L"mime apps --installed");
+      return nullptr;
     }
     if (ties) {
-        err(L"openwith: several installed programs own the app '%ls', use one of their ids:\n", entry->Id);
-        for (UINT i = 0; i < count; i++)
-            if (owner_length(&programs[i], target) == best)
-                err(L"  %ls\n", programs[i].Id);
-        return nullptr;
+      err_msg(L"Multiple installed programs match '%ls'. Pick one of these IDs:",
+              entry->Id);
+      BOOL tty = is_console(STD_ERROR_HANDLE);
+
+      for (UINT i = 0; i < count; i++) {
+        if (owner_length(&programs[i], target) != best)
+          continue;
+
+        if (tty)
+          err(L"  " ANSI_CYAN L"%ls" ANSI_RESET L"\n", programs[i].Id);
+        else
+          err(L"  %ls\n", programs[i].Id);
+      }
+
+      return nullptr;
     }
     return owner;
 }
@@ -791,55 +976,87 @@ static int run_uninstaller(const PROGRAM *program)
         _snwprintf(command, RTL_NUMBER_OF(command), L"msiexec.exe /x %ls", program->Id);
     else
         lstrcpynW(command, program->Uninstall, RTL_NUMBER_OF(command));
-    out(L"Uninstalling %ls...\n", program->Name);
-    PROCESS_INFORMATION process;
-    if (!start_command(command, &process)) {
-        WCHAR text[256];
-        err(L"openwith: cannot run the uninstaller '%ls': %ls\n", command,
-            error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
-        return EXIT_FAILED;
+    BOOL tty = is_console(STD_OUTPUT_HANDLE);
+
+    if (tty) {
+      out(ANSI_CYAN L"▸" ANSI_RESET L" " ANSI_BRIGHT L"Uninstalling %ls..."
+          ANSI_RESET L"\n", program->Name);
     }
+    else {
+      out(L"Uninstalling %ls...\n", program->Name);
+    }
+
+    PROCESS_INFORMATION process;
+
+    if (!start_command(command, &process)) {
+      WCHAR text[256];
+      err_msg(L"Could not start uninstaller for %ls: %ls.", program->Name,
+              error_text(GetLastError(), text, RTL_NUMBER_OF(text)));
+      return EXIT_FAILED;
+    }
+
     CloseHandle(process.hThread);
     WaitForSingleObject(process.hProcess, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(process.hProcess, &code);
     CloseHandle(process.hProcess);
+
+    if (code == 0) {
+      if (tty) {
+        out(ANSI_BOLD ANSI_GREEN L"✓" ANSI_RESET L" " ANSI_BRIGHT
+            L"Uninstalled %ls." ANSI_RESET L"\n", program->Name);
+      }
+      else {
+        out(L"Uninstalled %ls.\n", program->Name);
+      }
+    }
+
     return (int)code;
 }
 
-/* an installed program by its id, else the program an app's shortcut points into. */
 static int command_uninstall(int argc, WCHAR **argv)
 {
-    if (argc != 1) {
-        err(L"usage: openwith uninstall <id>\n");
-        return EXIT_USAGE;
+  if (argc != 1) {
+    err(L"usage: mime uninstall <id>\n");
+    return EXIT_USAGE;
+  }
+
+  UINT count;
+  PROGRAM *programs = list_programs(&count);
+  PROGRAM *program = nullptr;
+
+  for (UINT i = 0; i < count && !program; i++) {
+    if (!_wcsicmp(programs[i].Id, argv[0]))
+      program = &programs[i];
+  }
+
+  if (!program) {
+    MENU menu;
+    list_menu(&menu);
+    UINT matches = 1;
+    ENTRY *entry = find_by_id(&menu, argv[0]);
+
+    if (!entry)
+      entry = find_by_name(&menu, argv[0], &matches);
+
+    if (matches > 1) {
+      err_msg(L"'%ls' matches multiple apps. Pick one of these IDs:", argv[0]);
+      list_ids_named(&menu, argv[0]);
     }
-    UINT count;
-    PROGRAM *programs = list_programs(&count);
-    PROGRAM *program = nullptr;
-    for (UINT i = 0; i < count && !program; i++)
-        if (!_wcsicmp(programs[i].Id, argv[0]))
-            program = &programs[i];
-    if (!program) {
-        MENU menu;
-        list_menu(&menu);
-        UINT matches = 1;
-        ENTRY *entry = find_by_id(&menu, argv[0]);
-        if (!entry)
-            entry = find_by_name(&menu, argv[0], &matches);
-        if (matches > 1) {
-            err(L"openwith: '%ls' names several apps, use one of their ids:\n", argv[0]);
-            list_ids_named(&menu, argv[0]);
-        } else if (!entry) {
-            err(L"openwith: no installed program or app has the id '%ls', see `mime apps --installed`\n", argv[0]);
-        } else {
-            program = find_owner(programs, count, entry);
-        }
-        HeapFree(GetProcessHeap(), 0, menu.Entries);
+    else if (!entry) {
+      err_msg(L"No installed program or app matches '%ls'.", argv[0]);
+      err_hint(L"See installed programs:", L"mime apps --installed");
     }
-    int result = program ? run_uninstaller(program) : EXIT_FAILED;
-    HeapFree(GetProcessHeap(), 0, programs);
-    return result;
+    else {
+      program = find_owner(programs, count, entry);
+    }
+
+    HeapFree(GetProcessHeap(), 0, menu.Entries);
+  }
+
+  int result = program ? run_uninstaller(program) : EXIT_FAILED;
+  HeapFree(GetProcessHeap(), 0, programs);
+  return result;
 }
 
 /* ------------------------------------------------------------------ features */

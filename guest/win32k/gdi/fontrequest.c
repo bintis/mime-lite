@@ -115,6 +115,38 @@ static BOOLEAN installed(PCWSTR family)
     return there;
 }
 
+static ULONG caller_name(PWCHAR out, ULONG chars)
+{
+  W32PROCESS *wp = PsGetProcessWin32Process(PsGetCurrentProcess());
+  ULONG used = 0;
+
+  if (wp && wp->ImageChars) {
+    ULONG n = wp->ImageChars;
+    ULONG start = n;
+
+    while (start && wp->ImagePath[start - 1] != L'\\' &&
+           wp->ImagePath[start - 1] != L'/') {
+      start--;
+    }
+
+    for (; start < n && used + 1 < chars; start++) {
+      WCHAR ch = wp->ImagePath[start];
+      out[used++] = ch == L' ' ? L'_' : ch;
+    }
+  }
+  else {
+    const char *raw = (const char *)PsGetProcessImageFileName(
+      PsGetCurrentProcess());
+
+    for (ULONG i = 0; raw && raw[i] && used + 1 < chars; i++) {
+      out[used++] = raw[i] == ' ' ? L'_' : (WCHAR)(UCHAR)raw[i];
+    }
+  }
+
+  out[used] = 0;
+  return used;
+}
+
 /* called where a program creates a font, with no lock held: the request waits for the user. */
 void FontAskFor(PCWSTR face)
 {
@@ -133,16 +165,20 @@ void FontAskFor(PCWSTR face)
             family = charset_substitutes[i].To;
     if (!in_catalog(family) || installed(family) || is_the_service() || !first_time(family))
         return;
-    WCHAR line[200];
-    ULONG n = 0;
-    static const WCHAR head[] = L"OptionalFeatures.exe /enable-font:\"";
-    for (PCWSTR p = head; *p; p++)
-        line[n++] = *p;
-    for (PCWSTR p = family; *p && n < RTL_NUMBER_OF(line) - 2; p++)
+    WCHAR clean[LF_FACESIZE];
+    ULONG cn = 0;
+    for (PCWSTR p = family; *p && cn + 1 < RTL_NUMBER_OF(clean); p++)
         if (*p != L'"')
-            line[n++] = *p;
-    line[n++] = L'"';
-    line[n] = 0;
+            clean[cn++] = *p;
+    clean[cn] = 0;
+    WCHAR name[64];
+    caller_name(name, RTL_NUMBER_OF(name));
+    WCHAR line[260];
+    _snwprintf(line, RTL_NUMBER_OF(line) - 1,
+               L"OptionalFeatures.exe /enable-font:\"%ls\" /caller-pid:%u%ls%ls",
+               clean, (ULONG)(ULONG_PTR)PsGetCurrentProcessId(),
+               name[0] ? L" /caller-name:" : L"", name);
+    line[RTL_NUMBER_OF(line) - 1] = 0;
     UNICODE_STRING image = RTL_CONSTANT_STRING(L"C:\\Windows" MIME_FEATURE_PROGRAM), command;
     RtlInitUnicodeString(&command, line);
     PEPROCESS service = nullptr;
