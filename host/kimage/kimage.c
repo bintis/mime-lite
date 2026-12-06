@@ -365,7 +365,14 @@ static int command_fill(int argc, char **argv)
             else
                 snprintf(o->name, sizeof(o->name), "z%02d", k + 1);
             o->size = fill;
-            o->flags = SCN_UNINITIALIZED | SCN_READ | SCN_WRITE | SCN_ALIGN_1;
+            /*
+             * lld 21 underflows when padding an uninitialized tail in a code
+             * section.
+             */
+            uint32_t kind = s->flags & SCN_CODE
+                ? SCN_INITIALIZED
+                : SCN_UNINITIALIZED;
+            o->flags = kind | SCN_READ | SCN_WRITE | SCN_ALIGN_1;
         }
     }
     if (merges && fclose(merges))
