@@ -2437,12 +2437,12 @@ static void STDMETHODCALLTYPE context_clear_state(ID3D11DeviceContext4 *iface) {
     clear_state(impl(iface));
 }
 
-static BOOL strict_flush_enabled(void)
+static BOOL lazy_flush_enabled(void)
 {
     static LONG state = 0;
     LONG s = InterlockedCompareExchange(&state, 0, 0);
     if (!s) {
-        s = GetEnvironmentVariableW(L"MIME_STRICT_FLUSH", nullptr, 0) > 0 ? 1 : -1;
+        s = GetEnvironmentVariableW(L"MIME_LAZY_FLUSH", nullptr, 0) > 0 ? 1 : -1;
         InterlockedExchange(&state, s);
     }
     return s > 0;
@@ -2452,7 +2452,7 @@ static void STDMETHODCALLTYPE flush(ID3D11DeviceContext4 *iface)
 {
     D3D_SYNC(impl(iface));
     D3dContext *c = impl(iface);
-    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE && !strict_flush_enabled() &&
+    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE && lazy_flush_enabled() &&
         !c->child.device->has_shared_resources && !c->query_copy_count)
         return;
     D3dContextFlush(c);

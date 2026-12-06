@@ -585,16 +585,10 @@ static BOOL is_background_helper_process(void)
 
 static UINT effective_sync_interval(D3dSwapChain *sc, UINT interval, UINT *flags)
 {
+    (void)sc;
     if (interval != 0)
         return interval;
-    BOOL force_vsync = is_background_helper_process();
-    if (!force_vsync && sc->window) {
-        HWND fg = GetForegroundWindow();
-        HWND root = GetAncestor(sc->window, GA_ROOT);
-        if (fg && root && fg != root)
-            force_vsync = TRUE;
-    }
-    if (force_vsync) {
+    if (is_background_helper_process()) {
         if (flags)
             *flags &= ~DXGI_PRESENT_ALLOW_TEARING;
         return 1;
@@ -615,8 +609,6 @@ static HRESULT present(D3dSwapChain *sc, UINT interval, UINT flags)
         return DXGI_STATUS_OCCLUDED;
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
-    if (sc->window && !IsWindowVisible(sc->window))
-        Sleep(16);
     interval = effective_sync_interval(sc, interval, &flags);
     VkPresentModeKHR mode = interval ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
     sc->wanted_mode = mode;
@@ -1010,6 +1002,9 @@ static HRESULT STDMETHODCALLTYPE sc_get_device(IDXGISwapChain4 *iface, REFIID ri
 
 static HRESULT present_locked(D3dSwapChain *sc, UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params)
 {
+    if (!(flags & DXGI_PRESENT_TEST) && !sc->composition && sc->window && is_background_helper_process() &&
+        !IsWindowVisible(sc->window))
+        Sleep(16);
     EnterCriticalSection(&sc->device->immediate->lock);
     HRESULT hr = sc->composition ? present_composition(sc, interval, flags, params) : present(sc, interval, flags);
     LeaveCriticalSection(&sc->device->immediate->lock);

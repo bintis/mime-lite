@@ -5,6 +5,8 @@
 #include "win32k.h"
 #include "mime_svc_win32k.h"
 
+NTSTATUS NTAPI ZwTerminateProcess(HANDLE process, NTSTATUS status);
+
 POINT InputCursorPos;
 ULONG InputHostPress;
 POINT InputPressPos;
@@ -709,6 +711,30 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
     }
     if (!t || no_legacy)
         return;
+    /* force-terminate a hung window's process if the user requests close again while a prior close went unpumped. */
+    if (ev->type == MIME_INPUT_WINDOW_CLOSE && t->Process && t->Process->Process && t->Process->Pid) {
+        BOOLEAN prior_close = FALSE;
+        for (PLIST_ENTRY e = t->Input.Flink; e != &t->Input; e = e->Flink) {
+            QUEUED_MESSAGE *q = CONTAINING_RECORD(e, QUEUED_MESSAGE, Links);
+            if (q->Kind == QM_INPUT && q->Input.type == MIME_INPUT_WINDOW_CLOSE) {
+                prior_close = TRUE;
+                break;
+            }
+        }
+        if (prior_close && !t->InWait && (DWORD)(W32TickCount() - t->LastRead) > 1500) {
+            PEPROCESS proc = t->Process->Process;
+            ObReferenceObject(proc);
+            UserLeave();
+            HANDLE h = nullptr;
+            if (NT_SUCCESS(ObOpenObjectByPointer(proc, OBJ_KERNEL_HANDLE, nullptr, 0x0001, nullptr, KernelMode, &h))) {
+                ZwTerminateProcess(h, (NTSTATUS)0xC00004B3);
+                ZwClose(h);
+            }
+            ObDereferenceObject(proc);
+            UserEnter();
+            return;
+        }
+    }
     /* coalesce consecutive mouse moves still waiting in the queue. */
     if (ev->type == MIME_INPUT_MOUSE_MOVE && !IsListEmpty(&t->Input)) {
         QUEUED_MESSAGE *last = CONTAINING_RECORD(t->Input.Blink, QUEUED_MESSAGE, Links);

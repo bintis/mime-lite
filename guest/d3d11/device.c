@@ -1023,7 +1023,7 @@ static HRESULT STDMETHODCALLTYPE device_check_feature_support(ID3D11Device5 *ifa
     case D3D11_FEATURE_THREADING: {
         EXPECT(D3D11_FEATURE_DATA_THREADING);
         out->DriverConcurrentCreates = TRUE;
-        out->DriverCommandLists = GetEnvironmentVariableW(L"MIME_NO_COMMAND_LISTS", nullptr, 0) == 0;
+        out->DriverCommandLists = GetEnvironmentVariableW(L"MIME_COMMAND_LISTS", nullptr, 0) > 0;
         return S_OK;
     }
     case D3D11_FEATURE_DOUBLES: {

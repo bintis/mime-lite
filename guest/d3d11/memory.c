@@ -677,29 +677,35 @@ VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
 {
     if (chunk->table_set)
         return chunk->table_set;
-    D3dVk *vk = &device->vk;
-    VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    info.descriptorPool = device->table_pool;
-    info.descriptorSetCount = 1;
-    info.pSetLayouts = &device->table_layout;
-    if (vk->vkAllocateDescriptorSets(vk->device, &info, &chunk->table_set) != VK_SUCCESS) {
-        chunk->table_set = VK_NULL_HANDLE;
-        D3dLog("d3d11: no descriptor set for a binding table chunk");
-        return VK_NULL_HANDLE;
+    AcquireSRWLockExclusive(&device->ring_lock);
+    if (!chunk->table_set) {
+        D3dVk *vk = &device->vk;
+        VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        info.descriptorPool = device->table_pool;
+        info.descriptorSetCount = 1;
+        info.pSetLayouts = &device->table_layout;
+        if (vk->vkAllocateDescriptorSets(vk->device, &info, &chunk->table_set) != VK_SUCCESS) {
+            chunk->table_set = VK_NULL_HANDLE;
+            ReleaseSRWLockExclusive(&device->ring_lock);
+            D3dLog("d3d11: no descriptor set for a binding table chunk");
+            return VK_NULL_HANDLE;
+        }
+        VkDescriptorBufferInfo buffers[D3D_STAGES];
+        VkWriteDescriptorSet writes[D3D_STAGES];
+        for (UINT i = 0; i < D3D_STAGES; i++) {
+            buffers[i] = (VkDescriptorBufferInfo){chunk->alloc.buffer, chunk->alloc.offset, DXBC_TABLE_DWORDS * 4};
+            writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet = chunk->table_set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+            writes[i].pBufferInfo = &buffers[i];
+        }
+        vk->vkUpdateDescriptorSets(vk->device, D3D_STAGES, writes, 0, nullptr);
     }
-    VkDescriptorBufferInfo buffers[D3D_STAGES];
-    VkWriteDescriptorSet writes[D3D_STAGES];
-    for (UINT i = 0; i < D3D_STAGES; i++) {
-        buffers[i] = (VkDescriptorBufferInfo){chunk->alloc.buffer, chunk->alloc.offset, DXBC_TABLE_DWORDS * 4};
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writes[i].dstSet = chunk->table_set;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        writes[i].pBufferInfo = &buffers[i];
-    }
-    vk->vkUpdateDescriptorSets(vk->device, D3D_STAGES, writes, 0, nullptr);
-    return chunk->table_set;
+    VkDescriptorSet set = chunk->table_set;
+    ReleaseSRWLockExclusive(&device->ring_lock);
+    return set;
 }
 
 void D3dMemoryDestroy(D3dDevice *device)
