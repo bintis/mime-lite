@@ -39,11 +39,10 @@
 #define DAD_DEPRECATED 3
 #define DAD_PREFERRED 4
 
-/* every interface of a windows machine is on one network until a profile says otherwise; this machine's. */
-static const GUID g_network = {0x2D6A9B3B, 0x5B0E, 0x11F0, {0x8E, 0x5B, 0x80, 0x6E, 0x6F, 0x6E, 0x69, 0x63}};
-/* on windows the loopback's guid is the network's plus one. */
-static const GUID g_loopback = {0x2D6A9B3C, 0x5B0E, 0x11F0, {0x8E, 0x5B, 0x80, 0x6E, 0x6F, 0x6E, 0x69, 0x63}};
-static const GUID g_compartment = {0x2D6A9B3D, 0x5B0E, 0x11F0, {0x8E, 0x5B, 0x80, 0x6E, 0x6F, 0x6E, 0x69, 0x63}};
+/* per-machine network, loopback, and compartment GUIDs derived from HalBootInfo->system_uuid. */
+static GUID g_network;
+static GUID g_loopback;
+static GUID g_compartment;
 
 static const UCHAR loopback6[16] = {[15] = 1};
 static const UCHAR loopback4[4] = {127, 0, 0, 1};
@@ -387,11 +386,8 @@ static void add_link(NSI_NET *n, const MIME_AFD_CONFIG *c, const MIME_AFD_LINK *
     switch (l->Type) {
     case MIME_AFD_LINK_ETHERNET:
         a->Type = IF_TYPE_ETHERNET;
-#if defined(__aarch64__)
-        kind = a->Hardware ? "Realtek USB GbE Family Controller" : "Virtual Ethernet Adapter";
-#else
-        kind = a->Hardware ? "Intel(R) Ethernet Connection I219-V" : "Virtual Ethernet Adapter";
-#endif
+        kind = l->Description[0] ? l->Description
+                                 : (a->Hardware ? "Ethernet Network Adapter" : "Virtual Ethernet Adapter");
         if (!a->Hardware) {
             WCHAR host[20];
             widen(host, RTL_NUMBER_OF(host), a->Host);
@@ -404,11 +400,7 @@ static void add_link(NSI_NET *n, const MIME_AFD_CONFIG *c, const MIME_AFD_LINK *
         break;
     case MIME_AFD_LINK_WIRELESS:
         a->Type = IF_TYPE_IEEE80211;
-#if defined(__aarch64__)
-        kind = "Qualcomm(R) FastConnect 7800";
-#else
-        kind = "Intel(R) Wi-Fi 6E AX211 160MHz";
-#endif
+        kind = l->Description[0] ? l->Description : "Wireless Network Adapter";
         if (++*wireless == 1)
             widen(a->Alias, RTL_NUMBER_OF(a->Alias), "Wi-Fi");
         else
@@ -574,6 +566,7 @@ const NSI_NET *NsiNetCurrent(BOOLEAN fresh, ULONG module)
             g_net = next;
             g_built = TRUE;
             NetbtSync(&g_net);
+            NdisSync(&g_net);
         }
     }
     /* the sockets are read for the modules that tell them, and at each request: a program looks for the socket it
@@ -584,6 +577,62 @@ const NSI_NET *NsiNetCurrent(BOOLEAN fresh, ULONG module)
         g_net.SocketCount = AfdCopySockets(&g_net.Sockets);
     }
     return g_built ? &g_net : nullptr;
+}
+
+BOOLEAN NsiNetAdapterInfoByGuid(const GUID *guid, NSI_ADAPTER_INFO *out)
+{
+    if (!out)
+        return FALSE;
+    const NSI_NET *net = NsiNetCurrent(TRUE, NSI_MODULE_NDIS);
+    if (!net)
+        return FALSE;
+    const NSI_IF *best = nullptr;
+    if (guid) {
+        for (ULONG i = 0; i < net->IfCount; i++) {
+            const NSI_IF *a = &net->Ifs[i];
+            if (!a->Loopback && a->MacLength && !memcmp(&a->Guid, guid, sizeof(GUID))) {
+                best = a;
+                break;
+            }
+        }
+    }
+    for (ULONG pass = 0; pass < 3 && !best; pass++) {
+        for (ULONG i = 0; i < net->IfCount; i++) {
+            const NSI_IF *a = &net->Ifs[i];
+            if (a->Loopback || !a->MacLength)
+                continue;
+            if (pass == 0 && !(a->Up && a->Hardware))
+                continue;
+            if (pass == 1 && !a->Hardware)
+                continue;
+            best = a;
+            break;
+        }
+    }
+    if (!best)
+        return FALSE;
+    memset(out, 0, sizeof(*out));
+    ULONG bytes = best->MacLength > 8 ? 8 : best->MacLength;
+    memcpy(out->Mac, best->Mac, bytes);
+    out->MacLength = bytes;
+    ULONG di = 0;
+    while (di < 63 && best->Description[di]) {
+        out->Description[di] = best->Description[di] < 0x80 ? (char)best->Description[di] : '?';
+        di++;
+    }
+    out->Description[di] = 0;
+    memcpy(out->FriendlyName, best->Description, sizeof(out->FriendlyName));
+    out->FriendlyName[95] = 0;
+    out->PhysicalMedium = best->Type == IF_TYPE_IEEE80211 ? 9u : 14u;
+    out->Mtu = best->Mtu;
+    out->Speed = best->Speed;
+    out->Connected = best->Up ? TRUE : FALSE;
+    return TRUE;
+}
+
+BOOLEAN NsiNetAdapterInfo(NSI_ADAPTER_INFO *out)
+{
+    return NsiNetAdapterInfoByGuid(nullptr, out);
 }
 
 /*
@@ -1533,4 +1582,15 @@ void NsiNetInitialize(void)
     LARGE_INTEGER now;
     KeQuerySystemTime(&now);
     g_boot_time = (ULONG64)now.QuadPart;
+    UCHAR b[16];
+    memcpy(b, HalBootInfo->system_uuid, 16);
+    for (ULONG i = 0; i < 16; i++)
+        b[i] ^= (UCHAR)(0xA5u + i * 13u);
+    b[6] = (UCHAR)((b[6] & 0x0Fu) | 0x40u);
+    b[8] = (UCHAR)((b[8] & 0x3Fu) | 0x80u);
+    memcpy(&g_network, b, 16);
+    g_loopback = g_network;
+    g_loopback.Data1 += 1;
+    g_compartment = g_network;
+    g_compartment.Data1 += 2;
 }

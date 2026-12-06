@@ -53,6 +53,7 @@ typedef struct NSI_WAITER {
 } NSI_WAITER;
 
 static PDEVICE_OBJECT g_device;
+static PDEVICE_OBJECT g_ndis;
 static KMUTEX g_lock;
 static LIST_ENTRY g_waiters;
 static KEVENT g_wake;
@@ -835,6 +836,192 @@ static NTSTATUS NTAPI nsi_cleanup(PDEVICE_OBJECT device, PIRP irp)
     return complete_irp(irp, STATUS_SUCCESS);
 }
 
+/*
+ * the global statistics of the ndis device. a query carries the oid in the request and the answer in the output, the
+ * hardware addresses of the adapter and the values of its driver.
+ */
+#define IOCTL_NDIS_QUERY_GLOBAL_STATS 0x00170002u
+#define OID_GEN_HARDWARE_STATUS 0x00010102u
+#define OID_GEN_MEDIA_SUPPORTED 0x00010103u
+#define OID_GEN_MEDIA_IN_USE 0x00010104u
+#define OID_GEN_MAXIMUM_LOOKAHEAD 0x00010105u
+#define OID_GEN_MAXIMUM_FRAME_SIZE 0x00010106u
+#define OID_GEN_LINK_SPEED 0x00010107u
+#define OID_GEN_TRANSMIT_BUFFER_SPACE 0x00010108u
+#define OID_GEN_RECEIVE_BUFFER_SPACE 0x00010109u
+#define OID_GEN_VENDOR_ID 0x0001010Cu
+#define OID_GEN_VENDOR_DESCRIPTION 0x0001010Du
+#define OID_GEN_DRIVER_VERSION 0x00010110u
+#define OID_GEN_MAXIMUM_TOTAL_SIZE 0x00010111u
+#define OID_GEN_MAC_OPTIONS 0x00010113u
+#define OID_GEN_MEDIA_CONNECT_STATUS 0x00010114u
+#define OID_GEN_VENDOR_DRIVER_VERSION 0x00010116u
+#define OID_GEN_PHYSICAL_MEDIUM 0x00010202u
+#define OID_GEN_PHYSICAL_MEDIUM_EX 0x00010213u
+#define OID_GEN_MEDIA_CONNECT_STATUS_EX 0x0001028Au
+#define OID_GEN_FRIENDLY_NAME 0x00020216u
+#define OID_802_3_PERMANENT_ADDRESS 0x01010101u
+#define OID_802_3_CURRENT_ADDRESS 0x01010102u
+#define OID_802_3_MAXIMUM_LIST_SIZE 0x01010104u
+#define OID_802_11_MAC_ADDRESS 0x0D01011Cu
+
+static GUID g_ndis_links[16];
+static ULONG g_ndis_link_count;
+
+void NdisSync(const NSI_NET *net)
+{
+    if (!g_ndis || !net)
+        return;
+    for (ULONG i = 0; i < net->IfCount; i++) {
+        const NSI_IF *a = &net->Ifs[i];
+        if (a->Loopback || !a->MacLength)
+            continue;
+        BOOLEAN exists = FALSE;
+        for (ULONG j = 0; j < g_ndis_link_count && !exists; j++)
+            exists = !memcmp(&g_ndis_links[j], &a->Guid, sizeof(GUID));
+        if (exists || g_ndis_link_count >= RTL_NUMBER_OF(g_ndis_links))
+            continue;
+        WCHAR link[80], devname[48];
+        _snwprintf(devname, RTL_NUMBER_OF(devname) - 1, L"\\Device\\NdisAdapter%u", g_ndis_link_count);
+        devname[RTL_NUMBER_OF(devname) - 1] = 0;
+        UNICODE_STRING dn;
+        RtlInitUnicodeString(&dn, devname);
+        PDEVICE_OBJECT ad = nullptr;
+        PCWSTR target = L"\\Device\\Ndis";
+        if (NT_SUCCESS(IoCreateDevice(g_ndis->DriverObject, sizeof(GUID), &dn, FILE_DEVICE_NETWORK, 0, FALSE, &ad))) {
+            *(GUID *)ad->DeviceExtension = a->Guid;
+            ad->Flags |= DO_BUFFERED_IO;
+            ad->Flags &= ~DO_DEVICE_INITIALIZING;
+            target = devname;
+        }
+        _snwprintf(link, RTL_NUMBER_OF(link) - 1,
+                   L"\\GLOBAL??\\{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", a->Guid.Data1, a->Guid.Data2,
+                   a->Guid.Data3, a->Guid.Data4[0], a->Guid.Data4[1], a->Guid.Data4[2], a->Guid.Data4[3],
+                   a->Guid.Data4[4], a->Guid.Data4[5], a->Guid.Data4[6], a->Guid.Data4[7]);
+        link[RTL_NUMBER_OF(link) - 1] = 0;
+        ObCreateSymbolicLink(link, target);
+        g_ndis_links[g_ndis_link_count++] = a->Guid;
+    }
+}
+
+static NTSTATUS complete_irp_info(PIRP irp, NTSTATUS status, ULONG_PTR information)
+{
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = information;
+    IofCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static NTSTATUS NTAPI ndis_device_control(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    if (stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_NDIS_QUERY_GLOBAL_STATS)
+        return complete_irp(irp, STATUS_NOT_SUPPORTED);
+    ULONG in = stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG out = stack->Parameters.DeviceIoControl.OutputBufferLength;
+    PUCHAR buffer = irp->AssociatedIrp.SystemBuffer;
+    if (in < sizeof(ULONG) || !buffer)
+        return complete_irp(irp, STATUS_INVALID_PARAMETER);
+    ULONG oid = *(ULONG *)buffer;
+    const GUID *adapter_guid = device != g_ndis ? (const GUID *)device->DeviceExtension : nullptr;
+    NSI_ADAPTER_INFO info;
+    if (!NsiNetAdapterInfoByGuid(adapter_guid, &info))
+        return complete_irp(irp, STATUS_DEVICE_NOT_READY);
+    ULONG desc_len = (ULONG)strlen(info.Description) + 1;
+    ULONG friendly_len = (ULONG)(wcslen(info.FriendlyName) + 1) * sizeof(WCHAR);
+    ULONG need = 4;
+    if (oid == OID_802_3_PERMANENT_ADDRESS || oid == OID_802_3_CURRENT_ADDRESS || oid == OID_802_11_MAC_ADDRESS)
+        need = info.MacLength;
+    else if (oid == OID_GEN_VENDOR_DESCRIPTION)
+        need = desc_len;
+    else if (oid == OID_GEN_FRIENDLY_NAME)
+        need = friendly_len;
+    else if (oid == OID_GEN_DRIVER_VERSION)
+        need = sizeof(USHORT);
+    if (out < need)
+        return complete_irp_info(irp, STATUS_BUFFER_TOO_SMALL, need);
+    switch (oid) {
+    case OID_802_3_PERMANENT_ADDRESS:
+    case OID_802_3_CURRENT_ADDRESS:
+    case OID_802_11_MAC_ADDRESS:
+        memcpy(buffer, info.Mac, info.MacLength);
+        return complete_irp_info(irp, STATUS_SUCCESS, info.MacLength);
+    case OID_802_3_MAXIMUM_LIST_SIZE:
+        *(ULONG *)buffer = 32u;
+        break;
+    case OID_GEN_HARDWARE_STATUS:
+        *(ULONG *)buffer = 0u; /* NdisHardwareStatusReady */
+        break;
+    case OID_GEN_MEDIA_SUPPORTED:
+    case OID_GEN_MEDIA_IN_USE:
+        *(ULONG *)buffer = 0u; /* NdisMedium802_3 */
+        break;
+    case OID_GEN_MAXIMUM_LOOKAHEAD:
+    case OID_GEN_MAXIMUM_FRAME_SIZE:
+        *(ULONG *)buffer = info.Mtu;
+        break;
+    case OID_GEN_MAXIMUM_TOTAL_SIZE:
+        *(ULONG *)buffer = info.Mtu + 14u;
+        break;
+    case OID_GEN_LINK_SPEED: {
+        ULONG64 units = info.Speed / 100ull;
+        *(ULONG *)buffer = units > 0xFFFFFFFFull ? 0xFFFFFFFFu : (ULONG)units;
+        break;
+    }
+    case OID_GEN_TRANSMIT_BUFFER_SPACE:
+    case OID_GEN_RECEIVE_BUFFER_SPACE:
+        *(ULONG *)buffer = 65536u;
+        break;
+    case OID_GEN_VENDOR_ID:
+        buffer[0] = info.Mac[0];
+        buffer[1] = info.Mac[1];
+        buffer[2] = info.Mac[2];
+        buffer[3] = 0;
+        break;
+    case OID_GEN_VENDOR_DESCRIPTION:
+        memcpy(buffer, info.Description, desc_len);
+        break;
+    case OID_GEN_FRIENDLY_NAME:
+        memcpy(buffer, info.FriendlyName, friendly_len);
+        break;
+    case OID_GEN_DRIVER_VERSION:
+        *(USHORT *)buffer = 0x0650u; /* NDIS 6.80 */
+        break;
+    case OID_GEN_VENDOR_DRIVER_VERSION:
+        *(ULONG *)buffer = 0x00010000u;
+        break;
+    case OID_GEN_MAC_OPTIONS:
+        *(ULONG *)buffer = 0x0000003Du;
+        break;
+    case OID_GEN_PHYSICAL_MEDIUM:
+    case OID_GEN_PHYSICAL_MEDIUM_EX:
+        *(ULONG *)buffer = info.PhysicalMedium;
+        break;
+    case OID_GEN_MEDIA_CONNECT_STATUS:
+    case OID_GEN_MEDIA_CONNECT_STATUS_EX:
+        *(ULONG *)buffer = info.Connected ? 0u : 1u;
+        break;
+    default:
+        return complete_irp(irp, STATUS_NOT_SUPPORTED);
+    }
+    return complete_irp_info(irp, STATUS_SUCCESS, need);
+}
+
+static NTSTATUS NTAPI NdisDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
+{
+    driver->MajorFunction[IRP_MJ_CREATE] = nsi_create;
+    driver->MajorFunction[IRP_MJ_CLEANUP] = nsi_create;
+    driver->MajorFunction[IRP_MJ_CLOSE] = nsi_create;
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = ndis_device_control;
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Ndis");
+    NTSTATUS status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_NETWORK, 0, FALSE, &g_ndis);
+    if (NT_SUCCESS(status)) {
+        g_ndis->Flags |= DO_BUFFERED_IO;
+        g_ndis->Flags &= ~DO_DEVICE_INITIALIZING;
+    }
+    return status;
+}
+
 static NTSTATUS NTAPI NsiDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     driver->MajorFunction[IRP_MJ_CREATE] = nsi_create;
@@ -855,6 +1042,11 @@ void IopInitializeNsi(void)
         KiLogPrintf("nsi failed to start: %08x", status);
         return;
     }
+    status = IoCreateDriver(L"\\Driver\\ndis", NdisDriverEntry, nullptr);
+    if (!NT_SUCCESS(status))
+        KiLogPrintf("ndis failed to start: %08x", status);
+    else
+        ObCreateSymbolicLink(L"\\GLOBAL??\\NDIS", L"\\Device\\Ndis");
     status = PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, worker, nullptr);
     if (!NT_SUCCESS(status))
         KiLogPrintf("nsi has no worker: %08x", status);

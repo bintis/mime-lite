@@ -76,7 +76,8 @@ MIME_STATIC_ASSERT(sizeof(MIME_AFD_ADDRESS) == sizeof(MimeNetAddr), "afd address
 MIME_STATIC_ASSERT(sizeof(MIME_AFD_INTERFACE) == sizeof(MimeNetInterface), "afd interfaces are the host's");
 MIME_STATIC_ASSERT(sizeof(MIME_AFD_CONFIG) == sizeof(MimeNetConfig) && sizeof(MIME_AFD_LINK) == sizeof(MimeNetLink) &&
                        sizeof(MIME_AFD_LINK_ADDRESS) == sizeof(MimeNetAddress) &&
-                       sizeof(MIME_AFD_ROUTE) == sizeof(MimeNetRoute) && MIME_AFD_MAX_DNS == MIME_NET_MAX_DNS,
+                       sizeof(MIME_AFD_ROUTE) == sizeof(MimeNetRoute) &&
+                       sizeof(MIME_AFD_NEIGHBOR) == sizeof(MimeNetNeighbor) && MIME_AFD_MAX_DNS == MIME_NET_MAX_DNS,
                    "the afd configuration is the host's");
 MIME_STATIC_ASSERT(MIME_AFD_IF_RUNNING == MIME_NET_IF_RUNNING && MIME_AFD_IF_VIRTUAL == MIME_NET_IF_VIRTUAL &&
                        MIME_AFD_LINK_PPP == MIME_NET_LINK_PPP && MIME_AFD_ADDR_TENTATIVE == MIME_NET_ADDR_TENTATIVE &&

@@ -527,7 +527,18 @@ DWORD WINAPI GetIpAddrTable(PMIB_IPADDRTABLE table, PULONG size, BOOL order)
 
 /* ------------------------------------------------------------------ neighbors */
 
-/* the neighbor caches are the host's and out of reach, so the tables are empty. */
+static void fill_net_row2(MIB_IPNET_ROW2 *row, const IPH_ADAPTER *a, const IPH_NEIGHBOR *nb)
+{
+    memset(row, 0, sizeof(*row));
+    IphSockaddr(&row->Address, nb->family, nb->bytes, nb->scope);
+    row->InterfaceIndex = a->index;
+    row->InterfaceLuid = a->luid;
+    memcpy(row->PhysicalAddress, nb->mac, nb->mac_length);
+    row->PhysicalAddressLength = nb->mac_length;
+    row->State = nb->state;
+    row->Flags = nb->flags;
+}
+
 DWORD NETIOAPI_API_ GetIpNetTable2(ADDRESS_FAMILY family, PMIB_IPNET_TABLE2 *table)
 {
     if (!table)
@@ -535,19 +546,63 @@ DWORD NETIOAPI_API_ GetIpNetTable2(ADDRESS_FAMILY family, PMIB_IPNET_TABLE2 *tab
     *table = nullptr;
     if (!IphValidFamily(family))
         return ERROR_INVALID_PARAMETER;
-    *table = new_table(0, sizeof(MIB_IPNET_ROW2));
-    return *table ? NO_ERROR : ERROR_NOT_ENOUGH_MEMORY;
+    IPH_SNAPSHOT *s = IphAcquire();
+    ULONG count = 0;
+    for (ULONG i = 0; i < s->neighbor_count; i++) {
+        if (IphFamilyWanted(family, s->neighbors[i].family) && IphAdapterByIndex(s, s->neighbors[i].index))
+            count++;
+    }
+    MIB_IPNET_TABLE2 *out = new_table(count, sizeof(MIB_IPNET_ROW2));
+    if (!out) {
+        IphRelease(s);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    ULONG at = 0;
+    for (ULONG i = 0; i < s->neighbor_count && at < count; i++) {
+        const IPH_NEIGHBOR *nb = &s->neighbors[i];
+        const IPH_ADAPTER *a = IphAdapterByIndex(s, nb->index);
+        if (!a || !IphFamilyWanted(family, nb->family))
+            continue;
+        fill_net_row2(&out->Table[at++], a, nb);
+    }
+    out->NumEntries = at;
+    IphRelease(s);
+    *table = out;
+    return NO_ERROR;
 }
 
 ULONG WINAPI GetIpNetTable(PMIB_IPNETTABLE table, PULONG size, BOOL order)
 {
+    (void)order;
     if (!size)
         return ERROR_INVALID_PARAMETER;
-    DWORD error = IphCheckTable(0, sizeof(MIB_IPNETROW), table, size);
-    if (error)
+    IPH_SNAPSHOT *s = IphAcquire();
+    ULONG count = 0;
+    for (ULONG i = 0; i < s->neighbor_count; i++) {
+        if (s->neighbors[i].family == AF_INET && IphAdapterByIndex(s, s->neighbors[i].index))
+            count++;
+    }
+    DWORD error = IphCheckTable(count, sizeof(MIB_IPNETROW), table, size);
+    if (error) {
+        IphRelease(s);
         return error;
-    table->dwNumEntries = 0;
-    return ERROR_NO_DATA;
+    }
+    ULONG at = 0;
+    for (ULONG i = 0; i < s->neighbor_count && at < count; i++) {
+        const IPH_NEIGHBOR *nb = &s->neighbors[i];
+        if (nb->family != AF_INET || !IphAdapterByIndex(s, nb->index))
+            continue;
+        MIB_IPNETROW *r = &table->table[at++];
+        memset(r, 0, sizeof(*r));
+        r->dwIndex = nb->index;
+        r->dwPhysAddrLen = nb->mac_length;
+        memcpy(r->bPhysAddr, nb->mac, nb->mac_length);
+        memcpy(&r->dwAddr, nb->bytes, 4);
+        r->dwType = nb->state == NlnsPermanent ? 4 : 3;
+    }
+    table->dwNumEntries = at;
+    IphRelease(s);
+    return at ? NO_ERROR : ERROR_NO_DATA;
 }
 
 /*
@@ -563,7 +618,18 @@ DWORD NETIOAPI_API_ ResolveIpNetEntry2(PMIB_IPNET_ROW2 row, const SOCKADDR_INET 
     SIZE_T length = row->Address.si_family == AF_INET ? 4 : 16;
     DWORD error = ERROR_BAD_NET_NAME;
     IPH_SNAPSHOT *s = IphAcquire();
-    for (ULONG i = 0; i < s->address_count; i++) {
+    for (ULONG i = 0; i < s->neighbor_count; i++) {
+        const IPH_NEIGHBOR *nb = &s->neighbors[i];
+        if (nb->family != row->Address.si_family || memcmp(nb->bytes, wanted, length))
+            continue;
+        const IPH_ADAPTER *a = IphAdapterByIndex(s, nb->index);
+        if (!a)
+            continue;
+        fill_net_row2(row, a, nb);
+        error = NO_ERROR;
+        break;
+    }
+    for (ULONG i = 0; error && i < s->address_count; i++) {
         const IPH_ADDRESS *address = &s->addresses[i];
         if (address->family != row->Address.si_family || memcmp(address->bytes, wanted, length))
             continue;

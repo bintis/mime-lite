@@ -241,14 +241,20 @@ static ULONG64 now_filetime(void)
 
 static LARGE_INTEGER module_time;
 
-static void add_loopback(IPH_SNAPSHOT *s)
+static void add_loopback(IPH_SNAPSHOT *s, const UCHAR *seed)
 {
     IPH_ADAPTER *a = &s->adapters[s->adapter_count++];
     a->index = LOOPBACK_INDEX;
     a->luid.Info.IfType = IF_TYPE_SOFTWARE_LOOPBACK;
-    /* every windows machine has its own loopback guid, this one is mime's. */
-    static const GUID guid = {0x2D6A9B3C, 0x5B0E, 0x11F0, {0x8E, 0x5B, 0x80, 0x6E, 0x6F, 0x6E, 0x69, 0x63}};
-    a->guid = guid;
+    UCHAR b[16] = {};
+    if (seed)
+        memcpy(b, seed, 16);
+    for (ULONG i = 0; i < 16; i++)
+        b[i] ^= (UCHAR)(0xA5u + i * 13u);
+    b[6] = (UCHAR)((b[6] & 0x0Fu) | 0x40u);
+    b[8] = (UCHAR)((b[8] & 0x3Fu) | 0x80u);
+    memcpy(&a->guid, b, 16);
+    a->guid.Data1 += 1;
     guid_string(a->name, &a->guid);
     widen(a->alias, RTL_NUMBER_OF(a->alias), "Loopback Pseudo-Interface 1");
     widen(a->description, RTL_NUMBER_OF(a->description), "Software Loopback Interface 1");
@@ -361,7 +367,7 @@ static void classify(IPH_ADDRESS *a)
                   IphAddressScope(a->family, a->bytes) > 2;
 }
 
-static IPH_SNAPSHOT *allocate(ULONG links, ULONG addresses, ULONG routes)
+static IPH_SNAPSHOT *allocate(ULONG links, ULONG addresses, ULONG routes, ULONG neighbors)
 {
     IPH_SNAPSHOT *s = IphAlloc(sizeof(*s));
     if (!s)
@@ -372,7 +378,8 @@ static IPH_SNAPSHOT *allocate(ULONG links, ULONG addresses, ULONG routes)
     /* 3 routes per ipv4 address, 2 per ipv6 address, plus 4 per adapter. */
     s->routes = IphAlloc((routes + addresses * 3 + (links + 1) * 4 + 8) * sizeof(IPH_ROUTE));
     s->multicasts = IphAlloc((addresses + (links + 1) * 10) * sizeof(IPH_ADDRESS));
-    if (!s->adapters || !s->addresses || !s->routes || !s->multicasts) {
+    s->neighbors = neighbors ? IphAlloc(neighbors * sizeof(IPH_NEIGHBOR)) : nullptr;
+    if (!s->adapters || !s->addresses || !s->routes || !s->multicasts || (neighbors && !s->neighbors)) {
         IphRelease(s);
         return nullptr;
     }
@@ -561,14 +568,15 @@ static IPH_SNAPSHOT *build(void)
     const MIME_AFD_LINK *links = c ? (const MIME_AFD_LINK *)(c + 1) : nullptr;
     const MIME_AFD_LINK_ADDRESS *addresses = c ? (const MIME_AFD_LINK_ADDRESS *)(links + c->Links) : nullptr;
     const MIME_AFD_ROUTE *routes = c ? (const MIME_AFD_ROUTE *)(addresses + c->Addresses) : nullptr;
-    IPH_SNAPSHOT *s = allocate(c ? c->Links : 0, c ? c->Addresses : 0, c ? c->Routes : 0);
+    const MIME_AFD_NEIGHBOR *neighbors = c ? (const MIME_AFD_NEIGHBOR *)(routes + c->Routes) : nullptr;
+    IPH_SNAPSHOT *s = allocate(c ? c->Links : 0, c ? c->Addresses : 0, c ? c->Routes : 0, c ? c->Neighbors : 0);
     if (!s) {
         IphFree(block);
         return nullptr;
     }
     s->from_host = c != nullptr;
     s->created = module_time;
-    add_loopback(s);
+    add_loopback(s, c ? c->Seed : nullptr);
     IPH_ADAPTER *loopback = &s->adapters[0];
     loopback->first_address = s->address_count;
     IPH_ADDRESS *e = new_address(s, AF_INET6, loopback6, 0, 128);
@@ -610,11 +618,8 @@ static IPH_SNAPSHOT *build(void)
         switch (l->Type) {
         case MIME_AFD_LINK_ETHERNET:
             a->type = IF_TYPE_ETHERNET_CSMACD;
-#if defined(__aarch64__)
-            kind = a->hardware ? "Realtek USB GbE Family Controller" : "Virtual Ethernet Adapter";
-#else
-            kind = a->hardware ? "Intel(R) Ethernet Connection I219-V" : "Virtual Ethernet Adapter";
-#endif
+            kind = l->Description[0] ? l->Description
+                                     : (a->hardware ? "Ethernet Network Adapter" : "Virtual Ethernet Adapter");
             if (a->hardware) {
                 append_number(a->alias, RTL_NUMBER_OF(a->alias), L"Ethernet ", ++ethernet);
                 if (ethernet == 1)
@@ -627,11 +632,7 @@ static IPH_SNAPSHOT *build(void)
             break;
         case MIME_AFD_LINK_WIRELESS:
             a->type = IF_TYPE_IEEE80211;
-#if defined(__aarch64__)
-            kind = "Qualcomm(R) FastConnect 7800";
-#else
-            kind = "Intel(R) Wi-Fi 6E AX211 160MHz";
-#endif
+            kind = l->Description[0] ? l->Description : "Wireless Network Adapter";
             append_number(a->alias, RTL_NUMBER_OF(a->alias), L"Wi-Fi ", ++wireless);
             if (wireless == 1)
                 a->alias[5] = 0;
@@ -709,6 +710,26 @@ static IPH_SNAPSHOT *build(void)
         add_route(s, a->index, family, destination, r->Prefix, gateway, scope, r->Metric, protocol, origin, FALSE);
     }
     sort_routes(s);
+    for (ULONG i = 0; c && i < c->Neighbors; i++) {
+        const MIME_AFD_NEIGHBOR *nb = &neighbors[i];
+        const IPH_ADAPTER *a = IphAdapterByIndex(s, nb->Index);
+        if (!a || !nb->MacLength || nb->MacLength > 8)
+            continue;
+        ADDRESS_FAMILY fam = nb->Address.Family;
+        if (fam != AF_INET && fam != AF_INET6)
+            continue;
+        IPH_NEIGHBOR *dst = &s->neighbors[s->neighbor_count++];
+        dst->family = fam;
+        memcpy(dst->bytes, fam == AF_INET ? nb->Address.Data + 2 : nb->Address.Data + 6, fam == AF_INET ? 4 : 16);
+        dst->scope = 0;
+        if (fam == AF_INET6)
+            memcpy(&dst->scope, nb->Address.Data + 22, 4);
+        dst->index = a->index;
+        dst->mac_length = nb->MacLength;
+        memcpy(dst->mac, nb->Mac, nb->MacLength);
+        dst->state = (NL_NEIGHBOR_STATE)nb->State;
+        dst->flags = nb->Flags;
+    }
     for (ULONG i = 0; i < s->adapter_count; i++)
         adapter_multicasts(s, &s->adapters[i]);
     /* the host's dns servers go to the adapters with a default gateway, or else to those with an address wider
@@ -765,6 +786,7 @@ void IphRelease(IPH_SNAPSHOT *s)
     IphFree(s->addresses);
     IphFree(s->routes);
     IphFree(s->multicasts);
+    IphFree(s->neighbors);
     IphFree(s);
 }
 

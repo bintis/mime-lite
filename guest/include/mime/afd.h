@@ -220,6 +220,7 @@ typedef struct MIME_AFD_LINK {
     UCHAR DhcpServer[4];
     ULONG DhcpLease;      /* seconds the lease lasts */
     ULONG64 DhcpObtained; /* seconds since 1970 */
+    CHAR Description[64]; /* host NIC hardware description, empty when unknown */
 } MIME_AFD_LINK;
 
 #define MIME_AFD_ADDR_DYNAMIC 0x1
@@ -251,6 +252,16 @@ typedef struct MIME_AFD_ROUTE {
     MIME_AFD_ADDRESS Gateway;
 } MIME_AFD_ROUTE;
 
+typedef struct MIME_AFD_NEIGHBOR {
+    ULONG Index;
+    UCHAR State;
+    UCHAR Flags;
+    UCHAR MacLength;
+    UCHAR Pad;
+    UCHAR Mac[8];
+    MIME_AFD_ADDRESS Address;
+} MIME_AFD_NEIGHBOR;
+
 #define MIME_AFD_MAX_DNS 8
 
 typedef struct MIME_AFD_CONFIG {
@@ -259,7 +270,8 @@ typedef struct MIME_AFD_CONFIG {
     ULONG Addresses;
     ULONG Routes;
     ULONG Servers;
-    ULONG Pad;
+    ULONG Neighbors;
+    UCHAR Seed[16];
     CHAR Domain[256];
     CHAR Search[256]; /* separated by spaces */
     MIME_AFD_ADDRESS Server[MIME_AFD_MAX_DNS];

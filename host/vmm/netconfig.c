@@ -35,12 +35,14 @@
 #define CONFIG_LINKS 64
 #define CONFIG_ADDRESSES 512
 #define CONFIG_ROUTES 256
+#define CONFIG_NEIGHBORS 256
 
 typedef struct {
     MimeNetConfig head;
     MimeNetLink links[CONFIG_LINKS];
     MimeNetAddress addresses[CONFIG_ADDRESSES];
     MimeNetRoute routes[CONFIG_ROUTES];
+    MimeNetNeighbor neighbors[CONFIG_NEIGHBORS];
 } Config;
 
 static void set_addr(MimeNetAddr *a, int family, const void *bytes, uint32_t scope)
@@ -454,6 +456,82 @@ static void each_route(Config *c, const struct nlmsghdr *h)
     add_route(c, index, m->rtm_family, destination, m->rtm_dst_len, gateway, metric, origin);
 }
 
+/* caches (vendor, device) -> PCI description looked up from /usr/share/hwdata/pci.ids. */
+static void lookup_pci_nic_name(const char *ifname, char *out, size_t size)
+{
+    if (!size)
+        return;
+    out[0] = 0;
+    char vbuf[32] = {}, dbuf[32] = {};
+    if (!sys_read(ifname, "device/vendor", vbuf, sizeof(vbuf)) || !sys_read(ifname, "device/device", dbuf, sizeof(dbuf)))
+        return;
+    unsigned int vid = (unsigned int)strtoul(vbuf, nullptr, 16);
+    unsigned int did = (unsigned int)strtoul(dbuf, nullptr, 16);
+    if (!vid || !did)
+        return;
+    static struct {
+        unsigned int vid, did;
+        char name[64];
+    } cache[16];
+    static size_t cache_count;
+    for (size_t i = 0; i < cache_count; i++) {
+        if (cache[i].vid == vid && cache[i].did == did) {
+            mime_strlcpy(out, cache[i].name, size);
+            return;
+        }
+    }
+    char vhex[8], dhex[8];
+    snprintf(vhex, sizeof(vhex), "%04x", vid & 0xFFFFu);
+    snprintf(dhex, sizeof(dhex), "%04x", did & 0xFFFFu);
+    char vendor_name[64] = {}, device_name[64] = {};
+    static const char *const id_paths[] = {"/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"};
+    FILE *f = nullptr;
+    for (size_t i = 0; !f && i < sizeof(id_paths) / sizeof(id_paths[0]); i++)
+        f = fopen(id_paths[i], "r");
+    if (f) {
+        char line[256];
+        bool in_vendor = false;
+        while (fgets(line, sizeof(line), f)) {
+            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
+                continue;
+            if (line[0] != '\t') {
+                if (in_vendor)
+                    break;
+                if (strncasecmp(line, vhex, 4) == 0 && (line[4] == ' ' || line[4] == '\t')) {
+                    const char *p = line + 4;
+                    while (*p == ' ' || *p == '\t')
+                        p++;
+                    mime_strlcpy(vendor_name, p, sizeof(vendor_name));
+                    vendor_name[strcspn(vendor_name, "\r\n")] = 0;
+                    in_vendor = true;
+                }
+            } else if (in_vendor && line[1] != '\t') {
+                if (strncasecmp(line + 1, dhex, 4) == 0 && (line[5] == ' ' || line[5] == '\t')) {
+                    const char *p = line + 5;
+                    while (*p == ' ' || *p == '\t')
+                        p++;
+                    mime_strlcpy(device_name, p, sizeof(device_name));
+                    device_name[strcspn(device_name, "\r\n")] = 0;
+                    break;
+                }
+            }
+        }
+        fclose(f);
+    }
+    char combined[64] = {};
+    if (device_name[0])
+        mime_strlcpy(combined, device_name, sizeof(combined));
+    else if (vendor_name[0])
+        snprintf(combined, sizeof(combined), "%s Network Adapter", vendor_name);
+    if (combined[0] && cache_count < sizeof(cache) / sizeof(cache[0])) {
+        cache[cache_count].vid = vid;
+        cache[cache_count].did = did;
+        mime_strlcpy(cache[cache_count].name, combined, sizeof(cache[cache_count].name));
+        cache_count++;
+    }
+    mime_strlcpy(out, combined, size);
+}
+
 static void each_link(Config *c, const struct nlmsghdr *h)
 {
     if (h->nlmsg_type != RTM_NEWLINK || c->head.links >= CONFIG_LINKS)
@@ -527,6 +605,8 @@ static void each_link(Config *c, const struct nlmsghdr *h)
     /* a device link means hardware, or at least a bus, behind the interface. */
     if (!sys_exists(l->name, "device") && l->type != MIME_NET_LINK_LOOPBACK)
         l->flags |= MIME_NET_IF_VIRTUAL;
+    else if (l->type != MIME_NET_LINK_LOOPBACK)
+        lookup_pci_nic_name(l->name, l->description, sizeof(l->description));
     if (!(l->flags & MIME_NET_IF_RUNNING))
         return;
     char text[64];
@@ -651,6 +731,56 @@ static void read_routes(Config *c)
     netlink_dump(c, RTM_GETROUTE, AF_INET, each_route);
     netlink_dump(c, RTM_GETROUTE, AF_INET6, each_route);
 }
+
+static void each_neighbor(Config *c, const struct nlmsghdr *h)
+{
+    if (h->nlmsg_type != RTM_NEWNEIGH || c->head.neighbors >= CONFIG_NEIGHBORS)
+        return;
+    const struct ndmsg *m = NLMSG_DATA(h);
+    if (m->ndm_family != AF_INET && m->ndm_family != AF_INET6)
+        return;
+    uint8_t state = 0;
+    if (m->ndm_state & NUD_PERMANENT)
+        state = 7; /* NlnsPermanent */
+    else if (m->ndm_state & NUD_REACHABLE)
+        state = 6; /* NlnsReachable */
+    else if (m->ndm_state & NUD_STALE)
+        state = 5; /* NlnsStale */
+    else if (m->ndm_state & NUD_DELAY)
+        state = 4; /* NlnsDelay */
+    else if (m->ndm_state & NUD_PROBE)
+        state = 3; /* NlnsProbe */
+    else
+        return;
+    const void *dst = nullptr, *lladdr = nullptr;
+    size_t ll_len = 0;
+    int length = (int)RTM_PAYLOAD(h);
+    for (const struct rtattr *a = RTM_RTA(m); RTA_OK(a, length); a = RTA_NEXT(a, length)) {
+        if (a->rta_type == NDA_DST)
+            dst = RTA_DATA(a);
+        else if (a->rta_type == NDA_LLADDR) {
+            lladdr = RTA_DATA(a);
+            ll_len = RTA_PAYLOAD(a);
+        }
+    }
+    if (!dst || !lladdr || !ll_len || ll_len > 8 || m->ndm_ifindex <= 0)
+        return;
+    MimeNetNeighbor *nb = &c->neighbors[c->head.neighbors++];
+    memset(nb, 0, sizeof(*nb));
+    nb->index = (uint32_t)m->ndm_ifindex;
+    nb->state = state;
+    nb->flags = (m->ndm_flags & NTF_ROUTER) ? 1 : 0;
+    nb->mac_length = (uint8_t)ll_len;
+    memcpy(nb->mac, lladdr, ll_len);
+    uint32_t scope = m->ndm_family == AF_INET6 && link_local6(dst) ? (uint32_t)m->ndm_ifindex : 0;
+    set_addr(&nb->addr, m->ndm_family, dst, scope);
+}
+
+static void read_neighbors(Config *c)
+{
+    netlink_dump(c, RTM_GETNEIGH, AF_INET, each_neighbor);
+    netlink_dump(c, RTM_GETNEIGH, AF_INET6, each_neighbor);
+}
 #endif
 
 /* ------------------------------------------------------------ the hypercall. */
@@ -668,9 +798,14 @@ uint64_t mime_net_config(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *value
     pthread_mutex_lock(&g_config_lock);
     Config *c = &g_config;
     memset(&c->head, 0, sizeof(c->head));
+    if (vm->boot)
+        memcpy(c->head.seed, vm->boot->system_uuid, 16);
     read_links(c);
     read_addresses(c);
     read_routes(c);
+#ifndef __APPLE__
+    read_neighbors(c);
+#endif
     read_resolver(c);
     /* offline, the loopback link is all that is left, without a resolver. */
     if (mime_net_offline()) {
@@ -694,9 +829,15 @@ uint64_t mime_net_config(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *value
         if (find_link(c, c->routes[i].index))
             c->routes[kept++] = c->routes[i];
     c->head.routes = kept;
+    kept = 0;
+    for (uint32_t i = 0; i < c->head.neighbors; i++)
+        if (find_link(c, c->neighbors[i].index))
+            c->neighbors[kept++] = c->neighbors[i];
+    c->head.neighbors = kept;
     /* as many entries as fit, links first. */
     uint64_t room = size - sizeof(MimeNetConfig);
-    uint32_t links = c->head.links, addresses = c->head.addresses, routes = c->head.routes;
+    uint32_t links = c->head.links, addresses = c->head.addresses, routes = c->head.routes,
+             neighbors = c->head.neighbors;
     if (links * sizeof(MimeNetLink) > room)
         links = (uint32_t)(room / sizeof(MimeNetLink));
     room -= links * sizeof(MimeNetLink);
@@ -705,10 +846,14 @@ uint64_t mime_net_config(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *value
     room -= addresses * sizeof(MimeNetAddress);
     if (routes * sizeof(MimeNetRoute) > room)
         routes = (uint32_t)(room / sizeof(MimeNetRoute));
+    room -= routes * sizeof(MimeNetRoute);
+    if (neighbors * sizeof(MimeNetNeighbor) > room)
+        neighbors = (uint32_t)(room / sizeof(MimeNetNeighbor));
     MimeNetConfig head = c->head;
     head.links = links;
     head.addresses = addresses;
     head.routes = routes;
+    head.neighbors = neighbors;
     uint8_t *p = out + sizeof(head);
     memcpy(p, c->links, links * sizeof(MimeNetLink));
     p += links * sizeof(MimeNetLink);
@@ -716,6 +861,8 @@ uint64_t mime_net_config(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *value
     p += addresses * sizeof(MimeNetAddress);
     memcpy(p, c->routes, routes * sizeof(MimeNetRoute));
     p += routes * sizeof(MimeNetRoute);
+    memcpy(p, c->neighbors, neighbors * sizeof(MimeNetNeighbor));
+    p += neighbors * sizeof(MimeNetNeighbor);
     head.size = (uint32_t)(p - out);
     memcpy(out, &head, sizeof(head));
     pthread_mutex_unlock(&g_config_lock);

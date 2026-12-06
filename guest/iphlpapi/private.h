@@ -78,6 +78,17 @@ typedef struct {
 } IPH_ADAPTER;
 
 typedef struct {
+    ADDRESS_FAMILY family;
+    BYTE bytes[16];
+    ULONG scope;
+    ULONG index;
+    BYTE mac[8];
+    ULONG mac_length;
+    NL_NEIGHBOR_STATE state;
+    UCHAR flags;
+} IPH_NEIGHBOR;
+
+typedef struct {
     LONG refs;
     ULONGLONG taken;
     BOOL from_host;
@@ -89,6 +100,8 @@ typedef struct {
     IPH_ROUTE *routes; /* ipv4 then ipv6, by destination. */
     ULONG multicast_count;
     IPH_ADDRESS *multicasts;
+    ULONG neighbor_count;
+    IPH_NEIGHBOR *neighbors;
     ULONG server_count;
     SOCKADDR_INET servers[MIME_AFD_MAX_DNS];
     char domain[256];
