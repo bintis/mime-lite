@@ -436,6 +436,8 @@ static HRESULT STDMETHODCALLTYPE device_create_buffer(ID3D11Device5 *iface, cons
                                                       const D3D11_SUBRESOURCE_DATA *data, ID3D11Buffer **buffer)
 {
     D3D_DEVICE_SYNC(impl(iface));
+    if (buffer)
+        *buffer = nullptr;
     if (!desc)
         return E_INVALIDARG;
     D3dResource *resource;
@@ -448,6 +450,8 @@ static HRESULT STDMETHODCALLTYPE device_create_buffer(ID3D11Device5 *iface, cons
 static HRESULT create_texture(ID3D11Device5 *iface, D3D11_RESOURCE_DIMENSION dimension, const void *desc,
                               const D3D11_SUBRESOURCE_DATA *data, void **out)
 {
+    if (out)
+        *out = nullptr;
     if (!desc)
         return E_INVALIDARG;
     D3dResource *resource;
@@ -510,6 +514,8 @@ static HRESULT STDMETHODCALLTYPE device_create_texture3d(ID3D11Device5 *iface, c
 static HRESULT create_view(ID3D11Device5 *iface, D3dViewKind kind, ID3D11Resource *resource, const void *desc,
                            void **out)
 {
+    if (out)
+        *out = nullptr;
     if (!resource)
         return E_INVALIDARG;
     D3dView *view;

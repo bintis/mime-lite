@@ -825,12 +825,7 @@ static BOOLEAN mimefs_ring_rw_sync(ULONG64 host_handle, BOOLEAN write, ULONG64 o
             return TRUE;
         }
         if (!cnt) {
-            if (done > 0) {
-                /* partial progress already committed via ring; let fallback finish the tail cleanly? fail safe. */
-                *done_out = done;
-                *status_out = STATUS_SUCCESS;
-                return TRUE;
-            }
+            *done_out = done;
             return FALSE;
         }
         if (covered < rem && cnt == MIME_FS_MAX_INLINE_IOV) {
@@ -841,11 +836,7 @@ static BOOLEAN mimefs_ring_rw_sync(ULONG64 host_handle, BOOLEAN write, ULONG64 o
             ULONG max_ext = span_pages > FS_RING_MAX_EXT_IOV ? FS_RING_MAX_EXT_IOV : (ULONG)span_pages;
             ext_iov = ExAllocatePool2(POOL_FLAG_NON_PAGED, max_ext * sizeof(MimeFsIov), KI_TAG('M', 'f', 'I', 'v'));
             if (!ext_iov) {
-                if (done > 0) {
-                    *done_out = done;
-                    *status_out = STATUS_INSUFFICIENT_RESOURCES;
-                    return TRUE;
-                }
+                *done_out = done;
                 return FALSE;
             }
             cnt = build_user_iov_ex(cur_buf, cur_pages, rem, mode, !write, ext_iov, max_ext, &covered, &st);
@@ -857,11 +848,7 @@ static BOOLEAN mimefs_ring_rw_sync(ULONG64 host_handle, BOOLEAN write, ULONG64 o
             }
             if (!cnt) {
                 ExFreePool(ext_iov);
-                if (done > 0) {
-                    *done_out = done;
-                    *status_out = STATUS_SUCCESS;
-                    return TRUE;
-                }
+                *done_out = done;
                 return FALSE;
             }
             use_iov = ext_iov;
@@ -877,11 +864,7 @@ static BOOLEAN mimefs_ring_rw_sync(ULONG64 host_handle, BOOLEAN write, ULONG64 o
         if (ext_iov)
             ExFreePool(ext_iov);
         if (!submitted) {
-            if (done > 0) {
-                *done_out = done;
-                *status_out = STATUS_INSUFFICIENT_RESOURCES;
-                return TRUE;
-            }
+            *done_out = done;
             return FALSE;
         }
         if (hs != MIME_HC_STATUS_OK) {
@@ -2470,6 +2453,7 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
             if (offset >= fcb->GenuineSize)
                 return complete(irp, STATUS_END_OF_FILE, 0);
             ULONG want = fcb->GenuineSize - offset < length ? (ULONG)(fcb->GenuineSize - offset) : length;
+            ULONG ring_done = 0;
             if (g_ring_ready) {
                 if (is_overlapped) {
                     NTSTATUS async_status = STATUS_SUCCESS;
@@ -2477,7 +2461,6 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
                                              &async_status))
                         return async_status;
                 }
-                ULONG ring_done = 0;
                 NTSTATUS ring_status = STATUS_SUCCESS;
                 if (mimefs_ring_rw_sync(genuine, FALSE, offset, user, pages, want, irp->RequestorMode, &ring_done,
                                         &ring_status)) {
@@ -2486,12 +2469,13 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
                     return complete(irp, ring_status, ring_done);
                 }
             }
-            PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, want < MIMEFS_CHUNK ? want : MIMEFS_CHUNK,
+            ULONG rem_want = want - ring_done;
+            PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, rem_want < MIMEFS_CHUNK ? rem_want : MIMEFS_CHUNK,
                                             KI_TAG('M', 'f', 'B', 'n'));
             if (!bounce)
-                return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+                return complete(irp, ring_done ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES, ring_done);
             ULONG64 bounce_pa = HalPhysicalOf(bounce);
-            ULONG done = 0;
+            ULONG done = ring_done;
             NTSTATUS status = STATUS_SUCCESS;
             while (done < want) {
                 ULONG n = want - done < MIMEFS_CHUNK ? want - done : MIMEFS_CHUNK;
@@ -2548,6 +2532,7 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
         FsCacheRead(fcb->Cache, fcb->HostHandle, offset, user, length, &cached))
         return complete(irp, cached ? STATUS_SUCCESS : STATUS_END_OF_FILE, cached);
     /* zero-copy pinned-PFN MimeFsRing path (async pending for FILE_FLAG_OVERLAPPED, sync spin+wait otherwise). */
+    ULONG ring_done = 0;
     if (g_ring_ready) {
         if (is_overlapped) {
             NTSTATUS async_status = STATUS_SUCCESS;
@@ -2555,7 +2540,6 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
                                      &async_status))
                 return async_status;
         }
-        ULONG ring_done = 0;
         NTSTATUS ring_status = STATUS_SUCCESS;
         if (mimefs_ring_rw_sync(fcb->HostHandle, write, offset, user, pages, length, irp->RequestorMode, &ring_done,
                                 &ring_status)) {
@@ -2567,12 +2551,13 @@ static NTSTATUS NTAPI read_write(PDEVICE_OBJECT device, PIRP irp)
             return complete(irp, ring_status, ring_done);
         }
     }
-    /* fallback bounce-buffer hypercall path when ring is unavailable or buffer is non-pinnable. */
-    PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, length < MIMEFS_CHUNK ? length : MIMEFS_CHUNK, KI_TAG('M', 'f', 'B', 'n'));
+    /* fallback bounce-buffer hypercall path when ring is unavailable or buffer tail is non-pinnable. */
+    ULONG rem_len = length - ring_done;
+    PUCHAR bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, rem_len < MIMEFS_CHUNK ? rem_len : MIMEFS_CHUNK, KI_TAG('M', 'f', 'B', 'n'));
     if (!bounce)
-        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+        return complete(irp, ring_done ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES, ring_done);
     ULONG64 bounce_pa = HalPhysicalOf(bounce);
-    ULONG done = 0;
+    ULONG done = ring_done;
     NTSTATUS status = STATUS_SUCCESS;
     while (done < length) {
         ULONG n = length - done < MIMEFS_CHUNK ? length - done : MIMEFS_CHUNK;

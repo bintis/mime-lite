@@ -144,7 +144,6 @@ struct MimeVm {
     int kvm_fd;
     int vm_fd;
     int irq_fd; /* eventfd raising the host interrupt through KVM's irqfd. */
-    int ram_fd; /* memfd backing guest RAM, or -1 if anonymous fallback. */
     int gdi_fd; /* memfd backing SLOT_GDI zero-copy Wayland wl_shm_pool, or -1. */
     uint8_t *gdi_host;
     uint64_t gdi_size;

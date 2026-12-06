@@ -2015,6 +2015,9 @@ static void allocate_memory(MvkCall *call)
                 info.pNext = &import;
                 info.allocationSize = span;
                 result = c->fn.vkAllocateMemory(c->device, &info, nullptr, &memory);
+                if (result != VK_SUCCESS)
+                    mime_warn("vulkan: host pointer import failed for %llu bytes (type %u): %d",
+                              (unsigned long long)span, info.memoryTypeIndex, (int)result);
             }
         } else {
             result = c->fn.vkAllocateMemory(c->device, &info, nullptr, &memory);

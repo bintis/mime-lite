@@ -154,11 +154,7 @@ static void bench_fs_io(void)
 
     size_t ram_stride = (size_t)32 * FS_CHUNK; /* 2 MiB per thread */
     size_t ram_size = ram_stride * FS_THREADS;
-    int ram_fd = memfd_create("mime-bench-ram", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    assert(ram_fd >= 0);
-    assert(ftruncate(ram_fd, (off_t)ram_size) == 0);
-    assert(fcntl(ram_fd, F_ADD_SEALS, F_SEAL_SHRINK) == 0);
-    uint8_t *ram = mmap(NULL, ram_size, PROT_READ | PROT_WRITE, MAP_SHARED, ram_fd, 0);
+    uint8_t *ram = mmap(NULL, ram_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     assert(ram != MAP_FAILED);
 
     FsBenchCtx leg = {.fd = fd, .ram = ram, .ram_stride = ram_stride, .zero_copy = false};
@@ -188,7 +184,7 @@ static void bench_fs_io(void)
     double mb = (double)zc.bytes_done / (1024.0 * 1024.0);
     double leg_mbs = mb / ((double)dt_leg / 1e9);
     double zc_mbs = mb / ((double)dt_zc / 1e9);
-    printf("[BENCH 1] File I/O (16 threads x %d x 64KiB scatter-gather over sealed memfd):\n", FS_OPS_PER_THREAD);
+    printf("[BENCH 1] File I/O (16 threads x %d x 64KiB scatter-gather over anonymous guest RAM):\n", FS_OPS_PER_THREAD);
     printf("  Legacy locked 3-copy pread : %8.1f MB/s  (%.2f ms, intermediate_copies=%llu)\n",
            leg_mbs, (double)dt_leg / 1e6, (unsigned long long)leg.copies_done);
     printf("  Zero-copy liburing readv   : %8.1f MB/s  (%.2f ms, intermediate_copies=%llu)\n",
@@ -197,7 +193,6 @@ static void bench_fs_io(void)
            zc_mbs / leg_mbs, (unsigned long long)zc.checksum);
 
     munmap(ram, ram_size);
-    close(ram_fd);
     close(fd);
 }
 
@@ -530,6 +525,7 @@ static void bench_radv_dmabuf_syncobj(void)
         VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
         VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
         VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+        VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME,
         VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
         VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
         VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
@@ -541,7 +537,7 @@ static void bench_radv_dmabuf_syncobj(void)
         .pNext = &feat12,
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &qci,
-        .enabledExtensionCount = 7,
+        .enabledExtensionCount = 8,
         .ppEnabledExtensionNames = dev_exts,
     };
     VkDevice dev = VK_NULL_HANDLE;
@@ -662,16 +658,59 @@ static void bench_radv_dmabuf_syncobj(void)
     pDestroySem(dev, sem, NULL);
     pDestroyImage(dev, img, NULL);
     pFreeMem(dev, mem, NULL);
+    /* Verify VK_EXT_external_memory_host import on anonymous MAP_PRIVATE guest RAM (amdgpu userptr regression test) */
+    PFN_vkGetMemoryHostPointerPropertiesEXT pGetHostProps =
+        (PFN_vkGetMemoryHostPointerPropertiesEXT)gdpa(dev, "vkGetMemoryHostPointerPropertiesEXT");
+    assert(pGetHostProps != NULL);
+    size_t host_span = 4ull << 20;
+    void *host_ram = mmap(NULL, host_span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(host_ram != MAP_FAILED);
+    memset(host_ram, 0x5A, 4096);
+    VkMemoryHostPointerPropertiesEXT hprops = {.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+    assert(pGetHostProps(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, host_ram, &hprops) == VK_SUCCESS);
+    assert(hprops.memoryTypeBits != 0);
+    uint32_t host_type = (uint32_t)__builtin_ctz(hprops.memoryTypeBits);
+    VkImportMemoryHostPointerInfoEXT himp = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
+        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+        .pHostPointer = host_ram,
+    };
+    VkMemoryAllocateInfo hmai = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &himp,
+        .allocationSize = host_span,
+        .memoryTypeIndex = host_type,
+    };
+    VkDeviceMemory host_mem = VK_NULL_HANDLE;
+    assert(pAllocMem(dev, &hmai, NULL, &host_mem) == VK_SUCCESS && host_mem != VK_NULL_HANDLE);
+    pFreeMem(dev, host_mem, NULL);
+    munmap(host_ram, host_span);
+
+    /* Verify SLOT_GDI sealed memfd + hole punching still works cleanly */
+    int gdi_fd = memfd_create("mime-bench-gdi", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert(gdi_fd >= 0);
+    assert(ftruncate(gdi_fd, 65536) == 0);
+    assert(fcntl(gdi_fd, F_ADD_SEALS, F_SEAL_SHRINK) == 0);
+    void *gdi_map = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, gdi_fd, 0);
+    assert(gdi_map != MAP_FAILED);
+    memset(gdi_map, 0xCC, 4096);
+    assert(fallocate(gdi_fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, 4096) == 0);
+    assert(((uint8_t *)gdi_map)[0] == 0);
+    munmap(gdi_map, 65536);
+    close(gdi_fd);
+
     pDestroyDevice(dev, NULL);
     pDestroyInstance(inst, NULL);
     free(mprops);
     dlclose(lib);
 
-    printf("[BENCH 3] Headless Real GPU DMA-BUF + drmSyncobj Direct Scanout:\n");
+    printf("[BENCH 3] Headless Real GPU DMA-BUF + drmSyncobj + Host-RAM Import:\n");
     printf("  GPU: %s (%s)\n", props2.properties.deviceName, render_path);
     printf("  1920x1080 MUTABLE_FORMAT DMA-BUF: valid_mods=%u, chosen_mod=0x%016llx, plane0_stride=%llu\n",
            valid_count, (unsigned long long)chosen.drmFormatModifier, (unsigned long long)lay.rowPitch);
-    printf("  Explicit Sync: OPAQUE_FD Vulkan timeline -> drmSyncobjFDToHandle OK | GPU blits=0, CPU copies=0 | PASS\n");
+    printf("  Explicit Sync: OPAQUE_FD Vulkan timeline -> drmSyncobjFDToHandle OK | GPU blits=0, CPU copies=0\n");
+    printf("  Guest RAM VK_EXT_external_memory_host (MAP_PRIVATE anon): type=%u -> VK_SUCCESS | SLOT_GDI memfd OK | PASS\n",
+           host_type);
 }
 
 /* =========================================================================

@@ -1050,6 +1050,8 @@ static void release_unattached_gdi(UiWindow *w)
     }
 }
 
+static void clear_layers(UiWindow *w);
+
 static void destroy_host_window(UiWindow *w)
 {
     if (w->vk) {
@@ -1671,6 +1673,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
             pthread_mutex_unlock(&w->lock);
         }
         w->shown = (cfg->flags & MIME_WIN_VISIBLE) != 0;
+        clear_layers(w);
         mime_vk_window_hidden(w->id);
         if (w->shown)
             mark_dirty(w);
@@ -1701,6 +1704,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
         /* the window that shows again is a new one to the compositor. */
         if (w->says_maximized)
             w->maximized = false;
+        clear_layers(w);
         mime_vk_window_hidden(w->id);
     }
     bool fullscreen = (cfg->flags & (MIME_WIN_FULLSCREEN | MIME_WIN_VISIBLE)) == (MIME_WIN_FULLSCREEN | MIME_WIN_VISIBLE);
@@ -2188,6 +2192,36 @@ static void destroy_layer(UiWindow *w, VkLayer *l)
         wl_surface_destroy(l->surface);
     *l = (VkLayer){};
     pthread_mutex_unlock(&w->lock);
+}
+
+static void clear_layer_locked(VkLayer *l)
+{
+    memset(l->have_at, 0, sizeof(l->have_at));
+    memset(l->have_size, 0, sizeof(l->have_size));
+    memset(l->have_pixels, 0, sizeof(l->have_pixels));
+    memset(l->have_buf, 0, sizeof(l->have_buf));
+    memset(l->have_src, 0, sizeof(l->have_src));
+    memset(l->cut_size, 0, sizeof(l->cut_size));
+    if (l->surface) {
+        wl_surface_attach(l->surface, nullptr, 0, 0);
+        wl_surface_commit(l->surface);
+    }
+}
+
+static void clear_layers(UiWindow *w)
+{
+    if (!w || !w->vk)
+        return;
+    bool cleared = false;
+    pthread_mutex_lock(&w->lock);
+    for (int i = 0; i < MAX_VK_LAYERS; i++)
+        if (w->vk_layers[i].used && w->vk_layers[i].surface) {
+            clear_layer_locked(&w->vk_layers[i]);
+            cleared = true;
+        }
+    pthread_mutex_unlock(&w->lock);
+    if (cleared && mime_wl_display())
+        wl_display_flush(mime_wl_display());
 }
 
 static void destroy_layers(UiWindow *w)
@@ -2839,6 +2873,29 @@ void mime_ui_vk_landed(const MimeUiFrame *frame)
 {
     UiWindow *w = frame->landing;
     pthread_mutex_unlock(&w->lock);
+}
+
+void mime_ui_vk_clear_surface(uint32_t id, uint32_t source)
+{
+    if (!g_video)
+        return;
+    pthread_mutex_lock(&g_windows_lock);
+    UiWindow *w = find_window(id);
+    if (!w || !w->vk) {
+        pthread_mutex_unlock(&g_windows_lock);
+        return;
+    }
+    pthread_mutex_lock(&w->lock);
+    pthread_mutex_unlock(&g_windows_lock);
+    VkLayer *l = find_layer(w, source);
+    bool cleared = false;
+    if (l && l->surface) {
+        clear_layer_locked(l);
+        cleared = true;
+    }
+    pthread_mutex_unlock(&w->lock);
+    if (cleared && mime_wl_display())
+        wl_display_flush(mime_wl_display());
 }
 
 void mime_ui_vk_shown(uint32_t id, uint32_t source, uint32_t serial, bool shown)

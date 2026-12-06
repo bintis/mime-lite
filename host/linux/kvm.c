@@ -419,7 +419,7 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     vm->paths = paths;
     vm->ram_size = ram_size;
     vm->vcpu_count = host_cpu_count();
-    vm->kvm_fd = vm->vm_fd = vm->irq_fd = vm->ram_fd = vm->gdi_fd = vm->fs_kick_fd = -1;
+    vm->kvm_fd = vm->vm_fd = vm->irq_fd = vm->gdi_fd = vm->fs_kick_fd = -1;
     g_fs_kick_in_kernel = false;
     for (uint32_t i = 0; i < MIME_VMM_MAX_VCPUS; i++)
         vm->vcpus[i].fd = -1;
@@ -501,8 +501,9 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     }
 
     /*
-     * reserves uncommitted RAM aligned to 2 MiB, backed by a memfd so guest memory can be shared zero-copy with
-     * host subsystems and reclaimed via fallocate hole punching; falls back to anonymous MAP_PRIVATE if memfd fails.
+     * reserves uncommitted RAM aligned to 2 MiB as anonymous MAP_PRIVATE so Linux amdgpu/RADV
+     * VK_EXT_external_memory_host (AMDGPU_GEM_USERPTR, which requires anonymous VMAs) can import
+     * guest RAM directly with zero copy, while THP and MADV_DONTNEED reclaim remain active.
      */
     uint64_t align = 2ull << 20;
     uint8_t *raw = mmap(nullptr, ram_size + align, PROT_NONE,
@@ -518,29 +519,12 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     if (tail)
         munmap(aligned + ram_size, tail);
 
-    vm->ram_fd = memfd_create("mime-ram", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (vm->ram_fd >= 0 && ftruncate(vm->ram_fd, (off_t)ram_size) != 0) {
-        close(vm->ram_fd);
-        vm->ram_fd = -1;
-    }
-    if (vm->ram_fd >= 0)
-        fcntl(vm->ram_fd, F_ADD_SEALS, F_SEAL_SHRINK);
-    void *mapped = MAP_FAILED;
-    if (vm->ram_fd >= 0) {
-        mapped = mmap(aligned, ram_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_NORESERVE | MAP_FIXED, vm->ram_fd, 0);
-        if (mapped == MAP_FAILED) {
-            close(vm->ram_fd);
-            vm->ram_fd = -1;
-        }
-    }
+    void *mapped = mmap(aligned, ram_size, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
     if (mapped == MAP_FAILED) {
-        mapped = mmap(aligned, ram_size, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-        if (mapped == MAP_FAILED) {
-            munmap(aligned, ram_size);
-            mime_error("cannot map %llu bytes of guest memory", (unsigned long long)ram_size);
-            return false;
-        }
+        munmap(aligned, ram_size);
+        mime_error("cannot map %llu bytes of guest memory", (unsigned long long)ram_size);
+        return false;
     }
     vm->ram = mapped;
     vm->huge_pages = madvise(vm->ram, ram_size, MADV_HUGEPAGE) == 0;
@@ -600,15 +584,6 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
 void mime_vm_discard(MimeVm *vm, uint64_t pa, uint64_t len)
 {
     uint64_t offset = pa - MIME_RAM_BASE;
-    if (vm->ram_fd >= 0) {
-        int r;
-        do {
-            r = fallocate(vm->ram_fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)offset, (off_t)len);
-        } while (r < 0 && errno == EINTR);
-        if (r != 0)
-            mime_error("cannot discard guest memory at 0x%llx: %s", (unsigned long long)pa, strerror(errno));
-        return;
-    }
     if (madvise(vm->ram + offset, len, MADV_DONTNEED) != 0)
         mime_error("cannot discard guest memory at 0x%llx", (unsigned long long)pa);
 }
@@ -689,10 +664,6 @@ void mime_vm_destroy(MimeVm *vm)
     if (vm->ram) {
         munmap(vm->ram, vm->ram_size);
         vm->ram = nullptr;
-    }
-    if (vm->ram_fd >= 0) {
-        close(vm->ram_fd);
-        vm->ram_fd = -1;
     }
     mime_pci_destroy(vm);
 }

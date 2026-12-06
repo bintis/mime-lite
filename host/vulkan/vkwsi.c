@@ -958,12 +958,7 @@ void mime_vk_window_hidden(uint32_t id)
         if (!p || p->window != id)
             continue;
         pthread_mutex_lock(&p->lock);
-        if (p->has_native && !p->native.x11 && p->native.surface && p->shown_from && p->shown_from->dmabuf) {
-            wl_surface_attach(p->native.surface, nullptr, 0, 0);
-            wl_surface_commit(p->native.surface);
-            if (p->native.display)
-                wl_display_flush(p->native.display);
-        }
+        p->shown_from = nullptr;
         unblock_presenter_swapchains(p->conn, p);
         if (p->swapchain || p->readback) {
             pthread_mutex_lock(&p->conn->queue_lock);
@@ -1052,6 +1047,8 @@ static bool show_dmabuf(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t 
                         Swapchain *s, uint32_t index, const MimeUiFrame *frame, MimeRect client, uint32_t src_w,
                         uint32_t src_h)
 {
+    (void)src_w;
+    (void)src_h;
     struct wl_surface *surf = p->native.surface;
     if (!p->has_native || p->native.x11 || !surf || !s->wl_bufs[index] || !frame->shown || !frame->pixel_width ||
         !frame->pixel_height)
@@ -1062,6 +1059,12 @@ static bool show_dmabuf(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t 
         pthread_mutex_unlock(&c->queue_lock);
         drop_fallback(c, p, true);
     }
+
+    /* Hold UiWindow.lock across the entire surface state + attach + syncobj + commit transaction so cut_layers
+       cannot interleave wl_surface_commit between attach and set_acquire_point/set_release_point. */
+    bool landing = mime_ui_vk_landing(frame, p->source);
+    if (!landing && (frame->landing || (p->native.subsurface && p->native.viewport)))
+        return false;
 
     if (s->explicit_sync) {
         if (!p->syncobj_surf && mime_wl_has_drm_syncobj())
@@ -1080,17 +1083,10 @@ static bool show_dmabuf(MvkConnection *c, Presenter *p, VkQueue queue, uint32_t 
                                          waits->values, 1, &acq_pt};
     VkSubmitInfo sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO, use_explicit ? &tsi : nullptr, waits->count, waits->semaphores,
                         waits->stages, 0, nullptr, 1, &sig_sem};
-    if (submit_locked(c, queue, &sub, VK_NULL_HANDLE) != VK_SUCCESS)
+    if (submit_locked(c, queue, &sub, VK_NULL_HANDLE) != VK_SUCCESS) {
+        if (landing)
+            mime_ui_vk_landed(frame);
         return false;
-
-    bool landing = mime_ui_vk_landing(frame, p->source);
-    if (!landing && p->native.viewport) {
-        if (src_w && src_h && (src_w < s->extent.width || src_h < s->extent.height))
-            wp_viewport_set_source(p->native.viewport, 0, 0, wl_fixed_from_int((int32_t)src_w),
-                                   wl_fixed_from_int((int32_t)src_h));
-        else
-            wp_viewport_set_source(p->native.viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
-                                   wl_fixed_from_int(-1), wl_fixed_from_int(-1));
     }
 
     int32_t xform = s->flip ? WL_OUTPUT_TRANSFORM_FLIPPED_180 : WL_OUTPUT_TRANSFORM_NORMAL;
@@ -1501,12 +1497,22 @@ void mvk_wsi_acquire(MvkCall *call)
         wait_sem = s->released[index];
     } else if (s->rel_pending[index] && s->explicit_sync) {
         bool same_front = false;
+        uint32_t clear_win = 0, clear_src = 0;
         if (s->presenter) {
             pthread_mutex_lock(&s->presenter->lock);
-            same_front = s->presenter->shown_from == s && s->presenter->shown_index == index;
+            if (s->presenter->shown_from == s && s->presenter->shown_index == index) {
+                same_front = true;
+                clear_win = s->presenter->window;
+                clear_src = s->presenter->source;
+                s->presenter->shown_from = nullptr;
+            }
             pthread_mutex_unlock(&s->presenter->lock);
         }
-        if (!same_front && s->rel_sem[index] && s->rel_point[index]) {
+        /* Detach the currently-shown buffer outside Presenter.lock so the compositor releases its syncobj point
+           immediately instead of risking a conflicting release point on re-attach. */
+        if (same_front && clear_win)
+            mime_ui_vk_clear_surface(clear_win, clear_src);
+        if (s->rel_sem[index] && s->rel_point[index]) {
             wait_sem = s->rel_sem[index];
             wait_val = s->rel_point[index];
             wait_tl = true;
@@ -1531,6 +1537,8 @@ void mvk_wsi_acquire(MvkCall *call)
 
 static void free_swapchain(MvkConnection *c, Swapchain *s)
 {
+    uint32_t clear_win[MAX_PRESENTERS], clear_src[MAX_PRESENTERS];
+    int clear_n = 0;
     pthread_mutex_lock(&g_presenters_lock);
     for (int i = 0; i < MAX_PRESENTERS; i++) {
         Presenter *p = g_presenters[i];
@@ -1538,17 +1546,18 @@ static void free_swapchain(MvkConnection *c, Swapchain *s)
             continue;
         pthread_mutex_lock(&p->lock);
         if (p->shown_from == s) {
-            if (s->dmabuf && p->has_native && !p->native.x11 && p->native.surface) {
-                wl_surface_attach(p->native.surface, nullptr, 0, 0);
-                wl_surface_commit(p->native.surface);
-                if (p->native.display)
-                    wl_display_flush(p->native.display);
+            if (s->dmabuf && p->has_native && !p->native.x11 && p->native.surface && clear_n < MAX_PRESENTERS) {
+                clear_win[clear_n] = p->window;
+                clear_src[clear_n] = p->source;
+                clear_n++;
             }
             p->shown_from = nullptr;
         }
         pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_presenters_lock);
+    for (int i = 0; i < clear_n; i++)
+        mime_ui_vk_clear_surface(clear_win[i], clear_src[i]);
 
     unblock_releases(c, s);
     pthread_mutex_lock(&c->queue_lock);

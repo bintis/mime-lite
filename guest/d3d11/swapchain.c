@@ -242,9 +242,9 @@ static BOOL is_direct_flip(D3dSwapChain *sc)
 {
     if (sc->composition || !sc->surface)
         return FALSE;
-    BOOL flip = sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ||
-                sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    if (!flip || sc->desc.SampleDesc.Count > 1 || sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
+    /* Only FLIP_DISCARD allows rotating WSI images without preserving prior-frame pixels across Present. */
+    if (sc->desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD || sc->desc.SampleDesc.Count > 1 ||
+        sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
         return FALSE;
     const D3dFormat *f = D3dGetFormat(sc->desc.Format);
     if (f->vk == VK_FORMAT_UNDEFINED)
@@ -296,7 +296,8 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
         info.flags = VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
         fmt_list.viewFormatCount = format_list(format, view_formats);
         info.pNext = &fmt_list;
-        info.minImageCount = sc->desc.BufferCount;
+        /* Keep at least 3 DMA-BUF images so 2-buffer games with VSync off never stall on compositor scanout release. */
+        info.minImageCount = D3D_MIN(D3D_MAX(sc->desc.BufferCount, 3u), (UINT)MAX_IMAGES);
         info.imageExtent = (VkExtent2D){sc->desc.Width, sc->desc.Height};
         info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -483,6 +484,9 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
         if (made != VK_SUCCESS)
             return present_failed(sc, made);
     }
+    /* Per DXGI flip-model specification, unbind the back buffer from pipeline slots on Present so views refresh. */
+    if (sc->back)
+        D3dContextUnbindResource(c, sc->back);
     UINT present_idx = sc->current_image;
     VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
     if (!cmd)

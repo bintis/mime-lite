@@ -64,6 +64,8 @@ void mime_ui_vk_place(uint32_t id, uint32_t source, const MimeUiPlace *place);
  */
 bool mime_ui_vk_landing(const MimeUiFrame *frame, uint32_t source);
 void mime_ui_vk_landed(const MimeUiFrame *frame);
+/* detaches any committed buffer from a layer surface under UiWindow.lock and clears cut_layers state. */
+void mime_ui_vk_clear_surface(uint32_t id, uint32_t source);
 /* the frame of a layer was handed to the display. */
 void mime_ui_vk_shown(uint32_t id, uint32_t source, uint32_t serial, bool shown);
 /* copies changes from a guest surface of the given dimensions; returns false if unchanged. */
