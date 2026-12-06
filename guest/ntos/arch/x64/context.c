@@ -337,7 +337,7 @@ void KiIdleWait(void)
     if (!prcb->IdlePoll) {
         if (mwaitx) {
             g_idle_poll_shortest = HalBootInfo->timer_frequency / 80000; /* 12.5 microseconds */
-            g_idle_poll_longest = HalBootInfo->timer_frequency / 1000;   /* 1 millisecond of mwaitx */
+            g_idle_poll_longest = HalBootInfo->timer_frequency / 100;    /* 10 milliseconds of hardware C-state mwaitx */
         } else {
             /* host KVM already halt-polls up to halt_poll_ns; keep guest spin brief to avoid double-polling */
             g_idle_poll_shortest = HalBootInfo->timer_frequency / 500000; /* 2 microseconds */

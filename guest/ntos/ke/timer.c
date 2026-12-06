@@ -243,9 +243,19 @@ void KiInsertTimer(PKTIMER timer, ULONG64 due)
     e->Blink->Flink = &timer->TimerListEntry;
     e->Blink = &timer->TimerListEntry;
     if (g_timer_list.Flink == &timer->TimerListEntry) {
+#ifdef __x86_64__
+        /* if the timer owner already has a one-shot interrupt armed at or before due, avoid migrating and wrmsr. */
+        ULONG64 target = g_boot_counter + HalHnsToCounter(due);
+        PKPRCB owner = g_timer_cpu < KeNumberProcessors ? KiProcessorBlock[g_timer_cpu] : nullptr;
+        if (!owner || !owner->TimerArmed || owner->TimerArmed > target) {
+            g_timer_cpu = KeGetCurrentPrcb()->Number;
+            KiProgramNextTimer();
+        }
+#else
         /* this processor takes the earliest timer; the previous owner wakes once more and lets go. */
         g_timer_cpu = KeGetCurrentPrcb()->Number;
         KiProgramNextTimer();
+#endif
     }
 }
 
@@ -380,8 +390,16 @@ void KiChargeServiceTime(PKPRCB prcb, ULONG64 start_counter, BOOLEAN dpc)
 void KiCatchUpClockTick(void)
 {
     PKPRCB prcb = KeGetCurrentPrcb();
-    if (g_timer_cpu < 64 && !(KiActiveCpuMask & (1ull << g_timer_cpu)))
+    if (g_timer_cpu < 64 && !(KiActiveCpuMask & (1ull << g_timer_cpu))) {
+#ifdef __x86_64__
+        PKPRCB owner = g_timer_cpu < KeNumberProcessors ? KiProcessorBlock[g_timer_cpu] : nullptr;
+        ULONG64 tick_target = g_boot_counter + HalHnsToCounter(g_next_tick);
+        if (!owner || !owner->TimerArmed || owner->TimerArmed > tick_target)
+            g_timer_cpu = prcb->Number;
+#else
         g_timer_cpu = prcb->Number;
+#endif
+    }
     ULONG64 counter = HalReadCounter();
     ULONG64 now = HalCounterToHns(counter - g_boot_counter);
     if (now >= g_next_tick) {

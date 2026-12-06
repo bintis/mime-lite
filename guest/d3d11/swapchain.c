@@ -238,13 +238,52 @@ static UINT format_list(VkFormat format, VkFormat out[2])
     return 1;
 }
 
+static BOOL is_background_helper_process(void)
+{
+    static LONG state = 0;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        WCHAR path[MAX_PATH];
+        DWORD len = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+        const WCHAR *base = path;
+        if (len > 0 && len < ARRAYSIZE(path)) {
+            for (DWORD i = len; i > 0; i--) {
+                if (path[i - 1] == L'\\' || path[i - 1] == L'/') {
+                    base = &path[i];
+                    break;
+                }
+            }
+        } else {
+            base = L"";
+        }
+        BOOL helper = !_wcsicmp(base, L"HYP.exe") || !_wcsicmp(base, L"HYPHelper.exe") ||
+                      !_wcsicmp(base, L"ZFGameBrowser.exe") || !_wcsicmp(base, L"launcher.exe");
+        s = helper ? 1 : -1;
+        InterlockedExchange(&state, s);
+    }
+    return s > 0;
+}
+
+static BOOL strict_flip_sequential(void)
+{
+    static LONG state = 0;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        s = GetEnvironmentVariableW(L"MIME_STRICT_FLIP_SEQUENTIAL", nullptr, 0) > 0 ? 1 : -1;
+        InterlockedExchange(&state, s);
+    }
+    return s > 0;
+}
+
 static BOOL is_direct_flip(D3dSwapChain *sc)
 {
     if (sc->composition || !sc->surface)
         return FALSE;
-    /* Only FLIP_DISCARD allows rotating WSI images without preserving prior-frame pixels across Present. */
-    if (sc->desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD || sc->desc.SampleDesc.Count > 1 ||
-        sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
+    /* Games using FLIP_SEQUENTIAL (e.g., Unity D3D11) redraw the full backbuffer every frame; keep helpers strict. */
+    BOOL flip_ok = sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ||
+                   (sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && !is_background_helper_process() &&
+                    !strict_flip_sequential());
+    if (!flip_ok || sc->desc.SampleDesc.Count > 1 || sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
         return FALSE;
     const D3dFormat *f = D3dGetFormat(sc->desc.Format);
     if (f->vk == VK_FORMAT_UNDEFINED)
@@ -304,8 +343,8 @@ static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
         if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
             info.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
     } else {
-        /* the host copies a presented image out at once, so two are enough to draw one while the other shows. */
-        info.minImageCount = D3D_MAX(caps.minImageCount, 2);
+        /* Keep at least 3 WSI images so Wayland compositor scanout release does not stall vkAcquireNextImageKHR. */
+        info.minImageCount = D3D_MIN(D3D_MAX(caps.minImageCount, 3u), (UINT)MAX_IMAGES);
         if (caps.maxImageCount)
             info.minImageCount = D3D_MIN(info.minImageCount, caps.maxImageCount);
         info.imageExtent = caps.currentExtent;
@@ -555,32 +594,6 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
         D3dResourceSetSwapchainImage(sc->back, next_idx);
     }
     return device->removed != S_OK ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
-}
-
-static BOOL is_background_helper_process(void)
-{
-    static LONG state = 0;
-    LONG s = InterlockedCompareExchange(&state, 0, 0);
-    if (!s) {
-        WCHAR path[MAX_PATH];
-        DWORD len = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-        const WCHAR *base = path;
-        if (len > 0 && len < ARRAYSIZE(path)) {
-            for (DWORD i = len; i > 0; i--) {
-                if (path[i - 1] == L'\\' || path[i - 1] == L'/') {
-                    base = &path[i];
-                    break;
-                }
-            }
-        } else {
-            base = L"";
-        }
-        BOOL helper = !_wcsicmp(base, L"HYP.exe") || !_wcsicmp(base, L"HYPHelper.exe") ||
-                      !_wcsicmp(base, L"ZFGameBrowser.exe") || !_wcsicmp(base, L"launcher.exe");
-        s = helper ? 1 : -1;
-        InterlockedExchange(&state, s);
-    }
-    return s > 0;
 }
 
 static UINT effective_sync_interval(D3dSwapChain *sc, UINT interval, UINT *flags)
@@ -1469,8 +1482,6 @@ static HRESULT STDMETHODCALLTYPE sc_get_matrix_transform(IDXGISwapChain4 *iface,
 static UINT STDMETHODCALLTYPE sc_get_current_back_buffer_index(IDXGISwapChain4 *iface)
 {
     D3dSwapChain *sc = impl(iface);
-    if (sc->direct_flip)
-        return sc->current_image;
     return sc->desc.BufferCount ? sc->present_count % sc->desc.BufferCount : 0;
 }
 

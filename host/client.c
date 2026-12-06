@@ -212,7 +212,8 @@ static void write_sysfs_text(const char *path, const char *text)
 
 /*
  * apply safe, best-effort Linux gaming runtime defaults while still root:
- * 1) switch discrete host amdgpu (>= 2 GiB VRAM, never a passthrough iGPU) from BOOTUP_DEFAULT to 3D_FULL_SCREEN;
+ * 1) switch discrete host amdgpu (>= 2 GiB VRAM, never a passthrough iGPU) from BOOTUP_DEFAULT/3D_FULL_SCREEN to VR
+ *    (70% SMU busy target + 600 MHz MinActiveFreq on RDNA 4, falling back to 3D_FULL_SCREEN if VR is absent);
  * 2) accelerate khugepaged collapse so fragmented guest RAM recovers 2 MiB THP promptly.
  */
 static void tune_host_gaming_runtime(void)
@@ -239,8 +240,12 @@ static void tune_host_gaming_runtime(void)
             snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/pp_power_profile_mode", de->d_name);
             if (!read_sysfs_text(path, buf, sizeof(buf)))
                 continue;
-            if (strstr(buf, " 0 BOOTUP_DEFAULT*") && strstr(buf, " 1 3D_FULL_SCREEN"))
-                write_sysfs_text(path, "1\n");
+            if (strstr(buf, " 0 BOOTUP_DEFAULT*") || strstr(buf, " 1 3D_FULL_SCREEN*")) {
+                if (strstr(buf, "\n 4 ") && strstr(buf, "VR :"))
+                    write_sysfs_text(path, "4\n");
+                else if (strstr(buf, " 0 BOOTUP_DEFAULT*") && strstr(buf, " 1 3D_FULL_SCREEN"))
+                    write_sysfs_text(path, "1\n");
+            }
         }
         closedir(dir);
     }

@@ -1022,6 +1022,8 @@ struct D3dContext {
     /* the shaders, views and samplers the commands recorded so far use. */
     IUnknown **list_held;
     UINT list_held_count, list_held_capacity;
+    IUnknown **list_held_seen;
+    UINT list_held_seen_capacity;
     /* dynamic textures a deferred context mapped, written to list memory until unmapped. */
     struct {
         D3dResource *resource;

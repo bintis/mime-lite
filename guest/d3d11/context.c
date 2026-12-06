@@ -52,12 +52,51 @@ static void ref_resource(D3dResource **slot, D3dResource *r)
     *slot = r;
 }
 
-/* on a deferred context, the command list being recorded keeps the reference instead. */
+static UINT list_held_hash(const IUnknown *o, UINT mask)
+{
+    return (UINT)(((UINT64)(UINT_PTR)o * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+}
+
+static BOOL list_held_contains(const D3dContext *c, const IUnknown *o)
+{
+    if (!c->list_held_seen_capacity)
+        return FALSE;
+    UINT mask = c->list_held_seen_capacity - 1;
+    for (UINT i = list_held_hash(o, mask);; i = (i + 1) & mask) {
+        IUnknown *e = c->list_held_seen[i];
+        if (!e)
+            return FALSE;
+        if (e == o)
+            return TRUE;
+    }
+}
+
+/* on a deferred context, the command list being recorded keeps one deduplicated reference instead. */
 static void drop(D3dContext *c, IUnknown *o)
 {
     if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED) {
+        if (list_held_contains(c, o)) {
+            o->lpVtbl->Release(o);
+            return;
+        }
+        if ((c->list_held_count + 1) * 2 > c->list_held_seen_capacity) {
+            UINT capacity = c->list_held_seen_capacity ? c->list_held_seen_capacity * 2 : 256;
+            IUnknown **table = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, capacity * sizeof(*table));
+            if (table) {
+                UINT mask = capacity - 1;
+                for (UINT i = 0; i < c->list_held_count; i++) {
+                    UINT j = list_held_hash(c->list_held[i], mask);
+                    while (table[j])
+                        j = (j + 1) & mask;
+                    table[j] = c->list_held[i];
+                }
+                HeapFree(GetProcessHeap(), 0, c->list_held_seen);
+                c->list_held_seen = table;
+                c->list_held_seen_capacity = capacity;
+            }
+        }
         if (c->list_held_count == c->list_held_capacity) {
-            UINT capacity = c->list_held_capacity ? c->list_held_capacity * 2 : 64;
+            UINT capacity = c->list_held_capacity ? c->list_held_capacity * 2 : 128;
             IUnknown **list = c->list_held ? HeapReAlloc(GetProcessHeap(), 0, c->list_held, capacity * sizeof(*list))
                                            : HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*list));
             if (list) {
@@ -66,6 +105,13 @@ static void drop(D3dContext *c, IUnknown *o)
             }
         }
         if (c->list_held_count < c->list_held_capacity) {
+            if (c->list_held_seen_capacity && (c->list_held_count + 1) * 2 <= c->list_held_seen_capacity) {
+                UINT mask = c->list_held_seen_capacity - 1;
+                UINT i = list_held_hash(o, mask);
+                while (c->list_held_seen[i])
+                    i = (i + 1) & mask;
+                c->list_held_seen[i] = o;
+            }
             c->list_held[c->list_held_count++] = o;
             return;
         }
@@ -77,6 +123,8 @@ static void hold(D3dContext *c, IUnknown *o)
 {
     if (!o)
         return;
+    if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED && list_held_contains(c, o))
+        return;
     o->lpVtbl->AddRef(o);
     drop(c, o);
 }
@@ -87,7 +135,7 @@ static void hold(D3dContext *c, IUnknown *o)
         if (*slot == o)                                                                                                \
             return;                                                                                                    \
         if (o)                                                                                                         \
-            o->field_iface.lpVtbl->AddRef((void *)&o->field_iface);                                                    \
+            InterlockedIncrement(&o->child.refs);                                                                      \
         if (*slot)                                                                                                     \
             drop(c, (IUnknown *)&(*slot)->field_iface);                                                                \
         *slot = o;                                                                                                     \
@@ -2413,10 +2461,6 @@ static ULONG STDMETHODCALLTYPE list_release(void *iface)
     for (UINT i = 0; i < list->held_count; i++)
         list->held[i]->lpVtbl->Release(list->held[i]);
     D3dDefer(device, list->last_serial, D3D_GARBAGE_COMMAND_POOL, (UINT64)list->pool);
-    HeapFree(GetProcessHeap(), 0, list->held);
-    HeapFree(GetProcessHeap(), 0, list->chunks);
-    HeapFree(GetProcessHeap(), 0, list->resources);
-    HeapFree(GetProcessHeap(), 0, list->views);
     D3dChildRelease(&list->child);
     HeapFree(GetProcessHeap(), 0, list);
     return 0;
@@ -2595,25 +2639,14 @@ static HRESULT STDMETHODCALLTYPE finish_command_list(ID3D11DeviceContext4 *iface
     begin_commands(c);
     if (!c->cmd)
         return E_OUTOFMEMORY;
-    D3dCommandList *list = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*list));
-    if (!list)
-        return E_OUTOFMEMORY;
     if (c->rendering) {
         device->vk.vkCmdEndRendering(c->cmd->buffer);
         c->rendering = FALSE;
     }
     D3dBarrier(c->cmd->buffer, device);
     device->vk.vkEndCommandBuffer(c->cmd->buffer);
-    list->iface.lpVtbl = &list_vtbl;
-    D3dChildInit(&list->child, device);
-    list->pool = c->list_pool;
-    list->cmd = c->list_cmd.buffer;
-    list->chunks = c->list_chunks;
-    list->chunk_count = c->list_chunk_count;
-    list->resources = c->list_resources;
-    list->resource_count = c->list_resource_count;
-    list->views = c->list_views;
-    list->view_count = c->list_view_count;
+    VkCommandPool pool = c->list_pool;
+    VkCommandBuffer cmd_buf = c->list_cmd.buffer;
     c->list_pool = VK_NULL_HANDLE;
     c->cmd = nullptr;
     /* the list also owns what stays bound: it holds a reference, or clearing the state hands one over. */
@@ -2643,18 +2676,74 @@ static HRESULT STDMETHODCALLTYPE finish_command_list(ID3D11DeviceContext4 *iface
     } else {
         clear_state(c);
     }
-    list->held = c->list_held;
-    list->held_count = c->list_held_count;
-    c->list_held = nullptr;
-    c->list_held_count = c->list_held_capacity = 0;
-    c->list_chunks = nullptr;
-    c->list_chunk_count = c->list_chunk_capacity = 0;
-    c->list_resources = nullptr;
-    c->list_resource_count = c->list_resource_capacity = 0;
-    if (c->list_seen)
+    SIZE_T chunks_bytes = (SIZE_T)c->list_chunk_count * sizeof(*c->list_chunks);
+    SIZE_T resources_bytes = (SIZE_T)c->list_resource_count * sizeof(*c->list_resources);
+    SIZE_T held_bytes = (SIZE_T)c->list_held_count * sizeof(*c->list_held);
+    SIZE_T views_bytes = (SIZE_T)c->list_view_count * sizeof(*c->list_views);
+    D3dCommandList *list = HeapAlloc(GetProcessHeap(), 0,
+                                     sizeof(*list) + chunks_bytes + resources_bytes + held_bytes + views_bytes);
+    if (!list) {
+        for (UINT i = 0; i < c->list_chunk_count; i++)
+            D3dRingChunkRelease(device, c->list_chunks[i], 0);
+        for (UINT i = 0; i < c->list_resource_count; i++)
+            D3dResourceRelease(c->list_resources[i]);
+        for (UINT i = 0; i < c->list_view_count; i++) {
+            D3dDefer(device, 0, D3D_GARBAGE_BUFFER_VIEW, (UINT64)c->list_views[i].vk_view);
+            D3dDefer(device, 0, D3D_GARBAGE_HEAP,
+                     ((UINT64)c->list_views[i].heap_kind << 32) | c->list_views[i].heap_index);
+        }
+        for (UINT i = 0; i < c->list_held_count; i++)
+            c->list_held[i]->lpVtbl->Release(c->list_held[i]);
+        if (pool)
+            device->vk.vkDestroyCommandPool(device->vk.device, pool, nullptr);
+        if (c->list_seen && c->list_resource_count)
+            memset(c->list_seen, 0, c->list_seen_capacity * sizeof(*c->list_seen));
+        if (c->list_held_seen && c->list_held_count)
+            memset(c->list_held_seen, 0, c->list_held_seen_capacity * sizeof(*c->list_held_seen));
+        c->list_chunk_count = c->list_resource_count = c->list_view_count = c->list_held_count = 0;
+        c->list_map_count = c->list_range_count = 0;
+        c->pending_barrier = FALSE;
+        c->barrier_src_stages = 0;
+        c->barrier_src_access = 0;
+        return E_OUTOFMEMORY;
+    }
+    memset(list, 0, sizeof(*list));
+    list->iface.lpVtbl = &list_vtbl;
+    D3dChildInit(&list->child, device);
+    list->pool = pool;
+    list->cmd = cmd_buf;
+    BYTE *tail = (BYTE *)(list + 1);
+    if (c->list_chunk_count) {
+        list->chunks = (D3dRingChunk **)tail;
+        list->chunk_count = c->list_chunk_count;
+        memcpy(tail, c->list_chunks, chunks_bytes);
+        tail += chunks_bytes;
+    }
+    if (c->list_resource_count) {
+        list->resources = (D3dResource **)tail;
+        list->resource_count = c->list_resource_count;
+        memcpy(tail, c->list_resources, resources_bytes);
+        tail += resources_bytes;
+    }
+    if (c->list_held_count) {
+        list->held = (IUnknown **)tail;
+        list->held_count = c->list_held_count;
+        memcpy(tail, c->list_held, held_bytes);
+        tail += held_bytes;
+    }
+    if (c->list_view_count) {
+        list->views = (struct D3dListBufferView *)tail;
+        list->view_count = c->list_view_count;
+        memcpy(tail, c->list_views, views_bytes);
+    }
+    if (c->list_seen && c->list_resource_count)
         memset(c->list_seen, 0, c->list_seen_capacity * sizeof(*c->list_seen));
-    c->list_views = nullptr;
-    c->list_view_count = c->list_view_capacity = 0;
+    if (c->list_held_seen && c->list_held_count)
+        memset(c->list_held_seen, 0, c->list_held_seen_capacity * sizeof(*c->list_held_seen));
+    c->list_chunk_count = 0;
+    c->list_resource_count = 0;
+    c->list_held_count = 0;
+    c->list_view_count = 0;
     c->list_map_count = 0;
     c->list_range_count = 0;
     c->pending_barrier = FALSE;
@@ -3135,6 +3224,7 @@ void D3dContextDestroy(D3dContext *c)
     HeapFree(GetProcessHeap(), 0, c->list_chunks);
     HeapFree(GetProcessHeap(), 0, c->list_resources);
     HeapFree(GetProcessHeap(), 0, c->list_seen);
+    HeapFree(GetProcessHeap(), 0, c->list_held_seen);
     HeapFree(GetProcessHeap(), 0, c->list_ranges);
     HeapFree(GetProcessHeap(), 0, c->list_views);
     for (UINT i = 0; i < c->list_held_count; i++)
