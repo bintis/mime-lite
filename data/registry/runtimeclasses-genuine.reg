@@ -1,6 +1,5 @@
 ; the windows runtime classes of the image 26300 that genuine files of the manifest serve, made from the SOFTWARE hive
 ; of the image.
-
 ; combase.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.ActivationContext]
 "ActivationType"=dword:00000000
@@ -87,7 +86,6 @@
 "DllPath"="C:\\Windows\\System32\\combase.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; shcore.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Storage.Streams.InMemoryRandomAccessStream]
 "ActivationType"=dword:00000000
@@ -101,7 +99,6 @@
 "DllPath"=expand:"%SystemRoot%\\system32\\shcore.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; shell32.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Internal.ApplicationDefaults.ApplicationDefaultCategories]
 "ActivationType"=dword:00000000
@@ -131,7 +128,6 @@
 "DllPath"=expand:"%SystemRoot%\\system32\\shell32.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; windows.fileexplorer.common.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Internal.AutomaticDestinationListLoadOptions]
 "ActivationType"=dword:00000000
@@ -168,7 +164,6 @@
 "DllPath"="C:\\Windows\\System32\\Windows.FileExplorer.Common.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; windows.storage.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.ApplicationModel.Background.StorageLibraryChangeTrackerTrigger]
 "ActivationType"=dword:00000000
@@ -574,7 +569,6 @@
 "DllPath"="C:\\Windows\\System32\\windows.storage.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; windows.system.launcher.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.System.AppUriHandlerHost]
 "ActivationType"=dword:00000000
@@ -647,7 +641,6 @@
 "DllPath"="C:\\Windows\\System32\\Windows.System.Launcher.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; wintypes.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.Collections.Detail.MarshalByValueValueSet]
 "ActivationType"=dword:00000000
@@ -754,7 +747,6 @@
 "DllPath"="C:\\Windows\\System32\\WinTypes.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; combase.dll, for 32 bit programs
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.ActivationContext]
 "ActivationType"=dword:00000000
@@ -841,7 +833,6 @@
 "DllPath"="C:\\Windows\\SysWOW64\\combase.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
-
 ; wintypes.dll, for 32 bit programs
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.Collections.Detail.MarshalByValueValueSet]
 "ActivationType"=dword:00000000

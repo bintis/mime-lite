@@ -1,14 +1,11 @@
 /* direct3d 9 interfaces, in windows' vtable order. */
 #ifndef MIME_WIN32_D3D9_H
 #define MIME_WIN32_D3D9_H
-
 #include <mime/win32/dxgi.h>
 #include <mime/win32/d3d9types.h>
 #include <mime/win32/d3d9caps.h>
-
 #define D3D_SDK_VERSION 32
 #define D3D9b_SDK_VERSION 31
-
 #define D3DADAPTER_DEFAULT 0
 #define D3DENUM_WHQL_LEVEL 0x00000002
 #define D3DENUM_NO_DRIVERVERSION 0x00000004
@@ -18,7 +15,6 @@
 #define D3DPV_DONOTCOPYDATA 0x00000001
 #define D3DSGR_CALIBRATE 0x00000001
 #define D3DCURSOR_IMMEDIATE_UPDATE 0x00000001
-
 #define D3DPRESENT_DONOTWAIT 0x00000001
 #define D3DPRESENT_LINEAR_CONTENT 0x00000002
 #define D3DPRESENT_DONOTFLIP 0x00000004
@@ -28,7 +24,6 @@
 #define D3DPRESENT_HIDEOVERLAY 0x00000040
 #define D3DPRESENT_UPDATECOLORKEY 0x00000080
 #define D3DPRESENT_FORCEIMMEDIATE 0x00000100
-
 #define D3DCREATE_FPU_PRESERVE 0x00000002
 #define D3DCREATE_MULTITHREADED 0x00000004
 #define D3DCREATE_PUREDEVICE 0x00000010
@@ -43,11 +38,9 @@
 #define D3DCREATE_ENABLE_PRESENTSTATS 0x00004000
 #define D3DCREATE_DISABLE_PRINTSCREEN 0x00008000
 #define D3DCREATE_SCREENSAVER 0x10000000
-
 #define _FACD3D 0x876
 #define MAKE_D3DHRESULT(code) ((HRESULT)(0x88760000 | (code)))
 #define MAKE_D3DSTATUS(code) ((HRESULT)(0x08760000 | (code)))
-
 #define D3D_OK S_OK
 #define D3DERR_WRONGTEXTUREFORMAT MAKE_D3DHRESULT(2072)
 #define D3DERR_UNSUPPORTEDCOLOROPERATION MAKE_D3DHRESULT(2073)
@@ -83,28 +76,12 @@
 #define D3DERR_CANNOTPROTECTCONTENT MAKE_D3DHRESULT(2173)
 #define D3DERR_UNSUPPORTEDCRYPTO MAKE_D3DHRESULT(2174)
 #define D3DERR_PRESENT_STATISTICS_DISJOINT MAKE_D3DHRESULT(2180)
-
-typedef struct IDirect3D9 IDirect3D9;
-typedef struct IDirect3D9Ex IDirect3D9Ex;
-typedef struct IDirect3DDevice9 IDirect3DDevice9;
-typedef struct IDirect3DDevice9Ex IDirect3DDevice9Ex;
-typedef struct IDirect3DStateBlock9 IDirect3DStateBlock9;
-typedef struct IDirect3DSwapChain9 IDirect3DSwapChain9;
-typedef struct IDirect3DSwapChain9Ex IDirect3DSwapChain9Ex;
-typedef struct IDirect3DResource9 IDirect3DResource9;
-typedef struct IDirect3DVertexDeclaration9 IDirect3DVertexDeclaration9;
-typedef struct IDirect3DVertexShader9 IDirect3DVertexShader9;
-typedef struct IDirect3DPixelShader9 IDirect3DPixelShader9;
-typedef struct IDirect3DBaseTexture9 IDirect3DBaseTexture9;
-typedef struct IDirect3DTexture9 IDirect3DTexture9;
-typedef struct IDirect3DVolumeTexture9 IDirect3DVolumeTexture9;
-typedef struct IDirect3DCubeTexture9 IDirect3DCubeTexture9;
-typedef struct IDirect3DVertexBuffer9 IDirect3DVertexBuffer9;
-typedef struct IDirect3DIndexBuffer9 IDirect3DIndexBuffer9;
-typedef struct IDirect3DSurface9 IDirect3DSurface9;
-typedef struct IDirect3DVolume9 IDirect3DVolume9;
+typedef struct IDirect3D9 IDirect3D9; typedef struct IDirect3D9Ex IDirect3D9Ex; typedef struct IDirect3DDevice9 IDirect3DDevice9; typedef struct IDirect3DDevice9Ex IDirect3DDevice9Ex;
+typedef struct IDirect3DStateBlock9 IDirect3DStateBlock9; typedef struct IDirect3DSwapChain9 IDirect3DSwapChain9; typedef struct IDirect3DSwapChain9Ex IDirect3DSwapChain9Ex; typedef struct IDirect3DResource9 IDirect3DResource9;
+typedef struct IDirect3DVertexDeclaration9 IDirect3DVertexDeclaration9; typedef struct IDirect3DVertexShader9 IDirect3DVertexShader9; typedef struct IDirect3DPixelShader9 IDirect3DPixelShader9;
+typedef struct IDirect3DBaseTexture9 IDirect3DBaseTexture9; typedef struct IDirect3DTexture9 IDirect3DTexture9; typedef struct IDirect3DVolumeTexture9 IDirect3DVolumeTexture9; typedef struct IDirect3DCubeTexture9 IDirect3DCubeTexture9;
+typedef struct IDirect3DVertexBuffer9 IDirect3DVertexBuffer9; typedef struct IDirect3DIndexBuffer9 IDirect3DIndexBuffer9; typedef struct IDirect3DSurface9 IDirect3DSurface9; typedef struct IDirect3DVolume9 IDirect3DVolume9;
 typedef struct IDirect3DQuery9 IDirect3DQuery9;
-
 #define IDirect3D9_METHODS(T)                                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *RegisterSoftwareDevice)(T * This, void *initialize);                                    \
@@ -130,7 +107,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HMONITOR(STDMETHODCALLTYPE *GetAdapterMonitor)(T * This, UINT adapter);                                            \
     HRESULT(STDMETHODCALLTYPE *CreateDevice)(T * This, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,         \
                                              D3DPRESENT_PARAMETERS *parameters, IDirect3DDevice9 **device);
-
 #define IDirect3D9Ex_METHODS(T)                                                                                        \
     IDirect3D9_METHODS(T)                                                                                              \
     UINT(STDMETHODCALLTYPE *GetAdapterModeCountEx)(T * This, UINT adapter, const D3DDISPLAYMODEFILTER *filter);       \
@@ -142,7 +118,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
                                                D3DPRESENT_PARAMETERS *parameters, D3DDISPLAYMODEEX *mode,              \
                                                IDirect3DDevice9Ex **device);                                           \
     HRESULT(STDMETHODCALLTYPE *GetAdapterLUID)(T * This, UINT adapter, LUID *luid);
-
 #define IDirect3DDevice9_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *TestCooperativeLevel)(T * This);                                                        \
@@ -294,7 +269,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
                                              const D3DTRIPATCH_INFO *info);                                            \
     HRESULT(STDMETHODCALLTYPE *DeletePatch)(T * This, UINT handle);                                                    \
     HRESULT(STDMETHODCALLTYPE *CreateQuery)(T * This, D3DQUERYTYPE type, IDirect3DQuery9 **query);
-
 #define IDirect3DDevice9Ex_METHODS(T)                                                                                  \
     IDirect3DDevice9_METHODS(T)                                                                                        \
     HRESULT(STDMETHODCALLTYPE *SetConvolutionMonoKernel)(T * This, UINT width, UINT height, float *rows,               \
@@ -324,13 +298,11 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *ResetEx)(T * This, D3DPRESENT_PARAMETERS *parameters, D3DDISPLAYMODEEX *mode);          \
     HRESULT(STDMETHODCALLTYPE *GetDisplayModeEx)(T * This, UINT swapchain, D3DDISPLAYMODEEX *mode,                     \
                                                  D3DDISPLAYROTATION *rotation);
-
 #define IDirect3DStateBlock9_METHODS(T)                                                                                \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
     HRESULT(STDMETHODCALLTYPE *Capture)(T * This);                                                                     \
     HRESULT(STDMETHODCALLTYPE *Apply)(T * This);
-
 #define IDirect3DSwapChain9_METHODS(T)                                                                                 \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Present)(T * This, const RECT *source, const RECT *dest, HWND window,                   \
@@ -342,13 +314,11 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *GetDisplayMode)(T * This, D3DDISPLAYMODE *mode);                                        \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
     HRESULT(STDMETHODCALLTYPE *GetPresentParameters)(T * This, D3DPRESENT_PARAMETERS *parameters);
-
 #define IDirect3DSwapChain9Ex_METHODS(T)                                                                               \
     IDirect3DSwapChain9_METHODS(T)                                                                                     \
     HRESULT(STDMETHODCALLTYPE *GetLastPresentCount)(T * This, UINT *count);                                            \
     HRESULT(STDMETHODCALLTYPE *GetPresentStats)(T * This, D3DPRESENTSTATS *stats);                                     \
     HRESULT(STDMETHODCALLTYPE *GetDisplayModeEx)(T * This, D3DDISPLAYMODEEX *mode, D3DDISPLAYROTATION *rotation);
-
 #define IDirect3DResource9_METHODS(T)                                                                                  \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
@@ -359,19 +329,15 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     DWORD(STDMETHODCALLTYPE *GetPriority)(T * This);                                                                   \
     void(STDMETHODCALLTYPE *PreLoad)(T * This);                                                                        \
     D3DRESOURCETYPE(STDMETHODCALLTYPE *GetType)(T * This);
-
 #define IDirect3DVertexDeclaration9_METHODS(T)                                                                         \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
     HRESULT(STDMETHODCALLTYPE *GetDeclaration)(T * This, D3DVERTEXELEMENT9 *elements, UINT *count);
-
 #define IDirect3DVertexShader9_METHODS(T)                                                                              \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
     HRESULT(STDMETHODCALLTYPE *GetFunction)(T * This, void *data, UINT *size);
-
 #define IDirect3DPixelShader9_METHODS(T) IDirect3DVertexShader9_METHODS(T)
-
 #define IDirect3DBaseTexture9_METHODS(T)                                                                               \
     IDirect3DResource9_METHODS(T)                                                                                      \
     DWORD(STDMETHODCALLTYPE *SetLOD)(T * This, DWORD lod);                                                             \
@@ -380,7 +346,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *SetAutoGenFilterType)(T * This, D3DTEXTUREFILTERTYPE filter);                           \
     D3DTEXTUREFILTERTYPE(STDMETHODCALLTYPE *GetAutoGenFilterType)(T * This);                                           \
     void(STDMETHODCALLTYPE *GenerateMipSubLevels)(T * This);
-
 #define IDirect3DTexture9_METHODS(T)                                                                                   \
     IDirect3DBaseTexture9_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3DSURFACE_DESC *desc);                             \
@@ -389,7 +354,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
                                          DWORD flags);                                                                 \
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This, UINT level);                                                      \
     HRESULT(STDMETHODCALLTYPE *AddDirtyRect)(T * This, const RECT *rect);
-
 #define IDirect3DVolumeTexture9_METHODS(T)                                                                             \
     IDirect3DBaseTexture9_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3DVOLUME_DESC *desc);                              \
@@ -397,7 +361,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *LockBox)(T * This, UINT level, D3DLOCKED_BOX *locked, const D3DBOX *box, DWORD flags);  \
     HRESULT(STDMETHODCALLTYPE *UnlockBox)(T * This, UINT level);                                                       \
     HRESULT(STDMETHODCALLTYPE *AddDirtyBox)(T * This, const D3DBOX *box);
-
 #define IDirect3DCubeTexture9_METHODS(T)                                                                               \
     IDirect3DBaseTexture9_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3DSURFACE_DESC *desc);                             \
@@ -407,19 +370,16 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
                                          const RECT *rect, DWORD flags);                                               \
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This, D3DCUBEMAP_FACES face, UINT level);                               \
     HRESULT(STDMETHODCALLTYPE *AddDirtyRect)(T * This, D3DCUBEMAP_FACES face, const RECT *rect);
-
 #define IDirect3DVertexBuffer9_METHODS(T)                                                                              \
     IDirect3DResource9_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, UINT offset, UINT size, void **data, DWORD flags);                      \
     HRESULT(STDMETHODCALLTYPE *Unlock)(T * This);                                                                      \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3DVERTEXBUFFER_DESC *desc);
-
 #define IDirect3DIndexBuffer9_METHODS(T)                                                                               \
     IDirect3DResource9_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, UINT offset, UINT size, void **data, DWORD flags);                      \
     HRESULT(STDMETHODCALLTYPE *Unlock)(T * This);                                                                      \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3DINDEXBUFFER_DESC *desc);
-
 #define IDirect3DSurface9_METHODS(T)                                                                                   \
     IDirect3DResource9_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *GetContainer)(T * This, REFIID riid, void **container);                                 \
@@ -428,7 +388,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This);                                                                  \
     HRESULT(STDMETHODCALLTYPE *GetDC)(T * This, HDC * dc);                                                             \
     HRESULT(STDMETHODCALLTYPE *ReleaseDC)(T * This, HDC dc);
-
 #define IDirect3DVolume9_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
@@ -439,7 +398,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3DVOLUME_DESC *desc);                                               \
     HRESULT(STDMETHODCALLTYPE *LockBox)(T * This, D3DLOCKED_BOX *locked, const D3DBOX *box, DWORD flags);              \
     HRESULT(STDMETHODCALLTYPE *UnlockBox)(T * This);
-
 #define IDirect3DQuery9_METHODS(T)                                                                                     \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice9 **device);                                        \
@@ -447,7 +405,6 @@ typedef struct IDirect3DQuery9 IDirect3DQuery9;
     DWORD(STDMETHODCALLTYPE *GetDataSize)(T * This);                                                                   \
     HRESULT(STDMETHODCALLTYPE *Issue)(T * This, DWORD flags);                                                          \
     HRESULT(STDMETHODCALLTYPE *GetData)(T * This, void *data, DWORD size, DWORD flags);
-
 MIME_COM_INTERFACE(IDirect3D9)
 MIME_COM_INTERFACE(IDirect3D9Ex)
 MIME_COM_INTERFACE(IDirect3DDevice9)
@@ -468,42 +425,21 @@ MIME_COM_INTERFACE(IDirect3DIndexBuffer9)
 MIME_COM_INTERFACE(IDirect3DSurface9)
 MIME_COM_INTERFACE(IDirect3DVolume9)
 MIME_COM_INTERFACE(IDirect3DQuery9)
-
-MIME_DEFINE_GUID(IID_IDirect3D9, 0x81BDCBCA, 0x64D4, 0x426D, 0xAE, 0x8D, 0xAD, 0x01, 0x47, 0xF4, 0x27, 0x5C);
-MIME_DEFINE_GUID(IID_IDirect3D9Ex, 0x02177241, 0x69FC, 0x400C, 0x8F, 0xF1, 0x93, 0xA4, 0x4D, 0xF6, 0x86, 0x1D);
-MIME_DEFINE_GUID(IID_IDirect3DDevice9, 0xD0223B96, 0xBF7A, 0x43FD, 0x92, 0xBD, 0xA4, 0x3B, 0x0D, 0x82, 0xB9, 0xEB);
-MIME_DEFINE_GUID(IID_IDirect3DDevice9Ex, 0xB18B10CE, 0x2649, 0x405A, 0x87, 0x0F, 0x95, 0xF7, 0x77, 0xD4, 0x31, 0x3A);
-MIME_DEFINE_GUID(IID_IDirect3DResource9, 0x05EEC05D, 0x8F7D, 0x4362, 0xB9, 0x99, 0xD1, 0xBA, 0xF3, 0x57, 0xC7, 0x04);
-MIME_DEFINE_GUID(IID_IDirect3DBaseTexture9, 0x580CA87E, 0x1D3C, 0x4D54, 0x99, 0x1D, 0xB7, 0xD3, 0xE3, 0xC2, 0x98, 0xCE);
-MIME_DEFINE_GUID(IID_IDirect3DTexture9, 0x85C31227, 0x3DE5, 0x4F00, 0x9B, 0x3A, 0xF1, 0x1A, 0xC3, 0x8C, 0x18, 0xB5);
-MIME_DEFINE_GUID(IID_IDirect3DCubeTexture9, 0xFFF32F81, 0xD953, 0x473A, 0x92, 0x23, 0x93, 0xD6, 0x52, 0xAB, 0xA9, 0x3F);
-MIME_DEFINE_GUID(IID_IDirect3DVolumeTexture9, 0x2518526C, 0xE789, 0x4111, 0xA7, 0xB9, 0x47, 0xEF, 0x32, 0x8D, 0x13,
-                 0xE6);
-MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer9, 0xB64BB1B5, 0xFD70, 0x4DF6, 0xBF, 0x91, 0x19, 0xD0, 0xA1, 0x24, 0x55,
-                 0xE3);
-MIME_DEFINE_GUID(IID_IDirect3DIndexBuffer9, 0x7C9DD65E, 0xD3F7, 0x4529, 0xAC, 0xEE, 0x78, 0x58, 0x30, 0xAC, 0xDE, 0x35);
-MIME_DEFINE_GUID(IID_IDirect3DSurface9, 0x0CFBAF3A, 0x9FF6, 0x429A, 0x99, 0xB3, 0xA2, 0x79, 0x6A, 0xF8, 0xB8, 0x9B);
-MIME_DEFINE_GUID(IID_IDirect3DVolume9, 0x24F416E6, 0x1F67, 0x4AA7, 0xB8, 0x8E, 0xD3, 0x3F, 0x6F, 0x31, 0x28, 0xA1);
-MIME_DEFINE_GUID(IID_IDirect3DSwapChain9, 0x794950F2, 0xADFC, 0x458A, 0x90, 0x5E, 0x10, 0xA1, 0x0B, 0x0B, 0x50, 0x3B);
-MIME_DEFINE_GUID(IID_IDirect3DSwapChain9Ex, 0x91886CAF, 0x1C3D, 0x4D2E, 0xA0, 0xAB, 0x3E, 0x4C, 0x7D, 0x8D, 0x33, 0x03);
-MIME_DEFINE_GUID(IID_IDirect3DVertexDeclaration9, 0xDD13C59C, 0x36FA, 0x4098, 0xA8, 0xFB, 0xC7, 0xED, 0x39, 0xDC, 0x85,
-                 0x46);
-MIME_DEFINE_GUID(IID_IDirect3DVertexShader9, 0xEFC5557E, 0x6265, 0x4613, 0x8A, 0x94, 0x43, 0x85, 0x78, 0x89, 0xEB,
-                 0x36);
-MIME_DEFINE_GUID(IID_IDirect3DPixelShader9, 0x6D3BDBDC, 0x5B02, 0x4415, 0xB8, 0x52, 0xCE, 0x5E, 0x8B, 0xCC, 0xB2, 0x89);
-MIME_DEFINE_GUID(IID_IDirect3DStateBlock9, 0xB07C4FE5, 0x310D, 0x4BA8, 0xA2, 0x3C, 0x4F, 0x0F, 0x20, 0x6F, 0x21, 0x8B);
+MIME_DEFINE_GUID(IID_IDirect3D9, 0x81BDCBCA, 0x64D4, 0x426D, 0xAE, 0x8D, 0xAD, 0x01, 0x47, 0xF4, 0x27, 0x5C); MIME_DEFINE_GUID(IID_IDirect3D9Ex, 0x02177241, 0x69FC, 0x400C, 0x8F, 0xF1, 0x93, 0xA4, 0x4D, 0xF6, 0x86, 0x1D);
+MIME_DEFINE_GUID(IID_IDirect3DDevice9, 0xD0223B96, 0xBF7A, 0x43FD, 0x92, 0xBD, 0xA4, 0x3B, 0x0D, 0x82, 0xB9, 0xEB); MIME_DEFINE_GUID(IID_IDirect3DDevice9Ex, 0xB18B10CE, 0x2649, 0x405A, 0x87, 0x0F, 0x95, 0xF7, 0x77, 0xD4, 0x31, 0x3A);
+MIME_DEFINE_GUID(IID_IDirect3DResource9, 0x05EEC05D, 0x8F7D, 0x4362, 0xB9, 0x99, 0xD1, 0xBA, 0xF3, 0x57, 0xC7, 0x04); MIME_DEFINE_GUID(IID_IDirect3DBaseTexture9, 0x580CA87E, 0x1D3C, 0x4D54, 0x99, 0x1D, 0xB7, 0xD3, 0xE3, 0xC2, 0x98, 0xCE);
+MIME_DEFINE_GUID(IID_IDirect3DTexture9, 0x85C31227, 0x3DE5, 0x4F00, 0x9B, 0x3A, 0xF1, 0x1A, 0xC3, 0x8C, 0x18, 0xB5); MIME_DEFINE_GUID(IID_IDirect3DCubeTexture9, 0xFFF32F81, 0xD953, 0x473A, 0x92, 0x23, 0x93, 0xD6, 0x52, 0xAB, 0xA9, 0x3F);
+MIME_DEFINE_GUID(IID_IDirect3DVolumeTexture9, 0x2518526C, 0xE789, 0x4111, 0xA7, 0xB9, 0x47, 0xEF, 0x32, 0x8D, 0x13, 0xE6); MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer9, 0xB64BB1B5, 0xFD70, 0x4DF6, 0xBF, 0x91, 0x19, 0xD0, 0xA1, 0x24, 0x55,
+0xE3); MIME_DEFINE_GUID(IID_IDirect3DIndexBuffer9, 0x7C9DD65E, 0xD3F7, 0x4529, 0xAC, 0xEE, 0x78, 0x58, 0x30, 0xAC, 0xDE, 0x35);
+MIME_DEFINE_GUID(IID_IDirect3DSurface9, 0x0CFBAF3A, 0x9FF6, 0x429A, 0x99, 0xB3, 0xA2, 0x79, 0x6A, 0xF8, 0xB8, 0x9B); MIME_DEFINE_GUID(IID_IDirect3DVolume9, 0x24F416E6, 0x1F67, 0x4AA7, 0xB8, 0x8E, 0xD3, 0x3F, 0x6F, 0x31, 0x28, 0xA1);
+MIME_DEFINE_GUID(IID_IDirect3DSwapChain9, 0x794950F2, 0xADFC, 0x458A, 0x90, 0x5E, 0x10, 0xA1, 0x0B, 0x0B, 0x50, 0x3B); MIME_DEFINE_GUID(IID_IDirect3DSwapChain9Ex, 0x91886CAF, 0x1C3D, 0x4D2E, 0xA0, 0xAB, 0x3E, 0x4C, 0x7D, 0x8D, 0x33, 0x03);
+MIME_DEFINE_GUID(IID_IDirect3DVertexDeclaration9, 0xDD13C59C, 0x36FA, 0x4098, 0xA8, 0xFB, 0xC7, 0xED, 0x39, 0xDC, 0x85, 0x46);
+MIME_DEFINE_GUID(IID_IDirect3DVertexShader9, 0xEFC5557E, 0x6265, 0x4613, 0x8A, 0x94, 0x43, 0x85, 0x78, 0x89, 0xEB, 0x36);
+MIME_DEFINE_GUID(IID_IDirect3DPixelShader9, 0x6D3BDBDC, 0x5B02, 0x4415, 0xB8, 0x52, 0xCE, 0x5E, 0x8B, 0xCC, 0xB2, 0x89); MIME_DEFINE_GUID(IID_IDirect3DStateBlock9, 0xB07C4FE5, 0x310D, 0x4BA8, 0xA2, 0x3C, 0x4F, 0x0F, 0x20, 0x6F, 0x21, 0x8B);
 MIME_DEFINE_GUID(IID_IDirect3DQuery9, 0xD9771460, 0xA695, 0x4F26, 0xBB, 0xD3, 0x27, 0xB8, 0x40, 0xB5, 0x41, 0xCC);
-
 #ifndef MIME_BUILD_D3D9
-__declspec(dllimport) IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk);
-__declspec(dllimport) HRESULT WINAPI Direct3DCreate9Ex(UINT sdk, IDirect3D9Ex **d3d);
-__declspec(dllimport) int WINAPI D3DPERF_BeginEvent(D3DCOLOR color, LPCWSTR name);
-__declspec(dllimport) int WINAPI D3DPERF_EndEvent(void);
-__declspec(dllimport) void WINAPI D3DPERF_SetMarker(D3DCOLOR color, LPCWSTR name);
-__declspec(dllimport) void WINAPI D3DPERF_SetRegion(D3DCOLOR color, LPCWSTR name);
-__declspec(dllimport) BOOL WINAPI D3DPERF_QueryRepeatFrame(void);
-__declspec(dllimport) void WINAPI D3DPERF_SetOptions(DWORD options);
-__declspec(dllimport) DWORD WINAPI D3DPERF_GetStatus(void);
+__declspec(dllimport) IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk); __declspec(dllimport) HRESULT WINAPI Direct3DCreate9Ex(UINT sdk, IDirect3D9Ex **d3d); __declspec(dllimport) int WINAPI D3DPERF_BeginEvent(D3DCOLOR color, LPCWSTR name);
+__declspec(dllimport) int WINAPI D3DPERF_EndEvent(void); __declspec(dllimport) void WINAPI D3DPERF_SetMarker(D3DCOLOR color, LPCWSTR name); __declspec(dllimport) void WINAPI D3DPERF_SetRegion(D3DCOLOR color, LPCWSTR name);
+__declspec(dllimport) BOOL WINAPI D3DPERF_QueryRepeatFrame(void); __declspec(dllimport) void WINAPI D3DPERF_SetOptions(DWORD options); __declspec(dllimport) DWORD WINAPI D3DPERF_GetStatus(void);
 #endif
-
 #endif

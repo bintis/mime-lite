@@ -1,0 +1,4 @@
+LIBRARY dosvc.dll
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow

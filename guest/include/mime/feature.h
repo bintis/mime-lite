@@ -7,31 +7,25 @@
  */
 #ifndef MIME_FEATURE_H
 #define MIME_FEATURE_H
-
 #include <mime/win32/winbase.h>
-
 /* The names of the catalog, as the command line and the request functions take them. */
 #define MIME_FEATURE_WEBVIEW2 L"WebView2"
 #define MIME_FEATURE_NETFX4 L"NetFx4"
 #define MIME_FEATURE_POWERSHELL L"PowerShell"
 #define MIME_FEATURE_VCRUNTIME_X64 L"VCRuntime.x64"
 #define MIME_FEATURE_SYSTEM_CATALOGS L"SystemCatalogs"
-
 /* The program that serves requests, below the windows folder. */
 #define MIME_FEATURE_PROGRAM L"\\System32\\OptionalFeatures.exe"
-
 /*
  * Reports how far a handler is. Done and total are in units of the handler's choice, total is 0 when unknown.
  * Step names what is being done and may be null. A handler stops with ERROR_CANCELLED when this returns FALSE.
  */
 typedef BOOL(CALLBACK *MIME_FEATURE_PROGRESS)(void *context, ULONGLONG done, ULONGLONG total, PCWSTR step);
-
 /*
  * Puts a feature on the drive. Package is the path of the file that was downloaded, already verified. Root is the
  * root of the drive the files belong on, with a trailing backslash. Returns a Win32 error, 0 for success.
  */
 typedef DWORD (*MIME_FEATURE_INSTALL)(PCWSTR package, PCWSTR root, MIME_FEATURE_PROGRESS progress, void *context);
-
 /*
  * The .NET Framework 4.8.1 handler. The package is NDP481-x86-x64-AllOS-ENU.exe, Microsoft's offline installer. It
  * writes the Framework, its assemblies and its runtime libraries under Root. It is provided by guest/lib/cbs, until
@@ -40,7 +34,6 @@ typedef DWORD (*MIME_FEATURE_INSTALL)(PCWSTR package, PCWSTR root, MIME_FEATURE_
  * ERROR_INVALID_PARAMETER for a null package.
  */
 DWORD NetfxInstallFromPackage(PCWSTR package, PCWSTR root, MIME_FEATURE_PROGRESS progress, void *context);
-
 /*
  * The Windows PowerShell 5.1 handler. The package is the update of the Windows Management Framework 5.1 for Windows 8.1,
  * Win8.1AndW2K12R2-KB3191564-x64.msu. It holds the files as patches of each other, which guest/lib/msdelta applies, and
@@ -48,10 +41,8 @@ DWORD NetfxInstallFromPackage(PCWSTR package, PCWSTR root, MIME_FEATURE_PROGRESS
  * Root. Only for x64, ERROR_NOT_SUPPORTED on another processor.
  */
 DWORD PowerShellInstallFromPackage(PCWSTR package, PCWSTR root, MIME_FEATURE_PROGRESS progress, void *context);
-
 /* What OptionalFeatures.exe ends with when a font a program asked for is still missing and the user was told the program is ended. */
 #define MIME_FEATURE_FONT_MISSING 0x20004D01
-
 /*
  * For Mime's own libraries, when one meant to use a file and did not find it: it starts the program or loads the library.
  * The file is opened to be read, which is where the kernel asks for the feature whose folders hold it, once in a process,
@@ -59,15 +50,12 @@ DWORD PowerShellInstallFromPackage(PCWSTR package, PCWSTR root, MIME_FEATURE_PRO
  * bare name of a program that a feature holds.
  */
 BOOL MimeFeatureFault(PCWSTR path);
-
 /*
  * For the one look that is a use: the runtime of the Framework finds an assembly of the cache by looking at its names.
  * Caller is the return address of the file function that looked. TRUE says that the shell arrived and to look again.
  */
 BOOL MimeFeatureFaultFromRuntime(PCWSTR path, PVOID caller);
-
 /* Where the state of the features is kept, and where the policy is. */
 #define MIME_FEATURE_STATE_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsFeatures"
 #define MIME_FEATURE_POLICY_KEY L"SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsFeatures"
-
 #endif

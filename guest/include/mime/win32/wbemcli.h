@@ -1,11 +1,8 @@
 /* wbemcli.h: the windows management instrumentation interfaces that clients and providers use. */
 #ifndef MIME_WIN32_WBEMCLI_H
 #define MIME_WIN32_WBEMCLI_H
-
 #include <mime/win32/oleauto.h>
-
 /* ------------------------------------------------------------------ status codes */
-
 #define WBEM_S_NO_ERROR 0
 #define WBEM_S_FALSE 1
 #define WBEM_S_ALREADY_EXISTS 0x40001
@@ -19,7 +16,6 @@
 #define WBEM_S_ACCESS_DENIED 0x40009
 #define WBEM_S_PARTIAL_RESULTS 0x40010
 #define WBEM_S_SOURCE_NOT_AVAILABLE 0x40017
-
 #define WBEM_E_FAILED ((HRESULT)0x80041001L)
 #define WBEM_E_NOT_FOUND ((HRESULT)0x80041002L)
 #define WBEM_E_ACCESS_DENIED ((HRESULT)0x80041003L)
@@ -143,9 +139,7 @@
 #define WBEM_E_PROVIDER_NOT_REGISTERED ((HRESULT)0x80041085L)
 #define WBEM_E_FATAL_TRANSPORT_ERROR ((HRESULT)0x80041086L)
 #define WBEM_E_ENCRYPTED_CONNECTION_REQUIRED ((HRESULT)0x80041087L)
-
 /* ------------------------------------------------------------------ flags and enumerations */
-
 #define WBEM_FLAG_RETURN_IMMEDIATELY 0x10
 #define WBEM_FLAG_RETURN_WBEM_COMPLETE 0
 #define WBEM_FLAG_BIDIRECTIONAL 0
@@ -162,11 +156,9 @@
 #define WBEM_MASK_RESERVED_FLAGS 0x1F000
 #define WBEM_FLAG_USE_AMENDED_QUALIFIERS 0x20000
 #define WBEM_FLAG_STRONG_VALIDATION 0x100000
-
 #define WBEM_FLAG_DEEP 0
 #define WBEM_FLAG_SHALLOW 1
 #define WBEM_FLAG_PROTOTYPE 2
-
 #define WBEM_FLAG_CREATE_OR_UPDATE 0
 #define WBEM_FLAG_UPDATE_ONLY 1
 #define WBEM_FLAG_CREATE_ONLY 2
@@ -175,7 +167,6 @@
 #define WBEM_FLAG_UPDATE_FORCE_MODE 0x40
 #define WBEM_MASK_UPDATE_MODE 0x60
 #define WBEM_FLAG_ADVISORY 0x10000
-
 #define WBEM_FLAG_ALWAYS 0
 #define WBEM_FLAG_ONLY_IF_TRUE 1
 #define WBEM_FLAG_ONLY_IF_FALSE 2
@@ -191,7 +182,6 @@
 #define WBEM_FLAG_CLASS_OVERRIDES_ONLY 0x100
 #define WBEM_FLAG_CLASS_LOCAL_AND_OVERRIDES 0x200
 #define WBEM_MASK_CLASS_CONDITION 0x300
-
 #define WBEM_FLAVOR_DONT_PROPAGATE 0
 #define WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE 1
 #define WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS 2
@@ -206,15 +196,12 @@
 #define WBEM_FLAVOR_NOT_AMENDED 0
 #define WBEM_FLAVOR_AMENDED 0x80
 #define WBEM_FLAVOR_MASK_AMENDED 0x80
-
 #define WBEM_INFINITE 0xFFFFFFFF
 #define WBEM_STATUS_COMPLETE 0
 #define WBEM_STATUS_REQUIREMENTS 1
 #define WBEM_STATUS_PROGRESS 2
-
 #define WBEM_GENUS_CLASS 1
 #define WBEM_GENUS_INSTANCE 2
-
 #define WBEM_COMPARISON_INCLUDE_ALL 0
 #define WBEM_FLAG_IGNORE_QUALIFIERS 0x1
 #define WBEM_FLAG_IGNORE_OBJECT_SOURCE 0x2
@@ -222,13 +209,10 @@
 #define WBEM_FLAG_IGNORE_CLASS 0x8
 #define WBEM_FLAG_IGNORE_CASE 0x10
 #define WBEM_FLAG_IGNORE_FLAVOR 0x20
-
 #define WBEM_FLAG_NO_FLAVORS 1
-
 #define WBEM_FLAG_CONNECT_REPOSITORY_ONLY 0x40
 #define WBEM_FLAG_CONNECT_USE_MAX_WAIT 0x80
 #define WBEM_FLAG_CONNECT_PROVIDERS 0x100
-
 typedef LONG CIMTYPE;
 #define CIM_ILLEGAL 0xFFF
 #define CIM_EMPTY 0
@@ -249,53 +233,26 @@ typedef LONG CIMTYPE;
 #define CIM_CHAR16 103
 #define CIM_OBJECT 13
 #define CIM_FLAG_ARRAY 0x2000
-
 #define WBEM_MAX_IDENTIFIER 4096
-
 /* ------------------------------------------------------------------ guids */
-
-MIME_DEFINE_GUID(CLSID_WbemLocator, 0x4590F811, 0x1D3A, 0x11D0, 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(CLSID_WbemAdministrativeLocator, 0xCB8555CC, 0x9128, 0x11D1, 0xAD, 0x9B, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF);
+MIME_DEFINE_GUID(CLSID_WbemLocator, 0x4590F811, 0x1D3A, 0x11D0, 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24); MIME_DEFINE_GUID(CLSID_WbemAdministrativeLocator, 0xCB8555CC, 0x9128, 0x11D1, 0xAD, 0x9B, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF);
 MIME_DEFINE_GUID(CLSID_WbemAuthenticatedLocator, 0xCD184336, 0x9128, 0x11D1, 0xAD, 0x9B, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF);
 MIME_DEFINE_GUID(CLSID_WbemUnauthenticatedLocator, 0x4590F812, 0x1D3A, 0x11D0, 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(CLSID_WbemClassObject, 0x9A653086, 0x174F, 0x11D2, 0xB5, 0xF9, 0x00, 0x10, 0x4B, 0x70, 0x3E, 0xFD);
-MIME_DEFINE_GUID(CLSID_WbemContext, 0x674B6698, 0xEE92, 0x11D0, 0xAD, 0x71, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF);
-MIME_DEFINE_GUID(CLSID_WbemDefPath, 0xCF4CC405, 0xE2C5, 0x4DDD, 0xB3, 0xCE, 0x5E, 0x75, 0x82, 0xD8, 0xC9, 0xFA);
-MIME_DEFINE_GUID(CLSID_WbemStatusCodeText, 0xEB87E1BD, 0x3233, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(CLSID_WbemQuery, 0xEAC8A024, 0x21E2, 0x4523, 0xAD, 0x73, 0xA7, 0x1A, 0x0A, 0xA2, 0xF5, 0x6A);
-MIME_DEFINE_GUID(CLSID_WbemObjectTextSrc, 0x8D1C559D, 0x84F0, 0x4BB3, 0xA7, 0xD5, 0x56, 0xA7, 0x43, 0x5A, 0x9B, 0xA6);
-MIME_DEFINE_GUID(CLSID_MofCompiler, 0x6DAF9757, 0x2E37, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-
-MIME_DEFINE_GUID(IID_IWbemLocator, 0xDC12A687, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(IID_IWbemServices, 0x9556DC99, 0x828C, 0x11CF, 0xA3, 0x7E, 0x00, 0xAA, 0x00, 0x32, 0x40, 0xC7);
-MIME_DEFINE_GUID(IID_IWbemClassObject, 0xDC12A681, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(IID_IEnumWbemClassObject, 0x027947E1, 0xD731, 0x11CE, 0xA3, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01);
-MIME_DEFINE_GUID(IID_IWbemCallResult, 0x44ACA675, 0xE8FC, 0x11D0, 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemQualifierSet, 0xDC12A680, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(IID_IWbemContext, 0x44ACA674, 0xE8FC, 0x11D0, 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemObjectSink, 0x7C857801, 0x7381, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
-MIME_DEFINE_GUID(IID_IWbemObjectAccess, 0x49353C9A, 0x516B, 0x11D1, 0xAE, 0xA6, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemObjectTextSrc, 0xBFBF883A, 0xCAD7, 0x11D3, 0xA1, 0x1B, 0x00, 0x10, 0x5A, 0x1F, 0x51, 0x5A);
-MIME_DEFINE_GUID(IID_IWbemPath, 0x3BC15AF2, 0x736C, 0x477E, 0x9E, 0x51, 0x23, 0x8A, 0xF8, 0x66, 0x7D, 0xCC);
-MIME_DEFINE_GUID(IID_IWbemPathKeyList, 0x9AE62877, 0x7544, 0x4BB0, 0xAA, 0x26, 0xA1, 0x38, 0x24, 0x65, 0x9E, 0xD6);
-MIME_DEFINE_GUID(IID_IWbemStatusCodeText, 0xEB87E1BC, 0x3233, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemProviderInit, 0x1BE41572, 0x91DD, 0x11D1, 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemLevel1Login, 0xF309AD18, 0xD86A, 0x11D0, 0xA0, 0x75, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IMofCompiler, 0x6DAF974E, 0x2E37, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
-MIME_DEFINE_GUID(IID_IWbemQuery, 0x81166F58, 0xDD98, 0x11D3, 0xA1, 0x20, 0x00, 0x10, 0x5A, 0x1F, 0x51, 0x5A);
-
+MIME_DEFINE_GUID(CLSID_WbemClassObject, 0x9A653086, 0x174F, 0x11D2, 0xB5, 0xF9, 0x00, 0x10, 0x4B, 0x70, 0x3E, 0xFD); MIME_DEFINE_GUID(CLSID_WbemContext, 0x674B6698, 0xEE92, 0x11D0, 0xAD, 0x71, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF);
+MIME_DEFINE_GUID(CLSID_WbemDefPath, 0xCF4CC405, 0xE2C5, 0x4DDD, 0xB3, 0xCE, 0x5E, 0x75, 0x82, 0xD8, 0xC9, 0xFA); MIME_DEFINE_GUID(CLSID_WbemStatusCodeText, 0xEB87E1BD, 0x3233, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(CLSID_WbemQuery, 0xEAC8A024, 0x21E2, 0x4523, 0xAD, 0x73, 0xA7, 0x1A, 0x0A, 0xA2, 0xF5, 0x6A); MIME_DEFINE_GUID(CLSID_WbemObjectTextSrc, 0x8D1C559D, 0x84F0, 0x4BB3, 0xA7, 0xD5, 0x56, 0xA7, 0x43, 0x5A, 0x9B, 0xA6);
+MIME_DEFINE_GUID(CLSID_MofCompiler, 0x6DAF9757, 0x2E37, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20); MIME_DEFINE_GUID(IID_IWbemLocator, 0xDC12A687, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
+MIME_DEFINE_GUID(IID_IWbemServices, 0x9556DC99, 0x828C, 0x11CF, 0xA3, 0x7E, 0x00, 0xAA, 0x00, 0x32, 0x40, 0xC7); MIME_DEFINE_GUID(IID_IWbemClassObject, 0xDC12A681, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24);
+MIME_DEFINE_GUID(IID_IEnumWbemClassObject, 0x027947E1, 0xD731, 0x11CE, 0xA3, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01); MIME_DEFINE_GUID(IID_IWbemCallResult, 0x44ACA675, 0xE8FC, 0x11D0, 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(IID_IWbemQualifierSet, 0xDC12A680, 0x737F, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24); MIME_DEFINE_GUID(IID_IWbemContext, 0x44ACA674, 0xE8FC, 0x11D0, 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(IID_IWbemObjectSink, 0x7C857801, 0x7381, 0x11CF, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24); MIME_DEFINE_GUID(IID_IWbemObjectAccess, 0x49353C9A, 0x516B, 0x11D1, 0xAE, 0xA6, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(IID_IWbemObjectTextSrc, 0xBFBF883A, 0xCAD7, 0x11D3, 0xA1, 0x1B, 0x00, 0x10, 0x5A, 0x1F, 0x51, 0x5A); MIME_DEFINE_GUID(IID_IWbemPath, 0x3BC15AF2, 0x736C, 0x477E, 0x9E, 0x51, 0x23, 0x8A, 0xF8, 0x66, 0x7D, 0xCC);
+MIME_DEFINE_GUID(IID_IWbemPathKeyList, 0x9AE62877, 0x7544, 0x4BB0, 0xAA, 0x26, 0xA1, 0x38, 0x24, 0x65, 0x9E, 0xD6); MIME_DEFINE_GUID(IID_IWbemStatusCodeText, 0xEB87E1BC, 0x3233, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(IID_IWbemProviderInit, 0x1BE41572, 0x91DD, 0x11D1, 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20); MIME_DEFINE_GUID(IID_IWbemLevel1Login, 0xF309AD18, 0xD86A, 0x11D0, 0xA0, 0x75, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20);
+MIME_DEFINE_GUID(IID_IMofCompiler, 0x6DAF974E, 0x2E37, 0x11D2, 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20); MIME_DEFINE_GUID(IID_IWbemQuery, 0x81166F58, 0xDD98, 0x11D3, 0xA1, 0x20, 0x00, 0x10, 0x5A, 0x1F, 0x51, 0x5A);
 /* ------------------------------------------------------------------ interfaces */
-
-typedef struct IWbemClassObject IWbemClassObject;
-typedef struct IWbemQualifierSet IWbemQualifierSet;
-typedef struct IWbemServices IWbemServices;
-typedef struct IEnumWbemClassObject IEnumWbemClassObject;
-typedef struct IWbemContext IWbemContext;
-typedef struct IWbemCallResult IWbemCallResult;
-typedef struct IWbemObjectSink IWbemObjectSink;
-typedef struct IWbemLocator IWbemLocator;
-typedef struct IWbemObjectAccess IWbemObjectAccess;
-
+typedef struct IWbemClassObject IWbemClassObject; typedef struct IWbemQualifierSet IWbemQualifierSet; typedef struct IWbemServices IWbemServices; typedef struct IEnumWbemClassObject IEnumWbemClassObject;
+typedef struct IWbemContext IWbemContext; typedef struct IWbemCallResult IWbemCallResult; typedef struct IWbemObjectSink IWbemObjectSink; typedef struct IWbemLocator IWbemLocator; typedef struct IWbemObjectAccess IWbemObjectAccess;
 #define IWbemQualifierSet_METHODS(T)                                                                                   \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Get)(T * This, LPCWSTR name, LONG flags, VARIANT *value, LONG *flavor);                 \
@@ -306,7 +263,6 @@ typedef struct IWbemObjectAccess IWbemObjectAccess;
     HRESULT(STDMETHODCALLTYPE *Next)(T * This, LONG flags, BSTR *name, VARIANT *value, LONG *flavor);                  \
     HRESULT(STDMETHODCALLTYPE *EndEnumeration)(T * This);
 MIME_COM_INTERFACE(IWbemQualifierSet)
-
 #define IWbemClassObject_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetQualifierSet)(T * This, IWbemQualifierSet **set);                                    \
@@ -338,7 +294,6 @@ MIME_COM_INTERFACE(IWbemQualifierSet)
     HRESULT(STDMETHODCALLTYPE *GetMethodQualifierSet)(T * This, LPCWSTR method, IWbemQualifierSet **set);              \
     HRESULT(STDMETHODCALLTYPE *GetMethodOrigin)(T * This, LPCWSTR method, BSTR *class_name);
 MIME_COM_INTERFACE(IWbemClassObject)
-
 #define IWbemObjectAccess_METHODS(T)                                                                                   \
     IWbemClassObject_METHODS(T)                                                                                        \
     HRESULT(STDMETHODCALLTYPE *GetPropertyType)(T * This, LPCWSTR name, CIMTYPE *type, LONG *flavor);                  \
@@ -353,7 +308,6 @@ MIME_COM_INTERFACE(IWbemClassObject)
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, LONG flags);                                                            \
     HRESULT(STDMETHODCALLTYPE *Unlock)(T * This, LONG flags);
 MIME_COM_INTERFACE(IWbemObjectAccess)
-
 #define IWbemContext_METHODS(T)                                                                                        \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Clone)(T * This, IWbemContext **copy);                                                  \
@@ -366,7 +320,6 @@ MIME_COM_INTERFACE(IWbemObjectAccess)
     HRESULT(STDMETHODCALLTYPE *DeleteValue)(T * This, LPCWSTR name, LONG flags);                                       \
     HRESULT(STDMETHODCALLTYPE *DeleteAll)(T * This);
 MIME_COM_INTERFACE(IWbemContext)
-
 #define IWbemCallResult_METHODS(T)                                                                                     \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetResultObject)(T * This, LONG timeout, IWbemClassObject **result);                    \
@@ -374,13 +327,11 @@ MIME_COM_INTERFACE(IWbemContext)
     HRESULT(STDMETHODCALLTYPE *GetResultServices)(T * This, LONG timeout, IWbemServices **services);                   \
     HRESULT(STDMETHODCALLTYPE *GetCallStatus)(T * This, LONG timeout, LONG *status);
 MIME_COM_INTERFACE(IWbemCallResult)
-
 #define IWbemObjectSink_METHODS(T)                                                                                     \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Indicate)(T * This, LONG count, IWbemClassObject **objects);                            \
     HRESULT(STDMETHODCALLTYPE *SetStatus)(T * This, LONG flags, HRESULT result, BSTR param, IWbemClassObject *object);
 MIME_COM_INTERFACE(IWbemObjectSink)
-
 #define IEnumWbemClassObject_METHODS(T)                                                                                \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Reset)(T * This);                                                                       \
@@ -389,7 +340,6 @@ MIME_COM_INTERFACE(IWbemObjectSink)
     HRESULT(STDMETHODCALLTYPE *Clone)(T * This, IEnumWbemClassObject **copy);                                          \
     HRESULT(STDMETHODCALLTYPE *Skip)(T * This, LONG timeout, ULONG count);
 MIME_COM_INTERFACE(IEnumWbemClassObject)
-
 #define IWbemServices_METHODS(T)                                                                                       \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *OpenNamespace)(T * This, const BSTR name, LONG flags, IWbemContext *context,            \
@@ -440,21 +390,17 @@ MIME_COM_INTERFACE(IEnumWbemClassObject)
                                                 IWbemContext *context, IWbemClassObject *in,                           \
                                                 IWbemObjectSink *sink);
 MIME_COM_INTERFACE(IWbemServices)
-
 #define IWbemLocator_METHODS(T)                                                                                        \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *ConnectServer)(T * This, const BSTR network_resource, const BSTR user,                  \
                                               const BSTR password, const BSTR locale, LONG security_flags,             \
                                               const BSTR authority, IWbemContext *context, IWbemServices **services);
 MIME_COM_INTERFACE(IWbemLocator)
-
 #define IWbemProviderInit_METHODS(T)                                                                                   \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPWSTR user, LONG flags, LPWSTR ns, LPWSTR locale,                \
                                            IWbemServices *services, IWbemContext *context, void *sink);
-typedef struct IWbemProviderInit IWbemProviderInit;
-MIME_COM_INTERFACE(IWbemProviderInit)
-
+typedef struct IWbemProviderInit IWbemProviderInit; MIME_COM_INTERFACE(IWbemProviderInit)
 #define IWbemLevel1Login_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *EstablishPosition)(T * This, LPWSTR locale_list, DWORD flags, DWORD *max_version);      \
@@ -463,16 +409,12 @@ MIME_COM_INTERFACE(IWbemProviderInit)
                                           IWbemContext *context, IWbemServices **services);                            \
     HRESULT(STDMETHODCALLTYPE *NTLMLogin)(T * This, LPWSTR network_resource, LPWSTR preferred_locale, LONG flags,      \
                                           IWbemContext *context, IWbemServices **services);
-typedef struct IWbemLevel1Login IWbemLevel1Login;
-MIME_COM_INTERFACE(IWbemLevel1Login)
-
+typedef struct IWbemLevel1Login IWbemLevel1Login; MIME_COM_INTERFACE(IWbemLevel1Login)
 /* ------------------------------------------------------------------ the path parser and status text */
-
 #define WBEMPATH_CREATE_ACCEPT_RELATIVE 0x1
 #define WBEMPATH_CREATE_ACCEPT_ABSOLUTE 0x2
 #define WBEMPATH_CREATE_ACCEPT_ALL 0x4
 #define WBEMPATH_TREAT_SINGLE_IDENT_AS_NS 0x8
-
 #define WBEMPATH_INFO_ANON_LOCAL_MACHINE 0x1
 #define WBEMPATH_INFO_HAS_MACHINE_NAME 0x2
 #define WBEMPATH_INFO_IS_CLASS_REF 0x4
@@ -491,24 +433,17 @@ MIME_COM_INTERFACE(IWbemLevel1Login)
 #define WBEMPATH_INFO_NATIVE_PATH 0x8000
 #define WBEMPATH_INFO_WMI_PATH 0x10000
 #define WBEMPATH_INFO_PATH_HAD_SERVER 0x20000
-
 #define WBEMPATH_COMPRESSED 0x1
 #define WBEMPATH_GET_RELATIVE_ONLY 0x2
 #define WBEMPATH_GET_SERVER_TOO 0x4
 #define WBEMPATH_GET_SERVER_AND_NAMESPACE_ONLY 0x8
 #define WBEMPATH_GET_NAMESPACE_ONLY 0x10
 #define WBEMPATH_GET_ORIGINAL 0x20
-
 #define WBEMPATH_QUOTEDTEXT 0x1
 #define WBEMPATH_TEXT 0x2
-
 #define WBEMPATH_KEY_PROP_NAME 0
 #define WBEM_FLAG_PATH_KEYS_ARE_INSTANCE 0
-
-typedef struct IWbemPathKeyList IWbemPathKeyList;
-typedef struct IWbemPath IWbemPath;
-typedef struct IWbemStatusCodeText IWbemStatusCodeText;
-
+typedef struct IWbemPathKeyList IWbemPathKeyList; typedef struct IWbemPath IWbemPath; typedef struct IWbemStatusCodeText IWbemStatusCodeText;
 #define IWbemPathKeyList_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetCount)(T * This, ULONG *count);                                                      \
@@ -524,7 +459,6 @@ typedef struct IWbemStatusCodeText IWbemStatusCodeText;
     HRESULT(STDMETHODCALLTYPE *GetInfo)(T * This, ULONG request, ULONGLONG *response);                                 \
     HRESULT(STDMETHODCALLTYPE *GetText)(T * This, LONG flags, ULONG *buffer_length, LPWSTR text);
 MIME_COM_INTERFACE(IWbemPathKeyList)
-
 #define IWbemPath_METHODS(T)                                                                                           \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *SetText)(T * This, ULONG mode, LPCWSTR path);                                           \
@@ -555,15 +489,12 @@ MIME_COM_INTERFACE(IWbemPathKeyList)
     BOOL(STDMETHODCALLTYPE *IsLocal)(T * This, LPCWSTR machine);                                                       \
     BOOL(STDMETHODCALLTYPE *IsSameClassName)(T * This, LPCWSTR name);
 MIME_COM_INTERFACE(IWbemPath)
-
 #define IWbemStatusCodeText_METHODS(T)                                                                                 \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetErrorCodeText)(T * This, HRESULT result, LCID locale, LONG flags, BSTR *text);       \
     HRESULT(STDMETHODCALLTYPE *GetFacilityCodeText)(T * This, HRESULT result, LCID locale, LONG flags, BSTR *text);
 MIME_COM_INTERFACE(IWbemStatusCodeText)
-
 /* ------------------------------------------------------------------ the mof compiler */
-
 #define WBEM_FLAG_CHECK_ONLY 0x1
 #define WBEM_FLAG_AUTORECOVER 0x2
 #define WBEM_FLAG_WMI_CHECK 0x4
@@ -571,17 +502,7 @@ MIME_COM_INTERFACE(IWbemStatusCodeText)
 #define WBEM_FLAG_DONT_ADD_TO_LIST 0x10
 #define WBEM_FLAG_SPLIT_FILES 0x20
 #define WBEM_FLAG_CLASS_UPDATE_ONLY_BIT 0x40
-
-typedef struct _WBEM_COMPILE_STATUS_INFO {
-    LONG lPhaseError;
-    HRESULT hRes;
-    LONG ObjectNum;
-    LONG FirstLine;
-    LONG LastLine;
-    DWORD dwOutFlags;
-} WBEM_COMPILE_STATUS_INFO;
-
-typedef struct IMofCompiler IMofCompiler;
+typedef struct _WBEM_COMPILE_STATUS_INFO { LONG lPhaseError; HRESULT hRes; LONG ObjectNum; LONG FirstLine; LONG LastLine; DWORD dwOutFlags; } WBEM_COMPILE_STATUS_INFO; typedef struct IMofCompiler IMofCompiler;
 #define IMofCompiler_METHODS(T)                                                                                        \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *CompileFile)(T * This, LPWSTR file, LPWSTR server_and_namespace, LPWSTR user,           \
@@ -595,5 +516,4 @@ typedef struct IMofCompiler IMofCompiler;
                                            LONG options, LONG class_flags, LONG instance_flags,                        \
                                            WBEM_COMPILE_STATUS_INFO *info);
 MIME_COM_INTERFACE(IMofCompiler)
-
 #endif

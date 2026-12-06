@@ -5,42 +5,23 @@
  */
 #ifndef MIME_DXGI_MIME_H
 #define MIME_DXGI_MIME_H
-
 #include <mime/win32/winbase.h>
 #include <mime/win32/dxgi.h>
-
 /* an adapter's vulkan objects: raw handles and vkGetInstanceProcAddr. */
-typedef struct MIME_DXGI_VULKAN {
-    void *Instance;
-    void *PhysicalDevice;
-    void *GetInstanceProcAddr;
-    UINT ApiVersion;
-} MIME_DXGI_VULKAN;
-
+typedef struct MIME_DXGI_VULKAN { void *Instance; void *PhysicalDevice; void *GetInstanceProcAddr; UINT ApiVersion; } MIME_DXGI_VULKAN;
 /* the adreno's vendor as dxgi gives it, the four characters of the acpi VEN_QCOM. */
 #define DXGI_VENDOR_QUALCOMM 0x4D4F4351
-
 #define MIME_VK_MAX_QUEUES 16
 #define MIME_VK_PROFILE_BYTES 1024
-
 /*
  * an adapter's vulkan device, shared by the process's direct3d 11 and 12 devices since the host serves one per
  * process. the first caller creates it with its queue family, the last release destroys it.
  */
-typedef struct MIME_DXGI_SHARED_VK {
-    void *Device;
-    void *GetDeviceProcAddr;
-    UINT QueueFamily;
-    UINT QueueCount;
-    void *Queues[MIME_VK_MAX_QUEUES];
+typedef struct MIME_DXGI_SHARED_VK { void *Device; void *GetDeviceProcAddr; UINT QueueFamily; UINT QueueCount; void *Queues[MIME_VK_MAX_QUEUES];
     /* a queue is used by one thread at a time, whichever device submits on it. */
-    SRWLOCK QueueLocks[MIME_VK_MAX_QUEUES];
+SRWLOCK QueueLocks[MIME_VK_MAX_QUEUES];
     /* what the device was created for, opaque to dxgi.dll. */
-    UINT ProfileSize;
-    BYTE Profile[MIME_VK_PROFILE_BYTES];
-} MIME_DXGI_SHARED_VK;
-
-typedef struct IMimeDXGIAdapter IMimeDXGIAdapter;
+UINT ProfileSize; BYTE Profile[MIME_VK_PROFILE_BYTES]; } MIME_DXGI_SHARED_VK; typedef struct IMimeDXGIAdapter IMimeDXGIAdapter;
 #define IMimeDXGIAdapter_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetVulkan)(T * This, MIME_DXGI_VULKAN * vulkan);                                        \
@@ -61,7 +42,6 @@ typedef struct IMimeDXGIAdapter IMimeDXGIAdapter;
     void(STDMETHODCALLTYPE *ReleaseSemaphore)(T * This, MIME_DXGI_SHARED_VK * shared, void *entry);
 MIME_COM_INTERFACE(IMimeDXGIAdapter)
 MIME_DEFINE_GUID(IID_IMimeDXGIAdapter, 0xE784F4ED, 0x16A6, 0x44A9, 0x85, 0x73, 0xB1, 0x88, 0xB5, 0x5D, 0x49, 0x25);
-
 /* implemented by direct3d devices: the factory hands them its swap chain creations. */
 typedef struct IMimeDXGIPresenter IMimeDXGIPresenter;
 #define IMimeDXGIPresenter_METHODS(T)                                                                                  \
@@ -75,7 +55,6 @@ typedef struct IMimeDXGIPresenter IMimeDXGIPresenter;
                                                            IDXGIOutput *restrict_to, IDXGISwapChain1 **swapchain);
 MIME_COM_INTERFACE(IMimeDXGIPresenter)
 MIME_DEFINE_GUID(IID_IMimeDXGIPresenter, 0x313CF4C8, 0x7593, 0x4D3D, 0xB7, 0xC9, 0x95, 0xCE, 0x68, 0x96, 0x5A, 0x32);
-
 /* implemented by outputs: a swap chain owns its output while fullscreen, as dxgi.dll's swap chains do. */
 typedef struct IMimeDXGIOutput IMimeDXGIOutput;
 #define IMimeDXGIOutput_METHODS(T)                                                                                     \
@@ -83,7 +62,6 @@ typedef struct IMimeDXGIOutput IMimeDXGIOutput;
     void(STDMETHODCALLTYPE *SetFullscreenOwner)(T * This, BOOL owned);
 MIME_COM_INTERFACE(IMimeDXGIOutput)
 MIME_DEFINE_GUID(IID_IMimeDXGIOutput, 0x6B0E3A52, 0x9D4C, 0x4F1B, 0xA8, 0x27, 0x3E, 0x51, 0xC9, 0x0D, 0x7A, 0x64);
-
 /*
  * implemented by composition swap chains: the last presented frame, which dcomp.dll draws into the windows it
  * composes, plus a notification for new frames. the texture belongs to the device, so only a visual tree built on
@@ -91,22 +69,13 @@ MIME_DEFINE_GUID(IID_IMimeDXGIOutput, 0x6B0E3A52, 0x9D4C, 0x4F1B, 0xA8, 0x27, 0x
  */
 typedef struct MIME_COMPOSITION_FRAME {
     /* an ID3D11Texture2D, a reference the caller releases; NULL until the first Present. */
-    IUnknown *Texture;
-    UINT64 Serial;
-    UINT Width, Height;
+IUnknown *Texture; UINT64 Serial; UINT Width, Height;
     /* the visible part of the texture, in pixels. */
-    RECT Source;
+RECT Source;
     /* the format to read the texture with: never srgb, since composition blends the encoded values. */
-    DXGI_FORMAT ViewFormat;
-    DXGI_ALPHA_MODE AlphaMode;
-    DXGI_COLOR_SPACE_TYPE ColorSpace;
+DXGI_FORMAT ViewFormat; DXGI_ALPHA_MODE AlphaMode; DXGI_COLOR_SPACE_TYPE ColorSpace;
     /* the scale and offset of IDXGISwapChain2::SetMatrixTransform. */
-    DXGI_MATRIX_3X2_F Matrix;
-} MIME_COMPOSITION_FRAME;
-
-typedef void(WINAPI *MIME_COMPOSITION_LISTENER)(void *context, IUnknown *source);
-
-typedef struct IMimeDXGICompositionSource IMimeDXGICompositionSource;
+DXGI_MATRIX_3X2_F Matrix; } MIME_COMPOSITION_FRAME; typedef void(WINAPI *MIME_COMPOSITION_LISTENER)(void *context, IUnknown *source); typedef struct IMimeDXGICompositionSource IMimeDXGICompositionSource;
 #define IMimeDXGICompositionSource_METHODS(T)                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetFrame)(T * This, MIME_COMPOSITION_FRAME * frame);                                    \
@@ -114,7 +83,6 @@ typedef struct IMimeDXGICompositionSource IMimeDXGICompositionSource;
     void(STDMETHODCALLTYPE *RemoveListener)(T * This, void *context);
 MIME_COM_INTERFACE(IMimeDXGICompositionSource)
 MIME_DEFINE_GUID(IID_IMimeDXGICompositionSource, 0x9C4E1D07, 0x5B2A, 0x4F83, 0xA6, 0xD1, 0x2E, 0x70, 0x38, 0xB5, 0xC9, 0x1F);
-
 /*
  * implemented by the textures of the software device direct3d 11 gives for warp when the machine has no gpu: the
  * pixels, 32 bits each, which dcomp.dll composes on the cpu. Lock holds the device until Unlock.
@@ -126,5 +94,4 @@ typedef struct IMimeSoftwareTexture IMimeSoftwareTexture;
     void(STDMETHODCALLTYPE *Unlock)(T * This);
 MIME_COM_INTERFACE(IMimeSoftwareTexture)
 MIME_DEFINE_GUID(IID_IMimeSoftwareTexture, 0x2F8A61C3, 0x47E9, 0x4B0D, 0x93, 0x5C, 0x1A, 0xE4, 0x76, 0x0B, 0xD2, 0x58);
-
 #endif

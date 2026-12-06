@@ -1,34 +1,10 @@
 /* ws2tcpip.h and ws2ipdef.h: name resolution, address strings and ip level structures. */
 #ifndef MIME_WIN32_WS2TCPIP_H
 #define MIME_WIN32_WS2TCPIP_H
-
 #include <mime/win32/winsock2.h>
-
-typedef int socklen_t;
-
-typedef struct addrinfo {
-    int ai_flags;
-    int ai_family;
-    int ai_socktype;
-    int ai_protocol;
-    size_t ai_addrlen;
-    char *ai_canonname;
-    struct sockaddr *ai_addr;
-    struct addrinfo *ai_next;
-} ADDRINFOA, *PADDRINFOA;
-MIME_STATIC_ASSERT(sizeof(ADDRINFOA) == (sizeof(void *) == 4 ? 32 : 48), "ADDRINFOA");
-
-typedef struct addrinfoW {
-    int ai_flags;
-    int ai_family;
-    int ai_socktype;
-    int ai_protocol;
-    size_t ai_addrlen;
-    PWSTR ai_canonname;
-    struct sockaddr *ai_addr;
-    struct addrinfoW *ai_next;
-} ADDRINFOW, *PADDRINFOW;
-
+typedef int socklen_t; typedef struct addrinfo { int ai_flags; int ai_family; int ai_socktype; int ai_protocol; size_t ai_addrlen; char *ai_canonname; struct sockaddr *ai_addr; struct addrinfo *ai_next; } ADDRINFOA, *PADDRINFOA;
+MIME_STATIC_ASSERT(sizeof(ADDRINFOA) == (sizeof(void *) == 4 ? 32 : 48), "ADDRINFOA"); typedef struct addrinfoW { int ai_flags; int ai_family; int ai_socktype; int ai_protocol; size_t ai_addrlen; PWSTR ai_canonname;
+struct sockaddr *ai_addr; struct addrinfoW *ai_next; } ADDRINFOW, *PADDRINFOW;
 #define AI_PASSIVE 0x00000001
 #define AI_CANONNAME 0x00000002
 #define AI_NUMERICHOST 0x00000004
@@ -52,7 +28,6 @@ typedef struct addrinfoW {
 #define AI_REQUIRE_SECURE 0x20000000
 #define AI_RESOLUTION_HANDLE 0x40000000
 #define AI_EXTENDED 0x80000000
-
 #define EAI_AGAIN WSATRY_AGAIN
 #define EAI_BADFLAGS WSAEINVAL
 #define EAI_FAIL WSANO_RECOVERY
@@ -64,7 +39,6 @@ typedef struct addrinfoW {
 #define EAI_SOCKTYPE WSAESOCKTNOSUPPORT
 #define EAI_IPSECPOLICY WSA_IPSEC_NAME_POLICY_ERROR
 #define EAI_NODATA EAI_NONAME
-
 #define NI_NOFQDN 0x01
 #define NI_NUMERICHOST 0x02
 #define NI_NAMEREQD 0x04
@@ -72,52 +46,16 @@ typedef struct addrinfoW {
 #define NI_DGRAM 0x10
 #define NI_MAXHOST 1025
 #define NI_MAXSERV 32
-
 #define INET_ADDRSTRLEN 22
 #define INET6_ADDRSTRLEN 65
-
-typedef union _SOCKADDR_INET {
-    SOCKADDR_IN Ipv4;
-    SOCKADDR_IN6 Ipv6;
-    ADDRESS_FAMILY si_family;
-} SOCKADDR_INET, *PSOCKADDR_INET;
-MIME_STATIC_ASSERT(sizeof(SOCKADDR_INET) == 28, "SOCKADDR_INET");
-
-typedef struct ip_mreq {
-    IN_ADDR imr_multiaddr;
-    IN_ADDR imr_interface;
-} IP_MREQ, *PIP_MREQ;
-
-typedef struct ipv6_mreq {
-    IN6_ADDR ipv6mr_multiaddr;
-    ULONG ipv6mr_interface;
-} IPV6_MREQ, *PIPV6_MREQ;
-
-typedef struct in_pktinfo {
-    IN_ADDR ipi_addr;
-    ULONG ipi_ifindex;
-} IN_PKTINFO, *PIN_PKTINFO;
-
-typedef struct in6_pktinfo {
-    IN6_ADDR ipi6_addr;
-    ULONG ipi6_ifindex;
-} IN6_PKTINFO, *PIN6_PKTINFO;
-
+typedef union _SOCKADDR_INET { SOCKADDR_IN Ipv4; SOCKADDR_IN6 Ipv6; ADDRESS_FAMILY si_family; } SOCKADDR_INET, *PSOCKADDR_INET; MIME_STATIC_ASSERT(sizeof(SOCKADDR_INET) == 28, "SOCKADDR_INET"); typedef struct ip_mreq {
+IN_ADDR imr_multiaddr; IN_ADDR imr_interface; } IP_MREQ, *PIP_MREQ; typedef struct ipv6_mreq { IN6_ADDR ipv6mr_multiaddr; ULONG ipv6mr_interface; } IPV6_MREQ, *PIPV6_MREQ; typedef struct in_pktinfo { IN_ADDR ipi_addr; ULONG ipi_ifindex;
+} IN_PKTINFO, *PIN_PKTINFO; typedef struct in6_pktinfo { IN6_ADDR ipi6_addr; ULONG ipi6_ifindex; } IN6_PKTINFO, *PIN6_PKTINFO;
 #define IN6ADDR_ANY_INIT {{{0}}}
 #define IN6ADDR_LOOPBACK_INIT {{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}}
-
-WINSOCK_API_LINKAGE INT WSAAPI getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA *hints, PADDRINFOA *result);
-WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW *hints,
-                                            PADDRINFOW *result);
-WINSOCK_API_LINKAGE void WSAAPI freeaddrinfo(PADDRINFOA info);
-WINSOCK_API_LINKAGE void WSAAPI FreeAddrInfoW(PADDRINFOW info);
-WINSOCK_API_LINKAGE INT WSAAPI getnameinfo(const SOCKADDR *addr, socklen_t addrlen, PCHAR host, DWORD hostlen,
-                                           PCHAR serv, DWORD servlen, INT flags);
-WINSOCK_API_LINKAGE INT WSAAPI GetNameInfoW(const SOCKADDR *addr, socklen_t addrlen, PWCHAR host, DWORD hostlen,
-                                            PWCHAR serv, DWORD servlen, INT flags);
-WINSOCK_API_LINKAGE INT WSAAPI inet_pton(INT family, PCSTR string, PVOID addr);
-WINSOCK_API_LINKAGE INT WSAAPI InetPtonW(INT family, PCWSTR string, PVOID addr);
-WINSOCK_API_LINKAGE PCSTR WSAAPI inet_ntop(INT family, const VOID *addr, PSTR string, size_t size);
-WINSOCK_API_LINKAGE PCWSTR WSAAPI InetNtopW(INT family, const VOID *addr, PWSTR string, size_t size);
-
+WINSOCK_API_LINKAGE INT WSAAPI getaddrinfo(PCSTR node, PCSTR service, const ADDRINFOA *hints, PADDRINFOA *result); WINSOCK_API_LINKAGE INT WSAAPI GetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW *hints, PADDRINFOW *result);
+WINSOCK_API_LINKAGE void WSAAPI freeaddrinfo(PADDRINFOA info); WINSOCK_API_LINKAGE void WSAAPI FreeAddrInfoW(PADDRINFOW info); WINSOCK_API_LINKAGE INT WSAAPI getnameinfo(const SOCKADDR *addr, socklen_t addrlen, PCHAR host, DWORD hostlen,
+PCHAR serv, DWORD servlen, INT flags); WINSOCK_API_LINKAGE INT WSAAPI GetNameInfoW(const SOCKADDR *addr, socklen_t addrlen, PWCHAR host, DWORD hostlen, PWCHAR serv, DWORD servlen, INT flags);
+WINSOCK_API_LINKAGE INT WSAAPI inet_pton(INT family, PCSTR string, PVOID addr); WINSOCK_API_LINKAGE INT WSAAPI InetPtonW(INT family, PCWSTR string, PVOID addr);
+WINSOCK_API_LINKAGE PCSTR WSAAPI inet_ntop(INT family, const VOID *addr, PSTR string, size_t size); WINSOCK_API_LINKAGE PCWSTR WSAAPI InetNtopW(INT family, const VOID *addr, PWSTR string, size_t size);
 #endif

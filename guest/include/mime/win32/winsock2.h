@@ -3,49 +3,23 @@
  */
 #ifndef MIME_WIN32_WINSOCK2_H
 #define MIME_WIN32_WINSOCK2_H
-
 #include <mime/win32/winbase.h>
-
 #ifdef MIME_BUILD_WS2_32
 #define WINSOCK_API_LINKAGE
 #else
 #define WINSOCK_API_LINKAGE DECLSPEC_IMPORT
 #endif
 #define WSAAPI WINAPI
-
-typedef unsigned char u_char;
-typedef unsigned short u_short;
-typedef unsigned int u_int;
-typedef unsigned long u_long;
-typedef unsigned long long u_int64;
-
-typedef UINT_PTR SOCKET;
-typedef USHORT ADDRESS_FAMILY;
-typedef HANDLE WSAEVENT, *LPWSAEVENT;
-typedef OVERLAPPED WSAOVERLAPPED, *LPWSAOVERLAPPED;
-typedef unsigned int GROUP;
-
+typedef unsigned char u_char; typedef unsigned short u_short; typedef unsigned int u_int; typedef unsigned long u_long; typedef unsigned long long u_int64; typedef UINT_PTR SOCKET; typedef USHORT ADDRESS_FAMILY;
+typedef HANDLE WSAEVENT, *LPWSAEVENT; typedef OVERLAPPED WSAOVERLAPPED, *LPWSAOVERLAPPED; typedef unsigned int GROUP;
 #define INVALID_SOCKET ((SOCKET)(~0))
 #define SOCKET_ERROR (-1)
-
 /* ------------------------------------------------------------------ select */
-
 #ifndef FD_SETSIZE
 #define FD_SETSIZE 64
 #endif
-
-typedef struct fd_set {
-    u_int fd_count;
-    SOCKET fd_array[FD_SETSIZE];
-} fd_set, FD_SET, *PFD_SET, *LPFD_SET;
-
-typedef struct timeval {
-    long tv_sec;
-    long tv_usec;
-} TIMEVAL, *PTIMEVAL, *LPTIMEVAL;
-
+typedef struct fd_set { u_int fd_count; SOCKET fd_array[FD_SETSIZE]; } fd_set, FD_SET, *PFD_SET, *LPFD_SET; typedef struct timeval { long tv_sec; long tv_usec; } TIMEVAL, *PTIMEVAL, *LPTIMEVAL;
 WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
-
 #define FD_CLR(fd, set)                                                                                            \
     do {                                                                                                           \
         u_int __i;                                                                                                 \
@@ -73,9 +47,7 @@ WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
     } while (0)
 #define FD_ZERO(set) (((fd_set *)(set))->fd_count = 0)
 #define FD_ISSET(fd, set) __WSAFDIsSet((SOCKET)(fd), (fd_set *)(set))
-
 /* ------------------------------------------------------------------ addresses */
-
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_INET 2
@@ -109,7 +81,6 @@ WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
 #define AF_BTH 32
 #define AF_HYPERV 34
 #define AF_MAX 35
-
 #define PF_UNSPEC AF_UNSPEC
 #define PF_UNIX AF_UNIX
 #define PF_INET AF_INET
@@ -119,13 +90,11 @@ WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
 #define PF_IRDA AF_IRDA
 #define PF_BTH AF_BTH
 #define PF_MAX AF_MAX
-
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_RAW 3
 #define SOCK_RDM 4
 #define SOCK_SEQPACKET 5
-
 #define IPPROTO_HOPOPTS 0
 #define IPPROTO_IP 0
 #define IPPROTO_ICMP 1
@@ -157,7 +126,6 @@ WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
 #define IPPROTO_SCTP 132
 #define IPPROTO_RAW 255
 #define IPPROTO_MAX 256
-
 #define IPPORT_ECHO 7
 #define IPPORT_DISCARD 9
 #define IPPORT_SYSTAT 11
@@ -176,160 +144,58 @@ WINSOCK_API_LINKAGE int WSAAPI __WSAFDIsSet(SOCKET fd, fd_set *set);
 #define IPPORT_TTYLINK 87
 #define IPPORT_SUPDUP 95
 #define IPPORT_RESERVED 1024
-
-typedef struct in_addr {
-    union {
-        struct {
-            UCHAR s_b1, s_b2, s_b3, s_b4;
-        } S_un_b;
-        struct {
-            USHORT s_w1, s_w2;
-        } S_un_w;
-        ULONG S_addr;
-    } S_un;
-} IN_ADDR, *PIN_ADDR, *LPIN_ADDR;
+typedef struct in_addr { union { struct { UCHAR s_b1, s_b2, s_b3, s_b4; } S_un_b; struct { USHORT s_w1, s_w2; } S_un_w; ULONG S_addr; } S_un; } IN_ADDR, *PIN_ADDR, *LPIN_ADDR;
 #define s_addr S_un.S_addr
 #define s_host S_un.S_un_b.s_b2
 #define s_net S_un.S_un_b.s_b1
 #define s_imp S_un.S_un_w.s_w2
 #define s_impno S_un.S_un_b.s_b4
 #define s_lh S_un.S_un_b.s_b3
-
-typedef struct in6_addr {
-    union {
-        UCHAR Byte[16];
-        USHORT Word[8];
-    } u;
-} IN6_ADDR, *PIN6_ADDR, *LPIN6_ADDR;
+typedef struct in6_addr { union { UCHAR Byte[16]; USHORT Word[8]; } u; } IN6_ADDR, *PIN6_ADDR, *LPIN6_ADDR;
 #define in_addr6 in6_addr
 #define _S6_un u
 #define _S6_u8 Byte
 #define s6_addr _S6_un._S6_u8
 #define s6_bytes u.Byte
 #define s6_words u.Word
-
 #define INADDR_ANY ((ULONG)0x00000000)
 #define INADDR_LOOPBACK 0x7f000001
 #define INADDR_BROADCAST ((ULONG)0xffffffff)
 #define INADDR_NONE 0xffffffff
 #define ADDR_ANY INADDR_ANY
-
-typedef struct sockaddr {
-    ADDRESS_FAMILY sa_family;
-    CHAR sa_data[14];
-} SOCKADDR, *PSOCKADDR, *LPSOCKADDR;
-
-typedef struct sockaddr_in {
-    ADDRESS_FAMILY sin_family;
-    USHORT sin_port;
-    IN_ADDR sin_addr;
-    CHAR sin_zero[8];
-} SOCKADDR_IN, *PSOCKADDR_IN, *LPSOCKADDR_IN;
-
-typedef struct {
-    union {
-        struct {
-            ULONG Zone : 28;
-            ULONG Level : 4;
-        };
-        ULONG Value;
-    };
-} SCOPE_ID, *PSCOPE_ID;
-
-typedef struct sockaddr_in6 {
-    ADDRESS_FAMILY sin6_family;
-    USHORT sin6_port;
-    ULONG sin6_flowinfo;
-    IN6_ADDR sin6_addr;
-    union {
-        ULONG sin6_scope_id;
-        SCOPE_ID sin6_scope_struct;
-    };
-} SOCKADDR_IN6, SOCKADDR_IN6_LH, *PSOCKADDR_IN6, *LPSOCKADDR_IN6;
-MIME_STATIC_ASSERT(sizeof(SOCKADDR_IN6) == 28, "SOCKADDR_IN6");
-
+typedef struct sockaddr { ADDRESS_FAMILY sa_family; CHAR sa_data[14]; } SOCKADDR, *PSOCKADDR, *LPSOCKADDR; typedef struct sockaddr_in { ADDRESS_FAMILY sin_family; USHORT sin_port; IN_ADDR sin_addr; CHAR sin_zero[8];
+} SOCKADDR_IN, *PSOCKADDR_IN, *LPSOCKADDR_IN; typedef struct { union { struct { ULONG Zone : 28; ULONG Level : 4; }; ULONG Value; }; } SCOPE_ID, *PSCOPE_ID; typedef struct sockaddr_in6 { ADDRESS_FAMILY sin6_family; USHORT sin6_port;
+ULONG sin6_flowinfo; IN6_ADDR sin6_addr; union { ULONG sin6_scope_id; SCOPE_ID sin6_scope_struct; }; } SOCKADDR_IN6, SOCKADDR_IN6_LH, *PSOCKADDR_IN6, *LPSOCKADDR_IN6; MIME_STATIC_ASSERT(sizeof(SOCKADDR_IN6) == 28, "SOCKADDR_IN6");
 #define _SS_MAXSIZE 128
 #define _SS_ALIGNSIZE (sizeof(LONGLONG))
 #define _SS_PAD1SIZE (_SS_ALIGNSIZE - sizeof(USHORT))
 #define _SS_PAD2SIZE (_SS_MAXSIZE - (sizeof(USHORT) + _SS_PAD1SIZE + _SS_ALIGNSIZE))
-
-typedef struct sockaddr_storage {
-    ADDRESS_FAMILY ss_family;
-    CHAR __ss_pad1[_SS_PAD1SIZE];
-    LONGLONG __ss_align;
-    CHAR __ss_pad2[_SS_PAD2SIZE];
-} SOCKADDR_STORAGE, SOCKADDR_STORAGE_LH, *PSOCKADDR_STORAGE, *LPSOCKADDR_STORAGE;
-MIME_STATIC_ASSERT(sizeof(SOCKADDR_STORAGE) == 128, "SOCKADDR_STORAGE");
-
-typedef struct _SOCKET_ADDRESS {
-    LPSOCKADDR lpSockaddr;
-    INT iSockaddrLength;
-} SOCKET_ADDRESS, *PSOCKET_ADDRESS, *LPSOCKET_ADDRESS;
-
-typedef struct _SOCKET_ADDRESS_LIST {
-    INT iAddressCount;
-    SOCKET_ADDRESS Address[1];
-} SOCKET_ADDRESS_LIST, *PSOCKET_ADDRESS_LIST, *LPSOCKET_ADDRESS_LIST;
-
+typedef struct sockaddr_storage { ADDRESS_FAMILY ss_family; CHAR __ss_pad1[_SS_PAD1SIZE]; LONGLONG __ss_align; CHAR __ss_pad2[_SS_PAD2SIZE]; } SOCKADDR_STORAGE, SOCKADDR_STORAGE_LH, *PSOCKADDR_STORAGE, *LPSOCKADDR_STORAGE;
+MIME_STATIC_ASSERT(sizeof(SOCKADDR_STORAGE) == 128, "SOCKADDR_STORAGE"); typedef struct _SOCKET_ADDRESS { LPSOCKADDR lpSockaddr; INT iSockaddrLength; } SOCKET_ADDRESS, *PSOCKET_ADDRESS, *LPSOCKET_ADDRESS;
+typedef struct _SOCKET_ADDRESS_LIST { INT iAddressCount; SOCKET_ADDRESS Address[1]; } SOCKET_ADDRESS_LIST, *PSOCKET_ADDRESS_LIST, *LPSOCKET_ADDRESS_LIST;
 /* ------------------------------------------------------------------ database entries */
-
-typedef struct hostent {
-    char *h_name;
-    char **h_aliases;
-    short h_addrtype;
-    short h_length;
-    char **h_addr_list;
-} HOSTENT, *PHOSTENT, *LPHOSTENT;
+typedef struct hostent { char *h_name; char **h_aliases; short h_addrtype; short h_length; char **h_addr_list; } HOSTENT, *PHOSTENT, *LPHOSTENT;
 #define h_addr h_addr_list[0]
-
 /* the 64-bit layout puts s_proto before s_port, the 32-bit one has the port first. */
-typedef struct servent {
-    char *s_name;
-    char **s_aliases;
+typedef struct servent { char *s_name; char **s_aliases;
 #ifdef __i386__
-    short s_port;
-    char *s_proto;
+short s_port; char *s_proto;
 #else
-    char *s_proto;
-    short s_port;
+char *s_proto; short s_port;
 #endif
-} SERVENT, *PSERVENT, *LPSERVENT;
-
-typedef struct protoent {
-    char *p_name;
-    char **p_aliases;
-    short p_proto;
-} PROTOENT, *PPROTOENT, *LPPROTOENT;
-
+} SERVENT, *PSERVENT, *LPSERVENT; typedef struct protoent { char *p_name; char **p_aliases; short p_proto; } PROTOENT, *PPROTOENT, *LPPROTOENT;
 /* ------------------------------------------------------------------ startup */
-
 #define WSADESCRIPTION_LEN 256
 #define WSASYS_STATUS_LEN 128
-
-typedef struct WSAData {
-    WORD wVersion;
-    WORD wHighVersion;
+typedef struct WSAData { WORD wVersion; WORD wHighVersion;
 #ifdef __i386__
-    char szDescription[WSADESCRIPTION_LEN + 1];
-    char szSystemStatus[WSASYS_STATUS_LEN + 1];
-    unsigned short iMaxSockets;
-    unsigned short iMaxUdpDg;
-    char *lpVendorInfo;
+char szDescription[WSADESCRIPTION_LEN + 1]; char szSystemStatus[WSASYS_STATUS_LEN + 1]; unsigned short iMaxSockets; unsigned short iMaxUdpDg; char *lpVendorInfo;
 #else
-    unsigned short iMaxSockets;
-    unsigned short iMaxUdpDg;
-    char *lpVendorInfo;
-    char szDescription[WSADESCRIPTION_LEN + 1];
-    char szSystemStatus[WSASYS_STATUS_LEN + 1];
+unsigned short iMaxSockets; unsigned short iMaxUdpDg; char *lpVendorInfo; char szDescription[WSADESCRIPTION_LEN + 1]; char szSystemStatus[WSASYS_STATUS_LEN + 1];
 #endif
-} WSADATA, *LPWSADATA;
-MIME_FIELD_AT(WSADATA, szDescription, sizeof(void *) == 4 ? 4 : 16);
-MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADATA");
-
+} WSADATA, *LPWSADATA; MIME_FIELD_AT(WSADATA, szDescription, sizeof(void *) == 4 ? 4 : 16); MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADATA");
 /* ------------------------------------------------------------------ options */
-
 #define SOL_SOCKET 0xffff
-
 #define SO_DEBUG 0x0001
 #define SO_ACCEPTCONN 0x0002
 #define SO_REUSEADDR 0x0004
@@ -377,7 +243,6 @@ MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADAT
 #define SO_UPDATE_ACCEPT_CONTEXT 0x700B
 #define SO_CONNECT_TIME 0x700C
 #define SO_UPDATE_CONNECT_CONTEXT 0x7010
-
 #define TCP_NODELAY 0x0001
 #define TCP_EXPEDITED_1122 0x0002
 #define TCP_KEEPALIVE 3
@@ -398,7 +263,6 @@ MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADAT
 #define TCP_KEEPINTVL 17
 #define TCP_FAIL_CONNECT_ON_ICMP_ERROR 18
 #define TCP_ICMP_ERROR_INFO 19
-
 #define IP_OPTIONS 1
 #define IP_HDRINCL 2
 #define IP_TOS 3
@@ -436,7 +300,6 @@ MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADAT
 #define IP_MTU_DISCOVER 71
 #define IP_MTU 73
 #define IP_RECVERR 75
-
 #define IPV6_HOPOPTS 1
 #define IPV6_HDRINCL 2
 #define IPV6_UNICAST_HOPS 4
@@ -468,15 +331,9 @@ MIME_STATIC_ASSERT(sizeof(WSADATA) == (sizeof(void *) == 4 ? 400 : 408), "WSADAT
 #define IPV6_MTU_DISCOVER 71
 #define IPV6_MTU 72
 #define IPV6_RECVERR 75
-
-typedef struct linger {
-    u_short l_onoff;
-    u_short l_linger;
-} LINGER, *PLINGER, *LPLINGER;
-
+typedef struct linger { u_short l_onoff; u_short l_linger; } LINGER, *PLINGER, *LPLINGER;
 #define SOMAXCONN 0x7fffffff
 #define SOMAXCONN_HINT(b) (-(b))
-
 #define MSG_OOB 0x1
 #define MSG_PEEK 0x2
 #define MSG_DONTROUTE 0x4
@@ -490,13 +347,10 @@ typedef struct linger {
 #define MSG_MCAST 0x0800
 #define MSG_ERRQUEUE 0x1000
 #define MSG_MAXIOVLEN 16
-
 #define SD_RECEIVE 0x00
 #define SD_SEND 0x01
 #define SD_BOTH 0x02
-
 /* ------------------------------------------------------------------ ioctls */
-
 #define IOCPARM_MASK 0x7f
 #define IOC_VOID 0x20000000
 #define IOC_OUT 0x40000000
@@ -505,7 +359,6 @@ typedef struct linger {
 #define _IO(x, y) (IOC_VOID | ((x) << 8) | (y))
 #define _IOR(x, y, t) (IOC_OUT | (((long)sizeof(t) & IOCPARM_MASK) << 16) | ((x) << 8) | (y))
 #define _IOW(x, y, t) (IOC_IN | (((long)sizeof(t) & IOCPARM_MASK) << 16) | ((x) << 8) | (y))
-
 #define FIONREAD _IOR('f', 127, u_long)
 #define SIO_IDEAL_SEND_BACKLOG_QUERY _IOR('t', 123, u_long)
 #define FIONBIO _IOW('f', 126, u_long)
@@ -515,7 +368,6 @@ typedef struct linger {
 #define SIOCSLOWAT _IOW('s', 2, u_long)
 #define SIOCGLOWAT _IOR('s', 3, u_long)
 #define SIOCATMARK _IOR('s', 7, u_long)
-
 #define IOC_UNIX 0x00000000
 #define IOC_WS2 0x08000000
 #define IOC_PROTOCOL 0x10000000
@@ -524,7 +376,6 @@ typedef struct linger {
 #define _WSAIOR(x, y) (IOC_OUT | (x) | (y))
 #define _WSAIOW(x, y) (IOC_IN | (x) | (y))
 #define _WSAIORW(x, y) (IOC_INOUT | (x) | (y))
-
 #define SIO_ASSOCIATE_HANDLE _WSAIOW(IOC_WS2, 1)
 #define SIO_ENABLE_CIRCULAR_QUEUEING _WSAIO(IOC_WS2, 2)
 #define SIO_FIND_ROUTE _WSAIOR(IOC_WS2, 3)
@@ -578,34 +429,14 @@ typedef struct linger {
 #define SIO_TCP_SET_ICW _WSAIOW(IOC_VENDOR, 22)
 #define SIO_TCP_SET_ACK_FREQUENCY _WSAIOW(IOC_VENDOR, 23)
 #define SIO_TCP_INFO _WSAIORW(IOC_VENDOR, 39)
-
-struct tcp_keepalive {
-    ULONG onoff;
-    ULONG keepalivetime;
-    ULONG keepaliveinterval;
-};
-
-typedef union sockaddr_gen {
-    struct sockaddr Address;
-    struct sockaddr_in AddressIn;
-    struct sockaddr_in6 AddressIn6;
-} sockaddr_gen;
-
-typedef struct _INTERFACE_INFO {
-    ULONG iiFlags;
-    sockaddr_gen iiAddress;
-    sockaddr_gen iiBroadcastAddress;
-    sockaddr_gen iiNetmask;
-} INTERFACE_INFO, *LPINTERFACE_INFO;
-
+struct tcp_keepalive { ULONG onoff; ULONG keepalivetime; ULONG keepaliveinterval; }; typedef union sockaddr_gen { struct sockaddr Address; struct sockaddr_in AddressIn; struct sockaddr_in6 AddressIn6; } sockaddr_gen;
+typedef struct _INTERFACE_INFO { ULONG iiFlags; sockaddr_gen iiAddress; sockaddr_gen iiBroadcastAddress; sockaddr_gen iiNetmask; } INTERFACE_INFO, *LPINTERFACE_INFO;
 #define IFF_UP 0x00000001
 #define IFF_BROADCAST 0x00000002
 #define IFF_LOOPBACK 0x00000004
 #define IFF_POINTTOPOINT 0x00000008
 #define IFF_MULTICAST 0x00000010
-
 /* ------------------------------------------------------------------ asynchronous notification */
-
 #define FD_READ_BIT 0
 #define FD_READ (1 << FD_READ_BIT)
 #define FD_WRITE_BIT 1
@@ -628,19 +459,13 @@ typedef struct _INTERFACE_INFO {
 #define FD_ADDRESS_LIST_CHANGE (1 << FD_ADDRESS_LIST_CHANGE_BIT)
 #define FD_MAX_EVENTS 10
 #define FD_ALL_EVENTS ((1 << FD_MAX_EVENTS) - 1)
-
-typedef struct _WSANETWORKEVENTS {
-    long lNetworkEvents;
-    int iErrorCode[FD_MAX_EVENTS];
-} WSANETWORKEVENTS, *LPWSANETWORKEVENTS;
-
+typedef struct _WSANETWORKEVENTS { long lNetworkEvents; int iErrorCode[FD_MAX_EVENTS]; } WSANETWORKEVENTS, *LPWSANETWORKEVENTS;
 #define WSAMAKEASYNCREPLY(buflen, error) MAKELONG(buflen, error)
 #define WSAMAKESELECTREPLY(event, error) MAKELONG(event, error)
 #define WSAGETASYNCBUFLEN(lparam) LOWORD(lparam)
 #define WSAGETASYNCERROR(lparam) HIWORD(lparam)
 #define WSAGETSELECTEVENT(lparam) LOWORD(lparam)
 #define WSAGETSELECTERROR(lparam) HIWORD(lparam)
-
 #define WSA_IO_PENDING (ERROR_IO_PENDING)
 #define WSA_IO_INCOMPLETE (ERROR_IO_INCOMPLETE)
 #define WSA_INVALID_HANDLE (ERROR_INVALID_HANDLE)
@@ -654,30 +479,8 @@ typedef struct _WSANETWORKEVENTS {
 #define WSA_WAIT_IO_COMPLETION (WAIT_IO_COMPLETION)
 #define WSA_WAIT_TIMEOUT (WAIT_TIMEOUT)
 #define WSA_INFINITE (INFINITE)
-
-typedef struct _WSABUF {
-    ULONG len;
-    CHAR *buf;
-} WSABUF, *LPWSABUF;
-
-typedef struct _WSAMSG {
-    LPSOCKADDR name;
-    INT namelen;
-    LPWSABUF lpBuffers;
-    ULONG dwBufferCount;
-    WSABUF Control;
-    ULONG dwFlags;
-} WSAMSG, *PWSAMSG, *LPWSAMSG;
-
-typedef void(CALLBACK *LPWSAOVERLAPPED_COMPLETION_ROUTINE)(DWORD error, DWORD transferred,
-                                                           LPWSAOVERLAPPED overlapped, DWORD flags);
-
-typedef struct pollfd {
-    SOCKET fd;
-    SHORT events;
-    SHORT revents;
-} WSAPOLLFD, *PWSAPOLLFD, *LPWSAPOLLFD;
-
+typedef struct _WSABUF { ULONG len; CHAR *buf; } WSABUF, *LPWSABUF; typedef struct _WSAMSG { LPSOCKADDR name; INT namelen; LPWSABUF lpBuffers; ULONG dwBufferCount; WSABUF Control; ULONG dwFlags; } WSAMSG, *PWSAMSG, *LPWSAMSG;
+typedef void(CALLBACK *LPWSAOVERLAPPED_COMPLETION_ROUTINE)(DWORD error, DWORD transferred, LPWSAOVERLAPPED overlapped, DWORD flags); typedef struct pollfd { SOCKET fd; SHORT events; SHORT revents; } WSAPOLLFD, *PWSAPOLLFD, *LPWSAPOLLFD;
 #define POLLRDNORM 0x0100
 #define POLLRDBAND 0x0200
 #define POLLIN (POLLRDNORM | POLLRDBAND)
@@ -688,67 +491,17 @@ typedef struct pollfd {
 #define POLLERR 0x0001
 #define POLLHUP 0x0002
 #define POLLNVAL 0x0004
-
 /* ------------------------------------------------------------------ protocol information */
-
 #define MAX_PROTOCOL_CHAIN 7
 #define BASE_PROTOCOL 1
 #define LAYERED_PROTOCOL 0
 #define WSAPROTOCOL_LEN 255
-
-typedef struct _WSAPROTOCOLCHAIN {
-    int ChainLen;
-    DWORD ChainEntries[MAX_PROTOCOL_CHAIN];
-} WSAPROTOCOLCHAIN, *LPWSAPROTOCOLCHAIN;
-
-typedef struct _WSAPROTOCOL_INFOA {
-    DWORD dwServiceFlags1;
-    DWORD dwServiceFlags2;
-    DWORD dwServiceFlags3;
-    DWORD dwServiceFlags4;
-    DWORD dwProviderFlags;
-    GUID ProviderId;
-    DWORD dwCatalogEntryId;
-    WSAPROTOCOLCHAIN ProtocolChain;
-    int iVersion;
-    int iAddressFamily;
-    int iMaxSockAddr;
-    int iMinSockAddr;
-    int iSocketType;
-    int iProtocol;
-    int iProtocolMaxOffset;
-    int iNetworkByteOrder;
-    int iSecurityScheme;
-    DWORD dwMessageSize;
-    DWORD dwProviderReserved;
-    CHAR szProtocol[WSAPROTOCOL_LEN + 1];
-} WSAPROTOCOL_INFOA, *LPWSAPROTOCOL_INFOA;
-MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOA) == 372, "WSAPROTOCOL_INFOA");
-
-typedef struct _WSAPROTOCOL_INFOW {
-    DWORD dwServiceFlags1;
-    DWORD dwServiceFlags2;
-    DWORD dwServiceFlags3;
-    DWORD dwServiceFlags4;
-    DWORD dwProviderFlags;
-    GUID ProviderId;
-    DWORD dwCatalogEntryId;
-    WSAPROTOCOLCHAIN ProtocolChain;
-    int iVersion;
-    int iAddressFamily;
-    int iMaxSockAddr;
-    int iMinSockAddr;
-    int iSocketType;
-    int iProtocol;
-    int iProtocolMaxOffset;
-    int iNetworkByteOrder;
-    int iSecurityScheme;
-    DWORD dwMessageSize;
-    DWORD dwProviderReserved;
-    WCHAR szProtocol[WSAPROTOCOL_LEN + 1];
-} WSAPROTOCOL_INFOW, *LPWSAPROTOCOL_INFOW;
-MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOW) == 628, "WSAPROTOCOL_INFOW");
-
+typedef struct _WSAPROTOCOLCHAIN { int ChainLen; DWORD ChainEntries[MAX_PROTOCOL_CHAIN]; } WSAPROTOCOLCHAIN, *LPWSAPROTOCOLCHAIN; typedef struct _WSAPROTOCOL_INFOA { DWORD dwServiceFlags1; DWORD dwServiceFlags2; DWORD dwServiceFlags3;
+DWORD dwServiceFlags4; DWORD dwProviderFlags; GUID ProviderId; DWORD dwCatalogEntryId; WSAPROTOCOLCHAIN ProtocolChain; int iVersion; int iAddressFamily; int iMaxSockAddr; int iMinSockAddr; int iSocketType; int iProtocol;
+int iProtocolMaxOffset; int iNetworkByteOrder; int iSecurityScheme; DWORD dwMessageSize; DWORD dwProviderReserved; CHAR szProtocol[WSAPROTOCOL_LEN + 1]; } WSAPROTOCOL_INFOA, *LPWSAPROTOCOL_INFOA;
+MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOA) == 372, "WSAPROTOCOL_INFOA"); typedef struct _WSAPROTOCOL_INFOW { DWORD dwServiceFlags1; DWORD dwServiceFlags2; DWORD dwServiceFlags3; DWORD dwServiceFlags4; DWORD dwProviderFlags;
+GUID ProviderId; DWORD dwCatalogEntryId; WSAPROTOCOLCHAIN ProtocolChain; int iVersion; int iAddressFamily; int iMaxSockAddr; int iMinSockAddr; int iSocketType; int iProtocol; int iProtocolMaxOffset; int iNetworkByteOrder;
+int iSecurityScheme; DWORD dwMessageSize; DWORD dwProviderReserved; WCHAR szProtocol[WSAPROTOCOL_LEN + 1]; } WSAPROTOCOL_INFOW, *LPWSAPROTOCOL_INFOW; MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOW) == 628, "WSAPROTOCOL_INFOW");
 #define XP1_CONNECTIONLESS 0x00000001
 #define XP1_GUARANTEED_DELIVERY 0x00000002
 #define XP1_GUARANTEED_ORDER 0x00000004
@@ -769,19 +522,15 @@ MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOW) == 628, "WSAPROTOCOL_INFOW");
 #define XP1_IFS_HANDLES 0x00020000
 #define XP1_PARTIAL_MESSAGE 0x00040000
 #define XP1_SAN_SUPPORT_SDP 0x00080000
-
 #define PFL_MULTIPLE_PROTO_ENTRIES 0x00000001
 #define PFL_RECOMMENDED_PROTO_ENTRY 0x00000002
 #define PFL_HIDDEN 0x00000004
 #define PFL_MATCHES_PROTOCOL_ZERO 0x00000008
 #define PFL_NETWORKDIRECT_PROVIDER 0x00000010
-
 #define BIGENDIAN 0x0000
 #define LITTLEENDIAN 0x0001
 #define SECURITY_PROTOCOL_NONE 0x0000
-
 #define FROM_PROTOCOL_INFO (-1)
-
 #define WSA_FLAG_OVERLAPPED 0x01
 #define WSA_FLAG_MULTIPOINT_C_ROOT 0x02
 #define WSA_FLAG_MULTIPOINT_C_LEAF 0x04
@@ -790,9 +539,7 @@ MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOW) == 628, "WSAPROTOCOL_INFOW");
 #define WSA_FLAG_ACCESS_SYSTEM_SECURITY 0x40
 #define WSA_FLAG_NO_HANDLE_INHERIT 0x80
 #define WSA_FLAG_REGISTERED_IO 0x100
-
 /* ------------------------------------------------------------------ errors */
-
 #define WSABASEERR 10000
 #define WSAEINTR 10004L
 #define WSAEBADF 10009L
@@ -859,125 +606,48 @@ MIME_STATIC_ASSERT(sizeof(WSAPROTOCOL_INFOW) == 628, "WSAPROTOCOL_INFOW");
 #define WSA_SECURE_HOST_NOT_FOUND 11032L
 #define WSA_IPSEC_NAME_POLICY_ERROR 11033L
 #define WSANO_ADDRESS WSANO_DATA
-
 /* ------------------------------------------------------------------ functions */
-
-WINSOCK_API_LINKAGE int WSAAPI WSAStartup(WORD version, LPWSADATA data);
-WINSOCK_API_LINKAGE int WSAAPI WSACleanup(void);
-WINSOCK_API_LINKAGE int WSAAPI WSAGetLastError(void);
-WINSOCK_API_LINKAGE void WSAAPI WSASetLastError(int error);
-
-WINSOCK_API_LINKAGE u_long WSAAPI htonl(u_long v);
-WINSOCK_API_LINKAGE u_short WSAAPI htons(u_short v);
-WINSOCK_API_LINKAGE u_long WSAAPI ntohl(u_long v);
-WINSOCK_API_LINKAGE u_short WSAAPI ntohs(u_short v);
-WINSOCK_API_LINKAGE int WSAAPI WSAHtonl(SOCKET s, u_long v, u_long *out);
-WINSOCK_API_LINKAGE int WSAAPI WSAHtons(SOCKET s, u_short v, u_short *out);
-WINSOCK_API_LINKAGE int WSAAPI WSANtohl(SOCKET s, u_long v, u_long *out);
-WINSOCK_API_LINKAGE int WSAAPI WSANtohs(SOCKET s, u_short v, u_short *out);
-
-WINSOCK_API_LINKAGE unsigned long WSAAPI inet_addr(const char *cp);
-WINSOCK_API_LINKAGE char *WSAAPI inet_ntoa(struct in_addr in);
-WINSOCK_API_LINKAGE INT WSAAPI WSAStringToAddressA(LPSTR string, INT family, LPWSAPROTOCOL_INFOA info,
-                                                   LPSOCKADDR address, LPINT length);
-WINSOCK_API_LINKAGE INT WSAAPI WSAStringToAddressW(LPWSTR string, INT family, LPWSAPROTOCOL_INFOW info,
-                                                   LPSOCKADDR address, LPINT length);
-WINSOCK_API_LINKAGE INT WSAAPI WSAAddressToStringA(LPSOCKADDR address, DWORD length, LPWSAPROTOCOL_INFOA info,
-                                                   LPSTR string, LPDWORD string_length);
-WINSOCK_API_LINKAGE INT WSAAPI WSAAddressToStringW(LPSOCKADDR address, DWORD length, LPWSAPROTOCOL_INFOW info,
-                                                   LPWSTR string, LPDWORD string_length);
-
-WINSOCK_API_LINKAGE struct hostent *WSAAPI gethostbyname(const char *name);
-WINSOCK_API_LINKAGE struct hostent *WSAAPI gethostbyaddr(const char *addr, int len, int type);
-WINSOCK_API_LINKAGE int WSAAPI gethostname(char *name, int namelen);
-WINSOCK_API_LINKAGE int WSAAPI GetHostNameW(PWSTR name, int namelen);
-WINSOCK_API_LINKAGE struct servent *WSAAPI getservbyname(const char *name, const char *proto);
-WINSOCK_API_LINKAGE struct servent *WSAAPI getservbyport(int port, const char *proto);
-WINSOCK_API_LINKAGE struct protoent *WSAAPI getprotobyname(const char *name);
-WINSOCK_API_LINKAGE struct protoent *WSAAPI getprotobynumber(int number);
-
-WINSOCK_API_LINKAGE SOCKET WSAAPI socket(int af, int type, int protocol);
-WINSOCK_API_LINKAGE SOCKET WSAAPI WSASocketA(int af, int type, int protocol, LPWSAPROTOCOL_INFOA info, GROUP g,
-                                             DWORD flags);
-WINSOCK_API_LINKAGE int WSAAPI WSADuplicateSocketW(SOCKET s, DWORD process_id, LPWSAPROTOCOL_INFOW info);
-WINSOCK_API_LINKAGE int WSAAPI WSADuplicateSocketA(SOCKET s, DWORD process_id, LPWSAPROTOCOL_INFOA info);
-WINSOCK_API_LINKAGE SOCKET WSAAPI WSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW info, GROUP g,
-                                             DWORD flags);
-WINSOCK_API_LINKAGE int WSAAPI closesocket(SOCKET s);
-WINSOCK_API_LINKAGE int WSAAPI bind(SOCKET s, const struct sockaddr *name, int namelen);
-WINSOCK_API_LINKAGE int WSAAPI listen(SOCKET s, int backlog);
-WINSOCK_API_LINKAGE SOCKET WSAAPI accept(SOCKET s, struct sockaddr *addr, int *addrlen);
-WINSOCK_API_LINKAGE int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen);
-WINSOCK_API_LINKAGE int WSAAPI shutdown(SOCKET s, int how);
-WINSOCK_API_LINKAGE int WSAAPI getsockname(SOCKET s, struct sockaddr *name, int *namelen);
-WINSOCK_API_LINKAGE int WSAAPI getpeername(SOCKET s, struct sockaddr *name, int *namelen);
-WINSOCK_API_LINKAGE int WSAAPI getsockopt(SOCKET s, int level, int optname, char *optval, int *optlen);
-WINSOCK_API_LINKAGE int WSAAPI setsockopt(SOCKET s, int level, int optname, const char *optval, int optlen);
-WINSOCK_API_LINKAGE int WSAAPI ioctlsocket(SOCKET s, long cmd, u_long *argp);
-WINSOCK_API_LINKAGE int WSAAPI recv(SOCKET s, char *buf, int len, int flags);
-WINSOCK_API_LINKAGE int WSAAPI recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *from,
-                                        int *fromlen);
-WINSOCK_API_LINKAGE int WSAAPI send(SOCKET s, const char *buf, int len, int flags);
-WINSOCK_API_LINKAGE int WSAAPI sendto(SOCKET s, const char *buf, int len, int flags, const struct sockaddr *to,
-                                      int tolen);
-WINSOCK_API_LINKAGE int WSAAPI select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
-                                      const struct timeval *timeout);
-WINSOCK_API_LINKAGE int WSAAPI WSAPoll(LPWSAPOLLFD fds, ULONG count, INT timeout);
-
-WINSOCK_API_LINKAGE int WSAAPI WSARecv(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD received, LPDWORD flags,
-                                       LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-WINSOCK_API_LINKAGE int WSAAPI WSARecvFrom(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD received,
-                                           LPDWORD flags, struct sockaddr *from, LPINT fromlen,
-                                           LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-WINSOCK_API_LINKAGE int WSAAPI WSASend(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD sent, DWORD flags,
-                                       LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-WINSOCK_API_LINKAGE int WSAAPI WSASendTo(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD sent, DWORD flags,
-                                         const struct sockaddr *to, int tolen, LPWSAOVERLAPPED overlapped,
-                                         LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-WINSOCK_API_LINKAGE BOOL WSAAPI WSAGetOverlappedResult(SOCKET s, LPWSAOVERLAPPED overlapped, LPDWORD transferred,
-                                                       BOOL wait, LPDWORD flags);
-WINSOCK_API_LINKAGE int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size,
-                                        LPDWORD returned, LPWSAOVERLAPPED overlapped,
-                                        LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-
+WINSOCK_API_LINKAGE int WSAAPI WSAStartup(WORD version, LPWSADATA data); WINSOCK_API_LINKAGE int WSAAPI WSACleanup(void); WINSOCK_API_LINKAGE int WSAAPI WSAGetLastError(void); WINSOCK_API_LINKAGE void WSAAPI WSASetLastError(int error);
+WINSOCK_API_LINKAGE u_long WSAAPI htonl(u_long v); WINSOCK_API_LINKAGE u_short WSAAPI htons(u_short v); WINSOCK_API_LINKAGE u_long WSAAPI ntohl(u_long v); WINSOCK_API_LINKAGE u_short WSAAPI ntohs(u_short v);
+WINSOCK_API_LINKAGE int WSAAPI WSAHtonl(SOCKET s, u_long v, u_long *out); WINSOCK_API_LINKAGE int WSAAPI WSAHtons(SOCKET s, u_short v, u_short *out); WINSOCK_API_LINKAGE int WSAAPI WSANtohl(SOCKET s, u_long v, u_long *out);
+WINSOCK_API_LINKAGE int WSAAPI WSANtohs(SOCKET s, u_short v, u_short *out); WINSOCK_API_LINKAGE unsigned long WSAAPI inet_addr(const char *cp); WINSOCK_API_LINKAGE char *WSAAPI inet_ntoa(struct in_addr in);
+WINSOCK_API_LINKAGE INT WSAAPI WSAStringToAddressA(LPSTR string, INT family, LPWSAPROTOCOL_INFOA info, LPSOCKADDR address, LPINT length);
+WINSOCK_API_LINKAGE INT WSAAPI WSAStringToAddressW(LPWSTR string, INT family, LPWSAPROTOCOL_INFOW info, LPSOCKADDR address, LPINT length);
+WINSOCK_API_LINKAGE INT WSAAPI WSAAddressToStringA(LPSOCKADDR address, DWORD length, LPWSAPROTOCOL_INFOA info, LPSTR string, LPDWORD string_length);
+WINSOCK_API_LINKAGE INT WSAAPI WSAAddressToStringW(LPSOCKADDR address, DWORD length, LPWSAPROTOCOL_INFOW info, LPWSTR string, LPDWORD string_length); WINSOCK_API_LINKAGE struct hostent *WSAAPI gethostbyname(const char *name);
+WINSOCK_API_LINKAGE struct hostent *WSAAPI gethostbyaddr(const char *addr, int len, int type); WINSOCK_API_LINKAGE int WSAAPI gethostname(char *name, int namelen); WINSOCK_API_LINKAGE int WSAAPI GetHostNameW(PWSTR name, int namelen);
+WINSOCK_API_LINKAGE struct servent *WSAAPI getservbyname(const char *name, const char *proto); WINSOCK_API_LINKAGE struct servent *WSAAPI getservbyport(int port, const char *proto);
+WINSOCK_API_LINKAGE struct protoent *WSAAPI getprotobyname(const char *name); WINSOCK_API_LINKAGE struct protoent *WSAAPI getprotobynumber(int number); WINSOCK_API_LINKAGE SOCKET WSAAPI socket(int af, int type, int protocol);
+WINSOCK_API_LINKAGE SOCKET WSAAPI WSASocketA(int af, int type, int protocol, LPWSAPROTOCOL_INFOA info, GROUP g, DWORD flags); WINSOCK_API_LINKAGE int WSAAPI WSADuplicateSocketW(SOCKET s, DWORD process_id, LPWSAPROTOCOL_INFOW info);
+WINSOCK_API_LINKAGE int WSAAPI WSADuplicateSocketA(SOCKET s, DWORD process_id, LPWSAPROTOCOL_INFOA info); WINSOCK_API_LINKAGE SOCKET WSAAPI WSASocketW(int af, int type, int protocol, LPWSAPROTOCOL_INFOW info, GROUP g, DWORD flags);
+WINSOCK_API_LINKAGE int WSAAPI closesocket(SOCKET s); WINSOCK_API_LINKAGE int WSAAPI bind(SOCKET s, const struct sockaddr *name, int namelen); WINSOCK_API_LINKAGE int WSAAPI listen(SOCKET s, int backlog);
+WINSOCK_API_LINKAGE SOCKET WSAAPI accept(SOCKET s, struct sockaddr *addr, int *addrlen); WINSOCK_API_LINKAGE int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen); WINSOCK_API_LINKAGE int WSAAPI shutdown(SOCKET s, int how);
+WINSOCK_API_LINKAGE int WSAAPI getsockname(SOCKET s, struct sockaddr *name, int *namelen); WINSOCK_API_LINKAGE int WSAAPI getpeername(SOCKET s, struct sockaddr *name, int *namelen);
+WINSOCK_API_LINKAGE int WSAAPI getsockopt(SOCKET s, int level, int optname, char *optval, int *optlen); WINSOCK_API_LINKAGE int WSAAPI setsockopt(SOCKET s, int level, int optname, const char *optval, int optlen);
+WINSOCK_API_LINKAGE int WSAAPI ioctlsocket(SOCKET s, long cmd, u_long *argp); WINSOCK_API_LINKAGE int WSAAPI recv(SOCKET s, char *buf, int len, int flags);
+WINSOCK_API_LINKAGE int WSAAPI recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *from, int *fromlen); WINSOCK_API_LINKAGE int WSAAPI send(SOCKET s, const char *buf, int len, int flags);
+WINSOCK_API_LINKAGE int WSAAPI sendto(SOCKET s, const char *buf, int len, int flags, const struct sockaddr *to, int tolen); WINSOCK_API_LINKAGE int WSAAPI select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
+const struct timeval *timeout); WINSOCK_API_LINKAGE int WSAAPI WSAPoll(LPWSAPOLLFD fds, ULONG count, INT timeout); WINSOCK_API_LINKAGE int WSAAPI WSARecv(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD received, LPDWORD flags,
+LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine); WINSOCK_API_LINKAGE int WSAAPI WSARecvFrom(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD received, LPDWORD flags, struct sockaddr *from, LPINT fromlen,
+LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine); WINSOCK_API_LINKAGE int WSAAPI WSASend(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD sent, DWORD flags,
+LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine); WINSOCK_API_LINKAGE int WSAAPI WSASendTo(SOCKET s, LPWSABUF buffers, DWORD count, LPDWORD sent, DWORD flags,
+const struct sockaddr *to, int tolen, LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine); WINSOCK_API_LINKAGE BOOL WSAAPI WSAGetOverlappedResult(SOCKET s, LPWSAOVERLAPPED overlapped, LPDWORD transferred,
+BOOL wait, LPDWORD flags); WINSOCK_API_LINKAGE int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size, LPDWORD returned, LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
 #define CF_ACCEPT 0x0000
 #define CF_REJECT 0x0001
 #define CF_DEFER 0x0002
-
-typedef int(CALLBACK *LPCONDITIONPROC)(LPWSABUF caller_id, LPWSABUF caller_data, void *outbound_qos,
-                                       void *inbound_qos, LPWSABUF callee_id, LPWSABUF callee_data, GROUP *group,
-                                       DWORD_PTR callback_data);
-
-WINSOCK_API_LINKAGE SOCKET WSAAPI WSAAccept(SOCKET s, struct sockaddr *addr, LPINT addrlen, LPCONDITIONPROC condition,
-                                            DWORD_PTR callback_data);
-WINSOCK_API_LINKAGE int WSAAPI WSASendDisconnect(SOCKET s, LPWSABUF outbound_data);
-WINSOCK_API_LINKAGE SOCKET WSAAPI WSAJoinLeaf(SOCKET s, const struct sockaddr *name, int namelen, LPWSABUF caller_data,
-                                              LPWSABUF callee_data, void *outbound_qos, void *inbound_qos, DWORD flags);
-WINSOCK_API_LINKAGE int WSAAPI WSAProviderConfigChange(LPHANDLE notification, LPWSAOVERLAPPED overlapped,
-                                                       LPWSAOVERLAPPED_COMPLETION_ROUTINE routine);
-
-WINSOCK_API_LINKAGE WSAEVENT WSAAPI WSACreateEvent(void);
-WINSOCK_API_LINKAGE BOOL WSAAPI WSACloseEvent(WSAEVENT event);
-WINSOCK_API_LINKAGE BOOL WSAAPI WSASetEvent(WSAEVENT event);
-WINSOCK_API_LINKAGE BOOL WSAAPI WSAResetEvent(WSAEVENT event);
-WINSOCK_API_LINKAGE DWORD WSAAPI WSAWaitForMultipleEvents(DWORD count, const WSAEVENT *events, BOOL all,
-                                                          DWORD timeout, BOOL alertable);
-WINSOCK_API_LINKAGE int WSAAPI WSAEventSelect(SOCKET s, WSAEVENT event, long events);
+typedef int(CALLBACK *LPCONDITIONPROC)(LPWSABUF caller_id, LPWSABUF caller_data, void *outbound_qos, void *inbound_qos, LPWSABUF callee_id, LPWSABUF callee_data, GROUP *group, DWORD_PTR callback_data);
+WINSOCK_API_LINKAGE SOCKET WSAAPI WSAAccept(SOCKET s, struct sockaddr *addr, LPINT addrlen, LPCONDITIONPROC condition, DWORD_PTR callback_data); WINSOCK_API_LINKAGE int WSAAPI WSASendDisconnect(SOCKET s, LPWSABUF outbound_data);
+WINSOCK_API_LINKAGE SOCKET WSAAPI WSAJoinLeaf(SOCKET s, const struct sockaddr *name, int namelen, LPWSABUF caller_data, LPWSABUF callee_data, void *outbound_qos, void *inbound_qos, DWORD flags);
+WINSOCK_API_LINKAGE int WSAAPI WSAProviderConfigChange(LPHANDLE notification, LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine); WINSOCK_API_LINKAGE WSAEVENT WSAAPI WSACreateEvent(void);
+WINSOCK_API_LINKAGE BOOL WSAAPI WSACloseEvent(WSAEVENT event); WINSOCK_API_LINKAGE BOOL WSAAPI WSASetEvent(WSAEVENT event); WINSOCK_API_LINKAGE BOOL WSAAPI WSAResetEvent(WSAEVENT event);
+WINSOCK_API_LINKAGE DWORD WSAAPI WSAWaitForMultipleEvents(DWORD count, const WSAEVENT *events, BOOL all, DWORD timeout, BOOL alertable); WINSOCK_API_LINKAGE int WSAAPI WSAEventSelect(SOCKET s, WSAEVENT event, long events);
 WINSOCK_API_LINKAGE int WSAAPI WSAAsyncSelect(SOCKET s, HWND hwnd, u_int msg, long events);
-
 /* the asynchronous database calls of winsock 1.1, answered with a window message. */
 #define MAXGETHOSTSTRUCT 1024
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetHostByName(HWND hwnd, u_int msg, const char *name, char *buffer, int length);
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetHostByAddr(HWND hwnd, u_int msg, const char *addr, int len, int type,
-                                                        char *buffer, int length);
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetProtoByName(HWND hwnd, u_int msg, const char *name, char *buffer,
-                                                         int length);
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetProtoByNumber(HWND hwnd, u_int msg, int number, char *buffer, int length);
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetServByName(HWND hwnd, u_int msg, const char *name, const char *proto,
-                                                        char *buffer, int length);
-WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetServByPort(HWND hwnd, u_int msg, int port, const char *proto, char *buffer,
-                                                        int length);
-WINSOCK_API_LINKAGE int WSAAPI WSACancelAsyncRequest(HANDLE task);
+WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetHostByName(HWND hwnd, u_int msg, const char *name, char *buffer, int length); WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetHostByAddr(HWND hwnd, u_int msg, const char *addr, int len, int type,
+char *buffer, int length); WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetProtoByName(HWND hwnd, u_int msg, const char *name, char *buffer, int length);
+WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetProtoByNumber(HWND hwnd, u_int msg, int number, char *buffer, int length); WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetServByName(HWND hwnd, u_int msg, const char *name, const char *proto,
+char *buffer, int length); WINSOCK_API_LINKAGE HANDLE WSAAPI WSAAsyncGetServByPort(HWND hwnd, u_int msg, int port, const char *proto, char *buffer, int length); WINSOCK_API_LINKAGE int WSAAPI WSACancelAsyncRequest(HANDLE task);
 WINSOCK_API_LINKAGE int WSAAPI WSAEnumNetworkEvents(SOCKET s, WSAEVENT event, LPWSANETWORKEVENTS events);
-
 #endif

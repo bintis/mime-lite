@@ -4,17 +4,13 @@
  */
 #ifndef MIME_WIN32_WINCRYPT_H
 #define MIME_WIN32_WINCRYPT_H
-
 #include <mime/win32/winbase.h>
-
 #ifdef MIME_BUILD_CRYPT32
 #define WINCRYPT32API DECLSPEC_EXPORT
 #else
 #define WINCRYPT32API DECLSPEC_IMPORT
 #endif
-
 /* ------------------------------------------------------------------ errors */
-
 #define NTE_BAD_DATA ((HRESULT)0x80090005L)
 #define NTE_BAD_SIGNATURE ((HRESULT)0x80090006L)
 #define NTE_BAD_ALGID ((HRESULT)0x80090008L)
@@ -92,19 +88,9 @@
 #define CERT_E_WRONG_USAGE ((HRESULT)0x800B0110L)
 #define CERT_E_UNTRUSTEDCA ((HRESULT)0x800B0112L)
 #define CERT_E_INVALID_NAME ((HRESULT)0x800B0114L)
-
 /* ------------------------------------------------------------------ algorithms and handles */
-
-typedef unsigned int ALG_ID;
-typedef ULONG_PTR HCRYPTKEY;
-typedef ULONG_PTR HCRYPTHASH;
-typedef ULONG_PTR HCRYPTPROV_LEGACY;
-typedef ULONG_PTR HCRYPTPROV_OR_NCRYPT_KEY_HANDLE;
-typedef ULONG_PTR NCRYPT_KEY_HANDLE;
-typedef void *HCERTSTORE;
-typedef HANDLE HCERTCHAINENGINE;
-typedef void *HCRYPTMSG;
-
+typedef unsigned int ALG_ID; typedef ULONG_PTR HCRYPTKEY; typedef ULONG_PTR HCRYPTHASH; typedef ULONG_PTR HCRYPTPROV_LEGACY; typedef ULONG_PTR HCRYPTPROV_OR_NCRYPT_KEY_HANDLE; typedef ULONG_PTR NCRYPT_KEY_HANDLE; typedef void *HCERTSTORE;
+typedef HANDLE HCERTCHAINENGINE; typedef void *HCRYPTMSG;
 #define ALG_CLASS_SIGNATURE (1 << 13)
 #define ALG_CLASS_HASH (4 << 13)
 #define ALG_CLASS_KEY_EXCHANGE (5 << 13)
@@ -125,133 +111,30 @@ typedef void *HCRYPTMSG;
 #define CALG_ECDH 0x0000AA05
 #define CALG_OID_INFO_CNG_ONLY 0xFFFFFFFF
 #define CALG_OID_INFO_PARAMETERS 0xFFFFFFFE
-
 #define PUBLICKEYBLOB 0x6
 #define PRIVATEKEYBLOB 0x7
 #define CUR_BLOB_VERSION 2
 #define AT_KEYEXCHANGE 1
 #define AT_SIGNATURE 2
-
-typedef struct _PUBLICKEYSTRUC {
-    BYTE bType;
-    BYTE bVersion;
-    WORD reserved;
-    ALG_ID aiKeyAlg;
-} BLOBHEADER, PUBLICKEYSTRUC;
-
-typedef struct _RSAPUBKEY {
-    DWORD magic;
-    DWORD bitlen;
-    DWORD pubexp;
-} RSAPUBKEY;
-
+typedef struct _PUBLICKEYSTRUC { BYTE bType; BYTE bVersion; WORD reserved; ALG_ID aiKeyAlg; } BLOBHEADER, PUBLICKEYSTRUC; typedef struct _RSAPUBKEY { DWORD magic; DWORD bitlen; DWORD pubexp; } RSAPUBKEY;
 /* ------------------------------------------------------------------ blobs */
-
-typedef struct _CRYPTOAPI_BLOB {
-    DWORD cbData;
-    BYTE *pbData;
-} CRYPT_INTEGER_BLOB, *PCRYPT_INTEGER_BLOB, CRYPT_UINT_BLOB, *PCRYPT_UINT_BLOB, CRYPT_OBJID_BLOB,
-    *PCRYPT_OBJID_BLOB, CERT_NAME_BLOB, *PCERT_NAME_BLOB, CERT_RDN_VALUE_BLOB, *PCERT_RDN_VALUE_BLOB, CERT_BLOB,
-    *PCERT_BLOB, CRL_BLOB, *PCRL_BLOB, DATA_BLOB, *PDATA_BLOB, CRYPT_DATA_BLOB, *PCRYPT_DATA_BLOB, CRYPT_HASH_BLOB,
-    *PCRYPT_HASH_BLOB, CRYPT_DIGEST_BLOB, *PCRYPT_DIGEST_BLOB, CRYPT_DER_BLOB, *PCRYPT_DER_BLOB, CRYPT_ATTR_BLOB,
-    *PCRYPT_ATTR_BLOB;
-
-typedef struct _CRYPT_BIT_BLOB {
-    DWORD cbData;
-    BYTE *pbData;
-    DWORD cUnusedBits;
-} CRYPT_BIT_BLOB, *PCRYPT_BIT_BLOB;
-
-typedef struct _CRYPT_ALGORITHM_IDENTIFIER {
-    LPSTR pszObjId;
-    CRYPT_OBJID_BLOB Parameters;
-} CRYPT_ALGORITHM_IDENTIFIER, *PCRYPT_ALGORITHM_IDENTIFIER;
-
-typedef struct _CERT_PUBLIC_KEY_INFO {
-    CRYPT_ALGORITHM_IDENTIFIER Algorithm;
-    CRYPT_BIT_BLOB PublicKey;
-} CERT_PUBLIC_KEY_INFO, *PCERT_PUBLIC_KEY_INFO;
-
-typedef struct _CERT_EXTENSION {
-    LPSTR pszObjId;
-    BOOL fCritical;
-    CRYPT_OBJID_BLOB Value;
-} CERT_EXTENSION, *PCERT_EXTENSION;
-typedef const CERT_EXTENSION *PCCERT_EXTENSION;
-
-typedef struct _CERT_EXTENSIONS {
-    DWORD cExtension;
-    PCERT_EXTENSION rgExtension;
-} CERT_EXTENSIONS, *PCERT_EXTENSIONS;
-
-typedef struct _CRYPT_ATTRIBUTE {
-    LPSTR pszObjId;
-    DWORD cValue;
-    PCRYPT_ATTR_BLOB rgValue;
-} CRYPT_ATTRIBUTE, *PCRYPT_ATTRIBUTE;
-
-typedef struct _CRYPT_ATTRIBUTES {
-    DWORD cAttr;
-    PCRYPT_ATTRIBUTE rgAttr;
-} CRYPT_ATTRIBUTES, *PCRYPT_ATTRIBUTES;
-
+typedef struct _CRYPTOAPI_BLOB { DWORD cbData; BYTE *pbData; } CRYPT_INTEGER_BLOB, *PCRYPT_INTEGER_BLOB, CRYPT_UINT_BLOB, *PCRYPT_UINT_BLOB, CRYPT_OBJID_BLOB,
+*PCRYPT_OBJID_BLOB, CERT_NAME_BLOB, *PCERT_NAME_BLOB, CERT_RDN_VALUE_BLOB, *PCERT_RDN_VALUE_BLOB, CERT_BLOB, *PCERT_BLOB, CRL_BLOB, *PCRL_BLOB, DATA_BLOB, *PDATA_BLOB, CRYPT_DATA_BLOB, *PCRYPT_DATA_BLOB, CRYPT_HASH_BLOB,
+*PCRYPT_HASH_BLOB, CRYPT_DIGEST_BLOB, *PCRYPT_DIGEST_BLOB, CRYPT_DER_BLOB, *PCRYPT_DER_BLOB, CRYPT_ATTR_BLOB, *PCRYPT_ATTR_BLOB; typedef struct _CRYPT_BIT_BLOB { DWORD cbData; BYTE *pbData; DWORD cUnusedBits;
+} CRYPT_BIT_BLOB, *PCRYPT_BIT_BLOB; typedef struct _CRYPT_ALGORITHM_IDENTIFIER { LPSTR pszObjId; CRYPT_OBJID_BLOB Parameters; } CRYPT_ALGORITHM_IDENTIFIER, *PCRYPT_ALGORITHM_IDENTIFIER; typedef struct _CERT_PUBLIC_KEY_INFO {
+CRYPT_ALGORITHM_IDENTIFIER Algorithm; CRYPT_BIT_BLOB PublicKey; } CERT_PUBLIC_KEY_INFO, *PCERT_PUBLIC_KEY_INFO; typedef struct _CERT_EXTENSION { LPSTR pszObjId; BOOL fCritical; CRYPT_OBJID_BLOB Value; } CERT_EXTENSION, *PCERT_EXTENSION;
+typedef const CERT_EXTENSION *PCCERT_EXTENSION; typedef struct _CERT_EXTENSIONS { DWORD cExtension; PCERT_EXTENSION rgExtension; } CERT_EXTENSIONS, *PCERT_EXTENSIONS; typedef struct _CRYPT_ATTRIBUTE { LPSTR pszObjId; DWORD cValue;
+PCRYPT_ATTR_BLOB rgValue; } CRYPT_ATTRIBUTE, *PCRYPT_ATTRIBUTE; typedef struct _CRYPT_ATTRIBUTES { DWORD cAttr; PCRYPT_ATTRIBUTE rgAttr; } CRYPT_ATTRIBUTES, *PCRYPT_ATTRIBUTES;
 /* ------------------------------------------------------------------ certificates */
-
 #define CERT_V1 0
 #define CERT_V2 1
 #define CERT_V3 2
-
-typedef struct _CERT_INFO {
-    DWORD dwVersion;
-    CRYPT_INTEGER_BLOB SerialNumber;
-    CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm;
-    CERT_NAME_BLOB Issuer;
-    FILETIME NotBefore;
-    FILETIME NotAfter;
-    CERT_NAME_BLOB Subject;
-    CERT_PUBLIC_KEY_INFO SubjectPublicKeyInfo;
-    CRYPT_BIT_BLOB IssuerUniqueId;
-    CRYPT_BIT_BLOB SubjectUniqueId;
-    DWORD cExtension;
-    PCERT_EXTENSION rgExtension;
-} CERT_INFO, *PCERT_INFO;
-
-typedef struct _CERT_CONTEXT {
-    DWORD dwCertEncodingType;
-    BYTE *pbCertEncoded;
-    DWORD cbCertEncoded;
-    PCERT_INFO pCertInfo;
-    HCERTSTORE hCertStore;
-} CERT_CONTEXT, *PCERT_CONTEXT;
-typedef const CERT_CONTEXT *PCCERT_CONTEXT;
-
-typedef struct _CERT_SIGNED_CONTENT_INFO {
-    CRYPT_DER_BLOB ToBeSigned;
-    CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm;
-    CRYPT_BIT_BLOB Signature;
-} CERT_SIGNED_CONTENT_INFO, *PCERT_SIGNED_CONTENT_INFO;
-
-typedef struct _CERT_RDN_ATTR {
-    LPSTR pszObjId;
-    DWORD dwValueType;
-    CERT_RDN_VALUE_BLOB Value;
-} CERT_RDN_ATTR, *PCERT_RDN_ATTR;
-
-typedef struct _CERT_RDN {
-    DWORD cRDNAttr;
-    PCERT_RDN_ATTR rgRDNAttr;
-} CERT_RDN, *PCERT_RDN;
-
-typedef struct _CERT_NAME_INFO {
-    DWORD cRDN;
-    PCERT_RDN rgRDN;
-} CERT_NAME_INFO, *PCERT_NAME_INFO;
-
-typedef struct _CERT_NAME_VALUE {
-    DWORD dwValueType;
-    CERT_RDN_VALUE_BLOB Value;
-} CERT_NAME_VALUE, *PCERT_NAME_VALUE;
-
+typedef struct _CERT_INFO { DWORD dwVersion; CRYPT_INTEGER_BLOB SerialNumber; CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm; CERT_NAME_BLOB Issuer; FILETIME NotBefore; FILETIME NotAfter; CERT_NAME_BLOB Subject;
+CERT_PUBLIC_KEY_INFO SubjectPublicKeyInfo; CRYPT_BIT_BLOB IssuerUniqueId; CRYPT_BIT_BLOB SubjectUniqueId; DWORD cExtension; PCERT_EXTENSION rgExtension; } CERT_INFO, *PCERT_INFO; typedef struct _CERT_CONTEXT { DWORD dwCertEncodingType;
+BYTE *pbCertEncoded; DWORD cbCertEncoded; PCERT_INFO pCertInfo; HCERTSTORE hCertStore; } CERT_CONTEXT, *PCERT_CONTEXT; typedef const CERT_CONTEXT *PCCERT_CONTEXT; typedef struct _CERT_SIGNED_CONTENT_INFO { CRYPT_DER_BLOB ToBeSigned;
+CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm; CRYPT_BIT_BLOB Signature; } CERT_SIGNED_CONTENT_INFO, *PCERT_SIGNED_CONTENT_INFO; typedef struct _CERT_RDN_ATTR { LPSTR pszObjId; DWORD dwValueType; CERT_RDN_VALUE_BLOB Value;
+} CERT_RDN_ATTR, *PCERT_RDN_ATTR; typedef struct _CERT_RDN { DWORD cRDNAttr; PCERT_RDN_ATTR rgRDNAttr; } CERT_RDN, *PCERT_RDN; typedef struct _CERT_NAME_INFO { DWORD cRDN; PCERT_RDN rgRDN; } CERT_NAME_INFO, *PCERT_NAME_INFO;
+typedef struct _CERT_NAME_VALUE { DWORD dwValueType; CERT_RDN_VALUE_BLOB Value; } CERT_NAME_VALUE, *PCERT_NAME_VALUE;
 #define CERT_RDN_ANY_TYPE 0
 #define CERT_RDN_ENCODED_BLOB 1
 #define CERT_RDN_OCTET_STRING 2
@@ -278,25 +161,8 @@ typedef struct _CERT_NAME_VALUE {
 #define CERT_RDN_DISABLE_CHECK_TYPE_FLAG 0x40000000
 #define CERT_RDN_DISABLE_IE4_UTF8_FLAG 0x01000000
 #define CERT_RDN_ENABLE_PUNYCODE_FLAG 0x02000000
-
-typedef struct _CERT_OTHER_NAME {
-    LPSTR pszObjId;
-    CRYPT_OBJID_BLOB Value;
-} CERT_OTHER_NAME, *PCERT_OTHER_NAME;
-
-typedef struct _CERT_ALT_NAME_ENTRY {
-    DWORD dwAltNameChoice;
-    union {
-        PCERT_OTHER_NAME pOtherName;
-        LPWSTR pwszRfc822Name;
-        LPWSTR pwszDNSName;
-        CERT_NAME_BLOB DirectoryName;
-        LPWSTR pwszURL;
-        CRYPT_DATA_BLOB IPAddress;
-        LPSTR pszRegisteredID;
-    };
-} CERT_ALT_NAME_ENTRY, *PCERT_ALT_NAME_ENTRY;
-
+typedef struct _CERT_OTHER_NAME { LPSTR pszObjId; CRYPT_OBJID_BLOB Value; } CERT_OTHER_NAME, *PCERT_OTHER_NAME; typedef struct _CERT_ALT_NAME_ENTRY { DWORD dwAltNameChoice; union { PCERT_OTHER_NAME pOtherName; LPWSTR pwszRfc822Name;
+LPWSTR pwszDNSName; CERT_NAME_BLOB DirectoryName; LPWSTR pwszURL; CRYPT_DATA_BLOB IPAddress; LPSTR pszRegisteredID; }; } CERT_ALT_NAME_ENTRY, *PCERT_ALT_NAME_ENTRY;
 #define CERT_ALT_NAME_OTHER_NAME 1
 #define CERT_ALT_NAME_RFC822_NAME 2
 #define CERT_ALT_NAME_DNS_NAME 3
@@ -306,48 +172,14 @@ typedef struct _CERT_ALT_NAME_ENTRY {
 #define CERT_ALT_NAME_URL 7
 #define CERT_ALT_NAME_IP_ADDRESS 8
 #define CERT_ALT_NAME_REGISTERED_ID 9
-
-typedef struct _CERT_ALT_NAME_INFO {
-    DWORD cAltEntry;
-    PCERT_ALT_NAME_ENTRY rgAltEntry;
-} CERT_ALT_NAME_INFO, *PCERT_ALT_NAME_INFO;
-
-typedef struct _CERT_BASIC_CONSTRAINTS_INFO {
-    CRYPT_BIT_BLOB SubjectType;
-    BOOL fPathLenConstraint;
-    DWORD dwPathLenConstraint;
-    DWORD cSubtreesConstraint;
-    CERT_NAME_BLOB *rgSubtreesConstraint;
-} CERT_BASIC_CONSTRAINTS_INFO, *PCERT_BASIC_CONSTRAINTS_INFO;
-
+typedef struct _CERT_ALT_NAME_INFO { DWORD cAltEntry; PCERT_ALT_NAME_ENTRY rgAltEntry; } CERT_ALT_NAME_INFO, *PCERT_ALT_NAME_INFO; typedef struct _CERT_BASIC_CONSTRAINTS_INFO { CRYPT_BIT_BLOB SubjectType; BOOL fPathLenConstraint;
+DWORD dwPathLenConstraint; DWORD cSubtreesConstraint; CERT_NAME_BLOB *rgSubtreesConstraint; } CERT_BASIC_CONSTRAINTS_INFO, *PCERT_BASIC_CONSTRAINTS_INFO;
 #define CERT_CA_SUBJECT_FLAG 0x80
 #define CERT_END_ENTITY_SUBJECT_FLAG 0x40
-
-typedef struct _CERT_BASIC_CONSTRAINTS2_INFO {
-    BOOL fCA;
-    BOOL fPathLenConstraint;
-    DWORD dwPathLenConstraint;
-} CERT_BASIC_CONSTRAINTS2_INFO, *PCERT_BASIC_CONSTRAINTS2_INFO;
-
-typedef struct _CTL_USAGE {
-    DWORD cUsageIdentifier;
-    LPSTR *rgpszUsageIdentifier;
-} CTL_USAGE, *PCTL_USAGE, CERT_ENHKEY_USAGE, *PCERT_ENHKEY_USAGE;
-typedef const CTL_USAGE *PCCTL_USAGE;
-typedef const CERT_ENHKEY_USAGE *PCCERT_ENHKEY_USAGE;
-
-typedef struct _CERT_AUTHORITY_KEY_ID_INFO {
-    CRYPT_DATA_BLOB KeyId;
-    CERT_NAME_BLOB CertIssuer;
-    CRYPT_INTEGER_BLOB CertSerialNumber;
-} CERT_AUTHORITY_KEY_ID_INFO, *PCERT_AUTHORITY_KEY_ID_INFO;
-
-typedef struct _CERT_AUTHORITY_KEY_ID2_INFO {
-    CRYPT_DATA_BLOB KeyId;
-    CERT_ALT_NAME_INFO AuthorityCertIssuer;
-    CRYPT_INTEGER_BLOB AuthorityCertSerialNumber;
-} CERT_AUTHORITY_KEY_ID2_INFO, *PCERT_AUTHORITY_KEY_ID2_INFO;
-
+typedef struct _CERT_BASIC_CONSTRAINTS2_INFO { BOOL fCA; BOOL fPathLenConstraint; DWORD dwPathLenConstraint; } CERT_BASIC_CONSTRAINTS2_INFO, *PCERT_BASIC_CONSTRAINTS2_INFO; typedef struct _CTL_USAGE { DWORD cUsageIdentifier;
+LPSTR *rgpszUsageIdentifier; } CTL_USAGE, *PCTL_USAGE, CERT_ENHKEY_USAGE, *PCERT_ENHKEY_USAGE; typedef const CTL_USAGE *PCCTL_USAGE; typedef const CERT_ENHKEY_USAGE *PCCERT_ENHKEY_USAGE; typedef struct _CERT_AUTHORITY_KEY_ID_INFO {
+CRYPT_DATA_BLOB KeyId; CERT_NAME_BLOB CertIssuer; CRYPT_INTEGER_BLOB CertSerialNumber; } CERT_AUTHORITY_KEY_ID_INFO, *PCERT_AUTHORITY_KEY_ID_INFO; typedef struct _CERT_AUTHORITY_KEY_ID2_INFO { CRYPT_DATA_BLOB KeyId;
+CERT_ALT_NAME_INFO AuthorityCertIssuer; CRYPT_INTEGER_BLOB AuthorityCertSerialNumber; } CERT_AUTHORITY_KEY_ID2_INFO, *PCERT_AUTHORITY_KEY_ID2_INFO;
 #define CERT_DIGITAL_SIGNATURE_KEY_USAGE 0x80
 #define CERT_NON_REPUDIATION_KEY_USAGE 0x40
 #define CERT_KEY_ENCIPHERMENT_KEY_USAGE 0x20
@@ -358,51 +190,14 @@ typedef struct _CERT_AUTHORITY_KEY_ID2_INFO {
 #define CERT_CRL_SIGN_KEY_USAGE 0x02
 #define CERT_ENCIPHER_ONLY_KEY_USAGE 0x01
 #define CERT_DECIPHER_ONLY_KEY_USAGE 0x80
-
-typedef struct _CERT_ISSUER_SERIAL_NUMBER {
-    CERT_NAME_BLOB Issuer;
-    CRYPT_INTEGER_BLOB SerialNumber;
-} CERT_ISSUER_SERIAL_NUMBER, *PCERT_ISSUER_SERIAL_NUMBER;
-
-typedef struct _CERT_ID {
-    DWORD dwIdChoice;
-    union {
-        CERT_ISSUER_SERIAL_NUMBER IssuerSerialNumber;
-        CRYPT_HASH_BLOB KeyId;
-        CRYPT_HASH_BLOB HashId;
-    };
-} CERT_ID, *PCERT_ID;
-
+typedef struct _CERT_ISSUER_SERIAL_NUMBER { CERT_NAME_BLOB Issuer; CRYPT_INTEGER_BLOB SerialNumber; } CERT_ISSUER_SERIAL_NUMBER, *PCERT_ISSUER_SERIAL_NUMBER; typedef struct _CERT_ID { DWORD dwIdChoice; union {
+CERT_ISSUER_SERIAL_NUMBER IssuerSerialNumber; CRYPT_HASH_BLOB KeyId; CRYPT_HASH_BLOB HashId; }; } CERT_ID, *PCERT_ID;
 #define CERT_ID_ISSUER_SERIAL_NUMBER 1
 #define CERT_ID_KEY_IDENTIFIER 2
 #define CERT_ID_SHA1_HASH 3
-
-typedef struct _CRYPT_KEY_PROV_PARAM {
-    DWORD dwParam;
-    BYTE *pbData;
-    DWORD cbData;
-    DWORD dwFlags;
-} CRYPT_KEY_PROV_PARAM, *PCRYPT_KEY_PROV_PARAM;
-
-typedef struct _CRYPT_KEY_PROV_INFO {
-    LPWSTR pwszContainerName;
-    LPWSTR pwszProvName;
-    DWORD dwProvType;
-    DWORD dwFlags;
-    DWORD cProvParam;
-    PCRYPT_KEY_PROV_PARAM rgProvParam;
-    DWORD dwKeySpec;
-} CRYPT_KEY_PROV_INFO, *PCRYPT_KEY_PROV_INFO;
-
-typedef struct _CERT_KEY_CONTEXT {
-    DWORD cbSize;
-    union {
-        HCRYPTPROV hCryptProv;
-        NCRYPT_KEY_HANDLE hNCryptKey;
-    };
-    DWORD dwKeySpec;
-} CERT_KEY_CONTEXT, *PCERT_KEY_CONTEXT;
-
+typedef struct _CRYPT_KEY_PROV_PARAM { DWORD dwParam; BYTE *pbData; DWORD cbData; DWORD dwFlags; } CRYPT_KEY_PROV_PARAM, *PCRYPT_KEY_PROV_PARAM; typedef struct _CRYPT_KEY_PROV_INFO { LPWSTR pwszContainerName; LPWSTR pwszProvName;
+DWORD dwProvType; DWORD dwFlags; DWORD cProvParam; PCRYPT_KEY_PROV_PARAM rgProvParam; DWORD dwKeySpec; } CRYPT_KEY_PROV_INFO, *PCRYPT_KEY_PROV_INFO; typedef struct _CERT_KEY_CONTEXT { DWORD cbSize; union { HCRYPTPROV hCryptProv;
+NCRYPT_KEY_HANDLE hNCryptKey; }; DWORD dwKeySpec; } CERT_KEY_CONTEXT, *PCERT_KEY_CONTEXT;
 /* encoding types. */
 #define CRYPT_ASN_ENCODING 0x00000001
 #define CRYPT_NDR_ENCODING 0x00000002
@@ -414,24 +209,9 @@ typedef struct _CERT_KEY_CONTEXT {
 #define CMSG_ENCODING_TYPE_MASK 0xFFFF0000
 #define GET_CERT_ENCODING_TYPE(x) ((x) & CERT_ENCODING_TYPE_MASK)
 #define GET_CMSG_ENCODING_TYPE(x) ((x) & CMSG_ENCODING_TYPE_MASK)
-
 /* ------------------------------------------------------------------ encoding */
-
-typedef LPVOID(WINAPI *PFN_CRYPT_ALLOC)(size_t cbSize);
-typedef void(WINAPI *PFN_CRYPT_FREE)(LPVOID pv);
-
-typedef struct _CRYPT_ENCODE_PARA {
-    DWORD cbSize;
-    PFN_CRYPT_ALLOC pfnAlloc;
-    PFN_CRYPT_FREE pfnFree;
-} CRYPT_ENCODE_PARA, *PCRYPT_ENCODE_PARA;
-
-typedef struct _CRYPT_DECODE_PARA {
-    DWORD cbSize;
-    PFN_CRYPT_ALLOC pfnAlloc;
-    PFN_CRYPT_FREE pfnFree;
-} CRYPT_DECODE_PARA, *PCRYPT_DECODE_PARA;
-
+typedef LPVOID(WINAPI *PFN_CRYPT_ALLOC)(size_t cbSize); typedef void(WINAPI *PFN_CRYPT_FREE)(LPVOID pv); typedef struct _CRYPT_ENCODE_PARA { DWORD cbSize; PFN_CRYPT_ALLOC pfnAlloc; PFN_CRYPT_FREE pfnFree;
+} CRYPT_ENCODE_PARA, *PCRYPT_ENCODE_PARA; typedef struct _CRYPT_DECODE_PARA { DWORD cbSize; PFN_CRYPT_ALLOC pfnAlloc; PFN_CRYPT_FREE pfnFree; } CRYPT_DECODE_PARA, *PCRYPT_DECODE_PARA;
 #define CRYPT_ENCODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG 0x8
 #define CRYPT_ENCODE_ALLOC_FLAG 0x8000
 #define CRYPT_UNICODE_NAME_ENCODE_ENABLE_T61_UNICODE_FLAG CERT_RDN_ENABLE_T61_UNICODE_FLAG
@@ -445,7 +225,6 @@ typedef struct _CRYPT_DECODE_PARA {
 #define CRYPT_DECODE_NO_SIGNATURE_BYTE_REVERSAL_FLAG 0x8
 #define CRYPT_DECODE_ALLOC_FLAG 0x8000
 #define CRYPT_UNICODE_NAME_DECODE_DISABLE_IE4_UTF8_FLAG CERT_RDN_DISABLE_IE4_UTF8_FLAG
-
 /* predefined structure types, passed as small integers in place of an oid. */
 #define CRYPT_ENCODE_DECODE_NONE ((LPCSTR)0)
 #define X509_CERT ((LPCSTR)1)
@@ -496,7 +275,6 @@ typedef struct _CRYPT_DECODE_PARA {
 #define CNG_RSA_PUBLIC_KEY_BLOB ((LPCSTR)72)
 #define X509_OBJECT_IDENTIFIER ((LPCSTR)73)
 #define X509_ECC_SIGNATURE ((LPCSTR)47)
-
 #define CRYPT_STRING_BASE64HEADER 0x00000000
 #define CRYPT_STRING_BASE64 0x00000001
 #define CRYPT_STRING_BINARY 0x00000002
@@ -517,9 +295,7 @@ typedef struct _CRYPT_DECODE_PARA {
 #define CRYPT_STRING_STRICT 0x20000000
 #define CRYPT_STRING_NOCRLF 0x40000000
 #define CRYPT_STRING_NOCR 0x80000000
-
 /* ------------------------------------------------------------------ oids */
-
 #define szOID_RSA "1.2.840.113549"
 #define szOID_RSA_RSA "1.2.840.113549.1.1.1"
 #define szOID_RSA_MD5RSA "1.2.840.113549.1.1.4"
@@ -577,7 +353,6 @@ typedef struct _CRYPT_DECODE_PARA {
 #define szOID_PKIX_KP_TIMESTAMP_SIGNING "1.3.6.1.5.5.7.3.8"
 #define szOID_PKIX_KP_OCSP_SIGNING "1.3.6.1.5.5.7.3.9"
 #define szOID_ANY_ENHANCED_KEY_USAGE "2.5.29.37.0"
-
 #define CRYPT_HASH_ALG_OID_GROUP_ID 1
 #define CRYPT_ENCRYPT_ALG_OID_GROUP_ID 2
 #define CRYPT_PUBKEY_ALG_OID_GROUP_ID 3
@@ -588,32 +363,15 @@ typedef struct _CRYPT_DECODE_PARA {
 #define CRYPT_POLICY_OID_GROUP_ID 8
 #define CRYPT_TEMPLATE_OID_GROUP_ID 9
 #define CRYPT_KDF_OID_GROUP_ID 10
-
 #define CRYPT_OID_INFO_OID_KEY 1
 #define CRYPT_OID_INFO_NAME_KEY 2
 #define CRYPT_OID_INFO_ALGID_KEY 3
 #define CRYPT_OID_INFO_SIGN_KEY 4
 #define CRYPT_OID_INFO_CNG_ALGID_KEY 5
 #define CRYPT_OID_INFO_CNG_SIGN_KEY 6
-
-typedef struct _CRYPT_OID_INFO {
-    DWORD cbSize;
-    LPCSTR pszOID;
-    LPCWSTR pwszName;
-    DWORD dwGroupId;
-    union {
-        DWORD dwValue;
-        ALG_ID Algid;
-        DWORD dwLength;
-    };
-    CRYPT_DATA_BLOB ExtraInfo;
-    LPCWSTR pwszCNGAlgid;
-    LPCWSTR pwszCNGExtraAlgid;
-} CRYPT_OID_INFO, *PCRYPT_OID_INFO;
-typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
-
+typedef struct _CRYPT_OID_INFO { DWORD cbSize; LPCSTR pszOID; LPCWSTR pwszName; DWORD dwGroupId; union { DWORD dwValue; ALG_ID Algid; DWORD dwLength; }; CRYPT_DATA_BLOB ExtraInfo; LPCWSTR pwszCNGAlgid; LPCWSTR pwszCNGExtraAlgid;
+} CRYPT_OID_INFO, *PCRYPT_OID_INFO; typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 /* ------------------------------------------------------------------ certificate properties */
-
 #define CERT_KEY_PROV_HANDLE_PROP_ID 1
 #define CERT_KEY_PROV_INFO_PROP_ID 2
 #define CERT_SHA1_HASH_PROP_ID 3
@@ -660,13 +418,11 @@ typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 #define CERT_CERT_PROP_ID 32
 #define CERT_CRL_PROP_ID 33
 #define CERT_CTL_PROP_ID 34
-
 #define CERT_ACCESS_STATE_WRITE_PERSIST_FLAG 0x1
 #define CERT_ACCESS_STATE_SYSTEM_STORE_FLAG 0x2
 #define CERT_ACCESS_STATE_LM_SYSTEM_STORE_FLAG 0x4
 #define CERT_ACCESS_STATE_GP_SYSTEM_STORE_FLAG 0x8
 #define CERT_ACCESS_STATE_SHARED_USER_FLAG 0x10
-
 #define CERT_SET_PROPERTY_INHIBIT_PERSIST_FLAG 0x40000000
 #define CERT_SET_PROPERTY_IGNORE_PERSIST_ERROR_FLAG 0x80000000
 #define CERT_STORE_NO_CRYPT_RELEASE_FLAG 0x00000001
@@ -684,7 +440,6 @@ typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 #define CERT_STORE_OPEN_EXISTING_FLAG 0x00004000
 #define CERT_STORE_CREATE_NEW_FLAG 0x00002000
 #define CERT_STORE_MAXIMUM_ALLOWED_FLAG 0x00001000
-
 #define CERT_SYSTEM_STORE_LOCATION_MASK 0x00FF0000
 #define CERT_SYSTEM_STORE_LOCATION_SHIFT 16
 #define CERT_SYSTEM_STORE_CURRENT_USER (1 << 16)
@@ -695,7 +450,6 @@ typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 #define CERT_SYSTEM_STORE_CURRENT_USER_GROUP_POLICY (7 << 16)
 #define CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY (8 << 16)
 #define CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE (9 << 16)
-
 #define CERT_STORE_PROV_MSG ((LPCSTR)1)
 #define CERT_STORE_PROV_MEMORY ((LPCSTR)2)
 #define CERT_STORE_PROV_FILE ((LPCSTR)3)
@@ -717,7 +471,6 @@ typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 #define CERT_STORE_PROV_SMART_CARD_W ((LPCSTR)15)
 #define CERT_STORE_PROV_LDAP_W ((LPCSTR)16)
 #define CERT_STORE_PROV_PKCS12 ((LPCSTR)17)
-
 #define CERT_STORE_ADD_NEW 1
 #define CERT_STORE_ADD_USE_EXISTING 2
 #define CERT_STORE_ADD_REPLACE_EXISTING 3
@@ -725,74 +478,39 @@ typedef const CRYPT_OID_INFO *PCCRYPT_OID_INFO;
 #define CERT_STORE_ADD_REPLACE_EXISTING_INHERIT_PROPERTIES 5
 #define CERT_STORE_ADD_NEWER 6
 #define CERT_STORE_ADD_NEWER_INHERIT_PROPERTIES 7
-
 #define CERT_CLOSE_STORE_FORCE_FLAG 0x00000001
 #define CERT_CLOSE_STORE_CHECK_FLAG 0x00000002
-
 #define CERT_STORE_SAVE_AS_STORE 1
 #define CERT_STORE_SAVE_AS_PKCS7 2
 #define CERT_STORE_SAVE_TO_FILE 1
 #define CERT_STORE_SAVE_TO_MEMORY 2
 #define CERT_STORE_SAVE_TO_FILENAME_A 3
 #define CERT_STORE_SAVE_TO_FILENAME_W 4
-
 #define CERT_STORE_LOCALIZED_NAME_PROP_ID 0x1000
-
 #define CERT_STORE_CERTIFICATE_CONTEXT 1
 #define CERT_STORE_CRL_CONTEXT 2
 #define CERT_STORE_CTL_CONTEXT 3
-
 #define CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG 0x1
 #define CERT_PHYSICAL_STORE_OPEN_DISABLE_FLAG 0x2
 #define CERT_PHYSICAL_STORE_REMOTE_OPEN_DISABLE_FLAG 0x4
 #define CERT_PHYSICAL_STORE_INSERT_COMPUTER_NAME_ENABLE_FLAG 0x8
 #define CERT_PHYSICAL_STORE_PREDEFINED_ENUM_FLAG 0x1
-
 #define CERT_SYSTEM_STORE_RELOCATE_FLAG 0x80000000
 #define CERT_SYSTEM_STORE_UNPROTECTED_FLAG 0x40000000
 #define CERT_SYSTEM_STORE_DEFER_READ_FLAG 0x20000000
 #define CERT_SYSTEM_STORE_MASK 0xFFFF0000
-
 #define CERT_STORE_CTRL_RESYNC 1
 #define CERT_STORE_CTRL_NOTIFY_CHANGE 2
 #define CERT_STORE_CTRL_COMMIT 3
 #define CERT_STORE_CTRL_AUTO_RESYNC 4
 #define CERT_STORE_CTRL_CANCEL_NOTIFY 5
 #define CERT_STORE_CTRL_INHIBIT_DUPLICATE_HANDLE_FLAG 0x00000001
-
-typedef struct _CERT_SYSTEM_STORE_RELOCATE_PARA {
-    union {
-        HKEY hKeyBase;
-        void *pvBase;
-    };
-    union {
-        const void *pvSystemStore;
-        LPCSTR pszSystemStore;
-        LPCWSTR pwszSystemStore;
-    };
-} CERT_SYSTEM_STORE_RELOCATE_PARA, *PCERT_SYSTEM_STORE_RELOCATE_PARA;
-
-typedef struct _CERT_SYSTEM_STORE_INFO {
-    DWORD cbSize;
-} CERT_SYSTEM_STORE_INFO, *PCERT_SYSTEM_STORE_INFO;
-
-typedef struct _CERT_PHYSICAL_STORE_INFO {
-    DWORD cbSize;
-    LPSTR pszOpenStoreProvider;
-    DWORD dwOpenEncodingType;
-    DWORD dwOpenFlags;
-    CRYPT_DATA_BLOB OpenParameters;
-    DWORD dwFlags;
-    DWORD dwPriority;
-} CERT_PHYSICAL_STORE_INFO, *PCERT_PHYSICAL_STORE_INFO;
-
-typedef BOOL(WINAPI *PFN_CERT_ENUM_SYSTEM_STORE_LOCATION)(LPCWSTR pwszStoreLocation, DWORD dwFlags,
-                                                          void *pvReserved, void *pvArg);
-typedef BOOL(WINAPI *PFN_CERT_ENUM_SYSTEM_STORE)(const void *pvSystemStore, DWORD dwFlags,
-                                                 PCERT_SYSTEM_STORE_INFO pStoreInfo, void *pvReserved, void *pvArg);
-typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DWORD dwFlags, LPCWSTR pwszStoreName,
-                                                   PCERT_PHYSICAL_STORE_INFO pStoreInfo, void *pvReserved,
-                                                   void *pvArg);
+typedef struct _CERT_SYSTEM_STORE_RELOCATE_PARA { union { HKEY hKeyBase; void *pvBase; }; union { const void *pvSystemStore; LPCSTR pszSystemStore; LPCWSTR pwszSystemStore; };
+} CERT_SYSTEM_STORE_RELOCATE_PARA, *PCERT_SYSTEM_STORE_RELOCATE_PARA; typedef struct _CERT_SYSTEM_STORE_INFO { DWORD cbSize; } CERT_SYSTEM_STORE_INFO, *PCERT_SYSTEM_STORE_INFO; typedef struct _CERT_PHYSICAL_STORE_INFO { DWORD cbSize;
+LPSTR pszOpenStoreProvider; DWORD dwOpenEncodingType; DWORD dwOpenFlags; CRYPT_DATA_BLOB OpenParameters; DWORD dwFlags; DWORD dwPriority; } CERT_PHYSICAL_STORE_INFO, *PCERT_PHYSICAL_STORE_INFO;
+typedef BOOL(WINAPI *PFN_CERT_ENUM_SYSTEM_STORE_LOCATION)(LPCWSTR pwszStoreLocation, DWORD dwFlags, void *pvReserved, void *pvArg); typedef BOOL(WINAPI *PFN_CERT_ENUM_SYSTEM_STORE)(const void *pvSystemStore, DWORD dwFlags,
+PCERT_SYSTEM_STORE_INFO pStoreInfo, void *pvReserved, void *pvArg); typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DWORD dwFlags, LPCWSTR pwszStoreName, PCERT_PHYSICAL_STORE_INFO pStoreInfo, void *pvReserved,
+void *pvArg);
 /* find types. */
 #define CERT_COMPARE_SHIFT 16
 #define CERT_COMPARE_ANY 0
@@ -821,7 +539,6 @@ typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DW
 #define CERT_COMPARE_HAS_PRIVATE_KEY 21
 #define CERT_INFO_ISSUER_FLAG 4
 #define CERT_INFO_SUBJECT_FLAG 7
-
 #define CERT_FIND_ANY (CERT_COMPARE_ANY << CERT_COMPARE_SHIFT)
 #define CERT_FIND_SHA1_HASH (CERT_COMPARE_SHA1_HASH << CERT_COMPARE_SHIFT)
 #define CERT_FIND_MD5_HASH (CERT_COMPARE_MD5_HASH << CERT_COMPARE_SHIFT)
@@ -852,7 +569,6 @@ typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DW
 #define CERT_FIND_SUBJECT_INFO_ACCESS (CERT_COMPARE_SUBJECT_INFO_ACCESS << CERT_COMPARE_SHIFT)
 #define CERT_FIND_HASH_STR (CERT_COMPARE_HASH_STR << CERT_COMPARE_SHIFT)
 #define CERT_FIND_HAS_PRIVATE_KEY (CERT_COMPARE_HAS_PRIVATE_KEY << CERT_COMPARE_SHIFT)
-
 #define CERT_FIND_OPTIONAL_ENHKEY_USAGE_FLAG 0x1
 #define CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG 0x2
 #define CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG 0x4
@@ -861,7 +577,6 @@ typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DW
 #define CERT_FIND_VALID_ENHKEY_USAGE_FLAG 0x20
 #define CERT_CASE_INSENSITIVE_IS_RDN_ATTRS_FLAG 0x2
 #define CERT_UNICODE_IS_RDN_ATTRS_FLAG 0x1
-
 /* name strings. */
 #define CERT_SIMPLE_NAME_STR 1
 #define CERT_OID_NAME_STR 2
@@ -880,7 +595,6 @@ typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DW
 #define CERT_NAME_STR_FORCE_UTF8_DIR_STR_FLAG 0x00080000
 #define CERT_NAME_STR_DISABLE_UTF8_DIR_STR_FLAG 0x00100000
 #define CERT_NAME_STR_ENABLE_PUNYCODE_FLAG 0x00200000
-
 #define CERT_NAME_EMAIL_TYPE 1
 #define CERT_NAME_RDN_TYPE 2
 #define CERT_NAME_ATTR_TYPE 3
@@ -892,14 +606,8 @@ typedef BOOL(WINAPI *PFN_CERT_ENUM_PHYSICAL_STORE)(const void *pvSystemStore, DW
 #define CERT_NAME_ISSUER_FLAG 0x1
 #define CERT_NAME_DISABLE_IE4_UTF8_FLAG 0x00010000
 #define CERT_NAME_SEARCH_ALL_NAMES_FLAG 0x2
-
 /* ------------------------------------------------------------------ chains */
-
-typedef struct _CERT_TRUST_STATUS {
-    DWORD dwErrorStatus;
-    DWORD dwInfoStatus;
-} CERT_TRUST_STATUS, *PCERT_TRUST_STATUS;
-
+typedef struct _CERT_TRUST_STATUS { DWORD dwErrorStatus; DWORD dwInfoStatus; } CERT_TRUST_STATUS, *PCERT_TRUST_STATUS;
 #define CERT_TRUST_NO_ERROR 0x00000000
 #define CERT_TRUST_IS_NOT_TIME_VALID 0x00000001
 #define CERT_TRUST_IS_NOT_TIME_NESTED 0x00000002
@@ -921,7 +629,6 @@ typedef struct _CERT_TRUST_STATUS {
 #define CERT_TRUST_CTL_IS_NOT_TIME_VALID 0x00020000
 #define CERT_TRUST_CTL_IS_NOT_SIGNATURE_VALID 0x00040000
 #define CERT_TRUST_CTL_IS_NOT_VALID_FOR_USAGE 0x00080000
-
 #define CERT_TRUST_HAS_EXACT_MATCH_ISSUER 0x00000001
 #define CERT_TRUST_HAS_KEY_MATCH_ISSUER 0x00000002
 #define CERT_TRUST_HAS_NAME_MATCH_ISSUER 0x00000004
@@ -932,68 +639,16 @@ typedef struct _CERT_TRUST_STATUS {
 #define CERT_TRUST_IS_PEER_TRUSTED 0x00000800
 #define CERT_TRUST_HAS_CRL_VALIDITY_EXTENDED 0x00001000
 #define CERT_TRUST_IS_COMPLEX_CHAIN 0x00010000
-
-typedef struct _CERT_REVOCATION_INFO CERT_REVOCATION_INFO, *PCERT_REVOCATION_INFO;
-typedef struct _CERT_TRUST_LIST_INFO CERT_TRUST_LIST_INFO, *PCERT_TRUST_LIST_INFO;
-
-typedef struct _CERT_CHAIN_ELEMENT {
-    DWORD cbSize;
-    PCCERT_CONTEXT pCertContext;
-    CERT_TRUST_STATUS TrustStatus;
-    PCERT_REVOCATION_INFO pRevocationInfo;
-    PCERT_ENHKEY_USAGE pIssuanceUsage;
-    PCERT_ENHKEY_USAGE pApplicationUsage;
-    LPCWSTR pwszExtendedErrorInfo;
-} CERT_CHAIN_ELEMENT, *PCERT_CHAIN_ELEMENT;
-typedef const CERT_CHAIN_ELEMENT *PCCERT_CHAIN_ELEMENT;
-
-typedef struct _CERT_SIMPLE_CHAIN {
-    DWORD cbSize;
-    CERT_TRUST_STATUS TrustStatus;
-    DWORD cElement;
-    PCERT_CHAIN_ELEMENT *rgpElement;
-    PCERT_TRUST_LIST_INFO pTrustListInfo;
-    BOOL fHasRevocationFreshnessTime;
-    DWORD dwRevocationFreshnessTime;
-} CERT_SIMPLE_CHAIN, *PCERT_SIMPLE_CHAIN;
-typedef const CERT_SIMPLE_CHAIN *PCCERT_SIMPLE_CHAIN;
-
-typedef struct _CERT_CHAIN_CONTEXT CERT_CHAIN_CONTEXT, *PCERT_CHAIN_CONTEXT;
-typedef const CERT_CHAIN_CONTEXT *PCCERT_CHAIN_CONTEXT;
-
-struct _CERT_CHAIN_CONTEXT {
-    DWORD cbSize;
-    CERT_TRUST_STATUS TrustStatus;
-    DWORD cChain;
-    PCERT_SIMPLE_CHAIN *rgpChain;
-    DWORD cLowerQualityChainContext;
-    PCCERT_CHAIN_CONTEXT *rgpLowerQualityChainContext;
-    BOOL fHasRevocationFreshnessTime;
-    DWORD dwRevocationFreshnessTime;
-    DWORD dwCreateFlags;
-    GUID ChainId;
-};
-
+typedef struct _CERT_REVOCATION_INFO CERT_REVOCATION_INFO, *PCERT_REVOCATION_INFO; typedef struct _CERT_TRUST_LIST_INFO CERT_TRUST_LIST_INFO, *PCERT_TRUST_LIST_INFO; typedef struct _CERT_CHAIN_ELEMENT { DWORD cbSize;
+PCCERT_CONTEXT pCertContext; CERT_TRUST_STATUS TrustStatus; PCERT_REVOCATION_INFO pRevocationInfo; PCERT_ENHKEY_USAGE pIssuanceUsage; PCERT_ENHKEY_USAGE pApplicationUsage; LPCWSTR pwszExtendedErrorInfo;
+} CERT_CHAIN_ELEMENT, *PCERT_CHAIN_ELEMENT; typedef const CERT_CHAIN_ELEMENT *PCCERT_CHAIN_ELEMENT; typedef struct _CERT_SIMPLE_CHAIN { DWORD cbSize; CERT_TRUST_STATUS TrustStatus; DWORD cElement; PCERT_CHAIN_ELEMENT *rgpElement;
+PCERT_TRUST_LIST_INFO pTrustListInfo; BOOL fHasRevocationFreshnessTime; DWORD dwRevocationFreshnessTime; } CERT_SIMPLE_CHAIN, *PCERT_SIMPLE_CHAIN; typedef const CERT_SIMPLE_CHAIN *PCCERT_SIMPLE_CHAIN;
+typedef struct _CERT_CHAIN_CONTEXT CERT_CHAIN_CONTEXT, *PCERT_CHAIN_CONTEXT; typedef const CERT_CHAIN_CONTEXT *PCCERT_CHAIN_CONTEXT; struct _CERT_CHAIN_CONTEXT { DWORD cbSize; CERT_TRUST_STATUS TrustStatus; DWORD cChain;
+PCERT_SIMPLE_CHAIN *rgpChain; DWORD cLowerQualityChainContext; PCCERT_CHAIN_CONTEXT *rgpLowerQualityChainContext; BOOL fHasRevocationFreshnessTime; DWORD dwRevocationFreshnessTime; DWORD dwCreateFlags; GUID ChainId; };
 #define USAGE_MATCH_TYPE_AND 0x00000000
 #define USAGE_MATCH_TYPE_OR 0x00000001
-
-typedef struct _CERT_USAGE_MATCH {
-    DWORD dwType;
-    CERT_ENHKEY_USAGE Usage;
-} CERT_USAGE_MATCH, *PCERT_USAGE_MATCH;
-
-typedef struct _CERT_CHAIN_PARA {
-    DWORD cbSize;
-    CERT_USAGE_MATCH RequestedUsage;
-    CERT_USAGE_MATCH RequestedIssuancePolicy;
-    DWORD dwUrlRetrievalTimeout;
-    BOOL fCheckRevocationFreshnessTime;
-    DWORD dwRevocationFreshnessTime;
-    LPFILETIME pftCacheResync;
-    void *pStrongSignPara;
-    DWORD dwStrongSignFlags;
-} CERT_CHAIN_PARA, *PCERT_CHAIN_PARA;
-
+typedef struct _CERT_USAGE_MATCH { DWORD dwType; CERT_ENHKEY_USAGE Usage; } CERT_USAGE_MATCH, *PCERT_USAGE_MATCH; typedef struct _CERT_CHAIN_PARA { DWORD cbSize; CERT_USAGE_MATCH RequestedUsage; CERT_USAGE_MATCH RequestedIssuancePolicy;
+DWORD dwUrlRetrievalTimeout; BOOL fCheckRevocationFreshnessTime; DWORD dwRevocationFreshnessTime; LPFILETIME pftCacheResync; void *pStrongSignPara; DWORD dwStrongSignFlags; } CERT_CHAIN_PARA, *PCERT_CHAIN_PARA;
 #define CERT_CHAIN_CACHE_END_CERT 0x00000001
 #define CERT_CHAIN_THREAD_STORE_SYNC 0x00000002
 #define CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL 0x00000004
@@ -1006,41 +661,13 @@ typedef struct _CERT_CHAIN_PARA {
 #define CERT_CHAIN_REVOCATION_CHECK_CHAIN 0x20000000
 #define CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT 0x40000000
 #define CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY 0x80000000
-
-typedef struct _CERT_CHAIN_ENGINE_CONFIG {
-    DWORD cbSize;
-    HCERTSTORE hRestrictedRoot;
-    HCERTSTORE hRestrictedTrust;
-    HCERTSTORE hRestrictedOther;
-    DWORD cAdditionalStore;
-    HCERTSTORE *rghAdditionalStore;
-    DWORD dwFlags;
-    DWORD dwUrlRetrievalTimeout;
-    DWORD MaximumCachedCertificates;
-    DWORD CycleDetectionModulus;
-    HCERTSTORE hExclusiveRoot;
-    HCERTSTORE hExclusiveTrustedPeople;
-    DWORD dwExclusiveFlags;
-} CERT_CHAIN_ENGINE_CONFIG, *PCERT_CHAIN_ENGINE_CONFIG;
-
+typedef struct _CERT_CHAIN_ENGINE_CONFIG { DWORD cbSize; HCERTSTORE hRestrictedRoot; HCERTSTORE hRestrictedTrust; HCERTSTORE hRestrictedOther; DWORD cAdditionalStore; HCERTSTORE *rghAdditionalStore; DWORD dwFlags;
+DWORD dwUrlRetrievalTimeout; DWORD MaximumCachedCertificates; DWORD CycleDetectionModulus; HCERTSTORE hExclusiveRoot; HCERTSTORE hExclusiveTrustedPeople; DWORD dwExclusiveFlags; } CERT_CHAIN_ENGINE_CONFIG, *PCERT_CHAIN_ENGINE_CONFIG;
 #define HCCE_CURRENT_USER ((HCERTCHAINENGINE)NULL)
 #define HCCE_LOCAL_MACHINE ((HCERTCHAINENGINE)0x1)
 #define HCCE_SERIAL_LOCAL_MACHINE ((HCERTCHAINENGINE)0x2)
-
-typedef struct _CERT_CHAIN_POLICY_PARA {
-    DWORD cbSize;
-    DWORD dwFlags;
-    void *pvExtraPolicyPara;
-} CERT_CHAIN_POLICY_PARA, *PCERT_CHAIN_POLICY_PARA;
-
-typedef struct _CERT_CHAIN_POLICY_STATUS {
-    DWORD cbSize;
-    DWORD dwError;
-    LONG lChainIndex;
-    LONG lElementIndex;
-    void *pvExtraPolicyStatus;
-} CERT_CHAIN_POLICY_STATUS, *PCERT_CHAIN_POLICY_STATUS;
-
+typedef struct _CERT_CHAIN_POLICY_PARA { DWORD cbSize; DWORD dwFlags; void *pvExtraPolicyPara; } CERT_CHAIN_POLICY_PARA, *PCERT_CHAIN_POLICY_PARA; typedef struct _CERT_CHAIN_POLICY_STATUS { DWORD cbSize; DWORD dwError; LONG lChainIndex;
+LONG lElementIndex; void *pvExtraPolicyStatus; } CERT_CHAIN_POLICY_STATUS, *PCERT_CHAIN_POLICY_STATUS;
 #define CERT_CHAIN_POLICY_BASE ((LPCSTR)1)
 #define CERT_CHAIN_POLICY_AUTHENTICODE ((LPCSTR)2)
 #define CERT_CHAIN_POLICY_AUTHENTICODE_TS ((LPCSTR)3)
@@ -1050,7 +677,6 @@ typedef struct _CERT_CHAIN_POLICY_STATUS {
 #define CERT_CHAIN_POLICY_MICROSOFT_ROOT ((LPCSTR)7)
 #define CERT_CHAIN_POLICY_EV ((LPCSTR)8)
 #define CERT_CHAIN_POLICY_SSL_F12 ((LPCSTR)9)
-
 #define CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG 0x00000001
 #define CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG 0x00000002
 #define CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG 0x00000004
@@ -1068,10 +694,8 @@ typedef struct _CERT_CHAIN_POLICY_STATUS {
 #define CERT_CHAIN_POLICY_TRUST_TESTROOT_FLAG 0x00004000
 #define CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG 0x00002000
 #define CERT_CHAIN_POLICY_IGNORE_PEER_TRUST_FLAG 0x00001000
-
 #define AUTHTYPE_CLIENT 1
 #define AUTHTYPE_SERVER 2
-
 #define SECURITY_FLAG_IGNORE_REVOCATION 0x00000080
 #define SECURITY_FLAG_IGNORE_UNKNOWN_CA 0x00000100
 #define SECURITY_FLAG_IGNORE_WRONG_USAGE 0x00000200
@@ -1079,33 +703,10 @@ typedef struct _CERT_CHAIN_POLICY_STATUS {
 #define SECURITY_FLAG_IGNORE_CERT_DATE_INVALID 0x00002000
 #define SECURITY_FLAG_IGNORE_WEAK_SIGNATURE 0x00010000
 #define SECURITY_FLAG_OPT_IN_WEAK_SIGNATURE 0x00020000
-
-typedef struct _HTTPSPolicyCallbackData {
-    union {
-        DWORD cbStruct;
-        DWORD cbSize;
-    };
-    DWORD dwAuthType;
-    DWORD fdwChecks;
-    WCHAR *pwszServerName;
-} HTTPSPolicyCallbackData, *PHTTPSPolicyCallbackData, SSL_EXTRA_CERT_CHAIN_POLICY_PARA,
-    *PSSL_EXTRA_CERT_CHAIN_POLICY_PARA;
-
-typedef BOOL(WINAPI *PFN_CERT_CHAIN_FIND_BY_ISSUER_CALLBACK)(PCCERT_CHAIN_CONTEXT pChainContext, void *pvFindArg);
-
-typedef struct _CERT_CHAIN_FIND_BY_ISSUER_PARA {
-    DWORD cbSize;
-    LPCSTR pszUsageIdentifier;
-    DWORD dwKeySpec;
-    DWORD dwAcquirePrivateKeyFlags;
-    DWORD cIssuer;
-    CERT_NAME_BLOB *rgIssuer;
-    PFN_CERT_CHAIN_FIND_BY_ISSUER_CALLBACK pfnFindCallback;
-    void *pvFindArg;
-    DWORD *pdwIssuerChainIndex;
-    DWORD *pdwIssuerElementIndex;
+typedef struct _HTTPSPolicyCallbackData { union { DWORD cbStruct; DWORD cbSize; }; DWORD dwAuthType; DWORD fdwChecks; WCHAR *pwszServerName; } HTTPSPolicyCallbackData, *PHTTPSPolicyCallbackData, SSL_EXTRA_CERT_CHAIN_POLICY_PARA,
+*PSSL_EXTRA_CERT_CHAIN_POLICY_PARA; typedef BOOL(WINAPI *PFN_CERT_CHAIN_FIND_BY_ISSUER_CALLBACK)(PCCERT_CHAIN_CONTEXT pChainContext, void *pvFindArg); typedef struct _CERT_CHAIN_FIND_BY_ISSUER_PARA { DWORD cbSize; LPCSTR pszUsageIdentifier;
+DWORD dwKeySpec; DWORD dwAcquirePrivateKeyFlags; DWORD cIssuer; CERT_NAME_BLOB *rgIssuer; PFN_CERT_CHAIN_FIND_BY_ISSUER_CALLBACK pfnFindCallback; void *pvFindArg; DWORD *pdwIssuerChainIndex; DWORD *pdwIssuerElementIndex;
 } CERT_CHAIN_FIND_BY_ISSUER_PARA, *PCERT_CHAIN_FIND_BY_ISSUER_PARA;
-
 #define CERT_CHAIN_FIND_BY_ISSUER 1
 #define CERT_CHAIN_FIND_BY_ISSUER_COMPARE_KEY_FLAG 0x0001
 #define CERT_CHAIN_FIND_BY_ISSUER_COMPLEX_CHAIN_FLAG 0x0002
@@ -1113,7 +714,6 @@ typedef struct _CERT_CHAIN_FIND_BY_ISSUER_PARA {
 #define CERT_CHAIN_FIND_BY_ISSUER_LOCAL_MACHINE_FLAG 0x0008
 #define CERT_CHAIN_FIND_BY_ISSUER_NO_KEY_FLAG 0x4000
 #define CERT_CHAIN_FIND_BY_ISSUER_CACHE_ONLY_FLAG 0x8000
-
 /* signature verification. */
 #define CRYPT_VERIFY_CERT_SIGN_SUBJECT_BLOB 1
 #define CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT 2
@@ -1123,215 +723,88 @@ typedef struct _CERT_CHAIN_FIND_BY_ISSUER_PARA {
 #define CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT 2
 #define CRYPT_VERIFY_CERT_SIGN_ISSUER_CHAIN 3
 #define CRYPT_VERIFY_CERT_SIGN_ISSUER_NULL 4
-
 /* pfx. */
 #define CRYPT_EXPORTABLE 0x00000001
 #define CRYPT_USER_PROTECTED 0x00000002
 #define CRYPT_MACHINE_KEYSET 0x00000020
 #define CRYPT_USER_KEYSET 0x00001000
 #define PKCS12_NO_PERSIST_KEY 0x00008000
-
 /* ------------------------------------------------------------------ functions */
-
-WINCRYPT32API BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPSTR pszString,
-                                               DWORD *pcchString);
-WINCRYPT32API BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPWSTR pszString,
-                                               DWORD *pcchString);
-WINCRYPT32API BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary,
-                                               DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
-WINCRYPT32API BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary,
-                                               DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
-
-WINCRYPT32API BOOL WINAPI CryptDecodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded,
-                                              DWORD cbEncoded, DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara,
-                                              void *pvStructInfo, DWORD *pcbStructInfo);
-WINCRYPT32API BOOL WINAPI CryptDecodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded,
-                                            DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo);
-WINCRYPT32API BOOL WINAPI CryptEncodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo,
-                                              DWORD dwFlags, PCRYPT_ENCODE_PARA pEncodePara, void *pvEncoded,
-                                              DWORD *pcbEncoded);
-WINCRYPT32API BOOL WINAPI CryptEncodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo,
-                                            BYTE *pbEncoded, DWORD *pcbEncoded);
-
-WINCRYPT32API PCCRYPT_OID_INFO WINAPI CryptFindOIDInfo(DWORD dwKeyType, void *pvKey, DWORD dwGroupId);
-WINCRYPT32API DWORD WINAPI CertOIDToAlgId(LPCSTR pszObjId);
-WINCRYPT32API LPCSTR WINAPI CertAlgIdToOID(DWORD dwAlgId);
-WINCRYPT32API LPVOID WINAPI CryptMemAlloc(ULONG cbSize);
-WINCRYPT32API LPVOID WINAPI CryptMemRealloc(LPVOID pv, ULONG cbSize);
-WINCRYPT32API void WINAPI CryptMemFree(LPVOID pv);
-
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertCreateCertificateContext(DWORD dwCertEncodingType, const BYTE *pbCertEncoded,
-                                                                 DWORD cbCertEncoded);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertCreateSelfSignCertificate(
-    ULONG_PTR hCryptProvOrNCryptKey, PCERT_NAME_BLOB pSubjectIssuerBlob, DWORD dwFlags, PCRYPT_KEY_PROV_INFO pKeyProvInfo,
-    PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const SYSTEMTIME *pStartTime, const SYSTEMTIME *pEndTime,
-    PCERT_EXTENSIONS pExtensions);
+WINCRYPT32API BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPSTR pszString, DWORD *pcchString);
+WINCRYPT32API BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary, DWORD cbBinary, DWORD dwFlags, LPWSTR pszString, DWORD *pcchString);
+WINCRYPT32API BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
+WINCRYPT32API BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString, DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary, DWORD *pdwSkip, DWORD *pdwFlags);
+WINCRYPT32API BOOL WINAPI CryptDecodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo);
+WINCRYPT32API BOOL WINAPI CryptDecodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo);
+WINCRYPT32API BOOL WINAPI CryptEncodeObjectEx(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags, PCRYPT_ENCODE_PARA pEncodePara, void *pvEncoded, DWORD *pcbEncoded);
+WINCRYPT32API BOOL WINAPI CryptEncodeObject(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, BYTE *pbEncoded, DWORD *pcbEncoded);
+WINCRYPT32API PCCRYPT_OID_INFO WINAPI CryptFindOIDInfo(DWORD dwKeyType, void *pvKey, DWORD dwGroupId); WINCRYPT32API DWORD WINAPI CertOIDToAlgId(LPCSTR pszObjId); WINCRYPT32API LPCSTR WINAPI CertAlgIdToOID(DWORD dwAlgId);
+WINCRYPT32API LPVOID WINAPI CryptMemAlloc(ULONG cbSize); WINCRYPT32API LPVOID WINAPI CryptMemRealloc(LPVOID pv, ULONG cbSize); WINCRYPT32API void WINAPI CryptMemFree(LPVOID pv);
+WINCRYPT32API PCCERT_CONTEXT WINAPI CertCreateCertificateContext(DWORD dwCertEncodingType, const BYTE *pbCertEncoded, DWORD cbCertEncoded); WINCRYPT32API PCCERT_CONTEXT WINAPI CertCreateSelfSignCertificate(
+ULONG_PTR hCryptProvOrNCryptKey, PCERT_NAME_BLOB pSubjectIssuerBlob, DWORD dwFlags, PCRYPT_KEY_PROV_INFO pKeyProvInfo, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const SYSTEMTIME *pStartTime, const SYSTEMTIME *pEndTime,
+PCERT_EXTENSIONS pExtensions);
 #define CERT_CREATE_SELFSIGN_NO_SIGN 1
 #define CERT_CREATE_SELFSIGN_NO_KEY_INFO 2
-WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfo(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec,
-                                                   DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo);
-WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfoEx(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec,
-                                                     DWORD dwCertEncodingType, LPSTR pszPublicKeyObjId, DWORD dwFlags,
-                                                     void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo);
-WINCRYPT32API BOOL WINAPI CryptSignCertificate(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec,
-                                               DWORD dwCertEncodingType, const BYTE *pbEncodedToBeSigned,
-                                               DWORD cbEncodedToBeSigned, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm,
-                                               const void *pvHashAuxInfo, BYTE *pbSignature, DWORD *pcbSignature);
-WINCRYPT32API BOOL WINAPI CryptSignAndEncodeCertificate(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec,
-                                                        DWORD dwCertEncodingType, LPCSTR lpszStructType,
-                                                        const void *pvStructInfo,
-                                                        PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm,
-                                                        const void *pvHashAuxInfo, BYTE *pbEncoded, DWORD *pcbEncoded);
-WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(PVOID key, DWORD encoding, LPSTR oid, DWORD flags,
-                                                                       void *aux, PCERT_PUBLIC_KEY_INFO info, DWORD *size);
-WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfo(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType,
-                                                  PCERT_PUBLIC_KEY_INFO pInfo, HCRYPTKEY *phKey);
-WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfoEx(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType,
-                                                    PCERT_PUBLIC_KEY_INFO pInfo, ALG_ID aiKeyAlg, DWORD dwFlags,
-                                                    void *pvAuxInfo, HCRYPTKEY *phKey);
-WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfoEx2(DWORD encoding, PCERT_PUBLIC_KEY_INFO info, DWORD flags, void *aux,
-                                                     PVOID *key);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertDuplicateCertificateContext(PCCERT_CONTEXT pCertContext);
-WINCRYPT32API BOOL WINAPI CertFreeCertificateContext(PCCERT_CONTEXT pCertContext);
-WINCRYPT32API BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext, DWORD dwPropId, void *pvData,
-                                                            DWORD *pcbData);
-WINCRYPT32API BOOL WINAPI CertSetCertificateContextProperty(PCCERT_CONTEXT pCertContext, DWORD dwPropId,
-                                                            DWORD dwFlags, const void *pvData);
-WINCRYPT32API DWORD WINAPI CertEnumCertificateContextProperties(PCCERT_CONTEXT pCertContext, DWORD dwPropId);
-WINCRYPT32API BOOL WINAPI CertCompareCertificate(DWORD dwCertEncodingType, PCERT_INFO pCertId1, PCERT_INFO pCertId2);
-WINCRYPT32API BOOL WINAPI CertCompareCertificateName(DWORD dwCertEncodingType, PCERT_NAME_BLOB pCertName1,
-                                                     PCERT_NAME_BLOB pCertName2);
-WINCRYPT32API BOOL WINAPI CertCompareIntegerBlob(PCRYPT_INTEGER_BLOB pInt1, PCRYPT_INTEGER_BLOB pInt2);
-WINCRYPT32API BOOL WINAPI CertComparePublicKeyInfo(DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pPublicKey1,
-                                                   PCERT_PUBLIC_KEY_INFO pPublicKey2);
-WINCRYPT32API PCERT_EXTENSION WINAPI CertFindExtension(LPCSTR pszObjId, DWORD cExtensions,
-                                                       CERT_EXTENSION rgExtensions[]);
-WINCRYPT32API PCERT_RDN_ATTR WINAPI CertFindRDNAttr(LPCSTR pszObjId, PCERT_NAME_INFO pName);
-WINCRYPT32API LONG WINAPI CertVerifyTimeValidity(LPFILETIME pTimeToVerify, PCERT_INFO pCertInfo);
-WINCRYPT32API DWORD WINAPI CertGetPublicKeyLength(DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pPublicKey);
-typedef struct _CRL_CONTEXT CRL_CONTEXT, *PCRL_CONTEXT;
-typedef const CRL_CONTEXT *PCCRL_CONTEXT;
-WINCRYPT32API BOOL WINAPI CertGetValidUsages(DWORD count, PCCERT_CONTEXT *certs, int *oid_count, LPSTR *oids,
-                                             DWORD *oids_size);
-WINCRYPT32API PCCRL_CONTEXT WINAPI CertEnumCRLsInStore(HCERTSTORE store, PCCRL_CONTEXT previous);
-WINCRYPT32API BOOL WINAPI CertFreeCRLContext(PCCRL_CONTEXT context);
-WINCRYPT32API BOOL WINAPI CertGetEnhancedKeyUsage(PCCERT_CONTEXT pCertContext, DWORD dwFlags,
-                                                  PCERT_ENHKEY_USAGE pUsage, DWORD *pcbUsage);
-WINCRYPT32API BOOL WINAPI CertGetIntendedKeyUsage(DWORD dwCertEncodingType, PCERT_INFO pCertInfo,
-                                                  BYTE *pbKeyUsage, DWORD cbKeyUsage);
-
-WINCRYPT32API DWORD WINAPI CertNameToStrA(DWORD dwCertEncodingType, PCERT_NAME_BLOB pName, DWORD dwStrType,
-                                          LPSTR psz, DWORD csz);
-WINCRYPT32API DWORD WINAPI CertNameToStrW(DWORD dwCertEncodingType, PCERT_NAME_BLOB pName, DWORD dwStrType,
-                                          LPWSTR psz, DWORD csz);
-WINCRYPT32API BOOL WINAPI CertStrToNameA(DWORD dwCertEncodingType, LPCSTR pszX500, DWORD dwStrType,
-                                         void *pvReserved, BYTE *pbEncoded, DWORD *pcbEncoded, LPCSTR *ppszError);
-WINCRYPT32API BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500, DWORD dwStrType,
-                                         void *pvReserved, BYTE *pbEncoded, DWORD *pcbEncoded, LPCWSTR *ppszError);
-WINCRYPT32API DWORD WINAPI CertGetNameStringA(PCCERT_CONTEXT pCertContext, DWORD dwType, DWORD dwFlags,
-                                              void *pvTypePara, LPSTR pszNameString, DWORD cchNameString);
-WINCRYPT32API DWORD WINAPI CertGetNameStringW(PCCERT_CONTEXT pCertContext, DWORD dwType, DWORD dwFlags,
-                                              void *pvTypePara, LPWSTR pszNameString, DWORD cchNameString);
-WINCRYPT32API BOOL WINAPI CertIsRDNAttrsInCertificateName(DWORD dwCertEncodingType, DWORD dwFlags,
-                                                           PCERT_NAME_BLOB pCertName, PCERT_RDN pRDN);
-WINCRYPT32API DWORD WINAPI CertRDNValueToStrA(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pValue, LPSTR psz, DWORD csz);
-WINCRYPT32API DWORD WINAPI CertRDNValueToStrW(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pValue, LPWSTR psz, DWORD csz);
-
-WINCRYPT32API HCERTSTORE WINAPI CertOpenStore(LPCSTR lpszStoreProvider, DWORD dwEncodingType,
-                                              HCRYPTPROV_LEGACY hCryptProv, DWORD dwFlags, const void *pvPara);
-WINCRYPT32API HCERTSTORE WINAPI CertOpenSystemStoreA(HCRYPTPROV_LEGACY hProv, LPCSTR szSubsystemProtocol);
-WINCRYPT32API HCERTSTORE WINAPI CertOpenSystemStoreW(HCRYPTPROV_LEGACY hProv, LPCWSTR szSubsystemProtocol);
-WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToSystemStoreA(LPCSTR szCertStoreName, const BYTE *pbCertEncoded,
-                                                                  DWORD cbCertEncoded);
-WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToSystemStoreW(LPCWSTR szCertStoreName, const BYTE *pbCertEncoded,
-                                                                  DWORD cbCertEncoded);
-WINCRYPT32API BOOL WINAPI CertRegisterSystemStore(const void *pvSystemStore, DWORD dwFlags,
-                                                  PCERT_SYSTEM_STORE_INFO pStoreInfo, void *pvReserved);
-WINCRYPT32API BOOL WINAPI CertUnregisterSystemStore(const void *pvSystemStore, DWORD dwFlags);
-WINCRYPT32API BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara, void *pvArg,
-                                              PFN_CERT_ENUM_SYSTEM_STORE pfnEnum);
-WINCRYPT32API BOOL WINAPI CertEnumPhysicalStore(const void *pvSystemStore, DWORD dwFlags, void *pvArg,
-                                                PFN_CERT_ENUM_PHYSICAL_STORE pfnEnum);
-WINCRYPT32API HCERTSTORE WINAPI CertDuplicateStore(HCERTSTORE hCertStore);
-WINCRYPT32API BOOL WINAPI CertCloseStore(HCERTSTORE hCertStore, DWORD dwFlags);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertEnumCertificatesInStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pPrevCertContext);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertFindCertificateInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType,
-                                                               DWORD dwFindFlags, DWORD dwFindType,
-                                                               const void *pvFindPara, PCCERT_CONTEXT pPrevCertContext);
-WINCRYPT32API BOOL WINAPI CertAddCertificateContextToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext,
-                                                           DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
-WINCRYPT32API BOOL WINAPI CertAddCertificateLinkToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext,
-                                                        DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
-WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType,
-                                                           const BYTE *pbCertEncoded, DWORD cbCertEncoded,
-                                                           DWORD dwAddDisposition, PCCERT_CONTEXT *ppCertContext);
-WINCRYPT32API BOOL WINAPI CertDeleteCertificateFromStore(PCCERT_CONTEXT pCertContext);
-WINCRYPT32API BOOL WINAPI CertAddStoreToCollection(HCERTSTORE hCollectionStore, HCERTSTORE hSiblingStore,
-                                                   DWORD dwUpdateFlags, DWORD dwPriority);
-WINCRYPT32API void WINAPI CertRemoveStoreFromCollection(HCERTSTORE hCollectionStore, HCERTSTORE hSiblingStore);
-WINCRYPT32API BOOL WINAPI CertControlStore(HCERTSTORE hCertStore, DWORD dwFlags, DWORD dwCtrlType,
-                                           void const *pvCtrlPara);
-WINCRYPT32API BOOL WINAPI CertGetStoreProperty(HCERTSTORE hCertStore, DWORD dwPropId, void *pvData, DWORD *pcbData);
-WINCRYPT32API BOOL WINAPI CertSetStoreProperty(HCERTSTORE hCertStore, DWORD dwPropId, DWORD dwFlags,
-                                               const void *pvData);
-WINCRYPT32API BOOL WINAPI CertSaveStore(HCERTSTORE hCertStore, DWORD dwEncodingType, DWORD dwSaveAs,
-                                        DWORD dwSaveTo, void *pvSaveToPara, DWORD dwFlags);
+WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfo(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo);
+WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfoEx(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, LPSTR pszPublicKeyObjId, DWORD dwFlags, void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo);
+WINCRYPT32API BOOL WINAPI CryptSignCertificate(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, const BYTE *pbEncodedToBeSigned, DWORD cbEncodedToBeSigned, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm,
+const void *pvHashAuxInfo, BYTE *pbSignature, DWORD *pcbSignature); WINCRYPT32API BOOL WINAPI CryptSignAndEncodeCertificate(ULONG_PTR hCryptProvOrNCryptKey, DWORD dwKeySpec, DWORD dwCertEncodingType, LPCSTR lpszStructType,
+const void *pvStructInfo, PCRYPT_ALGORITHM_IDENTIFIER pSignatureAlgorithm, const void *pvHashAuxInfo, BYTE *pbEncoded, DWORD *pcbEncoded);
+WINCRYPT32API BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(PVOID key, DWORD encoding, LPSTR oid, DWORD flags, void *aux, PCERT_PUBLIC_KEY_INFO info, DWORD *size);
+WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfo(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, HCRYPTKEY *phKey);
+WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfoEx(HCRYPTPROV hCryptProv, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, ALG_ID aiKeyAlg, DWORD dwFlags, void *pvAuxInfo, HCRYPTKEY *phKey);
+WINCRYPT32API BOOL WINAPI CryptImportPublicKeyInfoEx2(DWORD encoding, PCERT_PUBLIC_KEY_INFO info, DWORD flags, void *aux, PVOID *key); WINCRYPT32API PCCERT_CONTEXT WINAPI CertDuplicateCertificateContext(PCCERT_CONTEXT pCertContext);
+WINCRYPT32API BOOL WINAPI CertFreeCertificateContext(PCCERT_CONTEXT pCertContext); WINCRYPT32API BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext, DWORD dwPropId, void *pvData, DWORD *pcbData);
+WINCRYPT32API BOOL WINAPI CertSetCertificateContextProperty(PCCERT_CONTEXT pCertContext, DWORD dwPropId, DWORD dwFlags, const void *pvData);
+WINCRYPT32API DWORD WINAPI CertEnumCertificateContextProperties(PCCERT_CONTEXT pCertContext, DWORD dwPropId); WINCRYPT32API BOOL WINAPI CertCompareCertificate(DWORD dwCertEncodingType, PCERT_INFO pCertId1, PCERT_INFO pCertId2);
+WINCRYPT32API BOOL WINAPI CertCompareCertificateName(DWORD dwCertEncodingType, PCERT_NAME_BLOB pCertName1, PCERT_NAME_BLOB pCertName2); WINCRYPT32API BOOL WINAPI CertCompareIntegerBlob(PCRYPT_INTEGER_BLOB pInt1, PCRYPT_INTEGER_BLOB pInt2);
+WINCRYPT32API BOOL WINAPI CertComparePublicKeyInfo(DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pPublicKey1, PCERT_PUBLIC_KEY_INFO pPublicKey2); WINCRYPT32API PCERT_EXTENSION WINAPI CertFindExtension(LPCSTR pszObjId, DWORD cExtensions,
+CERT_EXTENSION rgExtensions[]); WINCRYPT32API PCERT_RDN_ATTR WINAPI CertFindRDNAttr(LPCSTR pszObjId, PCERT_NAME_INFO pName); WINCRYPT32API LONG WINAPI CertVerifyTimeValidity(LPFILETIME pTimeToVerify, PCERT_INFO pCertInfo);
+WINCRYPT32API DWORD WINAPI CertGetPublicKeyLength(DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pPublicKey); typedef struct _CRL_CONTEXT CRL_CONTEXT, *PCRL_CONTEXT; typedef const CRL_CONTEXT *PCCRL_CONTEXT;
+WINCRYPT32API BOOL WINAPI CertGetValidUsages(DWORD count, PCCERT_CONTEXT *certs, int *oid_count, LPSTR *oids, DWORD *oids_size); WINCRYPT32API PCCRL_CONTEXT WINAPI CertEnumCRLsInStore(HCERTSTORE store, PCCRL_CONTEXT previous);
+WINCRYPT32API BOOL WINAPI CertFreeCRLContext(PCCRL_CONTEXT context); WINCRYPT32API BOOL WINAPI CertGetEnhancedKeyUsage(PCCERT_CONTEXT pCertContext, DWORD dwFlags, PCERT_ENHKEY_USAGE pUsage, DWORD *pcbUsage);
+WINCRYPT32API BOOL WINAPI CertGetIntendedKeyUsage(DWORD dwCertEncodingType, PCERT_INFO pCertInfo, BYTE *pbKeyUsage, DWORD cbKeyUsage);
+WINCRYPT32API DWORD WINAPI CertNameToStrA(DWORD dwCertEncodingType, PCERT_NAME_BLOB pName, DWORD dwStrType, LPSTR psz, DWORD csz); WINCRYPT32API DWORD WINAPI CertNameToStrW(DWORD dwCertEncodingType, PCERT_NAME_BLOB pName, DWORD dwStrType,
+LPWSTR psz, DWORD csz); WINCRYPT32API BOOL WINAPI CertStrToNameA(DWORD dwCertEncodingType, LPCSTR pszX500, DWORD dwStrType, void *pvReserved, BYTE *pbEncoded, DWORD *pcbEncoded, LPCSTR *ppszError);
+WINCRYPT32API BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500, DWORD dwStrType, void *pvReserved, BYTE *pbEncoded, DWORD *pcbEncoded, LPCWSTR *ppszError);
+WINCRYPT32API DWORD WINAPI CertGetNameStringA(PCCERT_CONTEXT pCertContext, DWORD dwType, DWORD dwFlags, void *pvTypePara, LPSTR pszNameString, DWORD cchNameString);
+WINCRYPT32API DWORD WINAPI CertGetNameStringW(PCCERT_CONTEXT pCertContext, DWORD dwType, DWORD dwFlags, void *pvTypePara, LPWSTR pszNameString, DWORD cchNameString);
+WINCRYPT32API BOOL WINAPI CertIsRDNAttrsInCertificateName(DWORD dwCertEncodingType, DWORD dwFlags, PCERT_NAME_BLOB pCertName, PCERT_RDN pRDN);
+WINCRYPT32API DWORD WINAPI CertRDNValueToStrA(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pValue, LPSTR psz, DWORD csz); WINCRYPT32API DWORD WINAPI CertRDNValueToStrW(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pValue, LPWSTR psz, DWORD csz);
+WINCRYPT32API HCERTSTORE WINAPI CertOpenStore(LPCSTR lpszStoreProvider, DWORD dwEncodingType, HCRYPTPROV_LEGACY hCryptProv, DWORD dwFlags, const void *pvPara);
+WINCRYPT32API HCERTSTORE WINAPI CertOpenSystemStoreA(HCRYPTPROV_LEGACY hProv, LPCSTR szSubsystemProtocol); WINCRYPT32API HCERTSTORE WINAPI CertOpenSystemStoreW(HCRYPTPROV_LEGACY hProv, LPCWSTR szSubsystemProtocol);
+WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToSystemStoreA(LPCSTR szCertStoreName, const BYTE *pbCertEncoded, DWORD cbCertEncoded);
+WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToSystemStoreW(LPCWSTR szCertStoreName, const BYTE *pbCertEncoded, DWORD cbCertEncoded); WINCRYPT32API BOOL WINAPI CertRegisterSystemStore(const void *pvSystemStore, DWORD dwFlags,
+PCERT_SYSTEM_STORE_INFO pStoreInfo, void *pvReserved); WINCRYPT32API BOOL WINAPI CertUnregisterSystemStore(const void *pvSystemStore, DWORD dwFlags);
+WINCRYPT32API BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara, void *pvArg, PFN_CERT_ENUM_SYSTEM_STORE pfnEnum);
+WINCRYPT32API BOOL WINAPI CertEnumPhysicalStore(const void *pvSystemStore, DWORD dwFlags, void *pvArg, PFN_CERT_ENUM_PHYSICAL_STORE pfnEnum); WINCRYPT32API HCERTSTORE WINAPI CertDuplicateStore(HCERTSTORE hCertStore);
+WINCRYPT32API BOOL WINAPI CertCloseStore(HCERTSTORE hCertStore, DWORD dwFlags); WINCRYPT32API PCCERT_CONTEXT WINAPI CertEnumCertificatesInStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pPrevCertContext);
+WINCRYPT32API PCCERT_CONTEXT WINAPI CertFindCertificateInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, DWORD dwFindFlags, DWORD dwFindType, const void *pvFindPara, PCCERT_CONTEXT pPrevCertContext);
+WINCRYPT32API BOOL WINAPI CertAddCertificateContextToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext, DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
+WINCRYPT32API BOOL WINAPI CertAddCertificateLinkToStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pCertContext, DWORD dwAddDisposition, PCCERT_CONTEXT *ppStoreContext);
+WINCRYPT32API BOOL WINAPI CertAddEncodedCertificateToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, const BYTE *pbCertEncoded, DWORD cbCertEncoded, DWORD dwAddDisposition, PCCERT_CONTEXT *ppCertContext);
+WINCRYPT32API BOOL WINAPI CertDeleteCertificateFromStore(PCCERT_CONTEXT pCertContext); WINCRYPT32API BOOL WINAPI CertAddStoreToCollection(HCERTSTORE hCollectionStore, HCERTSTORE hSiblingStore, DWORD dwUpdateFlags, DWORD dwPriority);
+WINCRYPT32API void WINAPI CertRemoveStoreFromCollection(HCERTSTORE hCollectionStore, HCERTSTORE hSiblingStore); WINCRYPT32API BOOL WINAPI CertControlStore(HCERTSTORE hCertStore, DWORD dwFlags, DWORD dwCtrlType, void const *pvCtrlPara);
+WINCRYPT32API BOOL WINAPI CertGetStoreProperty(HCERTSTORE hCertStore, DWORD dwPropId, void *pvData, DWORD *pcbData); WINCRYPT32API BOOL WINAPI CertSetStoreProperty(HCERTSTORE hCertStore, DWORD dwPropId, DWORD dwFlags, const void *pvData);
+WINCRYPT32API BOOL WINAPI CertSaveStore(HCERTSTORE hCertStore, DWORD dwEncodingType, DWORD dwSaveAs, DWORD dwSaveTo, void *pvSaveToPara, DWORD dwFlags);
 #define CERT_STORE_SIGNATURE_FLAG 0x00000001
-WINCRYPT32API BOOL WINAPI CertVerifySubjectCertificateContext(PCCERT_CONTEXT subject, PCCERT_CONTEXT issuer, DWORD *flags);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertGetIssuerCertificateFromStore(HCERTSTORE hCertStore,
-                                                                      PCCERT_CONTEXT pSubjectContext,
-                                                                      PCCERT_CONTEXT pPrevIssuerContext,
-                                                                      DWORD *pdwFlags);
-WINCRYPT32API PCCERT_CONTEXT WINAPI CertGetSubjectCertificateFromStore(HCERTSTORE hCertStore,
-                                                                       DWORD dwCertEncodingType, PCERT_INFO pCertId);
-WINCRYPT32API BOOL WINAPI CertSerializeCertificateStoreElement(PCCERT_CONTEXT pCertContext, DWORD dwFlags,
-                                                               BYTE *pbElement, DWORD *pcbElement);
-WINCRYPT32API BOOL WINAPI CertAddSerializedElementToStore(HCERTSTORE hCertStore, const BYTE *pbElement,
-                                                          DWORD cbElement, DWORD dwAddDisposition, DWORD dwFlags,
-                                                          DWORD dwContextTypeFlags, DWORD *pdwContextType,
-                                                          const void **ppvContext);
-WINCRYPT32API HCERTSTORE WINAPI PFXImportCertStore(CRYPT_DATA_BLOB *pPFX, LPCWSTR szPassword, DWORD dwFlags);
-WINCRYPT32API BOOL WINAPI PFXIsPFXBlob(CRYPT_DATA_BLOB *pPFX);
-WINCRYPT32API BOOL WINAPI PFXVerifyPassword(CRYPT_DATA_BLOB *pPFX, LPCWSTR szPassword, DWORD dwFlags);
-
-WINCRYPT32API BOOL WINAPI CertCreateCertificateChainEngine(PCERT_CHAIN_ENGINE_CONFIG pConfig,
-                                                           HCERTCHAINENGINE *phChainEngine);
-WINCRYPT32API void WINAPI CertFreeCertificateChainEngine(HCERTCHAINENGINE hChainEngine);
-WINCRYPT32API BOOL WINAPI CertResyncCertificateChainEngine(HCERTCHAINENGINE hChainEngine);
-WINCRYPT32API BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine, PCCERT_CONTEXT pCertContext,
-                                                  LPFILETIME pTime, HCERTSTORE hAdditionalStore,
-                                                  PCERT_CHAIN_PARA pChainPara, DWORD dwFlags, LPVOID pvReserved,
-                                                  PCCERT_CHAIN_CONTEXT *ppChainContext);
-WINCRYPT32API void WINAPI CertFreeCertificateChain(PCCERT_CHAIN_CONTEXT pChainContext);
-WINCRYPT32API PCCERT_CHAIN_CONTEXT WINAPI CertDuplicateCertificateChain(PCCERT_CHAIN_CONTEXT pChainContext);
-WINCRYPT32API BOOL WINAPI CertVerifyCertificateChainPolicy(LPCSTR pszPolicyOID, PCCERT_CHAIN_CONTEXT pChainContext,
-                                                           PCERT_CHAIN_POLICY_PARA pPolicyPara,
-                                                           PCERT_CHAIN_POLICY_STATUS pPolicyStatus);
-WINCRYPT32API PCCERT_CHAIN_CONTEXT WINAPI CertFindChainInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType,
-                                                               DWORD dwFindFlags, DWORD dwFindType,
-                                                               const void *pvFindPara,
-                                                               PCCERT_CHAIN_CONTEXT pPrevChainContext);
-
-WINCRYPT32API BOOL WINAPI CryptVerifyCertificateSignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType,
-                                                          const BYTE *pbEncoded, DWORD cbEncoded,
-                                                          PCERT_PUBLIC_KEY_INFO pPublicKey);
-WINCRYPT32API BOOL WINAPI CryptVerifyCertificateSignatureEx(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType,
-                                                            DWORD dwSubjectType, void *pvSubject,
-                                                            DWORD dwIssuerType, void *pvIssuer, DWORD dwFlags,
-                                                            void *pvExtra);
-WINCRYPT32API BOOL WINAPI CryptHashCertificate(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags,
-                                               const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash,
-                                               DWORD *pcbComputedHash);
-WINCRYPT32API BOOL WINAPI CryptHashCertificate2(LPCWSTR pwszCNGHashAlgid, DWORD dwFlags, void *pvReserved,
-                                                const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash,
-                                                DWORD *pcbComputedHash);
-WINCRYPT32API BOOL WINAPI CryptHashPublicKeyInfo(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags,
-                                                 DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo,
-                                                 BYTE *pbComputedHash, DWORD *pcbComputedHash);
-WINCRYPT32API BOOL WINAPI CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType,
-                                              const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash,
-                                              DWORD *pcbComputedHash);
-
+WINCRYPT32API BOOL WINAPI CertVerifySubjectCertificateContext(PCCERT_CONTEXT subject, PCCERT_CONTEXT issuer, DWORD *flags); WINCRYPT32API PCCERT_CONTEXT WINAPI CertGetIssuerCertificateFromStore(HCERTSTORE hCertStore,
+PCCERT_CONTEXT pSubjectContext, PCCERT_CONTEXT pPrevIssuerContext, DWORD *pdwFlags); WINCRYPT32API PCCERT_CONTEXT WINAPI CertGetSubjectCertificateFromStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, PCERT_INFO pCertId);
+WINCRYPT32API BOOL WINAPI CertSerializeCertificateStoreElement(PCCERT_CONTEXT pCertContext, DWORD dwFlags, BYTE *pbElement, DWORD *pcbElement);
+WINCRYPT32API BOOL WINAPI CertAddSerializedElementToStore(HCERTSTORE hCertStore, const BYTE *pbElement, DWORD cbElement, DWORD dwAddDisposition, DWORD dwFlags, DWORD dwContextTypeFlags, DWORD *pdwContextType, const void **ppvContext);
+WINCRYPT32API HCERTSTORE WINAPI PFXImportCertStore(CRYPT_DATA_BLOB *pPFX, LPCWSTR szPassword, DWORD dwFlags); WINCRYPT32API BOOL WINAPI PFXIsPFXBlob(CRYPT_DATA_BLOB *pPFX);
+WINCRYPT32API BOOL WINAPI PFXVerifyPassword(CRYPT_DATA_BLOB *pPFX, LPCWSTR szPassword, DWORD dwFlags); WINCRYPT32API BOOL WINAPI CertCreateCertificateChainEngine(PCERT_CHAIN_ENGINE_CONFIG pConfig, HCERTCHAINENGINE *phChainEngine);
+WINCRYPT32API void WINAPI CertFreeCertificateChainEngine(HCERTCHAINENGINE hChainEngine); WINCRYPT32API BOOL WINAPI CertResyncCertificateChainEngine(HCERTCHAINENGINE hChainEngine);
+WINCRYPT32API BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine, PCCERT_CONTEXT pCertContext, LPFILETIME pTime, HCERTSTORE hAdditionalStore, PCERT_CHAIN_PARA pChainPara, DWORD dwFlags, LPVOID pvReserved,
+PCCERT_CHAIN_CONTEXT *ppChainContext); WINCRYPT32API void WINAPI CertFreeCertificateChain(PCCERT_CHAIN_CONTEXT pChainContext); WINCRYPT32API PCCERT_CHAIN_CONTEXT WINAPI CertDuplicateCertificateChain(PCCERT_CHAIN_CONTEXT pChainContext);
+WINCRYPT32API BOOL WINAPI CertVerifyCertificateChainPolicy(LPCSTR pszPolicyOID, PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara, PCERT_CHAIN_POLICY_STATUS pPolicyStatus);
+WINCRYPT32API PCCERT_CHAIN_CONTEXT WINAPI CertFindChainInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, DWORD dwFindFlags, DWORD dwFindType, const void *pvFindPara, PCCERT_CHAIN_CONTEXT pPrevChainContext);
+WINCRYPT32API BOOL WINAPI CryptVerifyCertificateSignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, const BYTE *pbEncoded, DWORD cbEncoded, PCERT_PUBLIC_KEY_INFO pPublicKey);
+WINCRYPT32API BOOL WINAPI CryptVerifyCertificateSignatureEx(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, DWORD dwSubjectType, void *pvSubject, DWORD dwIssuerType, void *pvIssuer, DWORD dwFlags, void *pvExtra);
+WINCRYPT32API BOOL WINAPI CryptHashCertificate(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+WINCRYPT32API BOOL WINAPI CryptHashCertificate2(LPCWSTR pwszCNGHashAlgid, DWORD dwFlags, void *pvReserved, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+WINCRYPT32API BOOL WINAPI CryptHashPublicKeyInfo(HCRYPTPROV_LEGACY hCryptProv, ALG_ID Algid, DWORD dwFlags, DWORD dwCertEncodingType, PCERT_PUBLIC_KEY_INFO pInfo, BYTE *pbComputedHash, DWORD *pcbComputedHash);
+WINCRYPT32API BOOL WINAPI CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType, const BYTE *pbEncoded, DWORD cbEncoded, BYTE *pbComputedHash, DWORD *pcbComputedHash);
 /* signed-message metadata. */
 #define CERT_QUERY_OBJECT_FILE 1
 #define CERT_QUERY_OBJECT_BLOB 2
@@ -1369,94 +842,28 @@ WINCRYPT32API BOOL WINAPI CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv, DWOR
 #define CMSG_ENCODED_SIGNER 28
 #define CMSG_ENCODED_MESSAGE 29
 #define CMSG_VERSION_PARAM 30
-
 #define PKCS_CONTENT_INFO ((LPCSTR)33)
 #define SPC_INDIRECT_DATA_CONTENT_STRUCT ((LPCSTR)2003)
-
-typedef struct _CRYPT_CONTENT_INFO {
-    LPSTR pszObjId;
-    CRYPT_DATA_BLOB Content;
-} CRYPT_CONTENT_INFO, *PCRYPT_CONTENT_INFO;
-
-typedef struct _SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE {
-    LPSTR pszObjId;
-    CRYPT_DATA_BLOB Value;
-} SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE;
-
-typedef struct _SPC_INDIRECT_DATA_CONTENT {
-    SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE Data;
-    CRYPT_ALGORITHM_IDENTIFIER DigestAlgorithm;
-    CRYPT_DATA_BLOB Digest;
-} SPC_INDIRECT_DATA_CONTENT, *PSPC_INDIRECT_DATA_CONTENT;
-
-typedef struct _CMSG_SIGNER_INFO {
-    DWORD dwVersion;
-    CERT_NAME_BLOB Issuer;
-    CRYPT_INTEGER_BLOB SerialNumber;
-    CRYPT_ALGORITHM_IDENTIFIER HashAlgorithm;
-    CRYPT_ALGORITHM_IDENTIFIER HashEncryptionAlgorithm;
-    CRYPT_DATA_BLOB EncryptedHash;
-    CRYPT_ATTRIBUTES AuthAttrs;
-    CRYPT_ATTRIBUTES UnauthAttrs;
-} CMSG_SIGNER_INFO, *PCMSG_SIGNER_INFO;
-
-WINCRYPT32API BOOL WINAPI CryptQueryObject(DWORD object_type, const void *object, DWORD content_flags,
-    DWORD format_flags, DWORD flags, DWORD *encoding, DWORD *content_type, DWORD *format_type,
-    HCERTSTORE *store, HCRYPTMSG *message, const void **context);
-WINCRYPT32API BOOL WINAPI CryptMsgGetParam(HCRYPTMSG message, DWORD type, DWORD index, void *data, DWORD *size);
-WINCRYPT32API BOOL WINAPI CryptMsgClose(HCRYPTMSG message);
-WINCRYPT32API BOOL WINAPI CryptMsgGetAndVerifySigner(HCRYPTMSG message, DWORD store_count, HCERTSTORE *stores, DWORD flags,
-                                                     PCCERT_CONTEXT *signer, DWORD *signer_index);
-
+typedef struct _CRYPT_CONTENT_INFO { LPSTR pszObjId; CRYPT_DATA_BLOB Content; } CRYPT_CONTENT_INFO, *PCRYPT_CONTENT_INFO; typedef struct _SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE { LPSTR pszObjId; CRYPT_DATA_BLOB Value;
+} SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE; typedef struct _SPC_INDIRECT_DATA_CONTENT { SPC_ATTRIBUTE_TYPE_AND_OPTIONAL_VALUE Data; CRYPT_ALGORITHM_IDENTIFIER DigestAlgorithm; CRYPT_DATA_BLOB Digest;
+} SPC_INDIRECT_DATA_CONTENT, *PSPC_INDIRECT_DATA_CONTENT; typedef struct _CMSG_SIGNER_INFO { DWORD dwVersion; CERT_NAME_BLOB Issuer; CRYPT_INTEGER_BLOB SerialNumber; CRYPT_ALGORITHM_IDENTIFIER HashAlgorithm;
+CRYPT_ALGORITHM_IDENTIFIER HashEncryptionAlgorithm; CRYPT_DATA_BLOB EncryptedHash; CRYPT_ATTRIBUTES AuthAttrs; CRYPT_ATTRIBUTES UnauthAttrs; } CMSG_SIGNER_INFO, *PCMSG_SIGNER_INFO;
+WINCRYPT32API BOOL WINAPI CryptQueryObject(DWORD object_type, const void *object, DWORD content_flags, DWORD format_flags, DWORD flags, DWORD *encoding, DWORD *content_type, DWORD *format_type,
+HCERTSTORE *store, HCRYPTMSG *message, const void **context); WINCRYPT32API BOOL WINAPI CryptMsgGetParam(HCRYPTMSG message, DWORD type, DWORD index, void *data, DWORD *size); WINCRYPT32API BOOL WINAPI CryptMsgClose(HCRYPTMSG message);
+WINCRYPT32API BOOL WINAPI CryptMsgGetAndVerifySigner(HCRYPTMSG message, DWORD store_count, HCERTSTORE *stores, DWORD flags, PCCERT_CONTEXT *signer, DWORD *signer_index);
 #define CMSG_DETACHED_FLAG 0x00000004
-
-typedef PCCERT_CONTEXT(WINAPI *PFN_CRYPT_GET_SIGNER_CERTIFICATE)(void *arg, DWORD encoding, CERT_INFO *signer_id,
-                                                                  HCERTSTORE message_store);
-
-typedef struct _CRYPT_VERIFY_MESSAGE_PARA {
-    DWORD cbSize;
-    DWORD dwMsgAndCertEncodingType;
-    HCRYPTPROV_LEGACY hCryptProv;
-    PFN_CRYPT_GET_SIGNER_CERTIFICATE pfnGetSignerCertificate;
-    void *pvGetArg;
-} CRYPT_VERIFY_MESSAGE_PARA, *PCRYPT_VERIFY_MESSAGE_PARA;
-
-typedef struct _CRYPT_SIGN_MESSAGE_PARA {
-    DWORD cbSize;
-    DWORD dwMsgEncodingType;
-    PCCERT_CONTEXT pSigningCert;
-    CRYPT_ALGORITHM_IDENTIFIER HashAlgorithm;
-    void *pvHashAuxInfo;
-    DWORD cMsgCert;
-    PCCERT_CONTEXT *rgpMsgCert;
-    DWORD cMsgCrl;
-    const void **rgpMsgCrl;
-    DWORD cAuthAttr;
-    CRYPT_ATTRIBUTE *rgAuthAttr;
-    DWORD cUnauthAttr;
-    CRYPT_ATTRIBUTE *rgUnauthAttr;
-    DWORD dwFlags;
-    DWORD dwInnerContentType;
-} CRYPT_SIGN_MESSAGE_PARA, *PCRYPT_SIGN_MESSAGE_PARA;
-
+typedef PCCERT_CONTEXT(WINAPI *PFN_CRYPT_GET_SIGNER_CERTIFICATE)(void *arg, DWORD encoding, CERT_INFO *signer_id, HCERTSTORE message_store); typedef struct _CRYPT_VERIFY_MESSAGE_PARA { DWORD cbSize; DWORD dwMsgAndCertEncodingType;
+HCRYPTPROV_LEGACY hCryptProv; PFN_CRYPT_GET_SIGNER_CERTIFICATE pfnGetSignerCertificate; void *pvGetArg; } CRYPT_VERIFY_MESSAGE_PARA, *PCRYPT_VERIFY_MESSAGE_PARA; typedef struct _CRYPT_SIGN_MESSAGE_PARA { DWORD cbSize;
+DWORD dwMsgEncodingType; PCCERT_CONTEXT pSigningCert; CRYPT_ALGORITHM_IDENTIFIER HashAlgorithm; void *pvHashAuxInfo; DWORD cMsgCert; PCCERT_CONTEXT *rgpMsgCert; DWORD cMsgCrl; const void **rgpMsgCrl; DWORD cAuthAttr;
+CRYPT_ATTRIBUTE *rgAuthAttr; DWORD cUnauthAttr; CRYPT_ATTRIBUTE *rgUnauthAttr; DWORD dwFlags; DWORD dwInnerContentType; } CRYPT_SIGN_MESSAGE_PARA, *PCRYPT_SIGN_MESSAGE_PARA;
 #define CRYPT_MESSAGE_BARE_CONTENT_OUT_FLAG 0x00000001
 #define CRYPT_MESSAGE_ENCAPSULATED_CONTENT_OUT_FLAG 0x00000002
 #define CRYPT_MESSAGE_SILENT_KEYSET_FLAG 0x00000040
-
-WINCRYPT32API HCRYPTMSG WINAPI CryptMsgOpenToDecode(DWORD encoding, DWORD flags, DWORD type, HCRYPTPROV_LEGACY provider,
-                                                    CERT_INFO *recipient, void *stream);
-WINCRYPT32API BOOL WINAPI CryptMsgUpdate(HCRYPTMSG message, const BYTE *data, DWORD size, BOOL final);
-WINCRYPT32API HCERTSTORE WINAPI CryptGetMessageCertificates(DWORD encoding, HCRYPTPROV_LEGACY provider, DWORD flags,
-                                                            const BYTE *signed_blob, DWORD size);
-WINCRYPT32API BOOL WINAPI CryptVerifyMessageSignature(CRYPT_VERIFY_MESSAGE_PARA *para, DWORD signer_index,
-                                                      const BYTE *blob, DWORD blob_size, BYTE *decoded,
-                                                      DWORD *decoded_size, PCCERT_CONTEXT *signer);
-WINCRYPT32API BOOL WINAPI CryptVerifyDetachedMessageSignature(CRYPT_VERIFY_MESSAGE_PARA *para, DWORD signer_index,
-                                                              const BYTE *signature, DWORD signature_size, DWORD count,
-                                                              const BYTE *blobs[], DWORD sizes[], PCCERT_CONTEXT *signer);
-WINCRYPT32API BOOL WINAPI CryptSignMessage(CRYPT_SIGN_MESSAGE_PARA *para, BOOL detached, DWORD count,
-                                           const BYTE *blobs[], DWORD sizes[], BYTE *signed_blob, DWORD *signed_size);
-
+WINCRYPT32API HCRYPTMSG WINAPI CryptMsgOpenToDecode(DWORD encoding, DWORD flags, DWORD type, HCRYPTPROV_LEGACY provider, CERT_INFO *recipient, void *stream);
+WINCRYPT32API BOOL WINAPI CryptMsgUpdate(HCRYPTMSG message, const BYTE *data, DWORD size, BOOL final); WINCRYPT32API HCERTSTORE WINAPI CryptGetMessageCertificates(DWORD encoding, HCRYPTPROV_LEGACY provider, DWORD flags,
+const BYTE *signed_blob, DWORD size); WINCRYPT32API BOOL WINAPI CryptVerifyMessageSignature(CRYPT_VERIFY_MESSAGE_PARA *para, DWORD signer_index, const BYTE *blob, DWORD blob_size, BYTE *decoded, DWORD *decoded_size, PCCERT_CONTEXT *signer);
+WINCRYPT32API BOOL WINAPI CryptVerifyDetachedMessageSignature(CRYPT_VERIFY_MESSAGE_PARA *para, DWORD signer_index, const BYTE *signature, DWORD signature_size, DWORD count, const BYTE *blobs[], DWORD sizes[], PCCERT_CONTEXT *signer);
+WINCRYPT32API BOOL WINAPI CryptSignMessage(CRYPT_SIGN_MESSAGE_PARA *para, BOOL detached, DWORD count, const BYTE *blobs[], DWORD sizes[], BYTE *signed_blob, DWORD *signed_size);
 /* CryptAcquireCertificatePrivateKey. */
 #define CRYPT_ACQUIRE_CACHE_FLAG 0x00000001
 #define CRYPT_ACQUIRE_USE_PROV_INFO_FLAG 0x00000002
@@ -1468,17 +875,11 @@ WINCRYPT32API BOOL WINAPI CryptSignMessage(CRYPT_SIGN_MESSAGE_PARA *para, BOOL d
 #define CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG 0x00010000
 #define CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG 0x00020000
 #define CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG 0x00040000
-
-WINCRYPT32API BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert, DWORD dwFlags, void *pvParameters,
-                                                            HCRYPTPROV_OR_NCRYPT_KEY_HANDLE *phCryptProvOrNCryptKey,
-                                                            DWORD *pdwKeySpec, BOOL *pfCallerFreeProvOrNCryptKey);
-
+WINCRYPT32API BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert, DWORD dwFlags, void *pvParameters, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE *phCryptProvOrNCryptKey, DWORD *pdwKeySpec, BOOL *pfCallerFreeProvOrNCryptKey);
 /* ------------------------------------------------------------------ revocation lists */
-
 #define CRYPT_E_NO_REVOCATION_DLL ((HRESULT)0x80092011L)
 #define CRYPT_E_NOT_IN_REVOCATION_DATABASE ((HRESULT)0x80092014L)
 #define CRYPT_E_SELF_SIGNED ((HRESULT)0x80092007L)
-
 #define X509_ISSUING_DIST_POINT ((LPCSTR)54)
 #define szOID_AUTHORITY_INFO_ACCESS "1.3.6.1.5.5.7.1.1"
 #define szOID_CRL_DIST_POINTS "2.5.29.31"
@@ -1489,7 +890,6 @@ WINCRYPT32API BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert
 #define szOID_CRL_NEXT_PUBLISH "1.3.6.1.4.1.311.21.4"
 #define szOID_PKIX_OCSP "1.3.6.1.5.5.7.48.1"
 #define szOID_PKIX_CA_ISSUERS "1.3.6.1.5.5.7.48.2"
-
 #define CRL_REASON_UNSPECIFIED 0
 #define CRL_REASON_KEY_COMPROMISE 1
 #define CRL_REASON_CA_COMPROMISE 2
@@ -1498,48 +898,15 @@ WINCRYPT32API BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert
 #define CRL_REASON_CESSATION_OF_OPERATION 5
 #define CRL_REASON_CERTIFICATE_HOLD 6
 #define CRL_REASON_REMOVE_FROM_CRL 8
-
 #define CRL_V1 0
 #define CRL_V2 1
-
-typedef struct _CRL_ENTRY {
-    CRYPT_INTEGER_BLOB SerialNumber;
-    FILETIME RevocationDate;
-    DWORD cExtension;
-    PCERT_EXTENSION rgExtension;
-} CRL_ENTRY, *PCRL_ENTRY;
-
-typedef struct _CRL_INFO {
-    DWORD dwVersion;
-    CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm;
-    CERT_NAME_BLOB Issuer;
-    FILETIME ThisUpdate;
-    FILETIME NextUpdate;
-    DWORD cCRLEntry;
-    PCRL_ENTRY rgCRLEntry;
-    DWORD cExtension;
-    PCERT_EXTENSION rgExtension;
-} CRL_INFO, *PCRL_INFO;
-
-struct _CRL_CONTEXT {
-    DWORD dwCertEncodingType;
-    BYTE *pbCrlEncoded;
-    DWORD cbCrlEncoded;
-    PCRL_INFO pCrlInfo;
-    HCERTSTORE hCertStore;
-};
-
+typedef struct _CRL_ENTRY { CRYPT_INTEGER_BLOB SerialNumber; FILETIME RevocationDate; DWORD cExtension; PCERT_EXTENSION rgExtension; } CRL_ENTRY, *PCRL_ENTRY; typedef struct _CRL_INFO { DWORD dwVersion;
+CRYPT_ALGORITHM_IDENTIFIER SignatureAlgorithm; CERT_NAME_BLOB Issuer; FILETIME ThisUpdate; FILETIME NextUpdate; DWORD cCRLEntry; PCRL_ENTRY rgCRLEntry; DWORD cExtension; PCERT_EXTENSION rgExtension; } CRL_INFO, *PCRL_INFO;
+struct _CRL_CONTEXT { DWORD dwCertEncodingType; BYTE *pbCrlEncoded; DWORD cbCrlEncoded; PCRL_INFO pCrlInfo; HCERTSTORE hCertStore; };
 #define CRL_DIST_POINT_NO_NAME 0
 #define CRL_DIST_POINT_FULL_NAME 1
 #define CRL_DIST_POINT_ISSUER_RDN_NAME 2
-
-typedef struct _CRL_DIST_POINT_NAME {
-    DWORD dwDistPointNameChoice;
-    union {
-        CERT_ALT_NAME_INFO FullName;
-    };
-} CRL_DIST_POINT_NAME, *PCRL_DIST_POINT_NAME;
-
+typedef struct _CRL_DIST_POINT_NAME { DWORD dwDistPointNameChoice; union { CERT_ALT_NAME_INFO FullName; }; } CRL_DIST_POINT_NAME, *PCRL_DIST_POINT_NAME;
 #define CRL_REASON_UNUSED_FLAG 0x80
 #define CRL_REASON_KEY_COMPROMISE_FLAG 0x40
 #define CRL_REASON_CA_COMPROMISE_FLAG 0x20
@@ -1547,36 +914,10 @@ typedef struct _CRL_DIST_POINT_NAME {
 #define CRL_REASON_SUPERSEDED_FLAG 0x08
 #define CRL_REASON_CESSATION_OF_OPERATION_FLAG 0x04
 #define CRL_REASON_CERTIFICATE_HOLD_FLAG 0x02
-
-typedef struct _CRL_DIST_POINT {
-    CRL_DIST_POINT_NAME DistPointName;
-    CRYPT_BIT_BLOB ReasonFlags;
-    CERT_ALT_NAME_INFO CRLIssuer;
-} CRL_DIST_POINT, *PCRL_DIST_POINT;
-
-typedef struct _CRL_DIST_POINTS_INFO {
-    DWORD cDistPoint;
-    PCRL_DIST_POINT rgDistPoint;
-} CRL_DIST_POINTS_INFO, *PCRL_DIST_POINTS_INFO;
-
-typedef struct _CRL_ISSUING_DIST_POINT {
-    CRL_DIST_POINT_NAME DistPointName;
-    BOOL fOnlyContainsUserCerts;
-    BOOL fOnlyContainsCACerts;
-    CRYPT_BIT_BLOB OnlySomeReasonFlags;
-    BOOL fIndirectCRL;
-} CRL_ISSUING_DIST_POINT, *PCRL_ISSUING_DIST_POINT;
-
-typedef struct _CERT_ACCESS_DESCRIPTION {
-    LPSTR pszAccessMethod;
-    CERT_ALT_NAME_ENTRY AccessLocation;
-} CERT_ACCESS_DESCRIPTION, *PCERT_ACCESS_DESCRIPTION;
-
-typedef struct _CERT_AUTHORITY_INFO_ACCESS {
-    DWORD cAccDescr;
-    PCERT_ACCESS_DESCRIPTION rgAccDescr;
-} CERT_AUTHORITY_INFO_ACCESS, *PCERT_AUTHORITY_INFO_ACCESS;
-
+typedef struct _CRL_DIST_POINT { CRL_DIST_POINT_NAME DistPointName; CRYPT_BIT_BLOB ReasonFlags; CERT_ALT_NAME_INFO CRLIssuer; } CRL_DIST_POINT, *PCRL_DIST_POINT; typedef struct _CRL_DIST_POINTS_INFO { DWORD cDistPoint;
+PCRL_DIST_POINT rgDistPoint; } CRL_DIST_POINTS_INFO, *PCRL_DIST_POINTS_INFO; typedef struct _CRL_ISSUING_DIST_POINT { CRL_DIST_POINT_NAME DistPointName; BOOL fOnlyContainsUserCerts; BOOL fOnlyContainsCACerts;
+CRYPT_BIT_BLOB OnlySomeReasonFlags; BOOL fIndirectCRL; } CRL_ISSUING_DIST_POINT, *PCRL_ISSUING_DIST_POINT; typedef struct _CERT_ACCESS_DESCRIPTION { LPSTR pszAccessMethod; CERT_ALT_NAME_ENTRY AccessLocation;
+} CERT_ACCESS_DESCRIPTION, *PCERT_ACCESS_DESCRIPTION; typedef struct _CERT_AUTHORITY_INFO_ACCESS { DWORD cAccDescr; PCERT_ACCESS_DESCRIPTION rgAccDescr; } CERT_AUTHORITY_INFO_ACCESS, *PCERT_AUTHORITY_INFO_ACCESS;
 #define CRL_FIND_ANY 0
 #define CRL_FIND_ISSUED_BY 1
 #define CRL_FIND_EXISTING 2
@@ -1586,109 +927,38 @@ typedef struct _CERT_AUTHORITY_INFO_ACCESS {
 #define CRL_FIND_ISSUED_BY_DELTA_FLAG 0x4
 #define CRL_FIND_ISSUED_BY_BASE_FLAG 0x8
 #define CRL_FIND_ISSUED_FOR_SET_STRONG_PROPERTIES_FLAG 0x10
-
-typedef struct _CRL_FIND_ISSUED_FOR_PARA {
-    PCCERT_CONTEXT pSubjectCert;
-    PCCERT_CONTEXT pIssuerCert;
-} CRL_FIND_ISSUED_FOR_PARA, *PCRL_FIND_ISSUED_FOR_PARA;
-
+typedef struct _CRL_FIND_ISSUED_FOR_PARA { PCCERT_CONTEXT pSubjectCert; PCCERT_CONTEXT pIssuerCert; } CRL_FIND_ISSUED_FOR_PARA, *PCRL_FIND_ISSUED_FOR_PARA;
 #define CERT_STORE_ALL_CONTEXT_FLAG (~0U)
 #define CERT_STORE_CERTIFICATE_CONTEXT_FLAG (1 << CERT_STORE_CERTIFICATE_CONTEXT)
 #define CERT_STORE_CRL_CONTEXT_FLAG (1 << CERT_STORE_CRL_CONTEXT)
 #define CERT_STORE_CTL_CONTEXT_FLAG (1 << CERT_STORE_CTL_CONTEXT)
-
-WINCRYPT32API PCCRL_CONTEXT WINAPI CertCreateCRLContext(DWORD dwCertEncodingType, const BYTE *pbCrlEncoded,
-                                                        DWORD cbCrlEncoded);
-WINCRYPT32API PCCRL_CONTEXT WINAPI CertDuplicateCRLContext(PCCRL_CONTEXT pCrlContext);
-WINCRYPT32API BOOL WINAPI CertAddCRLContextToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext,
-                                                   DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
-WINCRYPT32API BOOL WINAPI CertAddCRLLinkToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext,
-                                                DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
-WINCRYPT32API PCCRL_CONTEXT WINAPI CertGetCRLFromStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pIssuerContext,
-                                                       PCCRL_CONTEXT pPrevCrlContext, DWORD *pdwFlags);
-WINCRYPT32API BOOL WINAPI CertAddEncodedCRLToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType,
-                                                   const BYTE *pbCrlEncoded, DWORD cbCrlEncoded,
-                                                   DWORD dwAddDisposition, PCCRL_CONTEXT *ppCrlContext);
-WINCRYPT32API BOOL WINAPI CertDeleteCRLFromStore(PCCRL_CONTEXT pCrlContext);
-WINCRYPT32API PCCRL_CONTEXT WINAPI CertFindCRLInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType,
-                                                      DWORD dwFindFlags, DWORD dwFindType, const void *pvFindPara,
-                                                      PCCRL_CONTEXT pPrevCrlContext);
-WINCRYPT32API BOOL WINAPI CertGetCRLContextProperty(PCCRL_CONTEXT pCrlContext, DWORD dwPropId, void *pvData,
-                                                    DWORD *pcbData);
-WINCRYPT32API BOOL WINAPI CertSetCRLContextProperty(PCCRL_CONTEXT pCrlContext, DWORD dwPropId, DWORD dwFlags,
-                                                    const void *pvData);
-WINCRYPT32API DWORD WINAPI CertEnumCRLContextProperties(PCCRL_CONTEXT pCrlContext, DWORD dwPropId);
-WINCRYPT32API BOOL WINAPI CertFindCertificateInCRL(PCCERT_CONTEXT pCert, PCCRL_CONTEXT pCrlContext, DWORD dwFlags,
-                                                   void *pvReserved, PCRL_ENTRY *ppCrlEntry);
-WINCRYPT32API BOOL WINAPI CertIsValidCRLForCertificate(PCCERT_CONTEXT pCert, PCCRL_CONTEXT pCrl, DWORD dwFlags,
-                                                       void *pvReserved);
-WINCRYPT32API BOOL WINAPI CertVerifyCRLRevocation(DWORD dwCertEncodingType, PCERT_INFO pCertId, DWORD cCrlInfo,
-                                                  PCRL_INFO rgpCrlInfo[]);
-WINCRYPT32API LONG WINAPI CertVerifyCRLTimeValidity(LPFILETIME pTimeToVerify, PCRL_INFO pCrlInfo);
-WINCRYPT32API BOOL WINAPI CertSerializeCRLStoreElement(PCCRL_CONTEXT pCrlContext, DWORD dwFlags, BYTE *pbElement,
-                                                       DWORD *pcbElement);
-
+WINCRYPT32API PCCRL_CONTEXT WINAPI CertCreateCRLContext(DWORD dwCertEncodingType, const BYTE *pbCrlEncoded, DWORD cbCrlEncoded); WINCRYPT32API PCCRL_CONTEXT WINAPI CertDuplicateCRLContext(PCCRL_CONTEXT pCrlContext);
+WINCRYPT32API BOOL WINAPI CertAddCRLContextToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext, DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
+WINCRYPT32API BOOL WINAPI CertAddCRLLinkToStore(HCERTSTORE hCertStore, PCCRL_CONTEXT pCrlContext, DWORD dwAddDisposition, PCCRL_CONTEXT *ppStoreContext);
+WINCRYPT32API PCCRL_CONTEXT WINAPI CertGetCRLFromStore(HCERTSTORE hCertStore, PCCERT_CONTEXT pIssuerContext, PCCRL_CONTEXT pPrevCrlContext, DWORD *pdwFlags);
+WINCRYPT32API BOOL WINAPI CertAddEncodedCRLToStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, const BYTE *pbCrlEncoded, DWORD cbCrlEncoded, DWORD dwAddDisposition, PCCRL_CONTEXT *ppCrlContext);
+WINCRYPT32API BOOL WINAPI CertDeleteCRLFromStore(PCCRL_CONTEXT pCrlContext); WINCRYPT32API PCCRL_CONTEXT WINAPI CertFindCRLInStore(HCERTSTORE hCertStore, DWORD dwCertEncodingType, DWORD dwFindFlags, DWORD dwFindType, const void *pvFindPara,
+PCCRL_CONTEXT pPrevCrlContext); WINCRYPT32API BOOL WINAPI CertGetCRLContextProperty(PCCRL_CONTEXT pCrlContext, DWORD dwPropId, void *pvData, DWORD *pcbData);
+WINCRYPT32API BOOL WINAPI CertSetCRLContextProperty(PCCRL_CONTEXT pCrlContext, DWORD dwPropId, DWORD dwFlags, const void *pvData); WINCRYPT32API DWORD WINAPI CertEnumCRLContextProperties(PCCRL_CONTEXT pCrlContext, DWORD dwPropId);
+WINCRYPT32API BOOL WINAPI CertFindCertificateInCRL(PCCERT_CONTEXT pCert, PCCRL_CONTEXT pCrlContext, DWORD dwFlags, void *pvReserved, PCRL_ENTRY *ppCrlEntry);
+WINCRYPT32API BOOL WINAPI CertIsValidCRLForCertificate(PCCERT_CONTEXT pCert, PCCRL_CONTEXT pCrl, DWORD dwFlags, void *pvReserved);
+WINCRYPT32API BOOL WINAPI CertVerifyCRLRevocation(DWORD dwCertEncodingType, PCERT_INFO pCertId, DWORD cCrlInfo, PCRL_INFO rgpCrlInfo[]); WINCRYPT32API LONG WINAPI CertVerifyCRLTimeValidity(LPFILETIME pTimeToVerify, PCRL_INFO pCrlInfo);
+WINCRYPT32API BOOL WINAPI CertSerializeCRLStoreElement(PCCRL_CONTEXT pCrlContext, DWORD dwFlags, BYTE *pbElement, DWORD *pcbElement);
 /* ------------------------------------------------------------------ revocation checking */
-
 #define CERT_CONTEXT_REVOCATION_TYPE 1
 #define CERT_VERIFY_REV_CHAIN_FLAG 0x00000001
 #define CERT_VERIFY_CACHE_ONLY_BASED_REVOCATION 0x00000002
 #define CERT_VERIFY_REV_ACCUMULATIVE_TIMEOUT_FLAG 0x00000004
 #define CERT_VERIFY_REV_SERVER_OCSP_FLAG 0x00000008
 #define CERT_VERIFY_REV_NO_OCSP_FAILOVER_TO_CRL_FLAG 0x00000010
-
-typedef struct _CERT_REVOCATION_CRL_INFO {
-    DWORD cbSize;
-    PCCRL_CONTEXT pBaseCrlContext;
-    PCCRL_CONTEXT pDeltaCrlContext;
-    PCRL_ENTRY pCrlEntry;
-    BOOL fDeltaCrlEntry;
-} CERT_REVOCATION_CRL_INFO, *PCERT_REVOCATION_CRL_INFO;
-
-typedef struct _CERT_REVOCATION_PARA {
-    DWORD cbSize;
-    PCCERT_CONTEXT pIssuerCert;
-    DWORD cCertStore;
-    HCERTSTORE *rgCertStore;
-    HCERTSTORE hCrlStore;
-    LPFILETIME pftTimeToUse;
-    DWORD dwUrlRetrievalTimeout;
-    BOOL fCheckFreshnessTime;
-    DWORD dwFreshnessTime;
-    LPFILETIME pftCurrentTime;
-    PCERT_REVOCATION_CRL_INFO pCrlInfo;
-    LPFILETIME pftCacheResync;
-    void *pChainPara;
-} CERT_REVOCATION_PARA, *PCERT_REVOCATION_PARA;
-
-typedef struct _CERT_REVOCATION_STATUS {
-    DWORD cbSize;
-    DWORD dwIndex;
-    DWORD dwError;
-    DWORD dwReason;
-    BOOL fHasFreshnessTime;
-    DWORD dwFreshnessTime;
-} CERT_REVOCATION_STATUS, *PCERT_REVOCATION_STATUS;
-
-struct _CERT_REVOCATION_INFO {
-    DWORD cbSize;
-    DWORD dwRevocationResult;
-    LPCSTR pszRevocationOid;
-    LPVOID pvOidSpecificInfo;
-    BOOL fHasFreshnessTime;
-    DWORD dwFreshnessTime;
-    PCERT_REVOCATION_CRL_INFO pCrlInfo;
-};
-
-WINCRYPT32API BOOL WINAPI CertVerifyRevocation(DWORD dwEncodingType, DWORD dwRevType, DWORD cContext,
-                                               PVOID rgpvContext[], DWORD dwFlags, PCERT_REVOCATION_PARA pRevPara,
-                                               PCERT_REVOCATION_STATUS pRevStatus);
-
+typedef struct _CERT_REVOCATION_CRL_INFO { DWORD cbSize; PCCRL_CONTEXT pBaseCrlContext; PCCRL_CONTEXT pDeltaCrlContext; PCRL_ENTRY pCrlEntry; BOOL fDeltaCrlEntry; } CERT_REVOCATION_CRL_INFO, *PCERT_REVOCATION_CRL_INFO;
+typedef struct _CERT_REVOCATION_PARA { DWORD cbSize; PCCERT_CONTEXT pIssuerCert; DWORD cCertStore; HCERTSTORE *rgCertStore; HCERTSTORE hCrlStore; LPFILETIME pftTimeToUse; DWORD dwUrlRetrievalTimeout; BOOL fCheckFreshnessTime;
+DWORD dwFreshnessTime; LPFILETIME pftCurrentTime; PCERT_REVOCATION_CRL_INFO pCrlInfo; LPFILETIME pftCacheResync; void *pChainPara; } CERT_REVOCATION_PARA, *PCERT_REVOCATION_PARA; typedef struct _CERT_REVOCATION_STATUS { DWORD cbSize;
+DWORD dwIndex; DWORD dwError; DWORD dwReason; BOOL fHasFreshnessTime; DWORD dwFreshnessTime; } CERT_REVOCATION_STATUS, *PCERT_REVOCATION_STATUS; struct _CERT_REVOCATION_INFO { DWORD cbSize; DWORD dwRevocationResult; LPCSTR pszRevocationOid;
+LPVOID pvOidSpecificInfo; BOOL fHasFreshnessTime; DWORD dwFreshnessTime; PCERT_REVOCATION_CRL_INFO pCrlInfo; }; WINCRYPT32API BOOL WINAPI CertVerifyRevocation(DWORD dwEncodingType, DWORD dwRevType, DWORD cContext,
+PVOID rgpvContext[], DWORD dwFlags, PCERT_REVOCATION_PARA pRevPara, PCERT_REVOCATION_STATUS pRevStatus);
 /* ------------------------------------------------------------------ object identifier functions */
-
-typedef void *HCRYPTOIDFUNCSET;
-typedef void *HCRYPTOIDFUNCADDR;
-
+typedef void *HCRYPTOIDFUNCSET; typedef void *HCRYPTOIDFUNCADDR;
 #define CRYPT_OID_ENCODE_OBJECT_FUNC "CryptDllEncodeObject"
 #define CRYPT_OID_DECODE_OBJECT_FUNC "CryptDllDecodeObject"
 #define CRYPT_OID_ENCODE_OBJECT_EX_FUNC "CryptDllEncodeObjectEx"
@@ -1701,48 +971,27 @@ typedef void *HCRYPTOIDFUNCADDR;
 #define CRYPT_GET_INSTALLED_OID_FUNC_FLAG 0x1
 #define CRYPT_REGISTER_FIRST_INDEX 0
 #define CRYPT_REGISTER_LAST_INDEX 0xFFFFFFFF
-
-typedef struct _CRYPT_OID_FUNC_ENTRY {
-    LPCSTR pszOID;
-    void *pvFuncAddr;
-} CRYPT_OID_FUNC_ENTRY, *PCRYPT_OID_FUNC_ENTRY;
-
-WINCRYPT32API HCRYPTOIDFUNCSET WINAPI CryptInitOIDFunctionSet(LPCSTR pszFuncName, DWORD dwFlags);
-WINCRYPT32API BOOL WINAPI CryptInstallOIDFunctionAddress(HMODULE hModule, DWORD dwEncodingType, LPCSTR pszFuncName,
-                                                         DWORD cFuncEntry, const CRYPT_OID_FUNC_ENTRY rgFuncEntry[],
-                                                         DWORD dwFlags);
-WINCRYPT32API BOOL WINAPI CryptGetOIDFunctionAddress(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType, LPCSTR pszOID,
-                                                     DWORD dwFlags, void **ppvFuncAddr,
-                                                     HCRYPTOIDFUNCADDR *phFuncAddr);
-WINCRYPT32API BOOL WINAPI CryptGetDefaultOIDDllList(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType,
-                                                    WCHAR *pwszDllList, DWORD *pcchDllList);
-WINCRYPT32API BOOL WINAPI CryptGetDefaultOIDFunctionAddress(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType,
-                                                            LPCWSTR pwszDll, DWORD dwFlags, void **ppvFuncAddr,
-                                                            HCRYPTOIDFUNCADDR *phFuncAddr);
-WINCRYPT32API BOOL WINAPI CryptFreeOIDFunctionAddress(HCRYPTOIDFUNCADDR hFuncAddr, DWORD dwFlags);
-WINCRYPT32API BOOL WINAPI CryptRegisterOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID,
-                                                   LPCWSTR pwszDll, LPCSTR pszOverrideFuncName);
-WINCRYPT32API BOOL WINAPI CryptUnregisterOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID);
-WINCRYPT32API BOOL WINAPI CryptRegisterDefaultOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, DWORD dwIndex,
-                                                          LPCWSTR pwszDll);
-WINCRYPT32API BOOL WINAPI CryptUnregisterDefaultOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName,
-                                                            LPCWSTR pwszDll);
-
+typedef struct _CRYPT_OID_FUNC_ENTRY { LPCSTR pszOID; void *pvFuncAddr; } CRYPT_OID_FUNC_ENTRY, *PCRYPT_OID_FUNC_ENTRY; WINCRYPT32API HCRYPTOIDFUNCSET WINAPI CryptInitOIDFunctionSet(LPCSTR pszFuncName, DWORD dwFlags);
+WINCRYPT32API BOOL WINAPI CryptInstallOIDFunctionAddress(HMODULE hModule, DWORD dwEncodingType, LPCSTR pszFuncName, DWORD cFuncEntry, const CRYPT_OID_FUNC_ENTRY rgFuncEntry[], DWORD dwFlags);
+WINCRYPT32API BOOL WINAPI CryptGetOIDFunctionAddress(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType, LPCSTR pszOID, DWORD dwFlags, void **ppvFuncAddr, HCRYPTOIDFUNCADDR *phFuncAddr);
+WINCRYPT32API BOOL WINAPI CryptGetDefaultOIDDllList(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType, WCHAR *pwszDllList, DWORD *pcchDllList);
+WINCRYPT32API BOOL WINAPI CryptGetDefaultOIDFunctionAddress(HCRYPTOIDFUNCSET hFuncSet, DWORD dwEncodingType, LPCWSTR pwszDll, DWORD dwFlags, void **ppvFuncAddr, HCRYPTOIDFUNCADDR *phFuncAddr);
+WINCRYPT32API BOOL WINAPI CryptFreeOIDFunctionAddress(HCRYPTOIDFUNCADDR hFuncAddr, DWORD dwFlags); WINCRYPT32API BOOL WINAPI CryptRegisterOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID,
+LPCWSTR pwszDll, LPCSTR pszOverrideFuncName); WINCRYPT32API BOOL WINAPI CryptUnregisterOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, LPCSTR pszOID);
+WINCRYPT32API BOOL WINAPI CryptRegisterDefaultOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName, DWORD dwIndex, LPCWSTR pwszDll); WINCRYPT32API BOOL WINAPI CryptUnregisterDefaultOIDFunction(DWORD dwEncodingType, LPCSTR pszFuncName,
+LPCWSTR pwszDll);
 /* ------------------------------------------------------------------ object retrieval, cryptnet.dll */
-
 #ifdef MIME_BUILD_CRYPTNET
 #define WINCRYPTNETAPI DECLSPEC_EXPORT
 #else
 #define WINCRYPTNETAPI DECLSPEC_IMPORT
 #endif
-
 #define CONTEXT_OID_CERTIFICATE ((LPCSTR)1)
 #define CONTEXT_OID_CRL ((LPCSTR)2)
 #define CONTEXT_OID_CTL ((LPCSTR)3)
 #define CONTEXT_OID_PKCS7 ((LPCSTR)4)
 #define CONTEXT_OID_CAPI2_ANY ((LPCSTR)5)
 #define CONTEXT_OID_OCSP_RESP ((LPCSTR)6)
-
 #define CRYPT_RETRIEVE_MULTIPLE_OBJECTS 0x00000001
 #define CRYPT_CACHE_ONLY_RETRIEVAL 0x00000002
 #define CRYPT_WIRE_ONLY_RETRIEVAL 0x00000004
@@ -1772,45 +1021,11 @@ WINCRYPT32API BOOL WINAPI CryptUnregisterDefaultOIDFunction(DWORD dwEncodingType
 #define CRYPT_ACCUMULATIVE_TIMEOUT 0x00000800
 #define CRYPT_OCSP_ONLY_RETRIEVAL 0x01000000
 #define CRYPT_NO_OCSP_FAILOVER_TO_CRL_RETRIEVAL 0x02000000
-
-typedef struct _CRYPT_BLOB_ARRAY {
-    DWORD cBlob;
-    PCRYPT_DATA_BLOB rgBlob;
-} CRYPT_BLOB_ARRAY, *PCRYPT_BLOB_ARRAY;
-
-typedef struct _CRYPT_CREDENTIALS {
-    DWORD cbSize;
-    LPCSTR pszCredentialsOid;
-    LPVOID pvCredentials;
-} CRYPT_CREDENTIALS, *PCRYPT_CREDENTIALS;
-
-typedef struct _CRYPT_RETRIEVE_AUX_INFO {
-    DWORD cbSize;
-    FILETIME *pLastSyncTime;
-    DWORD dwMaxUrlRetrievalByteCount;
-    void *pPreFetchInfo;
-    void *pFlushInfo;
-    void **ppResponseInfo;
-    LPWSTR pwszCacheFileNamePrefix;
-    LPFILETIME pftCacheResync;
-    BOOL fProxyCacheRetrieval;
-    DWORD dwHttpStatusCode;
-    LPWSTR *ppwszErrorResponseHeaders;
-    PCRYPT_DATA_BLOB *ppErrorContentBlob;
-} CRYPT_RETRIEVE_AUX_INFO, *PCRYPT_RETRIEVE_AUX_INFO;
-
-typedef struct _CRYPT_URL_ARRAY {
-    DWORD cUrl;
-    LPWSTR *rgwszUrl;
-} CRYPT_URL_ARRAY, *PCRYPT_URL_ARRAY;
-
-typedef struct _CRYPT_URL_INFO {
-    DWORD cbSize;
-    DWORD dwSyncDeltaTime;
-    DWORD cGroup;
-    DWORD *rgcGroupEntry;
+typedef struct _CRYPT_BLOB_ARRAY { DWORD cBlob; PCRYPT_DATA_BLOB rgBlob; } CRYPT_BLOB_ARRAY, *PCRYPT_BLOB_ARRAY; typedef struct _CRYPT_CREDENTIALS { DWORD cbSize; LPCSTR pszCredentialsOid; LPVOID pvCredentials;
+} CRYPT_CREDENTIALS, *PCRYPT_CREDENTIALS; typedef struct _CRYPT_RETRIEVE_AUX_INFO { DWORD cbSize; FILETIME *pLastSyncTime; DWORD dwMaxUrlRetrievalByteCount; void *pPreFetchInfo; void *pFlushInfo; void **ppResponseInfo;
+LPWSTR pwszCacheFileNamePrefix; LPFILETIME pftCacheResync; BOOL fProxyCacheRetrieval; DWORD dwHttpStatusCode; LPWSTR *ppwszErrorResponseHeaders; PCRYPT_DATA_BLOB *ppErrorContentBlob; } CRYPT_RETRIEVE_AUX_INFO, *PCRYPT_RETRIEVE_AUX_INFO;
+typedef struct _CRYPT_URL_ARRAY { DWORD cUrl; LPWSTR *rgwszUrl; } CRYPT_URL_ARRAY, *PCRYPT_URL_ARRAY; typedef struct _CRYPT_URL_INFO { DWORD cbSize; DWORD dwSyncDeltaTime; DWORD cGroup; DWORD *rgcGroupEntry;
 } CRYPT_URL_INFO, *PCRYPT_URL_INFO;
-
 #define URL_OID_CERTIFICATE_ISSUER ((LPCSTR)1)
 #define URL_OID_CERTIFICATE_CRL_DIST_POINT ((LPCSTR)2)
 #define URL_OID_CTL_ISSUER ((LPCSTR)3)
@@ -1824,24 +1039,13 @@ typedef struct _CRYPT_URL_INFO {
 #define URL_OID_CERTIFICATE_CRL_DIST_POINT_AND_OCSP ((LPCSTR)11)
 #define URL_OID_CROSS_CERT_SUBJECT_INFO_ACCESS ((LPCSTR)12)
 #define URL_OID_CERTIFICATE_ONLY_OCSP ((LPCSTR)13)
-
 #define CRYPT_GET_URL_FROM_PROPERTY 0x00000001
 #define CRYPT_GET_URL_FROM_EXTENSION 0x00000002
 #define CRYPT_GET_URL_FROM_UNAUTH_ATTRIBUTE 0x00000004
 #define CRYPT_GET_URL_FROM_AUTH_ATTRIBUTE 0x00000008
-
-WINCRYPTNETAPI BOOL WINAPI CryptRetrieveObjectByUrlA(LPCSTR pszUrl, LPCSTR pszObjectOid, DWORD dwRetrievalFlags,
-                                                     DWORD dwTimeout, LPVOID *ppvObject, HANDLE hAsyncRetrieve,
-                                                     PCRYPT_CREDENTIALS pCredentials, LPVOID pvVerify,
-                                                     PCRYPT_RETRIEVE_AUX_INFO pAuxInfo);
-WINCRYPTNETAPI BOOL WINAPI CryptRetrieveObjectByUrlW(LPCWSTR pszUrl, LPCSTR pszObjectOid, DWORD dwRetrievalFlags,
-                                                     DWORD dwTimeout, LPVOID *ppvObject, HANDLE hAsyncRetrieve,
-                                                     PCRYPT_CREDENTIALS pCredentials, LPVOID pvVerify,
-                                                     PCRYPT_RETRIEVE_AUX_INFO pAuxInfo);
-WINCRYPTNETAPI BOOL WINAPI CryptGetObjectUrl(LPCSTR pszUrlOid, LPVOID pvPara, DWORD dwFlags,
-                                             PCRYPT_URL_ARRAY pUrlArray, DWORD *pcbUrlArray, PCRYPT_URL_INFO pUrlInfo,
-                                             DWORD *pcbUrlInfo, LPVOID pvReserved);
-
+WINCRYPTNETAPI BOOL WINAPI CryptRetrieveObjectByUrlA(LPCSTR pszUrl, LPCSTR pszObjectOid, DWORD dwRetrievalFlags, DWORD dwTimeout, LPVOID *ppvObject, HANDLE hAsyncRetrieve, PCRYPT_CREDENTIALS pCredentials, LPVOID pvVerify,
+PCRYPT_RETRIEVE_AUX_INFO pAuxInfo); WINCRYPTNETAPI BOOL WINAPI CryptRetrieveObjectByUrlW(LPCWSTR pszUrl, LPCSTR pszObjectOid, DWORD dwRetrievalFlags, DWORD dwTimeout, LPVOID *ppvObject, HANDLE hAsyncRetrieve,
+PCRYPT_CREDENTIALS pCredentials, LPVOID pvVerify, PCRYPT_RETRIEVE_AUX_INFO pAuxInfo); WINCRYPTNETAPI BOOL WINAPI CryptGetObjectUrl(LPCSTR pszUrlOid, LPVOID pvPara, DWORD dwFlags,
+PCRYPT_URL_ARRAY pUrlArray, DWORD *pcbUrlArray, PCRYPT_URL_INFO pUrlInfo, DWORD *pcbUrlInfo, LPVOID pvReserved);
 #include <mime/win32/dpapi.h>
-
 #endif

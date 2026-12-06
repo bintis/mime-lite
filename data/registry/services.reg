@@ -1,6 +1,5 @@
 ; the services Mime runs, as the service control manager reads them, and the keys of the Windows services that programs
 ; were seen to check. svchost hosts the four in the groups named in machine.reg, each from its own library.
-
 [HKLM\SYSTEM\CurrentControlSet\Services\DcomLaunch]
 "DisplayName"="DCOM Server Process Launcher"
 "ErrorControl"=dword:00000001
@@ -12,10 +11,8 @@
 "Start"=dword:00000002
 "SvcHostSplitDisable"=dword:00000001
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\DcomLaunch\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\rpcss.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\RpcEptMapper]
 "DisplayName"="RPC Endpoint Mapper"
 "ErrorControl"=dword:00000001
@@ -27,10 +24,8 @@
 "Start"=dword:00000002
 "SvcHostSplitDisable"=dword:00000001
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\RpcEptMapper\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\RpcEpMap.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\RpcSs]
 "DependOnService"=multi:"RpcEptMapper","DcomLaunch"
 "DisplayName"="Remote Procedure Call (RPC)"
@@ -43,10 +38,8 @@
 "Start"=dword:00000002
 "SvcHostSplitDisable"=dword:00000001
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\RpcSs\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\rpcss.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\CoreMessagingRegistrar]
 "DependOnService"=multi:"rpcss"
 "DisplayName"="CoreMessaging"
@@ -58,10 +51,8 @@
 "ServiceSidType"=dword:00000003
 "Start"=dword:00000002
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\CoreMessagingRegistrar\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\CoreMessaging.dll"
-
 ; the dns client, dnsrslvr.dll: the lookups and the cache of the machine. chrome reads its parameters and those of the
 ; network stack, whose domain is empty on a machine outside a domain.
 [HKLM\SYSTEM\CurrentControlSet\Services\Dnscache]
@@ -77,13 +68,10 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000002
 "Type"=dword:00000010
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\dnsrslvr.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\{DnsConnections,DnsConnectionsProxies,DnsPolicyConfig}]
-
 ; the drivers of the network stack. the host does the work of both, and their driver objects tell the service control
 ; manager that they run, which is what a service that depends on them checks. the system and boot start drivers are
 ; never started by the manager, as on Windows.
@@ -96,7 +84,6 @@
 "ImagePath"=expand:"\\SystemRoot\\system32\\drivers\\afd.sys"
 "Start"=dword:00000001
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Tcpip]
 "BootFlags"=dword:00000001
 "Description"="@%SystemRoot%\\system32\\tcpipcfg.dll,-50003"
@@ -107,7 +94,6 @@
 "Start"=dword:00000000
 "Tag"=dword:00000003
 "Type"=dword:00000001
-
 ; the file of the keyboard the japanese and korean layouts load, as windows 11 has them.
 [HKLM\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters]
 "PollingIterations"=dword:00002ee0
@@ -115,18 +101,14 @@
 "ResendIterations"=dword:00000003
 "LayerDriver JPN"="kbd101.dll"
 "LayerDriver KOR"="kbd101a.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters]
 "Domain"=""
-
 ; the descriptor of windows 11: the dhcp client, S-1-5-80-2940520708..., keeps its dhcpv6 identifiers under this key.
 [HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters]
 #security O:SYG:SYD:PAI(A;CIIO;RC;;;OW)(A;CI;KA;;;SY)(A;CI;KR;;;LS)(A;CI;0x3003f;;;NS)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;0x3001f;;;S-1-5-32-556)(A;CI;0x3001f;;;S-1-5-80-2940520708-3855866260-481812779-327648279-1710889582)(A;CI;0x2001f;;;S-1-5-80-3981856537-581775623-1136376035-2066872258-409572886)(A;CI;KR;;;AC)(A;CI;KR;;;S-1-15-3-1)(A;CI;KR;;;S-1-15-3-2)(A;CI;KR;;;S-1-15-3-3)(A;CI;KR;;;S-1-15-3-4214768333-1334025770-122408079-3919188833)
-
 ; the workstation service, which netapi32 asks for the computer's name, workgroup and users, and what it needs to run. nsi and
 ; the redirector drivers are windows' own keys. the host does the work of the drivers, their objects tell the service
 ; control manager that they run, and the manager never starts the system start ones.
-
 [HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation]
 "DependOnService"=multi:"MRxSmb20","NSI","Bowser"
 "Description"="@%systemroot%\\system32\\wkssvc.dll,-101"
@@ -140,19 +122,16 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000002
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\NetworkProvider]
 "DeviceName"="\\Device\\LanmanRedirector"
 "DisplayName"=expand:"@%systemroot%\\system32\\wkssvc.dll,-102"
 "Name"="Microsoft Windows Network"
 "ProviderPath"=expand:"%SystemRoot%\\System32\\ntlanman.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters]
 "EnablePlainTextPassword"=dword:00000000
 "EnableSecuritySignature"=dword:00000001
 "ServiceDll"=expand:"%SystemRoot%\\System32\\wkssvc.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NetBT]
 "DependOnService"=multi:"Tdx","tcpip"
 "Description"="@%SystemRoot%\\system32\\drivers\\netbt.sys,-1"
@@ -162,7 +141,6 @@
 "ImagePath"=expand:"System32\\DRIVERS\\netbt.sys"
 "Start"=dword:00000001
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters]
 "BcastNameQueryCount"=dword:00000003
 "BcastQueryTimeout"=dword:000002ee
@@ -176,7 +154,6 @@
 "Size/Small/Medium/Large"=dword:00000001
 "TransportBindName"="\\Device\\"
 "UseNewSmb"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NSI]
 "DependOnService"=multi:"rpcss","nsiproxy"
 "Description"="@%SystemRoot%\\system32\\nsisvc.dll,-201"
@@ -192,11 +169,9 @@
 "SvcMemMidLimitInMB"=dword:00000006
 "SvcMemSoftLimitInMB"=dword:00000004
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NSI\Parameters]
 "ServiceDll"=expand:"%systemroot%\\system32\\nsisvc.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\nsiproxy]
 "Description"="@%SystemRoot%\\system32\\drivers\\nsiproxy.sys,-1"
 "DisplayName"="@%SystemRoot%\\system32\\drivers\\nsiproxy.sys,-2"
@@ -204,7 +179,6 @@
 "ImagePath"=expand:"system32\\drivers\\nsiproxy.sys"
 "Start"=dword:00000001
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\MRxSmb20]
 "DependOnService"=multi:"mrxsmb"
 "Description"="@%systemroot%\\system32\\wkssvc.dll,-1007"
@@ -215,7 +189,6 @@
 "Start"=dword:00000003
 "Tag"=dword:00000007
 "Type"=dword:00000002
-
 [HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb]
 "DependOnService"=multi:"rdbss"
 "Description"="@%systemroot%\\system32\\wkssvc.dll,-1003"
@@ -226,7 +199,6 @@
 "Start"=dword:00000003
 "Tag"=dword:00000005
 "Type"=dword:00000002
-
 [HKLM\SYSTEM\CurrentControlSet\Services\rdbss]
 "DependOnService"=multi:"Mup"
 "Description"="@%systemroot%\\system32\\wkssvc.dll,-1001"
@@ -237,7 +209,6 @@
 "Start"=dword:00000001
 "Tag"=dword:00000004
 "Type"=dword:00000002
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Mup]
 "Description"="@%systemroot%\\system32\\drivers\\mup.sys,-102"
 "DisplayName"="@%systemroot%\\system32\\drivers\\mup.sys,-101"
@@ -246,9 +217,7 @@
 "ImagePath"=expand:"System32\\Drivers\\mup.sys"
 "Start"=dword:00000000
 "Type"=dword:00000002
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Mup\Parameters]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Bowser]
 "Description"="@%systemroot%\\system32\\wkssvc.dll,-2000"
 "DisplayName"="@%systemroot%\\system32\\wkssvc.dll,-2001"
@@ -258,10 +227,8 @@
 "Start"=dword:00000003
 "Tag"=dword:00000005
 "Type"=dword:00000002
-
 ; the windows installer. Mime installs packages inside the process that asks, so the service never has work to do; it is
 ; here for the programs that look at it before they install, as the installers of SQL Server do.
-
 [HKLM\SYSTEM\CurrentControlSet\Services\msiserver]
 "Description"="Adds, modifies, and removes applications provided as a Windows Installer (*.msi, *.msp) package. If this service is disabled, any services that explicitly depend on it will fail to start."
 "DisplayName"="Windows Installer"
@@ -272,18 +239,13 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000003
 "Type"=dword:00000010
-
 ; interactive users may start the service, which is how an installation of theirs reaches it.
 [HKLM\SYSTEM\CurrentControlSet\Services\msiserver\Security]
 "Security"=hex:01,00,14,80,b4,00,00,00,d4,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,84,00,05,00,00,00,00,00,28,00,ff,01,0f,00,01,06,00,00,00,00,00,05,50,00,00,00,b5,89,fb,38,19,84,c2,cb,5c,6c,23,6d,57,00,77,6e,c0,02,64,87,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,fd,01,02,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,01,06,00,00,00,00,00,05,50,00,00,00,b5,89,fb,38,19,84,c2,cb,5c,6c,23,6d,57,00,77,6e,c0,02,64,87,01,06,00,00,00,00,00,05,50,00,00,00,b5,89,fb,38,19,84,c2,cb,5c,6c,23,6d,57,00,77,6e,c0,02,64,87
-
 ; the logs of the event log service. programs install the sources of their events below them; no events are kept yet.
 [HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Security]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\EventLog\System]
-
 ; the key isolation service of cng, microsoft's keyiso.dll in the process of the security authority, as windows 11
 ; 26300 registers it: started when a client asks the endpoint mapper for one of its two rpc interfaces.
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso]
@@ -295,27 +257,22 @@
 "ObjectName"="LocalSystem"
 "Start"=dword:00000003
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\system32\\keyiso.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso\Security]
 "Security"=hex:01,00,14,80,b4,00,00,00,c0,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,84,00,06,00,00,00,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,00,00,14,00,8d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,00,00,14,00,00,01,00,00,01,01,00,00,00,00,00,05,0b,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
-
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso\TriggerInfo\0]
 "Action"=dword:00000001
 "Data0"=hex:62,00,32,00,35,00,61,00,35,00,32,00,62,00,66,00,2d,00,65,00,35,00,64,00,64,00,2d,00,34,00,66,00,34,00,61,00,2d,00,61,00,65,00,61,00,36,00,2d,00,38,00,63,00,61,00,37,00,32,00,37,00,32,00,61,00,30,00,65,00,38,00,36,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\KeyIso\TriggerInfo\1]
 "Action"=dword:00000001
 "Data0"=hex:38,00,46,00,42,00,37,00,34,00,37,00,34,00,34,00,2d,00,42,00,32,00,46,00,46,00,2d,00,34,00,43,00,30,00,30,00,2d,00,42,00,45,00,30,00,44,00,2d,00,39,00,45,00,46,00,39,00,41,00,31,00,39,00,31,00,46,00,45,00,31,00,42,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 ; the credential manager, microsoft's vaultsvc.dll in the process of the security authority, as windows 11 26300
 ; registers it: vaultcli.dll starts it when its endpoint does not answer.
 [HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc]
@@ -328,13 +285,10 @@
 "RequiredPrivileges"=multi:"SeTcbPrivilege","SeTakeOwnershipPrivilege"
 "Start"=dword:00000003
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Parameters]
 "ServiceDll"="C:\\Windows\\System32\\vaultsvc.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Security]
 "Security"=hex:01,00,14,80,e0,00,00,00,ec,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,b0,00,08,00,00,00,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,00,00,14,00,00,01,00,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,14,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,13,00,00,00,00,00,18,00,14,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
-
 ; the cryptographic services, which crypt32 asks to keep the protected roots of a user. as on windows 11 26300.
 [HKLM\SYSTEM\CurrentControlSet\Services\CryptSvc]
 "DependOnService"=multi:"RpcSs"
@@ -348,12 +302,10 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000002
 "Type"=dword:00000010
-
 [HKLM\SYSTEM\CurrentControlSet\Services\CryptSvc\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\system32\\cryptsvc.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
 "ServiceMain"="CryptServiceMain"
-
 ; the drivers of the devices the firmware tree names; mime runs the work in its own libraries, the keys are what
 ; plug and play resolves a device's service to.
 [HKLM\SYSTEM\CurrentControlSet\Services\pci]
@@ -396,7 +348,6 @@
 "Start"=dword:00000003
 "ErrorControl"=dword:00000001
 "Group"="AudioGroup"
-
 ; the bluetooth support service, mime's own bthserv.dll in svchost -k LocalService, as windows 11 registers it: started
 ; on demand by the arrival of a radio or by a client that asks the endpoint mapper for its rpc interface.
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv]
@@ -410,33 +361,27 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000003
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\system32\\bthserv.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv\Parameters\BluetoothControlPanelTasks]
 "State"=dword:00000000
-
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv\TriggerInfo\0]
 "Action"=dword:00000001
 "GUID"=hex:2a,30,50,08,44,b3,da,4f,9b,e9,90,57,6b,8d,46,f0
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv\TriggerInfo\1]
 "Action"=dword:00000001
 "Data0"=hex:44,00,30,00,39,00,42,00,44,00,45,00,42,00,35,00,2d,00,36,00,31,00,37,00,31,00,2d,00,34,00,41,00,33,00,34,00,2d,00,42,00,46,00,45,00,32,00,2d,00,30,00,36,00,46,00,41,00,38,00,32,00,36,00,35,00,32,00,35,00,36,00,38,00,3a,00,46,00,43,00,43,00,41,00,45,00,39,00,36,00,32,00,2d,00,34,00,37,00,32,00,32,00,2d,00,34,00,30,00,43,00,37,00,2d,00,41,00,34,00,36,00,44,00,2d,00,46,00,45,00,35,00,31,00,35,00,33,00,32,00,38,00,30,00,37,00,32,00,33,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\bthserv\TriggerInfo\2]
 "Action"=dword:00000001
 "Data0"=hex:32,00,41,00,43,00,42,00,39,00,44,00,36,00,38,00,2d,00,42,00,34,00,33,00,34,00,2d,00,34,00,42,00,33,00,45,00,2d,00,42,00,39,00,36,00,36,00,2d,00,45,00,30,00,36,00,42,00,34,00,42,00,33,00,41,00,38,00,34,00,43,00,42,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 ; the dhcp client service, mime's own dhcpcore.dll in svchost -k LocalServiceNetworkRestricted, as windows 11 registers
 ; it but for the name of dhcpcore6.dll under Parametersv6: mime's library holds the dhcpv6 half itself. it serves the
 ; lease queries of dhcpcsvc6.dll, where GetAdaptersAddresses takes the dhcpv6 identifiers of an adapter from. the leases
@@ -455,73 +400,53 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000002
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Configurations]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Linkage]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Linkage\Disabled]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\system32\\dhcpcore.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\1]
 "KeyType"=dword:00000007
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\?\\DhcpSubnetMaskOpt","SYSTEM\\CurrentControlSet\\Services\\?\\Parameters\\Tcpip\\DhcpSubnetMaskOpt"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\15]
 "KeyType"=dword:00000001
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\?\\DhcpDomain","SYSTEM\\CurrentControlSet\\Services\\TcpIp\\Parameters\\DhcpDomain"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\220]
 "KeyType"=dword:00000003
 "RegSendLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\?\\SoHRequest"
 "VendorType"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\3]
 "KeyType"=dword:00000007
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\?\\DhcpDefaultGateway","SYSTEM\\CurrentControlSet\\Services\\?\\Parameters\\Tcpip\\DhcpDefaultGateway"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\44]
 "KeyType"=dword:00000001
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces\\Tcpip_?\\DhcpNameServerList","SYSTEM\\CurrentControlSet\\Services\\NetBT\\Adapters\\?\\DhcpNameServer"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\46]
 "KeyType"=dword:00000004
 "RegLocation"="SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\DhcpNodeType"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\47]
 "KeyType"=dword:00000001
 "RegLocation"="SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\DhcpScopeID"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\6]
 "KeyType"=dword:00000001
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\?\\DhcpNameServer","SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\DhcpNameServer"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters\Options\DhcpNetbiosOptions]
 "KeyType"=dword:00000004
 "OptionId"=dword:00000001
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces\\Tcpip_?\\DhcpNetbiosOptions"
 "VendorType"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parametersv6]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parametersv6\Options]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parametersv6\Options\23]
 "KeyType"=dword:00000003
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\?\\Dhcpv6DNSServers","SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Dhcpv6DNSServers"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parametersv6\Options\24]
 "KeyType"=dword:00000003
 "RegLocation"=multi:"SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces\\?\\Dhcpv6DomainSearchList","SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Dhcpv6DomainSearchList"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Security]
 "Security"=hex:01,00,14,80,a4,00,00,00,b0,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,74,00,05,00,00,00,00,00,14,00,8d,01,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,18,00,fd,01,02,00,01,02,00,00,00,00,00,05,20,00,00,00,2c,02,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,02,01,00,00,00,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
-
 ; the microsoft passport service, mime's own ngcsvc.dll in svchost -k LocalSystemNetworkRestricted, as windows 11
 ; registers it: started when a client asks the endpoint mapper for one of its rpc interfaces. mime serves the first, the
 ; key storage interface of the passport key storage provider.
@@ -538,71 +463,59 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000003
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\system32\\ngcsvc.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
 "ServiceMain"="NgcServiceMain"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\Security]
 "Security"=hex:01,00,14,80,90,00,00,00,9c,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,00,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,60,00,04,00,00,00,00,00,14,00,85,00,02,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,ff,00,0e,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,9d,00,0e,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,18,00,85,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,21,02,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo]
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\0]
 "Action"=dword:00000001
 "Data0"=hex:30,00,65,00,33,00,61,00,65,00,30,00,39,00,35,00,2d,00,38,00,61,00,32,00,33,00,2d,00,34,00,38,00,66,00,34,00,2d,00,39,00,37,00,38,00,32,00,2d,00,30,00,33,00,63,00,31,00,35,00,39,00,34,00,61,00,38,00,39,00,30,00,65,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\1]
 "Action"=dword:00000001
 "Data0"=hex:63,00,32,00,32,00,35,00,65,00,37,00,39,00,39,00,2d,00,32,00,39,00,64,00,65,00,2d,00,34,00,32,00,61,00,66,00,2d,00,62,00,63,00,30,00,35,00,2d,00,31,00,65,00,32,00,31,00,32,00,37,00,63,00,63,00,30,00,35,00,36,00,65,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\2]
 "Action"=dword:00000001
 "Data0"=hex:64,00,39,00,38,00,34,00,34,00,65,00,64,00,39,00,2d,00,66,00,37,00,32,00,61,00,2d,00,34,00,37,00,34,00,35,00,2d,00,61,00,34,00,61,00,31,00,2d,00,65,00,65,00,37,00,31,00,66,00,39,00,35,00,30,00,37,00,38,00,31,00,64,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\3]
 "Action"=dword:00000001
 "Data0"=hex:32,00,62,00,37,00,30,00,62,00,65,00,64,00,36,00,2d,00,31,00,37,00,35,00,37,00,2d,00,34,00,64,00,32,00,32,00,2d,00,39,00,66,00,33,00,39,00,2d,00,34,00,34,00,38,00,35,00,38,00,39,00,66,00,62,00,65,00,62,00,66,00,35,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\4]
 "Action"=dword:00000001
 "Data0"=hex:39,00,63,00,62,00,63,00,39,00,64,00,33,00,61,00,2d,00,37,00,35,00,38,00,36,00,2d,00,34,00,38,00,31,00,34,00,2d,00,38,00,64,00,37,00,30,00,2d,00,31,00,38,00,37,00,33,00,37,00,64,00,63,00,62,00,65,00,35,00,32,00,33,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\5]
 "Action"=dword:00000001
 "Data0"=hex:34,00,45,00,32,00,35,00,46,00,34,00,41,00,32,00,2d,00,32,00,31,00,45,00,38,00,2d,00,34,00,30,00,43,00,45,00,2d,00,42,00,34,00,30,00,31,00,2d,00,33,00,32,00,30,00,35,00,30,00,34,00,31,00,33,00,31,00,34,00,33,00,41,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\6]
 "Action"=dword:00000001
 "Data0"=hex:38,00,33,00,33,00,37,00,41,00,45,00,42,00,43,00,2d,00,35,00,35,00,36,00,34,00,2d,00,34,00,36,00,46,00,44,00,2d,00,42,00,43,00,34,00,31,00,2d,00,37,00,37,00,39,00,38,00,46,00,31,00,38,00,44,00,32,00,45,00,34,00,42,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\NgcSvc\TriggerInfo\7]
 "Action"=dword:00000001
 "GUID"=hex:65,09,f4,00,9d,e8,87,44,98,90,87,c3,ab,b2,11,f4
 "Type"=dword:00000001
-
 ; the smart card resource manager as windows 11 registers it. it starts when a reader arrives, and mime has no reader
 ; and no library for it: winscard.dll answers SCARD_E_NO_SERVICE while it is stopped, as on a windows machine without a reader.
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr]
@@ -617,39 +530,32 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000003
 "Type"=dword:00000020
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\SCardSvr.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
 "ServiceMain"="CalaisMain"
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\Security]
 "Security"=hex:01,00,14,80,90,00,00,00,a0,00,00,00,14,00,00,00,34,00,00,00,02,00,20,00,01,00,00,00,02,c0,18,00,00,00,0c,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,02,00,5c,00,04,00,00,00,00,02,14,00,ff,01,0f,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,02,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,8d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,8d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\TriggerInfo\0]
 "Action"=dword:00000001
 "GUID"=hex:30,52,dd,50,8a,ba,d1,11,bf,5d,00,00,f8,05,f5,30
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\TriggerInfo\1]
 "Action"=dword:00000001
 "GUID"=hex:61,81,1d,12,6d,86,24,4a,ba,58,90,58,94,0c,0d,47
 "Type"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\TriggerInfo\2]
 "Action"=dword:00000001
 "Data0"=hex:63,00,36,00,62,00,35,00,32,00,33,00,35,00,61,00,2d,00,65,00,34,00,31,00,33,00,2d,00,34,00,38,00,31,00,64,00,2d,00,39,00,61,00,63,00,38,00,2d,00,33,00,31,00,36,00,38,00,31,00,62,00,31,00,66,00,61,00,61,00,66,00,35,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 [HKLM\SYSTEM\CurrentControlSet\Services\SCardSvr\TriggerInfo\3]
 "Action"=dword:00000001
 "Data0"=hex:44,00,30,00,39,00,42,00,44,00,45,00,42,00,35,00,2d,00,36,00,31,00,37,00,31,00,2d,00,34,00,41,00,33,00,34,00,2d,00,42,00,46,00,45,00,32,00,2d,00,30,00,36,00,46,00,41,00,38,00,32,00,36,00,35,00,32,00,35,00,36,00,38,00,3a,00,30,00,43,00,43,00,38,00,32,00,38,00,35,00,37,00,2d,00,31,00,45,00,30,00,45,00,2d,00,34,00,36,00,33,00,33,00,2d,00,41,00,36,00,37,00,33,00,2d,00,32,00,35,00,37,00,42,00,41,00,32,00,34,00,45,00,42,00,39,00,41,00,43,00,00,00
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
-
 ; windows error reporting, mime's guest/wersvc. it starts on the custom trigger of its provider, which guest/services
 ; follows through WNF_WER_SERVICE_START.
 [HKLM\SYSTEM\CurrentControlSet\Services\WerSvc]
@@ -663,11 +569,9 @@
 "ServiceSidType"=dword:00000001
 "Start"=dword:00000003
 "Type"=dword:00000010
-
 [HKLM\SYSTEM\CurrentControlSet\Services\WerSvc\Parameters]
 "ServiceDll"=expand:"%SystemRoot%\\System32\\WerSvc.dll"
 "ServiceDllUnloadOnStop"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Services\WerSvc\TriggerInfo\0]
 "Action"=dword:00000001
 "GUID"=hex:d8,ea,6e,e4,54,0c,89,44,98,98,8f,a7,9d,05,9e,0e

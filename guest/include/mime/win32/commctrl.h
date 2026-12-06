@@ -1,25 +1,16 @@
 /* common controls of comctl32.dll version 6. property sheets come through prsht.h. */
 #ifndef MIME_WIN32_COMMCTRL_H
 #define MIME_WIN32_COMMCTRL_H
-
 #include <mime/win32/winuser.h>
 #include <mime/win32/wingdi.h>
 #include <mime/win32/objbase.h>
 #include <mime/win32/prsht.h>
-
 #ifndef WINCOMMCTRLAPI
 #define WINCOMMCTRLAPI DECLSPEC_IMPORT
 #endif
-
 struct IStream;
-
 /* ------------------------------------------------------------------ initialization */
-
-typedef struct tagINITCOMMONCONTROLSEX {
-    DWORD dwSize;
-    DWORD dwICC;
-} INITCOMMONCONTROLSEX, *LPINITCOMMONCONTROLSEX;
-
+typedef struct tagINITCOMMONCONTROLSEX { DWORD dwSize; DWORD dwICC; } INITCOMMONCONTROLSEX, *LPINITCOMMONCONTROLSEX;
 #define ICC_LISTVIEW_CLASSES 0x00000001
 #define ICC_TREEVIEW_CLASSES 0x00000002
 #define ICC_BAR_CLASSES 0x00000004
@@ -37,41 +28,18 @@ typedef struct tagINITCOMMONCONTROLSEX {
 #define ICC_NATIVEFNTCTL_CLASS 0x00002000
 #define ICC_STANDARD_CLASSES 0x00004000
 #define ICC_LINK_CLASS 0x00008000
-
-typedef LRESULT(CALLBACK *SUBCLASSPROC)(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR id,
-                                        DWORD_PTR ref_data);
-
-typedef struct _DLLVERSIONINFO {
-    DWORD cbSize;
-    DWORD dwMajorVersion;
-    DWORD dwMinorVersion;
-    DWORD dwBuildNumber;
-    DWORD dwPlatformID;
-} DLLVERSIONINFO;
-
-typedef struct _DLLVERSIONINFO2 {
-    DLLVERSIONINFO info1;
-    DWORD dwFlags;
-    ULONGLONG ullVersion;
-} DLLVERSIONINFO2;
-
+typedef LRESULT(CALLBACK *SUBCLASSPROC)(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR ref_data); typedef struct _DLLVERSIONINFO { DWORD cbSize; DWORD dwMajorVersion; DWORD dwMinorVersion; DWORD dwBuildNumber;
+DWORD dwPlatformID; } DLLVERSIONINFO; typedef struct _DLLVERSIONINFO2 { DLLVERSIONINFO info1; DWORD dwFlags; ULONGLONG ullVersion; } DLLVERSIONINFO2;
 #define DLLVER_PLATFORM_WINDOWS 0x00000001
 #define DLLVER_PLATFORM_NT 0x00000002
-
-WINCOMMCTRLAPI void WINAPI InitCommonControls(void);
-WINCOMMCTRLAPI BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *init);
-WINCOMMCTRLAPI BOOL WINAPI SetWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id, DWORD_PTR ref_data);
-WINCOMMCTRLAPI BOOL WINAPI GetWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id, DWORD_PTR *ref_data);
-WINCOMMCTRLAPI BOOL WINAPI RemoveWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id);
-WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-
+WINCOMMCTRLAPI void WINAPI InitCommonControls(void); WINCOMMCTRLAPI BOOL WINAPI InitCommonControlsEx(const INITCOMMONCONTROLSEX *init);
+WINCOMMCTRLAPI BOOL WINAPI SetWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id, DWORD_PTR ref_data); WINCOMMCTRLAPI BOOL WINAPI GetWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id, DWORD_PTR *ref_data);
+WINCOMMCTRLAPI BOOL WINAPI RemoveWindowSubclass(HWND hwnd, SUBCLASSPROC proc, UINT_PTR id); WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 /* ------------------------------------------------------------------ shared */
-
 #define CLR_NONE 0xFFFFFFFFL
 #define CLR_DEFAULT 0xFF000000L
 #define CLR_INVALID 0xFFFFFFFF
 #define CLR_HILIGHT CLR_DEFAULT
-
 #define LPSTR_TEXTCALLBACKW ((LPWSTR)(LONG_PTR)-1)
 #define LPSTR_TEXTCALLBACKA ((LPSTR)(LONG_PTR)-1)
 #define LPSTR_TEXTCALLBACK LPSTR_TEXTCALLBACKW
@@ -79,7 +47,6 @@ WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam
 #define I_IMAGENONE (-2)
 #define I_INDENTCALLBACK (-1)
 #define I_CHILDRENCALLBACK (-1)
-
 #define CCM_FIRST 0x2000
 #define CCM_SETBKCOLOR (CCM_FIRST + 1)
 #define CCM_SETCOLORSCHEME (CCM_FIRST + 2)
@@ -92,7 +59,6 @@ WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam
 #define CCM_SETNOTIFYWINDOW (CCM_FIRST + 9)
 #define CCM_SETWINDOWTHEME (CCM_FIRST + 11)
 #define CCM_DPISCALE (CCM_FIRST + 12)
-
 #define CCS_TOP 0x00000001L
 #define CCS_NOMOVEY 0x00000002L
 #define CCS_BOTTOM 0x00000003L
@@ -104,7 +70,6 @@ WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam
 #define CCS_LEFT (CCS_VERT | CCS_TOP)
 #define CCS_RIGHT (CCS_VERT | CCS_BOTTOM)
 #define CCS_NOMOVEX (CCS_VERT | CCS_NOMOVEY)
-
 /* notification codes shared by the controls. */
 #define NM_FIRST 0U
 #define NM_OUTOFMEMORY (NM_FIRST - 1)
@@ -127,7 +92,6 @@ WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam
 #define NM_RDOWN (NM_FIRST - 21)
 #define NM_THEMECHANGED (NM_FIRST - 22)
 #define NM_LAST (NM_FIRST - 99)
-
 #define LVN_FIRST (0U - 100U)
 #define HDN_FIRST (0U - 300U)
 #define TVN_FIRST (0U - 400U)
@@ -137,34 +101,11 @@ WINCOMMCTRLAPI LRESULT WINAPI DefSubclassProc(HWND hwnd, UINT msg, WPARAM wparam
 #define UDN_FIRST (0U - 721U)
 #define SBN_FIRST (0U - 880U)
 #define TRBN_FIRST (0U - 1501U)
-
-typedef struct tagNMMOUSE {
-    NMHDR hdr;
-    DWORD_PTR dwItemSpec;
-    DWORD_PTR dwItemData;
-    POINT pt;
-    LPARAM dwHitInfo;
-} NMMOUSE, *LPNMMOUSE;
-
-typedef NMMOUSE NMCLICK, *LPNMCLICK;
-
-typedef struct tagNMKEY {
-    NMHDR hdr;
-    UINT nVKey;
-    UINT uFlags;
-} NMKEY, *LPNMKEY;
-
-typedef struct tagNMCHAR {
-    NMHDR hdr;
-    UINT ch;
-    DWORD dwItemPrev;
-    DWORD dwItemNext;
-} NMCHAR, *LPNMCHAR;
-
+typedef struct tagNMMOUSE { NMHDR hdr; DWORD_PTR dwItemSpec; DWORD_PTR dwItemData; POINT pt; LPARAM dwHitInfo; } NMMOUSE, *LPNMMOUSE; typedef NMMOUSE NMCLICK, *LPNMCLICK; typedef struct tagNMKEY { NMHDR hdr; UINT nVKey; UINT uFlags;
+} NMKEY, *LPNMKEY; typedef struct tagNMCHAR { NMHDR hdr; UINT ch; DWORD dwItemPrev; DWORD dwItemNext; } NMCHAR, *LPNMCHAR;
 #define ODT_HEADER 100
 #define ODT_TAB 101
 #define ODT_LISTVIEW 102
-
 /* custom draw. */
 #define CDRF_DODEFAULT 0x00000000
 #define CDRF_NEWFONT 0x00000002
@@ -198,22 +139,9 @@ typedef struct tagNMCHAR {
 #define CDIS_NEARHOT 0x0400
 #define CDIS_OTHERSIDEHOT 0x0800
 #define CDIS_DROPHILITED 0x1000
-
-typedef struct tagNMCUSTOMDRAWINFO {
-    NMHDR hdr;
-    DWORD dwDrawStage;
-    HDC hdc;
-    RECT rc;
-    DWORD_PTR dwItemSpec;
-    UINT uItemState;
-    LPARAM lItemlParam;
-} NMCUSTOMDRAW, *LPNMCUSTOMDRAW;
-
+typedef struct tagNMCUSTOMDRAWINFO { NMHDR hdr; DWORD dwDrawStage; HDC hdc; RECT rc; DWORD_PTR dwItemSpec; UINT uItemState; LPARAM lItemlParam; } NMCUSTOMDRAW, *LPNMCUSTOMDRAW;
 /* ------------------------------------------------------------------ image lists */
-
-struct _IMAGELIST;
-typedef struct _IMAGELIST *HIMAGELIST;
-
+struct _IMAGELIST; typedef struct _IMAGELIST *HIMAGELIST;
 #define ILC_MASK 0x00000001
 #define ILC_COLOR 0x00000000
 #define ILC_COLORDDB 0x000000FE
@@ -227,7 +155,6 @@ typedef struct _IMAGELIST *HIMAGELIST;
 #define ILC_PERITEMMIRROR 0x00008000
 #define ILC_ORIGINALSIZE 0x00010000
 #define ILC_HIGHQUALITYSCALE 0x00020000
-
 #define ILD_NORMAL 0x00000000
 #define ILD_TRANSPARENT 0x00000001
 #define ILD_MASK 0x00000010
@@ -244,133 +171,57 @@ typedef struct _IMAGELIST *HIMAGELIST;
 #define ILD_SELECTED ILD_BLEND50
 #define ILD_FOCUS ILD_BLEND25
 #define ILD_BLEND ILD_BLEND50
-
 #define ILS_NORMAL 0x00000000
 #define ILS_GLOW 0x00000001
 #define ILS_SHADOW 0x00000002
 #define ILS_SATURATE 0x00000004
 #define ILS_ALPHA 0x00000008
-
 #define ILCF_MOVE 0x00000000
 #define ILCF_SWAP 0x00000001
-
 #define ILP_NORMAL 0
 #define ILP_DOWNLEVEL 1
-
-typedef struct _IMAGEINFO {
-    HBITMAP hbmImage;
-    HBITMAP hbmMask;
-    int Unused1;
-    int Unused2;
-    RECT rcImage;
-} IMAGEINFO, *LPIMAGEINFO;
-
-typedef struct _IMAGELISTDRAWPARAMS {
-    DWORD cbSize;
-    HIMAGELIST himl;
-    int i;
-    HDC hdcDst;
-    int x;
-    int y;
-    int cx;
-    int cy;
-    int xBitmap;
-    int yBitmap;
-    COLORREF rgbBk;
-    COLORREF rgbFg;
-    UINT fStyle;
-    DWORD dwRop;
-    DWORD fState;
-    DWORD Frame;
-    COLORREF crEffect;
-} IMAGELISTDRAWPARAMS, *LPIMAGELISTDRAWPARAMS;
-
+typedef struct _IMAGEINFO { HBITMAP hbmImage; HBITMAP hbmMask; int Unused1; int Unused2; RECT rcImage; } IMAGEINFO, *LPIMAGEINFO; typedef struct _IMAGELISTDRAWPARAMS { DWORD cbSize; HIMAGELIST himl; int i; HDC hdcDst; int x; int y; int cx;
+int cy; int xBitmap; int yBitmap; COLORREF rgbBk; COLORREF rgbFg; UINT fStyle; DWORD dwRop; DWORD fState; DWORD Frame; COLORREF crEffect; } IMAGELISTDRAWPARAMS, *LPIMAGELISTDRAWPARAMS;
 #define IMAGELISTDRAWPARAMS_V3_SIZE ((UINT)(ULONG_PTR) & ((IMAGELISTDRAWPARAMS *)0)->fState)
-
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Create(int cx, int cy, UINT flags, int initial, int grow);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Destroy(HIMAGELIST himl);
-WINCOMMCTRLAPI int WINAPI ImageList_GetImageCount(HIMAGELIST himl);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_SetImageCount(HIMAGELIST himl, UINT count);
-WINCOMMCTRLAPI int WINAPI ImageList_Add(HIMAGELIST himl, HBITMAP image, HBITMAP mask);
-
-typedef struct _COLORMAP {
-    COLORREF from;
-    COLORREF to;
+WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Create(int cx, int cy, UINT flags, int initial, int grow); WINCOMMCTRLAPI BOOL WINAPI ImageList_Destroy(HIMAGELIST himl); WINCOMMCTRLAPI int WINAPI ImageList_GetImageCount(HIMAGELIST himl);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_SetImageCount(HIMAGELIST himl, UINT count); WINCOMMCTRLAPI int WINAPI ImageList_Add(HIMAGELIST himl, HBITMAP image, HBITMAP mask); typedef struct _COLORMAP { COLORREF from; COLORREF to;
 } COLORMAP, *LPCOLORMAP;
-
 #define CMB_MASKED 0x02
 #define CMB_DIBSECTION 0x04
-
-WINCOMMCTRLAPI BOOL WINAPI MakeDragList(HWND list);
-WINCOMMCTRLAPI int WINAPI LBItemFromPt(HWND list, POINT point, BOOL scroll);
-WINCOMMCTRLAPI void WINAPI DrawInsert(HWND parent, HWND list, int item);
-
-WINCOMMCTRLAPI HBITMAP WINAPI CreateMappedBitmap(HINSTANCE instance, INT_PTR id, UINT flags, LPCOLORMAP map, int count);
-WINCOMMCTRLAPI BOOL WINAPI InitializeFlatSB(HWND hwnd);
-WINCOMMCTRLAPI HRESULT WINAPI UninitializeFlatSB(HWND hwnd);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollProp(HWND hwnd, int property, LPINT value);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_SetScrollProp(HWND hwnd, UINT property, INT_PTR value, BOOL redraw);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollPropPtr(HWND hwnd, int property, INT_PTR *value);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_EnableScrollBar(HWND hwnd, int bar, UINT arrows);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_ShowScrollBar(HWND hwnd, int bar, BOOL show);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollRange(HWND hwnd, int bar, LPINT min, LPINT max);
-WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info);
-WINCOMMCTRLAPI int WINAPI FlatSB_GetScrollPos(HWND hwnd, int bar);
-WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollPos(HWND hwnd, int bar, int pos, BOOL redraw);
-WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info, BOOL redraw);
-WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollRange(HWND hwnd, int bar, int min, int max, BOOL redraw);
-WINCOMMCTRLAPI int WINAPI ImageList_ReplaceIcon(HIMAGELIST himl, int i, HICON icon);
-WINCOMMCTRLAPI COLORREF WINAPI ImageList_SetBkColor(HIMAGELIST himl, COLORREF color);
-WINCOMMCTRLAPI COLORREF WINAPI ImageList_GetBkColor(HIMAGELIST himl);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_SetOverlayImage(HIMAGELIST himl, int image, int overlay);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Draw(HIMAGELIST himl, int i, HDC dc, int x, int y, UINT style);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Replace(HIMAGELIST himl, int i, HBITMAP image, HBITMAP mask);
-WINCOMMCTRLAPI int WINAPI ImageList_AddMasked(HIMAGELIST himl, HBITMAP image, COLORREF mask);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DrawEx(HIMAGELIST himl, int i, HDC dc, int x, int y, int dx, int dy,
-                                            COLORREF bk, COLORREF fg, UINT style);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DrawIndirect(IMAGELISTDRAWPARAMS *params);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Remove(HIMAGELIST himl, int i);
-WINCOMMCTRLAPI HICON WINAPI ImageList_GetIcon(HIMAGELIST himl, int i, UINT flags);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_LoadImageA(HINSTANCE inst, LPCSTR name, int cx, int grow, COLORREF mask,
-                                                      UINT type, UINT flags);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_LoadImageW(HINSTANCE inst, LPCWSTR name, int cx, int grow, COLORREF mask,
-                                                      UINT type, UINT flags);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Copy(HIMAGELIST dst, int i_dst, HIMAGELIST src, int i_src, UINT flags);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_BeginDrag(HIMAGELIST track, int i, int hot_x, int hot_y);
-WINCOMMCTRLAPI void WINAPI ImageList_EndDrag(void);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DragEnter(HWND lock, int x, int y);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DragLeave(HWND lock);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DragMove(int x, int y);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_SetDragCursorImage(HIMAGELIST drag, int i, int hot_x, int hot_y);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_DragShowNolock(BOOL show);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_GetDragImage(POINT *pt, POINT *hot);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_GetIconSize(HIMAGELIST himl, int *cx, int *cy);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_SetIconSize(HIMAGELIST himl, int cx, int cy);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_GetImageInfo(HIMAGELIST himl, int i, IMAGEINFO *info);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Merge(HIMAGELIST himl1, int i1, HIMAGELIST himl2, int i2, int dx, int dy);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Duplicate(HIMAGELIST himl);
-WINCOMMCTRLAPI DWORD WINAPI ImageList_GetFlags(HIMAGELIST himl);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_SetFlags(HIMAGELIST himl, DWORD flags);
-WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Read(struct IStream *stream);
-WINCOMMCTRLAPI BOOL WINAPI ImageList_Write(HIMAGELIST himl, struct IStream *stream);
-WINCOMMCTRLAPI HRESULT WINAPI ImageList_ReadEx(DWORD flags, struct IStream *stream, REFIID riid, void **object);
-WINCOMMCTRLAPI HRESULT WINAPI ImageList_WriteEx(HIMAGELIST himl, DWORD flags, struct IStream *stream);
-WINCOMMCTRLAPI HRESULT WINAPI ImageList_CoCreateInstance(REFCLSID clsid, const IUnknown *outer, REFIID riid,
-                                                         void **object);
+WINCOMMCTRLAPI BOOL WINAPI MakeDragList(HWND list); WINCOMMCTRLAPI int WINAPI LBItemFromPt(HWND list, POINT point, BOOL scroll); WINCOMMCTRLAPI void WINAPI DrawInsert(HWND parent, HWND list, int item);
+WINCOMMCTRLAPI HBITMAP WINAPI CreateMappedBitmap(HINSTANCE instance, INT_PTR id, UINT flags, LPCOLORMAP map, int count); WINCOMMCTRLAPI BOOL WINAPI InitializeFlatSB(HWND hwnd); WINCOMMCTRLAPI HRESULT WINAPI UninitializeFlatSB(HWND hwnd);
+WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollProp(HWND hwnd, int property, LPINT value); WINCOMMCTRLAPI BOOL WINAPI FlatSB_SetScrollProp(HWND hwnd, UINT property, INT_PTR value, BOOL redraw);
+WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollPropPtr(HWND hwnd, int property, INT_PTR *value); WINCOMMCTRLAPI BOOL WINAPI FlatSB_EnableScrollBar(HWND hwnd, int bar, UINT arrows);
+WINCOMMCTRLAPI BOOL WINAPI FlatSB_ShowScrollBar(HWND hwnd, int bar, BOOL show); WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollRange(HWND hwnd, int bar, LPINT min, LPINT max);
+WINCOMMCTRLAPI BOOL WINAPI FlatSB_GetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info); WINCOMMCTRLAPI int WINAPI FlatSB_GetScrollPos(HWND hwnd, int bar);
+WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollPos(HWND hwnd, int bar, int pos, BOOL redraw); WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info, BOOL redraw);
+WINCOMMCTRLAPI int WINAPI FlatSB_SetScrollRange(HWND hwnd, int bar, int min, int max, BOOL redraw); WINCOMMCTRLAPI int WINAPI ImageList_ReplaceIcon(HIMAGELIST himl, int i, HICON icon);
+WINCOMMCTRLAPI COLORREF WINAPI ImageList_SetBkColor(HIMAGELIST himl, COLORREF color); WINCOMMCTRLAPI COLORREF WINAPI ImageList_GetBkColor(HIMAGELIST himl);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_SetOverlayImage(HIMAGELIST himl, int image, int overlay); WINCOMMCTRLAPI BOOL WINAPI ImageList_Draw(HIMAGELIST himl, int i, HDC dc, int x, int y, UINT style);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_Replace(HIMAGELIST himl, int i, HBITMAP image, HBITMAP mask); WINCOMMCTRLAPI int WINAPI ImageList_AddMasked(HIMAGELIST himl, HBITMAP image, COLORREF mask);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_DrawEx(HIMAGELIST himl, int i, HDC dc, int x, int y, int dx, int dy, COLORREF bk, COLORREF fg, UINT style); WINCOMMCTRLAPI BOOL WINAPI ImageList_DrawIndirect(IMAGELISTDRAWPARAMS *params);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_Remove(HIMAGELIST himl, int i); WINCOMMCTRLAPI HICON WINAPI ImageList_GetIcon(HIMAGELIST himl, int i, UINT flags);
+WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_LoadImageA(HINSTANCE inst, LPCSTR name, int cx, int grow, COLORREF mask, UINT type, UINT flags);
+WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_LoadImageW(HINSTANCE inst, LPCWSTR name, int cx, int grow, COLORREF mask, UINT type, UINT flags);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_Copy(HIMAGELIST dst, int i_dst, HIMAGELIST src, int i_src, UINT flags); WINCOMMCTRLAPI BOOL WINAPI ImageList_BeginDrag(HIMAGELIST track, int i, int hot_x, int hot_y);
+WINCOMMCTRLAPI void WINAPI ImageList_EndDrag(void); WINCOMMCTRLAPI BOOL WINAPI ImageList_DragEnter(HWND lock, int x, int y); WINCOMMCTRLAPI BOOL WINAPI ImageList_DragLeave(HWND lock);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_DragMove(int x, int y); WINCOMMCTRLAPI BOOL WINAPI ImageList_SetDragCursorImage(HIMAGELIST drag, int i, int hot_x, int hot_y); WINCOMMCTRLAPI BOOL WINAPI ImageList_DragShowNolock(BOOL show);
+WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_GetDragImage(POINT *pt, POINT *hot); WINCOMMCTRLAPI BOOL WINAPI ImageList_GetIconSize(HIMAGELIST himl, int *cx, int *cy);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_SetIconSize(HIMAGELIST himl, int cx, int cy); WINCOMMCTRLAPI BOOL WINAPI ImageList_GetImageInfo(HIMAGELIST himl, int i, IMAGEINFO *info);
+WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Merge(HIMAGELIST himl1, int i1, HIMAGELIST himl2, int i2, int dx, int dy); WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Duplicate(HIMAGELIST himl);
+WINCOMMCTRLAPI DWORD WINAPI ImageList_GetFlags(HIMAGELIST himl); WINCOMMCTRLAPI BOOL WINAPI ImageList_SetFlags(HIMAGELIST himl, DWORD flags); WINCOMMCTRLAPI HIMAGELIST WINAPI ImageList_Read(struct IStream *stream);
+WINCOMMCTRLAPI BOOL WINAPI ImageList_Write(HIMAGELIST himl, struct IStream *stream); WINCOMMCTRLAPI HRESULT WINAPI ImageList_ReadEx(DWORD flags, struct IStream *stream, REFIID riid, void **object);
+WINCOMMCTRLAPI HRESULT WINAPI ImageList_WriteEx(HIMAGELIST himl, DWORD flags, struct IStream *stream); WINCOMMCTRLAPI HRESULT WINAPI ImageList_CoCreateInstance(REFCLSID clsid, const IUnknown *outer, REFIID riid, void **object);
 WINCOMMCTRLAPI HRESULT WINAPI HIMAGELIST_QueryInterface(HIMAGELIST himl, REFIID riid, void **object);
-
 /*
  * the com side of image lists, from commoncontrols.h. an HIMAGELIST points at its list's IImageList2, so programs
  * cast one to the other.
  */
-MIME_DEFINE_GUID(IID_IImageList, 0x46EB5926, 0x582E, 0x4017, 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50);
-MIME_DEFINE_GUID(IID_IImageList2, 0x192B9D83, 0x50FC, 0x457B, 0x90, 0xA0, 0x2B, 0x82, 0xA8, 0xB5, 0xDA, 0xE1);
+MIME_DEFINE_GUID(IID_IImageList, 0x46EB5926, 0x582E, 0x4017, 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50); MIME_DEFINE_GUID(IID_IImageList2, 0x192B9D83, 0x50FC, 0x457B, 0x90, 0xA0, 0x2B, 0x82, 0xA8, 0xB5, 0xDA, 0xE1);
 MIME_DEFINE_GUID(CLSID_ImageList, 0x7C476BA2, 0x02B1, 0x48F4, 0x80, 0x48, 0xB2, 0x46, 0x19, 0xDD, 0xC0, 0x58);
 /* the sparse and layer lists of comctl32 6, which the shell's system image lists are made of. */
-MIME_DEFINE_GUID(CLSID_SparseImageList, 0x2AC0B4F3, 0x6D94, 0x4530, 0xB8, 0x89, 0x49, 0x73, 0x43, 0xD6, 0xB1, 0x12);
-MIME_DEFINE_GUID(CLSID_LayerImageList, 0xEA3B2014, 0x508F, 0x4EB0, 0x9D, 0x90, 0x2E, 0x07, 0xEC, 0x41, 0x05, 0xB2);
+MIME_DEFINE_GUID(CLSID_SparseImageList, 0x2AC0B4F3, 0x6D94, 0x4530, 0xB8, 0x89, 0x49, 0x73, 0x43, 0xD6, 0xB1, 0x12); MIME_DEFINE_GUID(CLSID_LayerImageList, 0xEA3B2014, 0x508F, 0x4EB0, 0x9D, 0x90, 0x2E, 0x07, 0xEC, 0x41, 0x05, 0xB2);
 MIME_DEFINE_GUID(CLSID_GangImageList, 0xBB8D2C61, 0x6AC0, 0x4850, 0xBC, 0x0F, 0xB1, 0xC2, 0x1B, 0x41, 0x82, 0xE3);
-
 #define ILIF_ALPHA 0x00000001
 #define ILIF_LOWQUALITY 0x00000002
 #define ILDRF_IMAGELOWQUALITY 0x00000001
@@ -392,17 +243,7 @@ MIME_DEFINE_GUID(CLSID_GangImageList, 0xBB8D2C61, 0x6AC0, 0x4850, 0xBC, 0x0F, 0x
 #define ILDI_STANDBY 0x00000002
 #define ILDI_RESETACCESS 0x00000004
 #define ILDI_QUERYACCESS 0x00000008
-
-typedef struct tagIMAGELISTSTATS {
-    DWORD cbSize;
-    int cAlloc;
-    int cUsed;
-    int cStandby;
-} IMAGELISTSTATS;
-
-typedef struct IImageList IImageList;
-typedef struct IImageList2 IImageList2;
-
+typedef struct tagIMAGELISTSTATS { DWORD cbSize; int cAlloc; int cUsed; int cStandby; } IMAGELISTSTATS; typedef struct IImageList IImageList; typedef struct IImageList2 IImageList2;
 #define MIME_IIMAGELIST_METHODS(T)                                                                                    \
     HRESULT(STDMETHODCALLTYPE *QueryInterface)(T *This, REFIID riid, void **object);                                  \
     ULONG(STDMETHODCALLTYPE *AddRef)(T *This);                                                                        \
@@ -437,47 +278,24 @@ typedef struct IImageList2 IImageList2;
     HRESULT(STDMETHODCALLTYPE *GetDragImage)(T *This, POINT *pt, POINT *hot, REFIID riid, void **object);             \
     HRESULT(STDMETHODCALLTYPE *GetItemFlags)(T *This, int i, DWORD *flags);                                           \
     HRESULT(STDMETHODCALLTYPE *GetOverlayImage)(T *This, int overlay, int *index);
-
-typedef struct IImageListVtbl {
-    MIME_IIMAGELIST_METHODS(IImageList)
-} IImageListVtbl;
-struct IImageList {
-    const IImageListVtbl *lpVtbl;
-};
-
-typedef struct IImageList2Vtbl {
-    MIME_IIMAGELIST_METHODS(IImageList2)
-    HRESULT(STDMETHODCALLTYPE *Resize)(IImageList2 *This, int cx, int cy);
-    HRESULT(STDMETHODCALLTYPE *GetOriginalSize)(IImageList2 *This, int i, DWORD flags, int *cx, int *cy);
-    HRESULT(STDMETHODCALLTYPE *SetOriginalSize)(IImageList2 *This, int i, int cx, int cy);
-    HRESULT(STDMETHODCALLTYPE *SetCallback)(IImageList2 *This, IUnknown *callback);
-    HRESULT(STDMETHODCALLTYPE *GetCallback)(IImageList2 *This, REFIID riid, void **object);
-    HRESULT(STDMETHODCALLTYPE *ForceImagePresent)(IImageList2 *This, int i, DWORD flags);
-    HRESULT(STDMETHODCALLTYPE *DiscardImages)(IImageList2 *This, int first, int last, DWORD flags);
-    HRESULT(STDMETHODCALLTYPE *PreloadImages)(IImageList2 *This, IMAGELISTDRAWPARAMS *params);
-    HRESULT(STDMETHODCALLTYPE *GetStatistics)(IImageList2 *This, IMAGELISTSTATS *stats);
-    HRESULT(STDMETHODCALLTYPE *Initialize)(IImageList2 *This, int cx, int cy, UINT flags, int initial, int grow);
-    HRESULT(STDMETHODCALLTYPE *Replace2)(IImageList2 *This, int i, HBITMAP image, HBITMAP mask, IUnknown *decorator,
-                                         DWORD flags);
-    HRESULT(STDMETHODCALLTYPE *ReplaceFromImageList)(IImageList2 *This, int i, IImageList *source, int src,
-                                                     IUnknown *decorator, DWORD flags);
-} IImageList2Vtbl;
-struct IImageList2 {
-    const IImageList2Vtbl *lpVtbl;
-};
-
+typedef struct IImageListVtbl { MIME_IIMAGELIST_METHODS(IImageList)
+} IImageListVtbl; struct IImageList { const IImageListVtbl *lpVtbl; }; typedef struct IImageList2Vtbl { MIME_IIMAGELIST_METHODS(IImageList2)
+HRESULT(STDMETHODCALLTYPE *Resize)(IImageList2 *This, int cx, int cy); HRESULT(STDMETHODCALLTYPE *GetOriginalSize)(IImageList2 *This, int i, DWORD flags, int *cx, int *cy);
+HRESULT(STDMETHODCALLTYPE *SetOriginalSize)(IImageList2 *This, int i, int cx, int cy); HRESULT(STDMETHODCALLTYPE *SetCallback)(IImageList2 *This, IUnknown *callback);
+HRESULT(STDMETHODCALLTYPE *GetCallback)(IImageList2 *This, REFIID riid, void **object); HRESULT(STDMETHODCALLTYPE *ForceImagePresent)(IImageList2 *This, int i, DWORD flags);
+HRESULT(STDMETHODCALLTYPE *DiscardImages)(IImageList2 *This, int first, int last, DWORD flags); HRESULT(STDMETHODCALLTYPE *PreloadImages)(IImageList2 *This, IMAGELISTDRAWPARAMS *params);
+HRESULT(STDMETHODCALLTYPE *GetStatistics)(IImageList2 *This, IMAGELISTSTATS *stats); HRESULT(STDMETHODCALLTYPE *Initialize)(IImageList2 *This, int cx, int cy, UINT flags, int initial, int grow);
+HRESULT(STDMETHODCALLTYPE *Replace2)(IImageList2 *This, int i, HBITMAP image, HBITMAP mask, IUnknown *decorator, DWORD flags); HRESULT(STDMETHODCALLTYPE *ReplaceFromImageList)(IImageList2 *This, int i, IImageList *source, int src,
+IUnknown *decorator, DWORD flags); } IImageList2Vtbl; struct IImageList2 { const IImageList2Vtbl *lpVtbl; };
 #define ImageList_AddIcon(himl, icon) ImageList_ReplaceIcon(himl, -1, icon)
 #define ImageList_RemoveAll(himl) ImageList_Remove(himl, -1)
 #define ImageList_ExtractIcon(inst, himl, i) ImageList_GetIcon(himl, i, 0)
 #define ImageList_LoadBitmap(inst, name, cx, grow, mask)                                                            \
     ImageList_LoadImageW(inst, name, cx, grow, mask, IMAGE_BITMAP, 0)
-
 /* ------------------------------------------------------------------ header */
-
 #define WC_HEADERA "SysHeader32"
 #define WC_HEADERW L"SysHeader32"
 #define WC_HEADER WC_HEADERW
-
 #define HDS_HORZ 0x0000
 #define HDS_BUTTONS 0x0002
 #define HDS_HOTTRACK 0x0004
@@ -489,57 +307,15 @@ struct IImageList2 {
 #define HDS_CHECKBOXES 0x0400
 #define HDS_NOSIZING 0x0800
 #define HDS_OVERFLOW 0x1000
-
 #define HDFT_ISSTRING 0x0000
 #define HDFT_ISNUMBER 0x0001
 #define HDFT_ISDATE 0x0002
 #define HDFT_HASNOVALUE 0x8000
-
-typedef struct _HD_TEXTFILTERA {
-    LPSTR pszText;
-    INT cchTextMax;
-} HD_TEXTFILTERA, *LPHD_TEXTFILTERA;
-
-typedef struct _HD_TEXTFILTERW {
-    LPWSTR pszText;
-    INT cchTextMax;
-} HD_TEXTFILTERW, *LPHD_TEXTFILTERW;
-
-typedef struct _HD_ITEMA {
-    UINT mask;
-    int cxy;
-    LPSTR pszText;
-    HBITMAP hbm;
-    int cchTextMax;
-    int fmt;
-    LPARAM lParam;
-    int iImage;
-    int iOrder;
-    UINT type;
-    void *pvFilter;
-    UINT state;
-} HDITEMA, *LPHDITEMA;
-
-typedef struct _HD_ITEMW {
-    UINT mask;
-    int cxy;
-    LPWSTR pszText;
-    HBITMAP hbm;
-    int cchTextMax;
-    int fmt;
-    LPARAM lParam;
-    int iImage;
-    int iOrder;
-    UINT type;
-    void *pvFilter;
-    UINT state;
-} HDITEMW, *LPHDITEMW;
-
-typedef HDITEMW HDITEM;
-typedef LPHDITEMW LPHDITEM;
+typedef struct _HD_TEXTFILTERA { LPSTR pszText; INT cchTextMax; } HD_TEXTFILTERA, *LPHD_TEXTFILTERA; typedef struct _HD_TEXTFILTERW { LPWSTR pszText; INT cchTextMax; } HD_TEXTFILTERW, *LPHD_TEXTFILTERW; typedef struct _HD_ITEMA { UINT mask;
+int cxy; LPSTR pszText; HBITMAP hbm; int cchTextMax; int fmt; LPARAM lParam; int iImage; int iOrder; UINT type; void *pvFilter; UINT state; } HDITEMA, *LPHDITEMA; typedef struct _HD_ITEMW { UINT mask; int cxy; LPWSTR pszText; HBITMAP hbm;
+int cchTextMax; int fmt; LPARAM lParam; int iImage; int iOrder; UINT type; void *pvFilter; UINT state; } HDITEMW, *LPHDITEMW; typedef HDITEMW HDITEM; typedef LPHDITEMW LPHDITEM;
 #define HDITEMA_V1_SIZE ((UINT)(ULONG_PTR) & ((HDITEMA *)0)->iImage)
 #define HDITEMW_V1_SIZE ((UINT)(ULONG_PTR) & ((HDITEMW *)0)->iImage)
-
 #define HDI_WIDTH 0x0001
 #define HDI_HEIGHT HDI_WIDTH
 #define HDI_TEXT 0x0002
@@ -551,9 +327,7 @@ typedef LPHDITEMW LPHDITEM;
 #define HDI_ORDER 0x0080
 #define HDI_FILTER 0x0100
 #define HDI_STATE 0x0200
-
 #define HDIS_FOCUSED 0x00000001
-
 #define HDF_LEFT 0x0000
 #define HDF_RIGHT 0x0001
 #define HDF_CENTER 0x0002
@@ -570,12 +344,7 @@ typedef LPHDITEMW LPHDITEM;
 #define HDF_CHECKED 0x0080
 #define HDF_FIXEDWIDTH 0x0100
 #define HDF_SPLITBUTTON 0x1000000
-
-typedef struct _HD_LAYOUT {
-    RECT *prc;
-    WINDOWPOS *pwpos;
-} HDLAYOUT, *LPHDLAYOUT;
-
+typedef struct _HD_LAYOUT { RECT *prc; WINDOWPOS *pwpos; } HDLAYOUT, *LPHDLAYOUT;
 #define HHT_NOWHERE 0x0001
 #define HHT_ONHEADER 0x0002
 #define HHT_ONDIVIDER 0x0004
@@ -589,16 +358,9 @@ typedef struct _HD_LAYOUT {
 #define HHT_ONITEMSTATEICON 0x1000
 #define HHT_ONDROPDOWN 0x2000
 #define HHT_ONOVERFLOW 0x4000
-
-typedef struct _HD_HITTESTINFO {
-    POINT pt;
-    UINT flags;
-    int iItem;
-} HDHITTESTINFO, *LPHDHITTESTINFO;
-
+typedef struct _HD_HITTESTINFO { POINT pt; UINT flags; int iItem; } HDHITTESTINFO, *LPHDHITTESTINFO;
 #define HDSIL_NORMAL 0
 #define HDSIL_STATE 1
-
 #define HDM_FIRST 0x1200
 #define HDM_GETITEMCOUNT (HDM_FIRST + 0)
 #define HDM_INSERTITEMA (HDM_FIRST + 1)
@@ -632,7 +394,6 @@ typedef struct _HD_HITTESTINFO {
 #define HDM_GETOVERFLOWRECT (HDM_FIRST + 26)
 #define HDM_GETFOCUSEDITEM (HDM_FIRST + 27)
 #define HDM_SETFOCUSEDITEM (HDM_FIRST + 28)
-
 #define HDN_ITEMCHANGINGA (HDN_FIRST - 0)
 #define HDN_ITEMCHANGINGW (HDN_FIRST - 20)
 #define HDN_ITEMCHANGEDA (HDN_FIRST - 1)
@@ -670,63 +431,20 @@ typedef struct _HD_HITTESTINFO {
 #define HDN_ENDTRACK HDN_ENDTRACKW
 #define HDN_TRACK HDN_TRACKW
 #define HDN_GETDISPINFO HDN_GETDISPINFOW
-
-typedef struct tagNMHEADERA {
-    NMHDR hdr;
-    int iItem;
-    int iButton;
-    HDITEMA *pitem;
-} NMHEADERA, *LPNMHEADERA;
-
-typedef struct tagNMHEADERW {
-    NMHDR hdr;
-    int iItem;
-    int iButton;
-    HDITEMW *pitem;
-} NMHEADERW, *LPNMHEADERW;
-
-typedef NMHEADERW NMHEADER;
-typedef LPNMHEADERW LPNMHEADER;
-
-typedef struct tagNMHDDISPINFOW {
-    NMHDR hdr;
-    int iItem;
-    UINT mask;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-} NMHDDISPINFOW, *LPNMHDDISPINFOW;
-
-typedef struct tagNMHDDISPINFOA {
-    NMHDR hdr;
-    int iItem;
-    UINT mask;
-    LPSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-} NMHDDISPINFOA, *LPNMHDDISPINFOA;
-
-typedef struct tagNMHDFILTERBTNCLICK {
-    NMHDR hdr;
-    INT iItem;
-    RECT rc;
+typedef struct tagNMHEADERA { NMHDR hdr; int iItem; int iButton; HDITEMA *pitem; } NMHEADERA, *LPNMHEADERA; typedef struct tagNMHEADERW { NMHDR hdr; int iItem; int iButton; HDITEMW *pitem; } NMHEADERW, *LPNMHEADERW;
+typedef NMHEADERW NMHEADER; typedef LPNMHEADERW LPNMHEADER; typedef struct tagNMHDDISPINFOW { NMHDR hdr; int iItem; UINT mask; LPWSTR pszText; int cchTextMax; int iImage; LPARAM lParam; } NMHDDISPINFOW, *LPNMHDDISPINFOW;
+typedef struct tagNMHDDISPINFOA { NMHDR hdr; int iItem; UINT mask; LPSTR pszText; int cchTextMax; int iImage; LPARAM lParam; } NMHDDISPINFOA, *LPNMHDDISPINFOA; typedef struct tagNMHDFILTERBTNCLICK { NMHDR hdr; INT iItem; RECT rc;
 } NMHDFILTERBTNCLICK, *LPNMHDFILTERBTNCLICK;
-
 #define Header_GetItemCount(hwnd) (int)SendMessageW((hwnd), HDM_GETITEMCOUNT, 0, 0)
 #define Header_InsertItem(hwnd, i, phdi) (int)SendMessageW((hwnd), HDM_INSERTITEMW, (WPARAM)(int)(i), (LPARAM)(phdi))
 #define Header_DeleteItem(hwnd, i) (BOOL)SendMessageW((hwnd), HDM_DELETEITEM, (WPARAM)(int)(i), 0)
 #define Header_GetItem(hwnd, i, phdi) (BOOL)SendMessageW((hwnd), HDM_GETITEMW, (WPARAM)(int)(i), (LPARAM)(phdi))
 #define Header_SetItem(hwnd, i, phdi) (BOOL)SendMessageW((hwnd), HDM_SETITEMW, (WPARAM)(int)(i), (LPARAM)(phdi))
 #define Header_Layout(hwnd, playout) (BOOL)SendMessageW((hwnd), HDM_LAYOUT, 0, (LPARAM)(playout))
-
 /* ------------------------------------------------------------------ list view */
-
 #define WC_LISTVIEWA "SysListView32"
 #define WC_LISTVIEWW L"SysListView32"
 #define WC_LISTVIEW WC_LISTVIEWW
-
 #define LVS_ICON 0x0000
 #define LVS_REPORT 0x0001
 #define LVS_SMALLICON 0x0002
@@ -749,7 +467,6 @@ typedef struct tagNMHDFILTERBTNCLICK {
 #define LVS_OWNERDRAWFIXED 0x0400
 #define LVS_NOCOLUMNHEADER 0x4000
 #define LVS_NOSORTHEADER 0x8000
-
 #define LVS_EX_GRIDLINES 0x00000001
 #define LVS_EX_SUBITEMIMAGES 0x00000002
 #define LVS_EX_CHECKBOXES 0x00000004
@@ -780,12 +497,10 @@ typedef struct tagNMHDFILTERBTNCLICK {
 #define LVS_EX_AUTOSIZECOLUMNS 0x10000000
 #define LVS_EX_COLUMNSNAPPOINTS 0x40000000
 #define LVS_EX_COLUMNOVERFLOW 0x80000000
-
 #define LVSIL_NORMAL 0
 #define LVSIL_SMALL 1
 #define LVSIL_STATE 2
 #define LVSIL_GROUPHEADER 3
-
 #define LVIF_TEXT 0x00000001
 #define LVIF_IMAGE 0x00000002
 #define LVIF_PARAM 0x00000004
@@ -796,7 +511,6 @@ typedef struct tagNMHDFILTERBTNCLICK {
 #define LVIF_COLUMNS 0x00000200
 #define LVIF_COLFMT 0x00010000
 #define LVIF_DI_SETITEM 0x1000
-
 #define LVIS_FOCUSED 0x0001
 #define LVIS_SELECTED 0x0002
 #define LVIS_CUT 0x0004
@@ -806,79 +520,13 @@ typedef struct tagNMHDFILTERBTNCLICK {
 #define LVIS_OVERLAYMASK 0x0F00
 #define LVIS_STATEIMAGEMASK 0xF000
 #define INDEXTOSTATEIMAGEMASK(i) ((i) << 12)
-
-typedef struct tagLVITEMA {
-    UINT mask;
-    int iItem;
-    int iSubItem;
-    UINT state;
-    UINT stateMask;
-    LPSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-    int iIndent;
-    int iGroupId;
-    UINT cColumns;
-    PUINT puColumns;
-    int *piColFmt;
-    int iGroup;
-} LVITEMA, *LPLVITEMA;
-
-typedef struct tagLVITEMW {
-    UINT mask;
-    int iItem;
-    int iSubItem;
-    UINT state;
-    UINT stateMask;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-    int iIndent;
-    int iGroupId;
-    UINT cColumns;
-    PUINT puColumns;
-    int *piColFmt;
-    int iGroup;
-} LVITEMW, *LPLVITEMW;
-
-typedef LVITEMW LVITEM;
-typedef LPLVITEMW LPLVITEM;
+typedef struct tagLVITEMA { UINT mask; int iItem; int iSubItem; UINT state; UINT stateMask; LPSTR pszText; int cchTextMax; int iImage; LPARAM lParam; int iIndent; int iGroupId; UINT cColumns; PUINT puColumns; int *piColFmt; int iGroup;
+} LVITEMA, *LPLVITEMA; typedef struct tagLVITEMW { UINT mask; int iItem; int iSubItem; UINT state; UINT stateMask; LPWSTR pszText; int cchTextMax; int iImage; LPARAM lParam; int iIndent; int iGroupId; UINT cColumns; PUINT puColumns;
+int *piColFmt; int iGroup; } LVITEMW, *LPLVITEMW; typedef LVITEMW LVITEM; typedef LPLVITEMW LPLVITEM;
 #define LVITEMA_V1_SIZE ((UINT)(ULONG_PTR) & ((LVITEMA *)0)->iIndent)
 #define LVITEMW_V1_SIZE ((UINT)(ULONG_PTR) & ((LVITEMW *)0)->iIndent)
-
-typedef struct tagLVCOLUMNA {
-    UINT mask;
-    int fmt;
-    int cx;
-    LPSTR pszText;
-    int cchTextMax;
-    int iSubItem;
-    int iImage;
-    int iOrder;
-    int cxMin;
-    int cxDefault;
-    int cxIdeal;
-} LVCOLUMNA, *LPLVCOLUMNA;
-
-typedef struct tagLVCOLUMNW {
-    UINT mask;
-    int fmt;
-    int cx;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iSubItem;
-    int iImage;
-    int iOrder;
-    int cxMin;
-    int cxDefault;
-    int cxIdeal;
-} LVCOLUMNW, *LPLVCOLUMNW;
-
-typedef LVCOLUMNW LVCOLUMN;
-typedef LPLVCOLUMNW LPLVCOLUMN;
-
+typedef struct tagLVCOLUMNA { UINT mask; int fmt; int cx; LPSTR pszText; int cchTextMax; int iSubItem; int iImage; int iOrder; int cxMin; int cxDefault; int cxIdeal; } LVCOLUMNA, *LPLVCOLUMNA; typedef struct tagLVCOLUMNW { UINT mask;
+int fmt; int cx; LPWSTR pszText; int cchTextMax; int iSubItem; int iImage; int iOrder; int cxMin; int cxDefault; int cxIdeal; } LVCOLUMNW, *LPLVCOLUMNW; typedef LVCOLUMNW LVCOLUMN; typedef LPLVCOLUMNW LPLVCOLUMN;
 #define LVCF_FMT 0x0001
 #define LVCF_WIDTH 0x0002
 #define LVCF_TEXT 0x0004
@@ -888,7 +536,6 @@ typedef LPLVCOLUMNW LPLVCOLUMN;
 #define LVCF_MINWIDTH 0x0040
 #define LVCF_DEFAULTWIDTH 0x0080
 #define LVCF_IDEALWIDTH 0x0100
-
 #define LVCFMT_LEFT 0x0000
 #define LVCFMT_RIGHT 0x0001
 #define LVCFMT_CENTER 0x0002
@@ -900,10 +547,8 @@ typedef LPLVCOLUMNW LPLVCOLUMN;
 #define LVCFMT_NO_DPI_SCALE 0x40000
 #define LVCFMT_FIXED_RATIO 0x80000
 #define LVCFMT_SPLITBUTTON 0x1000000
-
 #define LVSCW_AUTOSIZE -1
 #define LVSCW_AUTOSIZE_USEHEADER -2
-
 #define LVNI_ALL 0x0000
 #define LVNI_FOCUSED 0x0001
 #define LVNI_SELECTED 0x0002
@@ -919,12 +564,10 @@ typedef LPLVCOLUMNW LPLVCOLUMN;
 #define LVNI_TOLEFT 0x0400
 #define LVNI_TORIGHT 0x0800
 #define LVNI_DIRECTIONMASK (LVNI_ABOVE | LVNI_BELOW | LVNI_TOLEFT | LVNI_TORIGHT)
-
 #define LVIR_BOUNDS 0
 #define LVIR_ICON 1
 #define LVIR_LABEL 2
 #define LVIR_SELECTBOUNDS 3
-
 #define LVHT_NOWHERE 0x00000001
 #define LVHT_ONITEMICON 0x00000002
 #define LVHT_ONITEMLABEL 0x00000004
@@ -943,57 +586,28 @@ typedef LPLVCOLUMNW LPLVCOLUMN;
 #define LVHT_EX_GROUP 0xF3000000
 #define LVHT_EX_ONCONTENTS 0x04000000
 #define LVHT_EX_FOOTER 0x08000000
-
-typedef struct tagLVHITTESTINFO {
-    POINT pt;
-    UINT flags;
-    int iItem;
-    int iSubItem;
-    int iGroup;
-} LVHITTESTINFO, *LPLVHITTESTINFO;
-
+typedef struct tagLVHITTESTINFO { POINT pt; UINT flags; int iItem; int iSubItem; int iGroup; } LVHITTESTINFO, *LPLVHITTESTINFO;
 #define LVFI_PARAM 0x0001
 #define LVFI_STRING 0x0002
 #define LVFI_SUBSTRING 0x0004
 #define LVFI_PARTIAL 0x0008
 #define LVFI_WRAP 0x0020
 #define LVFI_NEARESTXY 0x0040
-
-typedef struct tagLVFINDINFOA {
-    UINT flags;
-    LPCSTR psz;
-    LPARAM lParam;
-    POINT pt;
-    UINT vkDirection;
-} LVFINDINFOA, *LPFINDINFOA;
-
-typedef struct tagLVFINDINFOW {
-    UINT flags;
-    LPCWSTR psz;
-    LPARAM lParam;
-    POINT pt;
-    UINT vkDirection;
-} LVFINDINFOW, *LPFINDINFOW;
-
-typedef LVFINDINFOW LVFINDINFO;
-
+typedef struct tagLVFINDINFOA { UINT flags; LPCSTR psz; LPARAM lParam; POINT pt; UINT vkDirection; } LVFINDINFOA, *LPFINDINFOA; typedef struct tagLVFINDINFOW { UINT flags; LPCWSTR psz; LPARAM lParam; POINT pt; UINT vkDirection;
+} LVFINDINFOW, *LPFINDINFOW; typedef LVFINDINFOW LVFINDINFO;
 #define LVA_DEFAULT 0x0000
 #define LVA_ALIGNLEFT 0x0001
 #define LVA_ALIGNTOP 0x0002
 #define LVA_SNAPTOGRID 0x0005
-
 #define LV_VIEW_ICON 0x0000
 #define LV_VIEW_DETAILS 0x0001
 #define LV_VIEW_SMALLICON 0x0002
 #define LV_VIEW_LIST 0x0003
 #define LV_VIEW_TILE 0x0004
 #define LV_VIEW_MAX 0x0004
-
 #define LVSICF_NOINVALIDATEALL 0x00000001
 #define LVSICF_NOSCROLL 0x00000002
-
 typedef int(CALLBACK *PFNLVCOMPARE)(LPARAM a, LPARAM b, LPARAM param);
-
 #define LVM_FIRST 0x1000
 #define LVM_GETBKCOLOR (LVM_FIRST + 0)
 #define LVM_SETBKCOLOR (LVM_FIRST + 1)
@@ -1105,7 +719,6 @@ typedef int(CALLBACK *PFNLVCOMPARE)(LPARAM a, LPARAM b, LPARAM param);
 #define LVM_INSERTCOLUMN LVM_INSERTCOLUMNW
 #define LVM_GETITEMTEXT LVM_GETITEMTEXTW
 #define LVM_SETITEMTEXT LVM_SETITEMTEXTW
-
 #define LVN_ITEMCHANGING (LVN_FIRST - 0)
 #define LVN_ITEMCHANGED (LVN_FIRST - 1)
 #define LVN_INSERTITEM (LVN_FIRST - 2)
@@ -1141,93 +754,16 @@ typedef int(CALLBACK *PFNLVCOMPARE)(LPARAM a, LPARAM b, LPARAM param);
 #define LVN_BEGINLABELEDIT LVN_BEGINLABELEDITW
 #define LVN_ENDLABELEDIT LVN_ENDLABELEDITW
 #define LVN_ODFINDITEM LVN_ODFINDITEMW
-
-typedef struct tagNMLISTVIEW {
-    NMHDR hdr;
-    int iItem;
-    int iSubItem;
-    UINT uNewState;
-    UINT uOldState;
-    UINT uChanged;
-    POINT ptAction;
-    LPARAM lParam;
-} NMLISTVIEW, *LPNMLISTVIEW;
-
-typedef struct tagNMITEMACTIVATE {
-    NMHDR hdr;
-    int iItem;
-    int iSubItem;
-    UINT uNewState;
-    UINT uOldState;
-    UINT uChanged;
-    POINT ptAction;
-    LPARAM lParam;
-    UINT uKeyFlags;
-} NMITEMACTIVATE, *LPNMITEMACTIVATE;
-
+typedef struct tagNMLISTVIEW { NMHDR hdr; int iItem; int iSubItem; UINT uNewState; UINT uOldState; UINT uChanged; POINT ptAction; LPARAM lParam; } NMLISTVIEW, *LPNMLISTVIEW; typedef struct tagNMITEMACTIVATE { NMHDR hdr; int iItem;
+int iSubItem; UINT uNewState; UINT uOldState; UINT uChanged; POINT ptAction; LPARAM lParam; UINT uKeyFlags; } NMITEMACTIVATE, *LPNMITEMACTIVATE;
 #define LVKF_ALT 0x0001
 #define LVKF_CONTROL 0x0002
 #define LVKF_SHIFT 0x0004
-
-typedef struct tagLVDISPINFO {
-    NMHDR hdr;
-    LVITEMA item;
-} NMLVDISPINFOA, *LPNMLVDISPINFOA;
-
-typedef struct tagLVDISPINFOW {
-    NMHDR hdr;
-    LVITEMW item;
-} NMLVDISPINFOW, *LPNMLVDISPINFOW;
-
-typedef NMLVDISPINFOW NMLVDISPINFO;
-
-typedef struct tagLVKEYDOWN {
-    NMHDR hdr;
-    WORD wVKey;
-    UINT flags;
-} NMLVKEYDOWN, *LPNMLVKEYDOWN;
-
-typedef struct tagNMLVCACHEHINT {
-    NMHDR hdr;
-    int iFrom;
-    int iTo;
-} NMLVCACHEHINT, *LPNMLVCACHEHINT;
-
-typedef struct tagNMLVFINDITEMW {
-    NMHDR hdr;
-    int iStart;
-    LVFINDINFOW lvfi;
-} NMLVFINDITEMW, *LPNMLVFINDITEMW;
-
-typedef struct tagNMLVODSTATECHANGE {
-    NMHDR hdr;
-    int iFrom;
-    int iTo;
-    UINT uNewState;
-    UINT uOldState;
-} NMLVODSTATECHANGE, *LPNMLVODSTATECHANGE;
-
-typedef struct tagNMLVSCROLL {
-    NMHDR hdr;
-    int dx;
-    int dy;
-} NMLVSCROLL, *LPNMLVSCROLL;
-
-typedef struct tagNMLVCUSTOMDRAW {
-    NMCUSTOMDRAW nmcd;
-    COLORREF clrText;
-    COLORREF clrTextBk;
-    int iSubItem;
-    DWORD dwItemType;
-    COLORREF clrFace;
-    int iIconEffect;
-    int iIconPhase;
-    int iPartId;
-    int iStateId;
-    RECT rcText;
-    UINT uAlign;
-} NMLVCUSTOMDRAW, *LPNMLVCUSTOMDRAW;
-
+typedef struct tagLVDISPINFO { NMHDR hdr; LVITEMA item; } NMLVDISPINFOA, *LPNMLVDISPINFOA; typedef struct tagLVDISPINFOW { NMHDR hdr; LVITEMW item; } NMLVDISPINFOW, *LPNMLVDISPINFOW; typedef NMLVDISPINFOW NMLVDISPINFO;
+typedef struct tagLVKEYDOWN { NMHDR hdr; WORD wVKey; UINT flags; } NMLVKEYDOWN, *LPNMLVKEYDOWN; typedef struct tagNMLVCACHEHINT { NMHDR hdr; int iFrom; int iTo; } NMLVCACHEHINT, *LPNMLVCACHEHINT; typedef struct tagNMLVFINDITEMW { NMHDR hdr;
+int iStart; LVFINDINFOW lvfi; } NMLVFINDITEMW, *LPNMLVFINDITEMW; typedef struct tagNMLVODSTATECHANGE { NMHDR hdr; int iFrom; int iTo; UINT uNewState; UINT uOldState; } NMLVODSTATECHANGE, *LPNMLVODSTATECHANGE; typedef struct tagNMLVSCROLL {
+NMHDR hdr; int dx; int dy; } NMLVSCROLL, *LPNMLVSCROLL; typedef struct tagNMLVCUSTOMDRAW { NMCUSTOMDRAW nmcd; COLORREF clrText; COLORREF clrTextBk; int iSubItem; DWORD dwItemType; COLORREF clrFace; int iIconEffect; int iIconPhase;
+int iPartId; int iStateId; RECT rcText; UINT uAlign; } NMLVCUSTOMDRAW, *LPNMLVCUSTOMDRAW;
 #define ListView_GetItemCount(hwnd) (int)SendMessageW((hwnd), LVM_GETITEMCOUNT, 0, 0)
 #define ListView_InsertItem(hwnd, pitem) (int)SendMessageW((hwnd), LVM_INSERTITEMW, 0, (LPARAM)(pitem))
 #define ListView_SetItem(hwnd, pitem) (BOOL)SendMessageW((hwnd), LVM_SETITEMW, 0, (LPARAM)(pitem))
@@ -1242,9 +778,7 @@ typedef struct tagNMLVCUSTOMDRAW {
 #define ListView_GetHeader(hwnd) (HWND)SendMessageW((hwnd), LVM_GETHEADER, 0, 0)
 #define ListView_SetExtendedListViewStyle(hwnd, style) (DWORD)SendMessageW((hwnd), LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (style))
 #define ListView_SetImageList(hwnd, himl, which) (HIMAGELIST)SendMessageW((hwnd), LVM_SETIMAGELIST, (WPARAM)(which), (LPARAM)(himl))
-
 /* ------------------------------------------------------------------ progress bar */
-
 #define PROGRESS_CLASSA "msctls_progress32"
 #define ANIMATE_CLASSW L"SysAnimate32"
 #define ANIMATE_CLASS ANIMATE_CLASSW
@@ -1260,15 +794,12 @@ typedef struct tagNMLVCUSTOMDRAW {
 #define ACN_START 1
 #define ACN_STOP 2
 #define ACM_OPEN ACM_OPENW
-
 #define PROGRESS_CLASSW L"msctls_progress32"
 #define PROGRESS_CLASS PROGRESS_CLASSW
-
 #define PBS_SMOOTH 0x01
 #define PBS_VERTICAL 0x04
 #define PBS_MARQUEE 0x08
 #define PBS_SMOOTHREVERSE 0x10
-
 #define PBM_SETRANGE (WM_USER + 1)
 #define PBM_SETPOS (WM_USER + 2)
 #define PBM_DELTAPOS (WM_USER + 3)
@@ -1285,26 +816,17 @@ typedef struct tagNMLVCUSTOMDRAW {
 #define PBM_GETBARCOLOR (WM_USER + 15)
 #define PBM_SETSTATE (WM_USER + 16)
 #define PBM_GETSTATE (WM_USER + 17)
-
 #define PBST_NORMAL 0x0001
 #define PBST_ERROR 0x0002
 #define PBST_PAUSED 0x0003
-
-typedef struct {
-    int iLow;
-    int iHigh;
-} PBRANGE, *PPBRANGE;
-
+typedef struct { int iLow; int iHigh; } PBRANGE, *PPBRANGE;
 /* ------------------------------------------------------------------ status bar */
-
 #define STATUSCLASSNAMEA "msctls_statusbar32"
 #define STATUSCLASSNAMEW L"msctls_statusbar32"
 #define STATUSCLASSNAME STATUSCLASSNAMEW
-
 #define SBARS_SIZEGRIP 0x0100
 #define SBARS_TOOLTIPS 0x0800
 #define SBT_TOOLTIPS 0x0800
-
 #define SB_SETTEXTA (WM_USER + 1)
 #define SB_SETTEXTW (WM_USER + 11)
 #define SB_GETTEXTA (WM_USER + 2)
@@ -1330,27 +852,19 @@ typedef struct {
 #define SB_SETTEXT SB_SETTEXTW
 #define SB_GETTEXT SB_GETTEXTW
 #define SB_GETTEXTLENGTH SB_GETTEXTLENGTHW
-
 #define SBT_OWNERDRAW 0x1000
 #define SBT_NOBORDERS 0x0100
 #define SBT_POPOUT 0x0200
 #define SBT_RTLREADING 0x0400
 #define SBT_NOTABPARSING 0x0800
-
 #define SBN_SIMPLEMODECHANGE (SBN_FIRST - 0)
 #define SB_SIMPLEID 0x00ff
-
-WINCOMMCTRLAPI HWND WINAPI CreateStatusWindowA(LONG style, LPCSTR text, HWND parent, UINT id);
-WINCOMMCTRLAPI HWND WINAPI CreateStatusWindowW(LONG style, LPCWSTR text, HWND parent, UINT id);
-WINCOMMCTRLAPI void WINAPI DrawStatusTextA(HDC dc, LPCRECT rect, LPCSTR text, UINT flags);
-WINCOMMCTRLAPI void WINAPI DrawStatusTextW(HDC dc, LPCRECT rect, LPCWSTR text, UINT flags);
-
+WINCOMMCTRLAPI HWND WINAPI CreateStatusWindowA(LONG style, LPCSTR text, HWND parent, UINT id); WINCOMMCTRLAPI HWND WINAPI CreateStatusWindowW(LONG style, LPCWSTR text, HWND parent, UINT id);
+WINCOMMCTRLAPI void WINAPI DrawStatusTextA(HDC dc, LPCRECT rect, LPCSTR text, UINT flags); WINCOMMCTRLAPI void WINAPI DrawStatusTextW(HDC dc, LPCRECT rect, LPCWSTR text, UINT flags);
 /* ------------------------------------------------------------------ tooltips */
-
 #define TOOLTIPS_CLASSA "tooltips_class32"
 #define TOOLTIPS_CLASSW L"tooltips_class32"
 #define TOOLTIPS_CLASS TOOLTIPS_CLASSW
-
 #define TTS_ALWAYSTIP 0x01
 #define TTS_NOPREFIX 0x02
 #define TTS_NOANIMATE 0x10
@@ -1358,7 +872,6 @@ WINCOMMCTRLAPI void WINAPI DrawStatusTextW(HDC dc, LPCRECT rect, LPCWSTR text, U
 #define TTS_BALLOON 0x40
 #define TTS_CLOSE 0x80
 #define TTS_USEVISUALSTYLE 0x100
-
 #define TTF_IDISHWND 0x0001
 #define TTF_CENTERTIP 0x0002
 #define TTF_RTLREADING 0x0004
@@ -1368,56 +881,17 @@ WINCOMMCTRLAPI void WINAPI DrawStatusTextW(HDC dc, LPCRECT rect, LPCWSTR text, U
 #define TTF_TRANSPARENT 0x0100
 #define TTF_PARSELINKS 0x1000
 #define TTF_DI_SETITEM 0x8000
-
 #define TTDT_AUTOMATIC 0
 #define TTDT_RESHOW 1
 #define TTDT_AUTOPOP 2
 #define TTDT_INITIAL 3
-
-typedef struct tagTOOLINFOA {
-    UINT cbSize;
-    UINT uFlags;
-    HWND hwnd;
-    UINT_PTR uId;
-    RECT rect;
-    HINSTANCE hinst;
-    LPSTR lpszText;
-    LPARAM lParam;
-    void *lpReserved;
-} TTTOOLINFOA, *LPTTTOOLINFOA, TOOLINFOA;
-
-typedef struct tagTOOLINFOW {
-    UINT cbSize;
-    UINT uFlags;
-    HWND hwnd;
-    UINT_PTR uId;
-    RECT rect;
-    HINSTANCE hinst;
-    LPWSTR lpszText;
-    LPARAM lParam;
-    void *lpReserved;
-} TTTOOLINFOW, *LPTTTOOLINFOW, TOOLINFOW;
-
-typedef TTTOOLINFOW TTTOOLINFO;
-typedef TOOLINFOW TOOLINFO;
+typedef struct tagTOOLINFOA { UINT cbSize; UINT uFlags; HWND hwnd; UINT_PTR uId; RECT rect; HINSTANCE hinst; LPSTR lpszText; LPARAM lParam; void *lpReserved; } TTTOOLINFOA, *LPTTTOOLINFOA, TOOLINFOA; typedef struct tagTOOLINFOW {
+UINT cbSize; UINT uFlags; HWND hwnd; UINT_PTR uId; RECT rect; HINSTANCE hinst; LPWSTR lpszText; LPARAM lParam; void *lpReserved; } TTTOOLINFOW, *LPTTTOOLINFOW, TOOLINFOW; typedef TTTOOLINFOW TTTOOLINFO; typedef TOOLINFOW TOOLINFO;
 #define TTTOOLINFOA_V1_SIZE ((UINT)(ULONG_PTR) & ((TTTOOLINFOA *)0)->lParam)
 #define TTTOOLINFOW_V1_SIZE ((UINT)(ULONG_PTR) & ((TTTOOLINFOW *)0)->lParam)
 #define TTTOOLINFOA_V2_SIZE ((UINT)(ULONG_PTR) & ((TTTOOLINFOA *)0)->lpReserved)
 #define TTTOOLINFOW_V2_SIZE ((UINT)(ULONG_PTR) & ((TTTOOLINFOW *)0)->lpReserved)
-
-typedef struct _TT_HITTESTINFOW {
-    HWND hwnd;
-    POINT pt;
-    TTTOOLINFOW ti;
-} TTHITTESTINFOW, *LPTTHITTESTINFOW;
-
-typedef struct _TTGETTITLE {
-    DWORD dwSize;
-    UINT uTitleBitmap;
-    UINT cch;
-    WCHAR *pszTitle;
-} TTGETTITLE, *PTTGETTITLE;
-
+typedef struct _TT_HITTESTINFOW { HWND hwnd; POINT pt; TTTOOLINFOW ti; } TTHITTESTINFOW, *LPTTHITTESTINFOW; typedef struct _TTGETTITLE { DWORD dwSize; UINT uTitleBitmap; UINT cch; WCHAR *pszTitle; } TTGETTITLE, *PTTGETTITLE;
 #define TTM_ACTIVATE (WM_USER + 1)
 #define TTM_SETDELAYTIME (WM_USER + 3)
 #define TTM_ADDTOOLA (WM_USER + 4)
@@ -1470,7 +944,6 @@ typedef struct _TTGETTITLE {
 #define TTM_UPDATETIPTEXT TTM_UPDATETIPTEXTW
 #define TTM_GETTEXT TTM_GETTEXTW
 #define TTM_ENUMTOOLS TTM_ENUMTOOLSW
-
 #define TTN_GETDISPINFOA (TTN_FIRST - 0)
 #define TTN_GETDISPINFOW (TTN_FIRST - 10)
 #define TTN_SHOW (TTN_FIRST - 1)
@@ -1479,34 +952,14 @@ typedef struct _TTGETTITLE {
 #define TTN_GETDISPINFO TTN_GETDISPINFOW
 #define TTN_NEEDTEXTA TTN_GETDISPINFOA
 #define TTN_NEEDTEXTW TTN_GETDISPINFOW
-
-typedef struct tagNMTTDISPINFOW {
-    NMHDR hdr;
-    LPWSTR lpszText;
-    WCHAR szText[80];
-    HINSTANCE hinst;
-    UINT uFlags;
-    LPARAM lParam;
-} NMTTDISPINFOW, *LPNMTTDISPINFOW;
-
-typedef struct tagNMTTDISPINFOA {
-    NMHDR hdr;
-    LPSTR lpszText;
-    char szText[80];
-    HINSTANCE hinst;
-    UINT uFlags;
-    LPARAM lParam;
-} NMTTDISPINFOA, *LPNMTTDISPINFOA;
-
+typedef struct tagNMTTDISPINFOW { NMHDR hdr; LPWSTR lpszText; WCHAR szText[80]; HINSTANCE hinst; UINT uFlags; LPARAM lParam; } NMTTDISPINFOW, *LPNMTTDISPINFOW; typedef struct tagNMTTDISPINFOA { NMHDR hdr; LPSTR lpszText; char szText[80];
+HINSTANCE hinst; UINT uFlags; LPARAM lParam; } NMTTDISPINFOA, *LPNMTTDISPINFOA;
 /* ------------------------------------------------------------------ up down */
-
 #define UPDOWN_CLASSA "msctls_updown32"
 #define UPDOWN_CLASSW L"msctls_updown32"
 #define UPDOWN_CLASS UPDOWN_CLASSW
-
 #define UD_MAXVAL 0x7fff
 #define UD_MINVAL (-UD_MAXVAL)
-
 #define UDS_WRAP 0x0001
 #define UDS_SETBUDDYINT 0x0002
 #define UDS_ALIGNRIGHT 0x0004
@@ -1516,12 +969,7 @@ typedef struct tagNMTTDISPINFOA {
 #define UDS_HORZ 0x0040
 #define UDS_NOTHOUSANDS 0x0080
 #define UDS_HOTTRACK 0x0100
-
-typedef struct _UDACCEL {
-    UINT nSec;
-    UINT nInc;
-} UDACCEL, *LPUDACCEL;
-
+typedef struct _UDACCEL { UINT nSec; UINT nInc; } UDACCEL, *LPUDACCEL;
 #define UDM_SETRANGE (WM_USER + 101)
 #define UDM_GETRANGE (WM_USER + 102)
 #define UDM_SETPOS (WM_USER + 103)
@@ -1536,24 +984,13 @@ typedef struct _UDACCEL {
 #define UDM_GETRANGE32 (WM_USER + 112)
 #define UDM_SETPOS32 (WM_USER + 113)
 #define UDM_GETPOS32 (WM_USER + 114)
-
 #define UDN_DELTAPOS (UDN_FIRST - 1)
-
-typedef struct _NM_UPDOWN {
-    NMHDR hdr;
-    int iPos;
-    int iDelta;
-} NMUPDOWN, *LPNMUPDOWN;
-
-WINCOMMCTRLAPI HWND WINAPI CreateUpDownControl(DWORD style, int x, int y, int cx, int cy, HWND parent, int id,
-                                               HINSTANCE inst, HWND buddy, int upper, int lower, int pos);
-
+typedef struct _NM_UPDOWN { NMHDR hdr; int iPos; int iDelta; } NMUPDOWN, *LPNMUPDOWN; WINCOMMCTRLAPI HWND WINAPI CreateUpDownControl(DWORD style, int x, int y, int cx, int cy, HWND parent, int id,
+HINSTANCE inst, HWND buddy, int upper, int lower, int pos);
 /* ------------------------------------------------------------------ trackbar */
-
 #define TRACKBAR_CLASSA "msctls_trackbar32"
 #define TRACKBAR_CLASSW L"msctls_trackbar32"
 #define TRACKBAR_CLASS TRACKBAR_CLASSW
-
 #define TBS_AUTOTICKS 0x0001
 #define TBS_VERT 0x0002
 #define TBS_HORZ 0x0000
@@ -1571,7 +1008,6 @@ WINCOMMCTRLAPI HWND WINAPI CreateUpDownControl(DWORD style, int x, int y, int cx
 #define TBS_DOWNISLEFT 0x0400
 #define TBS_NOTIFYBEFOREMOVE 0x0800
 #define TBS_TRANSPARENTBKGND 0x1000
-
 #define TBM_GETPOS (WM_USER)
 #define TBM_GETRANGEMIN (WM_USER + 1)
 #define TBM_GETRANGEMAX (WM_USER + 2)
@@ -1606,7 +1042,6 @@ WINCOMMCTRLAPI HWND WINAPI CreateUpDownControl(DWORD style, int x, int y, int cx
 #define TBM_SETBUDDY (WM_USER + 32)
 #define TBM_GETBUDDY (WM_USER + 33)
 #define TBM_SETPOSNOTIFY (WM_USER + 34)
-
 #define TB_LINEUP 0
 #define TB_LINEDOWN 1
 #define TB_PAGEUP 2
@@ -1616,21 +1051,12 @@ WINCOMMCTRLAPI HWND WINAPI CreateUpDownControl(DWORD style, int x, int y, int cx
 #define TB_TOP 6
 #define TB_BOTTOM 7
 #define TB_ENDTRACK 8
-
 #define TRBN_THUMBPOSCHANGING (TRBN_FIRST - 1)
-
-typedef struct tagTRBTHUMBPOSCHANGING {
-    NMHDR hdr;
-    DWORD dwPos;
-    int nReason;
-} NMTRBTHUMBPOSCHANGING;
-
+typedef struct tagTRBTHUMBPOSCHANGING { NMHDR hdr; DWORD dwPos; int nReason; } NMTRBTHUMBPOSCHANGING;
 /* ------------------------------------------------------------------ tab control */
-
 #define WC_TABCONTROLA "SysTabControl32"
 #define WC_TABCONTROLW L"SysTabControl32"
 #define WC_TABCONTROL WC_TABCONTROLW
-
 #define TCS_SCROLLOPPOSITE 0x0001
 #define TCS_BOTTOM 0x0002
 #define TCS_RIGHT 0x0002
@@ -1651,48 +1077,20 @@ typedef struct tagTRBTHUMBPOSCHANGING {
 #define TCS_OWNERDRAWFIXED 0x2000
 #define TCS_TOOLTIPS 0x4000
 #define TCS_FOCUSNEVER 0x8000
-
 #define TCIF_TEXT 0x0001
 #define TCIF_IMAGE 0x0002
 #define TCIF_RTLREADING 0x0004
 #define TCIF_PARAM 0x0008
 #define TCIF_STATE 0x0010
-
 #define TCIS_BUTTONPRESSED 0x0001
 #define TCIS_HIGHLIGHTED 0x0002
-
-typedef struct tagTCITEMA {
-    UINT mask;
-    DWORD dwState;
-    DWORD dwStateMask;
-    LPSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-} TCITEMA, *LPTCITEMA;
-
-typedef struct tagTCITEMW {
-    UINT mask;
-    DWORD dwState;
-    DWORD dwStateMask;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iImage;
-    LPARAM lParam;
-} TCITEMW, *LPTCITEMW;
-
-typedef TCITEMW TCITEM;
-
+typedef struct tagTCITEMA { UINT mask; DWORD dwState; DWORD dwStateMask; LPSTR pszText; int cchTextMax; int iImage; LPARAM lParam; } TCITEMA, *LPTCITEMA; typedef struct tagTCITEMW { UINT mask; DWORD dwState; DWORD dwStateMask;
+LPWSTR pszText; int cchTextMax; int iImage; LPARAM lParam; } TCITEMW, *LPTCITEMW; typedef TCITEMW TCITEM;
 #define TCHT_NOWHERE 0x0001
 #define TCHT_ONITEMICON 0x0002
 #define TCHT_ONITEMLABEL 0x0004
 #define TCHT_ONITEM (TCHT_ONITEMICON | TCHT_ONITEMLABEL)
-
-typedef struct tagTCHITTESTINFO {
-    POINT pt;
-    UINT flags;
-} TCHITTESTINFO, *LPTCHITTESTINFO;
-
+typedef struct tagTCHITTESTINFO { POINT pt; UINT flags; } TCHITTESTINFO, *LPTCHITTESTINFO;
 #define TCM_FIRST 0x1300
 #define TCM_GETIMAGELIST (TCM_FIRST + 2)
 #define TCM_SETIMAGELIST (TCM_FIRST + 3)
@@ -1727,19 +1125,15 @@ typedef struct tagTCHITTESTINFO {
 #define TCM_GETITEM TCM_GETITEMW
 #define TCM_SETITEM TCM_SETITEMW
 #define TCM_INSERTITEM TCM_INSERTITEMW
-
 #define TCN_KEYDOWN (TCN_FIRST - 0)
 #define TCN_SELCHANGE (TCN_FIRST - 1)
 #define TCN_SELCHANGING (TCN_FIRST - 2)
 #define TCN_GETOBJECT (TCN_FIRST - 3)
 #define TCN_FOCUSCHANGE (TCN_FIRST - 4)
-
 /* ------------------------------------------------------------------ tree view */
-
 #define WC_TREEVIEWA "SysTreeView32"
 #define WC_TREEVIEWW L"SysTreeView32"
 #define WC_TREEVIEW WC_TREEVIEWW
-
 #define TVS_HASBUTTONS 0x0001
 #define TVS_HASLINES 0x0002
 #define TVS_LINESATROOT 0x0004
@@ -1756,10 +1150,7 @@ typedef struct tagTCHITTESTINFO {
 #define TVS_NOSCROLL 0x2000
 #define TVS_NONEVENHEIGHT 0x4000
 #define TVS_NOHSCROLL 0x8000
-
-struct _TREEITEM;
-typedef struct _TREEITEM *HTREEITEM;
-
+struct _TREEITEM; typedef struct _TREEITEM *HTREEITEM;
 #define TVIF_TEXT 0x0001
 #define TVIF_IMAGE 0x0002
 #define TVIF_PARAM 0x0004
@@ -1771,7 +1162,6 @@ typedef struct _TREEITEM *HTREEITEM;
 #define TVIF_STATEEX 0x0100
 #define TVIF_EXPANDEDIMAGE 0x0200
 #define TVIF_DI_SETITEM 0x1000
-
 #define TVIS_SELECTED 0x0002
 #define TVIS_CUT 0x0004
 #define TVIS_DROPHILITED 0x0008
@@ -1782,75 +1172,15 @@ typedef struct _TREEITEM *HTREEITEM;
 #define TVIS_OVERLAYMASK 0x0F00
 #define TVIS_STATEIMAGEMASK 0xF000
 #define TVIS_USERMASK 0xF000
-
-typedef struct tagTVITEMA {
-    UINT mask;
-    HTREEITEM hItem;
-    UINT state;
-    UINT stateMask;
-    LPSTR pszText;
-    int cchTextMax;
-    int iImage;
-    int iSelectedImage;
-    int cChildren;
-    LPARAM lParam;
-} TVITEMA, *LPTVITEMA;
-
-typedef struct tagTVITEMW {
-    UINT mask;
-    HTREEITEM hItem;
-    UINT state;
-    UINT stateMask;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iImage;
-    int iSelectedImage;
-    int cChildren;
-    LPARAM lParam;
-} TVITEMW, *LPTVITEMW;
-
-typedef struct tagTVITEMEXW {
-    UINT mask;
-    HTREEITEM hItem;
-    UINT state;
-    UINT stateMask;
-    LPWSTR pszText;
-    int cchTextMax;
-    int iImage;
-    int iSelectedImage;
-    int cChildren;
-    LPARAM lParam;
-    int iIntegral;
-    UINT uStateEx;
-    HWND hwnd;
-    int iExpandedImage;
-    int iReserved;
-} TVITEMEXW, *LPTVITEMEXW;
-
-typedef TVITEMW TVITEM;
-
+typedef struct tagTVITEMA { UINT mask; HTREEITEM hItem; UINT state; UINT stateMask; LPSTR pszText; int cchTextMax; int iImage; int iSelectedImage; int cChildren; LPARAM lParam; } TVITEMA, *LPTVITEMA; typedef struct tagTVITEMW { UINT mask;
+HTREEITEM hItem; UINT state; UINT stateMask; LPWSTR pszText; int cchTextMax; int iImage; int iSelectedImage; int cChildren; LPARAM lParam; } TVITEMW, *LPTVITEMW; typedef struct tagTVITEMEXW { UINT mask; HTREEITEM hItem; UINT state;
+UINT stateMask; LPWSTR pszText; int cchTextMax; int iImage; int iSelectedImage; int cChildren; LPARAM lParam; int iIntegral; UINT uStateEx; HWND hwnd; int iExpandedImage; int iReserved; } TVITEMEXW, *LPTVITEMEXW; typedef TVITEMW TVITEM;
 #define TVI_ROOT ((HTREEITEM)(ULONG_PTR)-0x10000)
 #define TVI_FIRST ((HTREEITEM)(ULONG_PTR)-0x0FFFF)
 #define TVI_LAST ((HTREEITEM)(ULONG_PTR)-0x0FFFE)
 #define TVI_SORT ((HTREEITEM)(ULONG_PTR)-0x0FFFD)
-
-typedef struct tagTVINSERTSTRUCTA {
-    HTREEITEM hParent;
-    HTREEITEM hInsertAfter;
-    TVITEMA item;
-} TVINSERTSTRUCTA, *LPTVINSERTSTRUCTA;
-
-typedef struct tagTVINSERTSTRUCTW {
-    HTREEITEM hParent;
-    HTREEITEM hInsertAfter;
-    union {
-        TVITEMEXW itemex;
-        TVITEMW item;
-    };
-} TVINSERTSTRUCTW, *LPTVINSERTSTRUCTW;
-
-typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
-
+typedef struct tagTVINSERTSTRUCTA { HTREEITEM hParent; HTREEITEM hInsertAfter; TVITEMA item; } TVINSERTSTRUCTA, *LPTVINSERTSTRUCTA; typedef struct tagTVINSERTSTRUCTW { HTREEITEM hParent; HTREEITEM hInsertAfter; union { TVITEMEXW itemex;
+TVITEMW item; }; } TVINSERTSTRUCTW, *LPTVINSERTSTRUCTW; typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
 #define TVM_FIRST 0x1100
 #define TVM_INSERTITEMA (TVM_FIRST + 0)
 #define TVM_INSERTITEMW (TVM_FIRST + 50)
@@ -1896,7 +1226,6 @@ typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
 #define TVM_GETLINECOLOR (TVM_FIRST + 41)
 #define TVM_SETEXTENDEDSTYLE (TVM_FIRST + 44)
 #define TVM_GETEXTENDEDSTYLE (TVM_FIRST + 45)
-
 #define TVS_EX_NOSINGLECOLLAPSE 0x0001
 #define TVS_EX_MULTISELECT 0x0002
 #define TVS_EX_DOUBLEBUFFER 0x0004
@@ -1913,16 +1242,13 @@ typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
 #define TVM_INSERTITEM TVM_INSERTITEMW
 #define TVM_GETITEM TVM_GETITEMW
 #define TVM_SETITEM TVM_SETITEMW
-
 #define TVE_COLLAPSE 0x0001
 #define TVE_EXPAND 0x0002
 #define TVE_TOGGLE 0x0003
 #define TVE_EXPANDPARTIAL 0x4000
 #define TVE_COLLAPSERESET 0x8000
-
 #define TVSIL_NORMAL 0
 #define TVSIL_STATE 2
-
 #define TVGN_ROOT 0x0000
 #define TVGN_NEXT 0x0001
 #define TVGN_PREVIOUS 0x0002
@@ -1936,7 +1262,6 @@ typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
 #define TVGN_LASTVISIBLE 0x000A
 #define TVGN_NEXTSELECTED 0x000B
 #define TVSI_NOSINGLEEXPAND 0x8000
-
 #define TVHT_NOWHERE 0x0001
 #define TVHT_ONITEMICON 0x0002
 #define TVHT_ONITEMLABEL 0x0004
@@ -1949,21 +1274,8 @@ typedef TVINSERTSTRUCTW TVINSERTSTRUCT;
 #define TVHT_BELOW 0x0200
 #define TVHT_TORIGHT 0x0400
 #define TVHT_TOLEFT 0x0800
-
-typedef struct tagTVHITTESTINFO {
-    POINT pt;
-    UINT flags;
-    HTREEITEM hItem;
-} TVHITTESTINFO, *LPTVHITTESTINFO;
-
-typedef int(CALLBACK *PFNTVCOMPARE)(LPARAM a, LPARAM b, LPARAM param);
-
-typedef struct tagTVSORTCB {
-    HTREEITEM hParent;
-    PFNTVCOMPARE lpfnCompare;
-    LPARAM lParam;
-} TVSORTCB, *LPTVSORTCB;
-
+typedef struct tagTVHITTESTINFO { POINT pt; UINT flags; HTREEITEM hItem; } TVHITTESTINFO, *LPTVHITTESTINFO; typedef int(CALLBACK *PFNTVCOMPARE)(LPARAM a, LPARAM b, LPARAM param); typedef struct tagTVSORTCB { HTREEITEM hParent;
+PFNTVCOMPARE lpfnCompare; LPARAM lParam; } TVSORTCB, *LPTVSORTCB;
 #define TVN_SELCHANGINGA (TVN_FIRST - 1)
 #define TVN_SELCHANGINGW (TVN_FIRST - 50)
 #define TVN_SELCHANGEDA (TVN_FIRST - 2)
@@ -1993,65 +1305,23 @@ typedef struct tagTVSORTCB {
 #define TVN_ITEMEXPANDING TVN_ITEMEXPANDINGW
 #define TVN_ITEMEXPANDED TVN_ITEMEXPANDEDW
 #define TVN_DELETEITEM TVN_DELETEITEMW
-
 #define TVC_UNKNOWN 0x0000
 #define TVC_BYMOUSE 0x0001
 #define TVC_BYKEYBOARD 0x0002
-
-typedef struct tagNMTREEVIEWW {
-    NMHDR hdr;
-    UINT action;
-    TVITEMW itemOld;
-    TVITEMW itemNew;
-    POINT ptDrag;
-} NMTREEVIEWW, *LPNMTREEVIEWW;
-
-typedef struct tagNMTREEVIEWA {
-    NMHDR hdr;
-    UINT action;
-    TVITEMA itemOld;
-    TVITEMA itemNew;
-    POINT ptDrag;
-} NMTREEVIEWA, *LPNMTREEVIEWA;
-
-typedef NMTREEVIEWW NMTREEVIEW;
-
-typedef struct tagTVDISPINFOW {
-    NMHDR hdr;
-    TVITEMW item;
-} NMTVDISPINFOW, *LPNMTVDISPINFOW;
-
-typedef struct tagTVDISPINFOA {
-    NMHDR hdr;
-    TVITEMA item;
+typedef struct tagNMTREEVIEWW { NMHDR hdr; UINT action; TVITEMW itemOld; TVITEMW itemNew; POINT ptDrag; } NMTREEVIEWW, *LPNMTREEVIEWW; typedef struct tagNMTREEVIEWA { NMHDR hdr; UINT action; TVITEMA itemOld; TVITEMA itemNew; POINT ptDrag;
+} NMTREEVIEWA, *LPNMTREEVIEWA; typedef NMTREEVIEWW NMTREEVIEW; typedef struct tagTVDISPINFOW { NMHDR hdr; TVITEMW item; } NMTVDISPINFOW, *LPNMTVDISPINFOW; typedef struct tagTVDISPINFOA { NMHDR hdr; TVITEMA item;
 } NMTVDISPINFOA, *LPNMTVDISPINFOA;
-
 /* ------------------------------------------------------------------ toolbar */
-
 #define TOOLBARCLASSNAMEA "ToolbarWindow32"
 #define TOOLBARCLASSNAMEW L"ToolbarWindow32"
 #define TOOLBARCLASSNAME TOOLBARCLASSNAMEW
-
-typedef struct _TBBUTTON {
-    int iBitmap;
-    int idCommand;
-    BYTE fsState;
-    BYTE fsStyle;
+typedef struct _TBBUTTON { int iBitmap; int idCommand; BYTE fsState; BYTE fsStyle;
 #ifdef _WIN64
-    BYTE bReserved[6];
+BYTE bReserved[6];
 #else
-    BYTE bReserved[2];
+BYTE bReserved[2];
 #endif
-    DWORD_PTR dwData;
-    INT_PTR iString;
-} TBBUTTON, *PTBBUTTON, *LPTBBUTTON;
-typedef const TBBUTTON *LPCTBBUTTON;
-
-typedef struct tagTBADDBITMAP {
-    HINSTANCE hInst;
-    UINT_PTR nID;
-} TBADDBITMAP, *LPTBADDBITMAP;
-
+DWORD_PTR dwData; INT_PTR iString; } TBBUTTON, *PTBBUTTON, *LPTBBUTTON; typedef const TBBUTTON *LPCTBBUTTON; typedef struct tagTBADDBITMAP { HINSTANCE hInst; UINT_PTR nID; } TBADDBITMAP, *LPTBADDBITMAP;
 #define HINST_COMMCTRL ((HINSTANCE)(LONG_PTR)-1)
 #define IDB_STD_SMALL_COLOR 0
 #define IDB_STD_LARGE_COLOR 1
@@ -2059,7 +1329,6 @@ typedef struct tagTBADDBITMAP {
 #define IDB_VIEW_LARGE_COLOR 5
 #define IDB_HIST_SMALL_COLOR 8
 #define IDB_HIST_LARGE_COLOR 9
-
 #define TBSTATE_CHECKED 0x01
 #define TBSTATE_PRESSED 0x02
 #define TBSTATE_ENABLED 0x04
@@ -2068,7 +1337,6 @@ typedef struct tagTBADDBITMAP {
 #define TBSTATE_WRAP 0x20
 #define TBSTATE_ELLIPSES 0x40
 #define TBSTATE_MARKED 0x80
-
 #define TBSTYLE_BUTTON 0x0000
 #define TBSTYLE_SEP 0x0001
 #define TBSTYLE_CHECK 0x0002
@@ -2095,12 +1363,10 @@ typedef struct tagTBADDBITMAP {
 #define BTNS_NOPREFIX TBSTYLE_NOPREFIX
 #define BTNS_SHOWTEXT 0x0040
 #define BTNS_WHOLEDROPDOWN 0x0080
-
 #define TBSTYLE_EX_DRAWDDARROWS 0x00000001
 #define TBSTYLE_EX_MIXEDBUTTONS 0x00000008
 #define TBSTYLE_EX_HIDECLIPPEDBUTTONS 0x00000010
 #define TBSTYLE_EX_DOUBLEBUFFER 0x00000080
-
 #define TB_ENABLEBUTTON (WM_USER + 1)
 #define TB_CHECKBUTTON (WM_USER + 2)
 #define TB_PRESSBUTTON (WM_USER + 3)
@@ -2173,167 +1439,39 @@ typedef struct tagTBADDBITMAP {
 #define TB_GETMAXSIZE (WM_USER + 83)
 #define TB_ADDBUTTONS TB_ADDBUTTONSW
 #define TB_INSERTBUTTON TB_INSERTBUTTONW
-
 #define TBN_GETBUTTONINFOA (TBN_FIRST - 0)
 #define TBN_BEGINDRAG (TBN_FIRST - 1)
 #define TBN_ENDDRAG (TBN_FIRST - 2)
 #define TBN_DROPDOWN (TBN_FIRST - 10)
 #define TBN_HOTITEMCHANGE (TBN_FIRST - 13)
-
-typedef struct tagNMTOOLBARW {
-    NMHDR hdr;
-    int iItem;
-    TBBUTTON tbButton;
-    int cchText;
-    LPWSTR pszText;
-    RECT rcButton;
-} NMTOOLBARW, *LPNMTOOLBARW;
-
-WINCOMMCTRLAPI HWND WINAPI CreateToolbarEx(HWND hwnd, DWORD style, UINT id, int bitmaps, HINSTANCE bm_inst,
-                                           UINT_PTR bm_id, LPCTBBUTTON buttons, int count, int dx_button,
-                                           int dy_button, int dx_bitmap, int dy_bitmap, UINT struct_size);
-
+typedef struct tagNMTOOLBARW { NMHDR hdr; int iItem; TBBUTTON tbButton; int cchText; LPWSTR pszText; RECT rcButton; } NMTOOLBARW, *LPNMTOOLBARW;
+WINCOMMCTRLAPI HWND WINAPI CreateToolbarEx(HWND hwnd, DWORD style, UINT id, int bitmaps, HINSTANCE bm_inst, UINT_PTR bm_id, LPCTBBUTTON buttons, int count, int dx_button, int dy_button, int dx_bitmap, int dy_bitmap, UINT struct_size);
 /* ------------------------------------------------------------------ task dialogs */
-
 #pragma pack(push, 1)
-
-typedef HRESULT(CALLBACK *PFTASKDIALOGCALLBACK)(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
-                                                LONG_PTR ref_data);
-
-enum _TASKDIALOG_FLAGS {
-    TDF_ENABLE_HYPERLINKS = 0x0001,
-    TDF_USE_HICON_MAIN = 0x0002,
-    TDF_USE_HICON_FOOTER = 0x0004,
-    TDF_ALLOW_DIALOG_CANCELLATION = 0x0008,
-    TDF_USE_COMMAND_LINKS = 0x0010,
-    TDF_USE_COMMAND_LINKS_NO_ICON = 0x0020,
-    TDF_EXPAND_FOOTER_AREA = 0x0040,
-    TDF_EXPANDED_BY_DEFAULT = 0x0080,
-    TDF_VERIFICATION_FLAG_CHECKED = 0x0100,
-    TDF_SHOW_PROGRESS_BAR = 0x0200,
-    TDF_SHOW_MARQUEE_PROGRESS_BAR = 0x0400,
-    TDF_CALLBACK_TIMER = 0x0800,
-    TDF_POSITION_RELATIVE_TO_WINDOW = 0x1000,
-    TDF_RTL_LAYOUT = 0x2000,
-    TDF_NO_DEFAULT_RADIO_BUTTON = 0x4000,
-    TDF_CAN_BE_MINIMIZED = 0x8000,
-    TDF_NO_SET_FOREGROUND = 0x00010000,
-    TDF_SIZE_TO_CONTENT = 0x01000000,
-};
-typedef int TASKDIALOG_FLAGS;
-
-typedef enum _TASKDIALOG_MESSAGES {
-    TDM_NAVIGATE_PAGE = WM_USER + 101,
-    TDM_CLICK_BUTTON = WM_USER + 102,
-    TDM_SET_MARQUEE_PROGRESS_BAR = WM_USER + 103,
-    TDM_SET_PROGRESS_BAR_STATE = WM_USER + 104,
-    TDM_SET_PROGRESS_BAR_RANGE = WM_USER + 105,
-    TDM_SET_PROGRESS_BAR_POS = WM_USER + 106,
-    TDM_SET_PROGRESS_BAR_MARQUEE = WM_USER + 107,
-    TDM_SET_ELEMENT_TEXT = WM_USER + 108,
-    TDM_CLICK_RADIO_BUTTON = WM_USER + 110,
-    TDM_ENABLE_BUTTON = WM_USER + 111,
-    TDM_ENABLE_RADIO_BUTTON = WM_USER + 112,
-    TDM_CLICK_VERIFICATION = WM_USER + 113,
-    TDM_UPDATE_ELEMENT_TEXT = WM_USER + 114,
-    TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE = WM_USER + 115,
-    TDM_UPDATE_ICON = WM_USER + 116,
-} TASKDIALOG_MESSAGES;
-
-typedef enum _TASKDIALOG_NOTIFICATIONS {
-    TDN_CREATED = 0,
-    TDN_NAVIGATED = 1,
-    TDN_BUTTON_CLICKED = 2,
-    TDN_HYPERLINK_CLICKED = 3,
-    TDN_TIMER = 4,
-    TDN_DESTROYED = 5,
-    TDN_RADIO_BUTTON_CLICKED = 6,
-    TDN_DIALOG_CONSTRUCTED = 7,
-    TDN_VERIFICATION_CLICKED = 8,
-    TDN_HELP = 9,
-    TDN_EXPANDO_BUTTON_CLICKED = 10,
-} TASKDIALOG_NOTIFICATIONS;
-
-typedef struct _TASKDIALOG_BUTTON {
-    int nButtonID;
-    PCWSTR pszButtonText;
-} TASKDIALOG_BUTTON;
-
-typedef enum _TASKDIALOG_ELEMENTS {
-    TDE_CONTENT,
-    TDE_EXPANDED_INFORMATION,
-    TDE_FOOTER,
-    TDE_MAIN_INSTRUCTION,
-} TASKDIALOG_ELEMENTS;
-
-typedef enum _TASKDIALOG_ICON_ELEMENTS {
-    TDIE_ICON_MAIN,
-    TDIE_ICON_FOOTER,
-} TASKDIALOG_ICON_ELEMENTS;
-
+typedef HRESULT(CALLBACK *PFTASKDIALOGCALLBACK)(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, LONG_PTR ref_data); enum _TASKDIALOG_FLAGS { TDF_ENABLE_HYPERLINKS = 0x0001, TDF_USE_HICON_MAIN = 0x0002, TDF_USE_HICON_FOOTER = 0x0004,
+TDF_ALLOW_DIALOG_CANCELLATION = 0x0008, TDF_USE_COMMAND_LINKS = 0x0010, TDF_USE_COMMAND_LINKS_NO_ICON = 0x0020, TDF_EXPAND_FOOTER_AREA = 0x0040, TDF_EXPANDED_BY_DEFAULT = 0x0080, TDF_VERIFICATION_FLAG_CHECKED = 0x0100,
+TDF_SHOW_PROGRESS_BAR = 0x0200, TDF_SHOW_MARQUEE_PROGRESS_BAR = 0x0400, TDF_CALLBACK_TIMER = 0x0800, TDF_POSITION_RELATIVE_TO_WINDOW = 0x1000, TDF_RTL_LAYOUT = 0x2000, TDF_NO_DEFAULT_RADIO_BUTTON = 0x4000, TDF_CAN_BE_MINIMIZED = 0x8000,
+TDF_NO_SET_FOREGROUND = 0x00010000, TDF_SIZE_TO_CONTENT = 0x01000000, }; typedef int TASKDIALOG_FLAGS; typedef enum _TASKDIALOG_MESSAGES { TDM_NAVIGATE_PAGE = WM_USER + 101, TDM_CLICK_BUTTON = WM_USER + 102,
+TDM_SET_MARQUEE_PROGRESS_BAR = WM_USER + 103, TDM_SET_PROGRESS_BAR_STATE = WM_USER + 104, TDM_SET_PROGRESS_BAR_RANGE = WM_USER + 105, TDM_SET_PROGRESS_BAR_POS = WM_USER + 106, TDM_SET_PROGRESS_BAR_MARQUEE = WM_USER + 107,
+TDM_SET_ELEMENT_TEXT = WM_USER + 108, TDM_CLICK_RADIO_BUTTON = WM_USER + 110, TDM_ENABLE_BUTTON = WM_USER + 111, TDM_ENABLE_RADIO_BUTTON = WM_USER + 112, TDM_CLICK_VERIFICATION = WM_USER + 113, TDM_UPDATE_ELEMENT_TEXT = WM_USER + 114,
+TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE = WM_USER + 115, TDM_UPDATE_ICON = WM_USER + 116, } TASKDIALOG_MESSAGES; typedef enum _TASKDIALOG_NOTIFICATIONS { TDN_CREATED = 0, TDN_NAVIGATED = 1, TDN_BUTTON_CLICKED = 2, TDN_HYPERLINK_CLICKED = 3,
+TDN_TIMER = 4, TDN_DESTROYED = 5, TDN_RADIO_BUTTON_CLICKED = 6, TDN_DIALOG_CONSTRUCTED = 7, TDN_VERIFICATION_CLICKED = 8, TDN_HELP = 9, TDN_EXPANDO_BUTTON_CLICKED = 10, } TASKDIALOG_NOTIFICATIONS; typedef struct _TASKDIALOG_BUTTON {
+int nButtonID; PCWSTR pszButtonText; } TASKDIALOG_BUTTON; typedef enum _TASKDIALOG_ELEMENTS { TDE_CONTENT, TDE_EXPANDED_INFORMATION, TDE_FOOTER, TDE_MAIN_INSTRUCTION, } TASKDIALOG_ELEMENTS; typedef enum _TASKDIALOG_ICON_ELEMENTS {
+TDIE_ICON_MAIN, TDIE_ICON_FOOTER, } TASKDIALOG_ICON_ELEMENTS;
 #define TD_WARNING_ICON MAKEINTRESOURCEW(-1)
 #define TD_ERROR_ICON MAKEINTRESOURCEW(-2)
 #define TD_INFORMATION_ICON MAKEINTRESOURCEW(-3)
 #define TD_SHIELD_ICON MAKEINTRESOURCEW(-4)
-
-enum _TASKDIALOG_COMMON_BUTTON_FLAGS {
-    TDCBF_OK_BUTTON = 0x0001,
-    TDCBF_YES_BUTTON = 0x0002,
-    TDCBF_NO_BUTTON = 0x0004,
-    TDCBF_CANCEL_BUTTON = 0x0008,
-    TDCBF_RETRY_BUTTON = 0x0010,
-    TDCBF_CLOSE_BUTTON = 0x0020,
-};
-typedef int TASKDIALOG_COMMON_BUTTON_FLAGS;
-
-typedef struct _TASKDIALOGCONFIG {
-    UINT cbSize;
-    HWND hwndParent;
-    HINSTANCE hInstance;
-    TASKDIALOG_FLAGS dwFlags;
-    TASKDIALOG_COMMON_BUTTON_FLAGS dwCommonButtons;
-    PCWSTR pszWindowTitle;
-    union {
-        HICON hMainIcon;
-        PCWSTR pszMainIcon;
-    };
-    PCWSTR pszMainInstruction;
-    PCWSTR pszContent;
-    UINT cButtons;
-    const TASKDIALOG_BUTTON *pButtons;
-    int nDefaultButton;
-    UINT cRadioButtons;
-    const TASKDIALOG_BUTTON *pRadioButtons;
-    int nDefaultRadioButton;
-    PCWSTR pszVerificationText;
-    PCWSTR pszExpandedInformation;
-    PCWSTR pszExpandedControlText;
-    PCWSTR pszCollapsedControlText;
-    union {
-        HICON hFooterIcon;
-        PCWSTR pszFooterIcon;
-    };
-    PCWSTR pszFooter;
-    PFTASKDIALOGCALLBACK pfCallback;
-    LONG_PTR lpCallbackData;
-    UINT cxWidth;
-} TASKDIALOGCONFIG;
-
+enum _TASKDIALOG_COMMON_BUTTON_FLAGS { TDCBF_OK_BUTTON = 0x0001, TDCBF_YES_BUTTON = 0x0002, TDCBF_NO_BUTTON = 0x0004, TDCBF_CANCEL_BUTTON = 0x0008, TDCBF_RETRY_BUTTON = 0x0010, TDCBF_CLOSE_BUTTON = 0x0020, };
+typedef int TASKDIALOG_COMMON_BUTTON_FLAGS; typedef struct _TASKDIALOGCONFIG { UINT cbSize; HWND hwndParent; HINSTANCE hInstance; TASKDIALOG_FLAGS dwFlags; TASKDIALOG_COMMON_BUTTON_FLAGS dwCommonButtons; PCWSTR pszWindowTitle; union {
+HICON hMainIcon; PCWSTR pszMainIcon; }; PCWSTR pszMainInstruction; PCWSTR pszContent; UINT cButtons; const TASKDIALOG_BUTTON *pButtons; int nDefaultButton; UINT cRadioButtons; const TASKDIALOG_BUTTON *pRadioButtons; int nDefaultRadioButton;
+PCWSTR pszVerificationText; PCWSTR pszExpandedInformation; PCWSTR pszExpandedControlText; PCWSTR pszCollapsedControlText; union { HICON hFooterIcon; PCWSTR pszFooterIcon; }; PCWSTR pszFooter; PFTASKDIALOGCALLBACK pfCallback;
+LONG_PTR lpCallbackData; UINT cxWidth; } TASKDIALOGCONFIG;
 #pragma pack(pop)
-
-WINCOMMCTRLAPI HRESULT WINAPI TaskDialogIndirect(const TASKDIALOGCONFIG *config, int *button, int *radio_button,
-                                                 BOOL *verification);
-WINCOMMCTRLAPI HRESULT WINAPI TaskDialog(HWND parent, HINSTANCE inst, PCWSTR title, PCWSTR instruction,
-                                         PCWSTR content, TASKDIALOG_COMMON_BUTTON_FLAGS buttons, PCWSTR icon,
-                                         int *button);
-
+WINCOMMCTRLAPI HRESULT WINAPI TaskDialogIndirect(const TASKDIALOGCONFIG *config, int *button, int *radio_button, BOOL *verification); WINCOMMCTRLAPI HRESULT WINAPI TaskDialog(HWND parent, HINSTANCE inst, PCWSTR title, PCWSTR instruction,
+PCWSTR content, TASKDIALOG_COMMON_BUTTON_FLAGS buttons, PCWSTR icon, int *button);
 /* ------------------------------------------------------------------ dynamic arrays */
-
-struct _DSA;
-typedef struct _DSA *HDSA;
-struct _DPA;
-typedef struct _DPA *HDPA;
-
+struct _DSA; typedef struct _DSA *HDSA; struct _DPA; typedef struct _DPA *HDPA;
 #define DSA_APPEND 0x7fffffff
 #define DSA_ERR (-1)
 #define DPA_APPEND 0x7fffffff
@@ -2341,57 +1479,27 @@ typedef struct _DPA *HDPA;
 #define DPAS_SORTED 0x0001
 #define DPAS_INSERTBEFORE 0x0002
 #define DPAS_INSERTAFTER 0x0004
-
-typedef int(CALLBACK *PFNDAENUMCALLBACK)(void *p, void *data);
-typedef int(CALLBACK *PFNDACOMPARE)(void *p1, void *p2, LPARAM param);
-typedef PFNDAENUMCALLBACK PFNDPAENUMCALLBACK;
-typedef PFNDAENUMCALLBACK PFNDSAENUMCALLBACK;
-typedef PFNDACOMPARE PFNDPACOMPARE;
-typedef PFNDACOMPARE PFNDSACOMPARE;
-
+typedef int(CALLBACK *PFNDAENUMCALLBACK)(void *p, void *data); typedef int(CALLBACK *PFNDACOMPARE)(void *p1, void *p2, LPARAM param); typedef PFNDAENUMCALLBACK PFNDPAENUMCALLBACK; typedef PFNDAENUMCALLBACK PFNDSAENUMCALLBACK;
+typedef PFNDACOMPARE PFNDPACOMPARE; typedef PFNDACOMPARE PFNDSACOMPARE;
 #define DSA_GetItemCount(hdsa) (*(int *)(hdsa))
 #define DPA_GetPtrCount(hdpa) (*(int *)(hdpa))
 #define DPA_GetPtrPtr(hdpa) (*((void ***)((BYTE *)(hdpa) + sizeof(void *))))
 #define DPA_FastGetPtr(hdpa, i) (DPA_GetPtrPtr(hdpa)[i])
 #define DPA_AppendPtr(hdpa, p) DPA_InsertPtr(hdpa, DA_LAST, p)
 #define DA_LAST 0x7FFFFFFF
-
-WINCOMMCTRLAPI HDSA WINAPI DSA_Create(int item_size, int grow);
-WINCOMMCTRLAPI BOOL WINAPI DSA_Destroy(HDSA hdsa);
-WINCOMMCTRLAPI void WINAPI DSA_DestroyCallback(HDSA hdsa, PFNDAENUMCALLBACK callback, void *data);
-WINCOMMCTRLAPI void WINAPI DSA_EnumCallback(HDSA hdsa, PFNDAENUMCALLBACK callback, void *data);
-WINCOMMCTRLAPI BOOL WINAPI DSA_GetItem(HDSA hdsa, int i, void *item);
-WINCOMMCTRLAPI void *WINAPI DSA_GetItemPtr(HDSA hdsa, int i);
-WINCOMMCTRLAPI int WINAPI DSA_InsertItem(HDSA hdsa, int i, const void *item);
-WINCOMMCTRLAPI BOOL WINAPI DSA_SetItem(HDSA hdsa, int i, const void *item);
-WINCOMMCTRLAPI BOOL WINAPI DSA_DeleteItem(HDSA hdsa, int i);
-WINCOMMCTRLAPI BOOL WINAPI DSA_DeleteAllItems(HDSA hdsa);
-WINCOMMCTRLAPI HDSA WINAPI DSA_Clone(HDSA hdsa);
-WINCOMMCTRLAPI BOOL WINAPI DSA_Sort(HDSA hdsa, PFNDACOMPARE compare, LPARAM param);
-WINCOMMCTRLAPI ULONGLONG WINAPI DSA_GetSize(HDSA hdsa);
-WINCOMMCTRLAPI HDPA WINAPI DPA_Create(int grow);
-WINCOMMCTRLAPI HDPA WINAPI DPA_CreateEx(int grow, HANDLE heap);
-WINCOMMCTRLAPI HDPA WINAPI DPA_Clone(HDPA hdpa, HDPA into);
-WINCOMMCTRLAPI BOOL WINAPI DPA_Destroy(HDPA hdpa);
-WINCOMMCTRLAPI void WINAPI DPA_DestroyCallback(HDPA hdpa, PFNDAENUMCALLBACK callback, void *data);
-WINCOMMCTRLAPI void *WINAPI DPA_DeletePtr(HDPA hdpa, int i);
-WINCOMMCTRLAPI BOOL WINAPI DPA_DeleteAllPtrs(HDPA hdpa);
-WINCOMMCTRLAPI void WINAPI DPA_EnumCallback(HDPA hdpa, PFNDAENUMCALLBACK callback, void *data);
-WINCOMMCTRLAPI BOOL WINAPI DPA_Grow(HDPA hdpa, int count);
-WINCOMMCTRLAPI int WINAPI DPA_InsertPtr(HDPA hdpa, int i, void *p);
-WINCOMMCTRLAPI BOOL WINAPI DPA_SetPtr(HDPA hdpa, int i, void *p);
-WINCOMMCTRLAPI void *WINAPI DPA_GetPtr(HDPA hdpa, INT_PTR i);
-WINCOMMCTRLAPI int WINAPI DPA_GetPtrIndex(HDPA hdpa, const void *p);
-WINCOMMCTRLAPI BOOL WINAPI DPA_Sort(HDPA hdpa, PFNDACOMPARE compare, LPARAM param);
-WINCOMMCTRLAPI int WINAPI DPA_Search(HDPA hdpa, void *find, int start, PFNDACOMPARE compare, LPARAM param,
-                                     UINT options);
-WINCOMMCTRLAPI ULONGLONG WINAPI DPA_GetSize(HDPA hdpa);
+WINCOMMCTRLAPI HDSA WINAPI DSA_Create(int item_size, int grow); WINCOMMCTRLAPI BOOL WINAPI DSA_Destroy(HDSA hdsa); WINCOMMCTRLAPI void WINAPI DSA_DestroyCallback(HDSA hdsa, PFNDAENUMCALLBACK callback, void *data);
+WINCOMMCTRLAPI void WINAPI DSA_EnumCallback(HDSA hdsa, PFNDAENUMCALLBACK callback, void *data); WINCOMMCTRLAPI BOOL WINAPI DSA_GetItem(HDSA hdsa, int i, void *item); WINCOMMCTRLAPI void *WINAPI DSA_GetItemPtr(HDSA hdsa, int i);
+WINCOMMCTRLAPI int WINAPI DSA_InsertItem(HDSA hdsa, int i, const void *item); WINCOMMCTRLAPI BOOL WINAPI DSA_SetItem(HDSA hdsa, int i, const void *item); WINCOMMCTRLAPI BOOL WINAPI DSA_DeleteItem(HDSA hdsa, int i);
+WINCOMMCTRLAPI BOOL WINAPI DSA_DeleteAllItems(HDSA hdsa); WINCOMMCTRLAPI HDSA WINAPI DSA_Clone(HDSA hdsa); WINCOMMCTRLAPI BOOL WINAPI DSA_Sort(HDSA hdsa, PFNDACOMPARE compare, LPARAM param);
+WINCOMMCTRLAPI ULONGLONG WINAPI DSA_GetSize(HDSA hdsa); WINCOMMCTRLAPI HDPA WINAPI DPA_Create(int grow); WINCOMMCTRLAPI HDPA WINAPI DPA_CreateEx(int grow, HANDLE heap); WINCOMMCTRLAPI HDPA WINAPI DPA_Clone(HDPA hdpa, HDPA into);
+WINCOMMCTRLAPI BOOL WINAPI DPA_Destroy(HDPA hdpa); WINCOMMCTRLAPI void WINAPI DPA_DestroyCallback(HDPA hdpa, PFNDAENUMCALLBACK callback, void *data); WINCOMMCTRLAPI void *WINAPI DPA_DeletePtr(HDPA hdpa, int i);
+WINCOMMCTRLAPI BOOL WINAPI DPA_DeleteAllPtrs(HDPA hdpa); WINCOMMCTRLAPI void WINAPI DPA_EnumCallback(HDPA hdpa, PFNDAENUMCALLBACK callback, void *data); WINCOMMCTRLAPI BOOL WINAPI DPA_Grow(HDPA hdpa, int count);
+WINCOMMCTRLAPI int WINAPI DPA_InsertPtr(HDPA hdpa, int i, void *p); WINCOMMCTRLAPI BOOL WINAPI DPA_SetPtr(HDPA hdpa, int i, void *p); WINCOMMCTRLAPI void *WINAPI DPA_GetPtr(HDPA hdpa, INT_PTR i);
+WINCOMMCTRLAPI int WINAPI DPA_GetPtrIndex(HDPA hdpa, const void *p); WINCOMMCTRLAPI BOOL WINAPI DPA_Sort(HDPA hdpa, PFNDACOMPARE compare, LPARAM param);
+WINCOMMCTRLAPI int WINAPI DPA_Search(HDPA hdpa, void *find, int start, PFNDACOMPARE compare, LPARAM param, UINT options); WINCOMMCTRLAPI ULONGLONG WINAPI DPA_GetSize(HDPA hdpa);
 WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
-
 /* ------------------------------------------------------------------ rebar */
-
 #define REBARCLASSNAMEW L"ReBarWindow32"
-
 #define RBS_TOOLTIPS 0x0100
 #define RBS_VARHEIGHT 0x0200
 #define RBS_BANDBORDERS 0x0400
@@ -2400,9 +1508,7 @@ WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
 #define RBS_AUTOSIZE 0x2000
 #define RBS_VERTICALGRIPPER 0x4000
 #define RBS_DBLCLKTOGGLE 0x8000
-
 #define RBIM_IMAGELIST 0x00000001
-
 #define RBBS_BREAK 0x00000001
 #define RBBS_FIXEDSIZE 0x00000002
 #define RBBS_CHILDEDGE 0x00000004
@@ -2415,7 +1521,6 @@ WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
 #define RBBS_USECHEVRON 0x00000200
 #define RBBS_HIDETITLE 0x00000400
 #define RBBS_TOPALIGN 0x00000800
-
 #define RBBIM_STYLE 0x00000001
 #define RBBIM_COLORS 0x00000002
 #define RBBIM_TEXT 0x00000004
@@ -2430,7 +1535,6 @@ WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
 #define RBBIM_HEADERSIZE 0x00000800
 #define RBBIM_CHEVRONLOCATION 0x00001000
 #define RBBIM_CHEVRONSTATE 0x00002000
-
 #define RB_INSERTBANDA (WM_USER + 1)
 #define RB_DELETEBAND (WM_USER + 2)
 #define RB_GETBARINFO (WM_USER + 3)
@@ -2474,7 +1578,6 @@ WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
 #define RB_GETEXTENDEDSTYLE (WM_USER + 42)
 #define RB_PUSHCHEVRON (WM_USER + 43)
 #define RB_SETBANDWIDTH (WM_USER + 44)
-
 #define RBN_FIRST (0U - 831U)
 #define RBN_HEIGHTCHANGE (RBN_FIRST - 0)
 #define RBN_GETOBJECT (RBN_FIRST - 1)
@@ -2486,111 +1589,24 @@ WINCOMMCTRLAPI BOOL WINAPI Str_SetPtrW(LPWSTR *slot, LPCWSTR text);
 #define RBN_DELETEDBAND (RBN_FIRST - 7)
 #define RBN_CHILDSIZE (RBN_FIRST - 8)
 #define RBN_CHEVRONPUSHED (RBN_FIRST - 10)
-
 #define RBHT_NOWHERE 0x0001
 #define RBHT_CAPTION 0x0002
 #define RBHT_CLIENT 0x0003
 #define RBHT_GRABBER 0x0004
 #define RBHT_CHEVRON 0x0008
-
-typedef struct tagREBARINFO {
-    UINT cbSize;
-    UINT fMask;
-    HIMAGELIST himl;
-} REBARINFO, *LPREBARINFO;
-
-typedef struct tagREBARBANDINFOW {
-    UINT cbSize;
-    UINT fMask;
-    UINT fStyle;
-    COLORREF clrFore;
-    COLORREF clrBack;
-    LPWSTR lpText;
-    UINT cch;
-    int iImage;
-    HWND hwndChild;
-    UINT cxMinChild;
-    UINT cyMinChild;
-    UINT cx;
-    HBITMAP hbmBack;
-    UINT wID;
-    UINT cyChild;
-    UINT cyMaxChild;
-    UINT cyIntegral;
-    UINT cxIdeal;
-    LPARAM lParam;
-    UINT cxHeader;
-    RECT rcChevronLocation;
-    UINT uChevronState;
-} REBARBANDINFOW, *LPREBARBANDINFOW;
-
-typedef struct tagREBARBANDINFOA {
-    UINT cbSize;
-    UINT fMask;
-    UINT fStyle;
-    COLORREF clrFore;
-    COLORREF clrBack;
-    LPSTR lpText;
-    UINT cch;
-    int iImage;
-    HWND hwndChild;
-    UINT cxMinChild;
-    UINT cyMinChild;
-    UINT cx;
-    HBITMAP hbmBack;
-    UINT wID;
-    UINT cyChild;
-    UINT cyMaxChild;
-    UINT cyIntegral;
-    UINT cxIdeal;
-    LPARAM lParam;
-    UINT cxHeader;
-    RECT rcChevronLocation;
-    UINT uChevronState;
-} REBARBANDINFOA, *LPREBARBANDINFOA;
-
+typedef struct tagREBARINFO { UINT cbSize; UINT fMask; HIMAGELIST himl; } REBARINFO, *LPREBARINFO; typedef struct tagREBARBANDINFOW { UINT cbSize; UINT fMask; UINT fStyle; COLORREF clrFore; COLORREF clrBack; LPWSTR lpText; UINT cch;
+int iImage; HWND hwndChild; UINT cxMinChild; UINT cyMinChild; UINT cx; HBITMAP hbmBack; UINT wID; UINT cyChild; UINT cyMaxChild; UINT cyIntegral; UINT cxIdeal; LPARAM lParam; UINT cxHeader; RECT rcChevronLocation; UINT uChevronState;
+} REBARBANDINFOW, *LPREBARBANDINFOW; typedef struct tagREBARBANDINFOA { UINT cbSize; UINT fMask; UINT fStyle; COLORREF clrFore; COLORREF clrBack; LPSTR lpText; UINT cch; int iImage; HWND hwndChild; UINT cxMinChild; UINT cyMinChild; UINT cx;
+HBITMAP hbmBack; UINT wID; UINT cyChild; UINT cyMaxChild; UINT cyIntegral; UINT cxIdeal; LPARAM lParam; UINT cxHeader; RECT rcChevronLocation; UINT uChevronState; } REBARBANDINFOA, *LPREBARBANDINFOA;
 #define REBARBANDINFO_V3_SIZE ((UINT)__builtin_offsetof(REBARBANDINFOW, cyChild))
 #define REBARBANDINFO_V6_SIZE ((UINT)__builtin_offsetof(REBARBANDINFOW, rcChevronLocation))
-
-typedef struct tagNMREBAR {
-    NMHDR hdr;
-    DWORD dwMask;
-    UINT uBand;
-    UINT fStyle;
-    UINT wID;
-    LPARAM lParam;
-} NMREBAR, *LPNMREBAR;
-
-typedef struct tagNMRBAUTOSIZE {
-    NMHDR hdr;
-    BOOL fChanged;
-    RECT rcTarget;
-    RECT rcActual;
-} NMRBAUTOSIZE, *LPNMRBAUTOSIZE;
-
-typedef struct tagNMREBARCHILDSIZE {
-    NMHDR hdr;
-    UINT uBand;
-    UINT wID;
-    RECT rcChild;
-    RECT rcBand;
-} NMREBARCHILDSIZE, *LPNMREBARCHILDSIZE;
-
-typedef struct tagRBHITTESTINFO {
-    POINT pt;
-    UINT flags;
-    int iBand;
+typedef struct tagNMREBAR { NMHDR hdr; DWORD dwMask; UINT uBand; UINT fStyle; UINT wID; LPARAM lParam; } NMREBAR, *LPNMREBAR; typedef struct tagNMRBAUTOSIZE { NMHDR hdr; BOOL fChanged; RECT rcTarget; RECT rcActual;
+} NMRBAUTOSIZE, *LPNMRBAUTOSIZE; typedef struct tagNMREBARCHILDSIZE { NMHDR hdr; UINT uBand; UINT wID; RECT rcChild; RECT rcBand; } NMREBARCHILDSIZE, *LPNMREBARCHILDSIZE; typedef struct tagRBHITTESTINFO { POINT pt; UINT flags; int iBand;
 } RBHITTESTINFO, *LPRBHITTESTINFO;
-
 /* ------------------------------------------------------------------ miscellaneous */
-
-WINCOMMCTRLAPI void WINAPI GetEffectiveClientRect(HWND hwnd, LPRECT rect, const INT *info);
-WINCOMMCTRLAPI HRESULT WINAPI LoadIconMetric(HINSTANCE inst, PCWSTR name, int metric, HICON *icon);
-WINCOMMCTRLAPI HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE inst, PCWSTR name, int cx, int cy, HICON *icon);
-WINCOMMCTRLAPI int WINAPI DrawShadowText(HDC dc, LPCWSTR text, UINT count, RECT *rect, DWORD flags, COLORREF text_color,
-                                         COLORREF shadow, int dx, int dy);
-
+WINCOMMCTRLAPI void WINAPI GetEffectiveClientRect(HWND hwnd, LPRECT rect, const INT *info); WINCOMMCTRLAPI HRESULT WINAPI LoadIconMetric(HINSTANCE inst, PCWSTR name, int metric, HICON *icon);
+WINCOMMCTRLAPI HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE inst, PCWSTR name, int cx, int cy, HICON *icon); WINCOMMCTRLAPI int WINAPI DrawShadowText(HDC dc, LPCWSTR text, UINT count, RECT *rect, DWORD flags, COLORREF text_color,
+COLORREF shadow, int dx, int dy);
 #define LIM_SMALL 0
 #define LIM_LARGE 1
-
 #endif

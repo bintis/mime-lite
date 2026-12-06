@@ -7,9 +7,7 @@
  */
 #ifndef MIME_MSGTABLE_H
 #define MIME_MSGTABLE_H
-
 #include <mime/nt.h>
-
 /*
  * messages that cannot be posted or sent without waiting: they carry a pointer or handle of the sender that is gone
  * by the time a posted message is read, or the sender needs the receiver's answer.
@@ -136,7 +134,6 @@ static const USHORT g_sync_only_messages[] = {
     0x0341, /* undocumented, the window manager's own */
     0x0344, /* undocumented, the window manager's own */
 };
-
 /* the messages a program may not post: the window manager keeps them for itself. */
 static const USHORT g_private_messages[] = {
     0x003C, /* undocumented */
@@ -158,7 +155,6 @@ static const USHORT g_private_messages[] = {
     0x0348, /* undocumented */
     0x0349, /* undocumented */
 };
-
 /* the messages that exist inside the window manager only: a program that sends one is answered with nothing done. */
 static const USHORT g_kernel_only_messages[] = {
     0x003A, /* undocumented */
@@ -188,50 +184,26 @@ static const USHORT g_kernel_only_messages[] = {
     0x0345, /* undocumented */
     0x0347, /* undocumented */
 };
-
 #define MSG_FIRST_PROGRAM_MESSAGE 0x0400
 #define MSG_DEVICECHANGE 0x0219
 #define MSG_POWERBROADCAST 0x0218
 /* a device or power event that carries a structure sets this bit of its wparam. */
 #define MSG_EVENT_HAS_DATA 0x8000
-
-static inline BOOLEAN MimeMsgListed(const USHORT *list, ULONG count, UINT msg)
-{
-    ULONG low = 0, high = count;
-    while (low < high) {
-        ULONG middle = low + (high - low) / 2;
+static inline BOOLEAN MimeMsgListed(const USHORT *list, ULONG count, UINT msg) { ULONG low = 0, high = count; while (low < high) { ULONG middle = low + (high - low) / 2;
         if (list[middle] < msg)
-            low = middle + 1;
+low = middle + 1;
         else
-            high = middle;
-    }
-    return low < count && list[low] == msg;
-}
-
+high = middle; } return low < count && list[low] == msg; }
 /*
  * a device change with data can never be posted or sent without waiting. a power broadcast with data cannot be
  * posted, and sending it waits anyway.
  */
-static inline BOOLEAN MimeMsgIsSyncOnly(UINT msg, WPARAM wparam, BOOLEAN post)
-{
+static inline BOOLEAN MimeMsgIsSyncOnly(UINT msg, WPARAM wparam, BOOLEAN post) {
     if (msg >= MSG_FIRST_PROGRAM_MESSAGE)
-        return FALSE;
+return FALSE;
     if (MimeMsgListed(g_sync_only_messages, RTL_NUMBER_OF(g_sync_only_messages), msg))
-        return TRUE;
-    BOOLEAN has_data = (wparam & MSG_EVENT_HAS_DATA) != 0;
-    return (msg == MSG_DEVICECHANGE && has_data) || (msg == MSG_POWERBROADCAST && has_data && post);
-}
-
-static inline BOOLEAN MimeMsgIsPrivate(UINT msg)
-{
-    return msg < MSG_FIRST_PROGRAM_MESSAGE &&
-           MimeMsgListed(g_private_messages, RTL_NUMBER_OF(g_private_messages), msg);
-}
-
-static inline BOOLEAN MimeMsgKernelOnly(UINT msg)
-{
-    return msg < MSG_FIRST_PROGRAM_MESSAGE &&
-           MimeMsgListed(g_kernel_only_messages, RTL_NUMBER_OF(g_kernel_only_messages), msg);
-}
-
+return TRUE; BOOLEAN has_data = (wparam & MSG_EVENT_HAS_DATA) != 0; return (msg == MSG_DEVICECHANGE && has_data) || (msg == MSG_POWERBROADCAST && has_data && post); } static inline BOOLEAN MimeMsgIsPrivate(UINT msg) {
+return msg < MSG_FIRST_PROGRAM_MESSAGE &&
+MimeMsgListed(g_private_messages, RTL_NUMBER_OF(g_private_messages), msg); } static inline BOOLEAN MimeMsgKernelOnly(UINT msg) { return msg < MSG_FIRST_PROGRAM_MESSAGE &&
+MimeMsgListed(g_kernel_only_messages, RTL_NUMBER_OF(g_kernel_only_messages), msg); }
 #endif

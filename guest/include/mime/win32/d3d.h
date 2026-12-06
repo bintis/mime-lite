@@ -1,33 +1,16 @@
 /* direct3d 1 to 7, served by ddraw. methods follow windows' vtable order. */
 #ifndef MIME_WIN32_D3D_H
 #define MIME_WIN32_D3D_H
-
 #include <mime/win32/d3dtypes.h>
 #include <mime/win32/d3dcaps.h>
-
-typedef struct IDirect3D IDirect3D, *LPDIRECT3D;
-typedef struct IDirect3D2 IDirect3D2, *LPDIRECT3D2;
-typedef struct IDirect3D3 IDirect3D3, *LPDIRECT3D3;
-typedef struct IDirect3D7 IDirect3D7, *LPDIRECT3D7;
-typedef struct IDirect3DDevice IDirect3DDevice, *LPDIRECT3DDEVICE;
-typedef struct IDirect3DDevice2 IDirect3DDevice2, *LPDIRECT3DDEVICE2;
-typedef struct IDirect3DDevice3 IDirect3DDevice3, *LPDIRECT3DDEVICE3;
-typedef struct IDirect3DDevice7 IDirect3DDevice7, *LPDIRECT3DDEVICE7;
-typedef struct IDirect3DExecuteBuffer IDirect3DExecuteBuffer, *LPDIRECT3DEXECUTEBUFFER;
-typedef struct IDirect3DLight IDirect3DLight, *LPDIRECT3DLIGHT;
-typedef struct IDirect3DMaterial IDirect3DMaterial, *LPDIRECT3DMATERIAL;
-typedef struct IDirect3DMaterial2 IDirect3DMaterial2, *LPDIRECT3DMATERIAL2;
-typedef struct IDirect3DMaterial3 IDirect3DMaterial3, *LPDIRECT3DMATERIAL3;
-typedef struct IDirect3DTexture IDirect3DTexture, *LPDIRECT3DTEXTURE;
-typedef struct IDirect3DTexture2 IDirect3DTexture2, *LPDIRECT3DTEXTURE2;
-typedef struct IDirect3DViewport IDirect3DViewport, *LPDIRECT3DVIEWPORT;
-typedef struct IDirect3DViewport2 IDirect3DViewport2, *LPDIRECT3DVIEWPORT2;
-typedef struct IDirect3DViewport3 IDirect3DViewport3, *LPDIRECT3DVIEWPORT3;
-typedef struct IDirect3DVertexBuffer IDirect3DVertexBuffer, *LPDIRECT3DVERTEXBUFFER;
+typedef struct IDirect3D IDirect3D, *LPDIRECT3D; typedef struct IDirect3D2 IDirect3D2, *LPDIRECT3D2; typedef struct IDirect3D3 IDirect3D3, *LPDIRECT3D3; typedef struct IDirect3D7 IDirect3D7, *LPDIRECT3D7;
+typedef struct IDirect3DDevice IDirect3DDevice, *LPDIRECT3DDEVICE; typedef struct IDirect3DDevice2 IDirect3DDevice2, *LPDIRECT3DDEVICE2; typedef struct IDirect3DDevice3 IDirect3DDevice3, *LPDIRECT3DDEVICE3;
+typedef struct IDirect3DDevice7 IDirect3DDevice7, *LPDIRECT3DDEVICE7; typedef struct IDirect3DExecuteBuffer IDirect3DExecuteBuffer, *LPDIRECT3DEXECUTEBUFFER; typedef struct IDirect3DLight IDirect3DLight, *LPDIRECT3DLIGHT;
+typedef struct IDirect3DMaterial IDirect3DMaterial, *LPDIRECT3DMATERIAL; typedef struct IDirect3DMaterial2 IDirect3DMaterial2, *LPDIRECT3DMATERIAL2; typedef struct IDirect3DMaterial3 IDirect3DMaterial3, *LPDIRECT3DMATERIAL3;
+typedef struct IDirect3DTexture IDirect3DTexture, *LPDIRECT3DTEXTURE; typedef struct IDirect3DTexture2 IDirect3DTexture2, *LPDIRECT3DTEXTURE2; typedef struct IDirect3DViewport IDirect3DViewport, *LPDIRECT3DVIEWPORT;
+typedef struct IDirect3DViewport2 IDirect3DViewport2, *LPDIRECT3DVIEWPORT2; typedef struct IDirect3DViewport3 IDirect3DViewport3, *LPDIRECT3DVIEWPORT3; typedef struct IDirect3DVertexBuffer IDirect3DVertexBuffer, *LPDIRECT3DVERTEXBUFFER;
 typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXBUFFER7;
-
 /* ------------------------------------------------------------------ results */
-
 #define D3D_OK DD_OK
 #define D3DERR_BADMAJORVERSION MAKE_DDHRESULT(700)
 #define D3DERR_BADMINORVERSION MAKE_DDHRESULT(701)
@@ -108,19 +91,15 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
 #define D3DERR_INVALIDSTATEBLOCK MAKE_DDHRESULT(2100)
 #define D3DERR_INBEGINSTATEBLOCK MAKE_DDHRESULT(2101)
 #define D3DERR_NOTINBEGINSTATEBLOCK MAKE_DDHRESULT(2102)
-
 #define D3DNEXT_NEXT 0x00000001
 #define D3DNEXT_HEAD 0x00000002
 #define D3DNEXT_TAIL 0x00000004
-
 #define D3DDP_WAIT 0x00000001
 #define D3DDP_OUTOFORDER 0x00000002
 #define D3DDP_DONOTCLIP 0x00000004
 #define D3DDP_DONOTUPDATEEXTENTS 0x00000008
 #define D3DDP_DONOTLIGHT 0x00000010
-
 /* ------------------------------------------------------------------ the direct3d object */
-
 #define IDirect3D_METHODS(T)                                                                                           \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, REFCLSID clsid);                                                  \
@@ -129,7 +108,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *CreateMaterial)(T * This, LPDIRECT3DMATERIAL * material, IUnknown * outer);             \
     HRESULT(STDMETHODCALLTYPE *CreateViewport)(T * This, LPDIRECT3DVIEWPORT * viewport, IUnknown * outer);             \
     HRESULT(STDMETHODCALLTYPE *FindDevice)(T * This, LPD3DFINDDEVICESEARCH search, LPD3DFINDDEVICERESULT result);
-
 #define IDirect3D2_METHODS(T)                                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *EnumDevices)(T * This, LPD3DENUMDEVICESCALLBACK callback, LPVOID context);              \
@@ -139,7 +117,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *FindDevice)(T * This, LPD3DFINDDEVICESEARCH search, LPD3DFINDDEVICERESULT result);      \
     HRESULT(STDMETHODCALLTYPE *CreateDevice)(T * This, REFCLSID clsid, LPDIRECTDRAWSURFACE surface,                    \
                                              LPDIRECT3DDEVICE2 * device);
-
 #define IDirect3D3_METHODS(T)                                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *EnumDevices)(T * This, LPD3DENUMDEVICESCALLBACK callback, LPVOID context);              \
@@ -154,7 +131,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *EnumZBufferFormats)(T * This, REFCLSID device, LPD3DENUMPIXELFORMATSCALLBACK callback,  \
                                                    LPVOID context);                                                    \
     HRESULT(STDMETHODCALLTYPE *EvictManagedTextures)(T * This);
-
 #define IDirect3D7_METHODS(T)                                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *EnumDevices)(T * This, LPD3DENUMDEVICESCALLBACK7 callback, LPVOID context);             \
@@ -165,9 +141,7 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *EnumZBufferFormats)(T * This, REFCLSID device, LPD3DENUMPIXELFORMATSCALLBACK callback,  \
                                                    LPVOID context);                                                    \
     HRESULT(STDMETHODCALLTYPE *EvictManagedTextures)(T * This);
-
 /* ------------------------------------------------------------------ devices */
-
 #define IDirect3DDevice_METHODS(T)                                                                                     \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3D d3d, LPGUID guid, LPD3DDEVICEDESC desc);               \
@@ -194,7 +168,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *BeginScene)(T * This);                                                                  \
     HRESULT(STDMETHODCALLTYPE *EndScene)(T * This);                                                                    \
     HRESULT(STDMETHODCALLTYPE *GetDirect3D)(T * This, LPDIRECT3D * d3d);
-
 /* the methods devices 2 and 3 share after their first ones, differing only in the vertex type. */
 #define IDirect3DDevice2_STATE_METHODS(T, VERTEXTYPE)                                                                  \
     HRESULT(STDMETHODCALLTYPE *Begin)(T * This, D3DPRIMITIVETYPE type, VERTEXTYPE vertex_type, DWORD flags);           \
@@ -217,7 +190,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
                                                      DWORD index_count, DWORD flags);                                  \
     HRESULT(STDMETHODCALLTYPE *SetClipStatus)(T * This, LPD3DCLIPSTATUS status);                                       \
     HRESULT(STDMETHODCALLTYPE *GetClipStatus)(T * This, LPD3DCLIPSTATUS status);
-
 #define IDirect3DDevice2_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetCaps)(T * This, LPD3DDEVICEDESC hal, LPD3DDEVICEDESC hel);                           \
@@ -238,7 +210,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *SetRenderTarget)(T * This, LPDIRECTDRAWSURFACE surface, DWORD flags);                   \
     HRESULT(STDMETHODCALLTYPE *GetRenderTarget)(T * This, LPDIRECTDRAWSURFACE * surface);                              \
     IDirect3DDevice2_STATE_METHODS(T, D3DVERTEXTYPE)
-
 #define IDirect3DDevice3_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetCaps)(T * This, LPD3DDEVICEDESC hal, LPD3DDEVICEDESC hel);                           \
@@ -275,7 +246,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *SetTextureStageState)(T * This, DWORD stage, D3DTEXTURESTAGESTATETYPE state,            \
                                                      DWORD value);                                                     \
     HRESULT(STDMETHODCALLTYPE *ValidateDevice)(T * This, LPDWORD passes);
-
 #define IDirect3DDevice7_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetCaps)(T * This, LPD3DDEVICEDESC7 desc);                                              \
@@ -339,9 +309,7 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *SetClipPlane)(T * This, DWORD index, D3DVALUE * plane);                                 \
     HRESULT(STDMETHODCALLTYPE *GetClipPlane)(T * This, DWORD index, D3DVALUE * plane);                                 \
     HRESULT(STDMETHODCALLTYPE *GetInfo)(T * This, DWORD id, LPVOID info, DWORD size);
-
 /* ------------------------------------------------------------------ other objects */
-
 #define IDirect3DExecuteBuffer_METHODS(T)                                                                              \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3DDEVICE device, LPD3DEXECUTEBUFFERDESC desc);            \
@@ -352,13 +320,11 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *Validate)(T * This, LPDWORD offset, LPD3DVALIDATECALLBACK callback, LPVOID context,     \
                                          DWORD reserved);                                                              \
     HRESULT(STDMETHODCALLTYPE *Optimize)(T * This, DWORD reserved);
-
 #define IDirect3DLight_METHODS(T)                                                                                      \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3D d3d);                                                  \
     HRESULT(STDMETHODCALLTYPE *SetLight)(T * This, LPD3DLIGHT light);                                                  \
     HRESULT(STDMETHODCALLTYPE *GetLight)(T * This, LPD3DLIGHT light);
-
 #define IDirect3DMaterial_METHODS(T)                                                                                   \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3D d3d);                                                  \
@@ -367,19 +333,16 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *GetHandle)(T * This, LPDIRECT3DDEVICE device, LPD3DMATERIALHANDLE handle);              \
     HRESULT(STDMETHODCALLTYPE *Reserve)(T * This);                                                                     \
     HRESULT(STDMETHODCALLTYPE *Unreserve)(T * This);
-
 #define IDirect3DMaterial2_METHODS(T)                                                                                  \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *SetMaterial)(T * This, LPD3DMATERIAL material);                                         \
     HRESULT(STDMETHODCALLTYPE *GetMaterial)(T * This, LPD3DMATERIAL material);                                         \
     HRESULT(STDMETHODCALLTYPE *GetHandle)(T * This, LPDIRECT3DDEVICE2 device, LPD3DMATERIALHANDLE handle);
-
 #define IDirect3DMaterial3_METHODS(T)                                                                                  \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *SetMaterial)(T * This, LPD3DMATERIAL material);                                         \
     HRESULT(STDMETHODCALLTYPE *GetMaterial)(T * This, LPD3DMATERIAL material);                                         \
     HRESULT(STDMETHODCALLTYPE *GetHandle)(T * This, LPDIRECT3DDEVICE3 device, LPD3DMATERIALHANDLE handle);
-
 #define IDirect3DTexture_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3DDEVICE device, LPDIRECTDRAWSURFACE surface);            \
@@ -387,13 +350,11 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *PaletteChanged)(T * This, DWORD start, DWORD count);                                    \
     HRESULT(STDMETHODCALLTYPE *Load)(T * This, LPDIRECT3DTEXTURE source);                                              \
     HRESULT(STDMETHODCALLTYPE *Unload)(T * This);
-
 #define IDirect3DTexture2_METHODS(T)                                                                                   \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetHandle)(T * This, LPDIRECT3DDEVICE2 device, LPD3DTEXTUREHANDLE handle);              \
     HRESULT(STDMETHODCALLTYPE *PaletteChanged)(T * This, DWORD start, DWORD count);                                    \
     HRESULT(STDMETHODCALLTYPE *Load)(T * This, LPDIRECT3DTEXTURE2 source);
-
 #define IDirect3DViewport_FIRST_METHODS(T)                                                                             \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Initialize)(T * This, LPDIRECT3D d3d);                                                  \
@@ -410,23 +371,18 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *AddLight)(T * This, LPDIRECT3DLIGHT light);                                             \
     HRESULT(STDMETHODCALLTYPE *DeleteLight)(T * This, LPDIRECT3DLIGHT light);                                          \
     HRESULT(STDMETHODCALLTYPE *NextLight)(T * This, LPDIRECT3DLIGHT light, LPDIRECT3DLIGHT * next, DWORD flags);
-
 #define IDirect3DViewport_METHODS(T) IDirect3DViewport_FIRST_METHODS(T)
-
 #define IDirect3DViewport2_METHODS(T)                                                                                  \
     IDirect3DViewport_FIRST_METHODS(T)                                                                                 \
     HRESULT(STDMETHODCALLTYPE *GetViewport2)(T * This, LPD3DVIEWPORT2 data);                                           \
     HRESULT(STDMETHODCALLTYPE *SetViewport2)(T * This, LPD3DVIEWPORT2 data);
-
 #define IDirect3DViewport3_METHODS(T)                                                                                  \
     IDirect3DViewport2_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *SetBackgroundDepth2)(T * This, LPDIRECTDRAWSURFACE4 surface);                           \
     HRESULT(STDMETHODCALLTYPE *GetBackgroundDepth2)(T * This, LPDIRECTDRAWSURFACE4 * surface, LPBOOL valid);           \
     HRESULT(STDMETHODCALLTYPE *Clear2)(T * This, DWORD count, LPD3DRECT rects, DWORD flags, D3DCOLOR color,            \
                                        D3DVALUE z, DWORD stencil);
-
 /* ------------------------------------------------------------------ vertex buffers */
-
 #define IDirect3DVertexBuffer_METHODS(T)                                                                               \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, DWORD flags, LPVOID * data, LPDWORD size);                              \
@@ -436,7 +392,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
                                                 LPDIRECT3DDEVICE3 device, DWORD flags);                                \
     HRESULT(STDMETHODCALLTYPE *GetVertexBufferDesc)(T * This, LPD3DVERTEXBUFFERDESC desc);                             \
     HRESULT(STDMETHODCALLTYPE *Optimize)(T * This, LPDIRECT3DDEVICE3 device, DWORD flags);
-
 #define IDirect3DVertexBuffer7_METHODS(T)                                                                              \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, DWORD flags, LPVOID * data, LPDWORD size);                              \
@@ -449,7 +404,6 @@ typedef struct IDirect3DVertexBuffer7 IDirect3DVertexBuffer7, *LPDIRECT3DVERTEXB
     HRESULT(STDMETHODCALLTYPE *ProcessVerticesStrided)(T * This, DWORD op, DWORD dst_index, DWORD count,               \
                                                        LPD3DDRAWPRIMITIVESTRIDEDDATA data, DWORD fvf,                  \
                                                        LPDIRECT3DDEVICE7 device, DWORD flags);
-
 MIME_COM_INTERFACE(IDirect3D)
 MIME_COM_INTERFACE(IDirect3D2)
 MIME_COM_INTERFACE(IDirect3D3)
@@ -470,38 +424,19 @@ MIME_COM_INTERFACE(IDirect3DViewport2)
 MIME_COM_INTERFACE(IDirect3DViewport3)
 MIME_COM_INTERFACE(IDirect3DVertexBuffer)
 MIME_COM_INTERFACE(IDirect3DVertexBuffer7)
-
 /* ------------------------------------------------------------------ guids */
-
-MIME_DEFINE_GUID(IID_IDirect3D, 0x3BBA0080, 0x2421, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
-MIME_DEFINE_GUID(IID_IDirect3D2, 0x6AAE1EC1, 0x662A, 0x11D0, 0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A);
-MIME_DEFINE_GUID(IID_IDirect3D3, 0xBB223240, 0xE72B, 0x11D0, 0xA9, 0xB4, 0x00, 0xAA, 0x00, 0xC0, 0x99, 0x3E);
-MIME_DEFINE_GUID(IID_IDirect3D7, 0xF5049E77, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
-MIME_DEFINE_GUID(IID_IDirect3DRampDevice, 0xF2086B20, 0x259F, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
-MIME_DEFINE_GUID(IID_IDirect3DRGBDevice, 0xA4665C60, 0x2673, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
-MIME_DEFINE_GUID(IID_IDirect3DHALDevice, 0x84E63DE0, 0x46AA, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
-MIME_DEFINE_GUID(IID_IDirect3DMMXDevice, 0x881949A1, 0xD6F3, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DRefDevice, 0x50936643, 0x13E9, 0x11D1, 0x89, 0xAA, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DNullDevice, 0x8767DF22, 0xBACC, 0x11D1, 0x89, 0x69, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
-MIME_DEFINE_GUID(IID_IDirect3DTnLHalDevice, 0xF5049E78, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
-MIME_DEFINE_GUID(IID_IDirect3DDevice, 0x64108800, 0x957D, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DDevice2, 0x93281501, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DDevice3, 0xB0AB3B60, 0x33D7, 0x11D1, 0xA9, 0x81, 0x00, 0xC0, 0x4F, 0xD7, 0xB1, 0x74);
-MIME_DEFINE_GUID(IID_IDirect3DDevice7, 0xF5049E79, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
-MIME_DEFINE_GUID(IID_IDirect3DTexture, 0x2CDCD9E0, 0x25A0, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
-MIME_DEFINE_GUID(IID_IDirect3DTexture2, 0x93281502, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DLight, 0x4417C142, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
-MIME_DEFINE_GUID(IID_IDirect3DMaterial, 0x4417C144, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
-MIME_DEFINE_GUID(IID_IDirect3DMaterial2, 0x93281503, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DMaterial3, 0xCA9C46F4, 0xD3C5, 0x11D1, 0xB7, 0x5A, 0x00, 0x60, 0x08, 0x52, 0xB3, 0x12);
-MIME_DEFINE_GUID(IID_IDirect3DExecuteBuffer, 0x4417C145, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15,
-                 0x6E);
-MIME_DEFINE_GUID(IID_IDirect3DViewport, 0x4417C146, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
-MIME_DEFINE_GUID(IID_IDirect3DViewport2, 0x93281500, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
-MIME_DEFINE_GUID(IID_IDirect3DViewport3, 0xB0AB3B61, 0x33D7, 0x11D1, 0xA9, 0x81, 0x00, 0xC0, 0x4F, 0xD7, 0xB1, 0x74);
-MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer, 0x7A503555, 0x4A83, 0x11D1, 0xA5, 0xDB, 0x00, 0xA0, 0xC9, 0x03, 0x67,
-                 0xF8);
-MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer7, 0xF5049E7D, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29,
-                 0xA8);
-
+MIME_DEFINE_GUID(IID_IDirect3D, 0x3BBA0080, 0x2421, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56); MIME_DEFINE_GUID(IID_IDirect3D2, 0x6AAE1EC1, 0x662A, 0x11D0, 0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A);
+MIME_DEFINE_GUID(IID_IDirect3D3, 0xBB223240, 0xE72B, 0x11D0, 0xA9, 0xB4, 0x00, 0xAA, 0x00, 0xC0, 0x99, 0x3E); MIME_DEFINE_GUID(IID_IDirect3D7, 0xF5049E77, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
+MIME_DEFINE_GUID(IID_IDirect3DRampDevice, 0xF2086B20, 0x259F, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56); MIME_DEFINE_GUID(IID_IDirect3DRGBDevice, 0xA4665C60, 0x2673, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
+MIME_DEFINE_GUID(IID_IDirect3DHALDevice, 0x84E63DE0, 0x46AA, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E); MIME_DEFINE_GUID(IID_IDirect3DMMXDevice, 0x881949A1, 0xD6F3, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
+MIME_DEFINE_GUID(IID_IDirect3DRefDevice, 0x50936643, 0x13E9, 0x11D1, 0x89, 0xAA, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29); MIME_DEFINE_GUID(IID_IDirect3DNullDevice, 0x8767DF22, 0xBACC, 0x11D1, 0x89, 0x69, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
+MIME_DEFINE_GUID(IID_IDirect3DTnLHalDevice, 0xF5049E78, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8); MIME_DEFINE_GUID(IID_IDirect3DDevice, 0x64108800, 0x957D, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
+MIME_DEFINE_GUID(IID_IDirect3DDevice2, 0x93281501, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29); MIME_DEFINE_GUID(IID_IDirect3DDevice3, 0xB0AB3B60, 0x33D7, 0x11D1, 0xA9, 0x81, 0x00, 0xC0, 0x4F, 0xD7, 0xB1, 0x74);
+MIME_DEFINE_GUID(IID_IDirect3DDevice7, 0xF5049E79, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8); MIME_DEFINE_GUID(IID_IDirect3DTexture, 0x2CDCD9E0, 0x25A0, 0x11CF, 0xA3, 0x1A, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56);
+MIME_DEFINE_GUID(IID_IDirect3DTexture2, 0x93281502, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29); MIME_DEFINE_GUID(IID_IDirect3DLight, 0x4417C142, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
+MIME_DEFINE_GUID(IID_IDirect3DMaterial, 0x4417C144, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E); MIME_DEFINE_GUID(IID_IDirect3DMaterial2, 0x93281503, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
+MIME_DEFINE_GUID(IID_IDirect3DMaterial3, 0xCA9C46F4, 0xD3C5, 0x11D1, 0xB7, 0x5A, 0x00, 0x60, 0x08, 0x52, 0xB3, 0x12); MIME_DEFINE_GUID(IID_IDirect3DExecuteBuffer, 0x4417C145, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E);
+MIME_DEFINE_GUID(IID_IDirect3DViewport, 0x4417C146, 0x33AD, 0x11CF, 0x81, 0x6F, 0x00, 0x00, 0xC0, 0x20, 0x15, 0x6E); MIME_DEFINE_GUID(IID_IDirect3DViewport2, 0x93281500, 0x8CF8, 0x11D0, 0x89, 0xAB, 0x00, 0xA0, 0xC9, 0x05, 0x41, 0x29);
+MIME_DEFINE_GUID(IID_IDirect3DViewport3, 0xB0AB3B61, 0x33D7, 0x11D1, 0xA9, 0x81, 0x00, 0xC0, 0x4F, 0xD7, 0xB1, 0x74); MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer, 0x7A503555, 0x4A83, 0x11D1, 0xA5, 0xDB, 0x00, 0xA0, 0xC9, 0x03, 0x67, 0xF8);
+MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer7, 0xF5049E7D, 0x4861, 0x11D2, 0xA4, 0x07, 0x00, 0xA0, 0xC9, 0x06, 0x29, 0xA8);
 #endif

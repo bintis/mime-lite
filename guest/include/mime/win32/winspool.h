@@ -3,24 +3,19 @@
  */
 #ifndef MIME_WIN32_WINSPOOL_H
 #define MIME_WIN32_WINSPOOL_H
-
 #include <mime/win32/winbase.h>
 #include <mime/win32/wingdi.h>
-
 #ifdef MIME_BUILD_WINSPOOL
 #define WINSPOOLAPI DECLSPEC_EXPORT
 #else
 #define WINSPOOLAPI DECLSPEC_IMPORT
 #endif
-
 /* ------------------------------------------------------------------ device modes */
-
 #ifndef DM_ORIENTATION
 #define CCHFORMNAME 32
 #ifndef CCHDEVICENAME
 #define CCHDEVICENAME 32
 #endif
-
 #define DM_ORIENTATION 0x00000001L
 #define DM_PAPERSIZE 0x00000002L
 #define DM_PAPERLENGTH 0x00000004L
@@ -51,108 +46,16 @@
 #define DM_PANNINGWIDTH 0x08000000L
 #define DM_PANNINGHEIGHT 0x10000000L
 #define DM_DISPLAYFIXEDOUTPUT 0x20000000L
-
 #define DM_SPECVERSION 0x0401
-
-typedef struct _devicemodeA {
-    BYTE dmDeviceName[CCHDEVICENAME];
-    WORD dmSpecVersion;
-    WORD dmDriverVersion;
-    WORD dmSize;
-    WORD dmDriverExtra;
-    DWORD dmFields;
-    union {
-        struct {
-            short dmOrientation;
-            short dmPaperSize;
-            short dmPaperLength;
-            short dmPaperWidth;
-            short dmScale;
-            short dmCopies;
-            short dmDefaultSource;
-            short dmPrintQuality;
-        };
-        struct {
-            POINTL dmPosition;
-            DWORD dmDisplayOrientation;
-            DWORD dmDisplayFixedOutput;
-        };
-    };
-    short dmColor;
-    short dmDuplex;
-    short dmYResolution;
-    short dmTTOption;
-    short dmCollate;
-    BYTE dmFormName[CCHFORMNAME];
-    WORD dmLogPixels;
-    DWORD dmBitsPerPel;
-    DWORD dmPelsWidth;
-    DWORD dmPelsHeight;
-    union {
-        DWORD dmDisplayFlags;
-        DWORD dmNup;
-    };
-    DWORD dmDisplayFrequency;
-    DWORD dmICMMethod;
-    DWORD dmICMIntent;
-    DWORD dmMediaType;
-    DWORD dmDitherType;
-    DWORD dmReserved1;
-    DWORD dmReserved2;
-    DWORD dmPanningWidth;
-    DWORD dmPanningHeight;
-} DEVMODEA, *PDEVMODEA, *NPDEVMODEA, *LPDEVMODEA;
-
-typedef struct _devicemodeW {
-    WCHAR dmDeviceName[CCHDEVICENAME];
-    WORD dmSpecVersion;
-    WORD dmDriverVersion;
-    WORD dmSize;
-    WORD dmDriverExtra;
-    DWORD dmFields;
-    union {
-        struct {
-            short dmOrientation;
-            short dmPaperSize;
-            short dmPaperLength;
-            short dmPaperWidth;
-            short dmScale;
-            short dmCopies;
-            short dmDefaultSource;
-            short dmPrintQuality;
-        };
-        struct {
-            POINTL dmPosition;
-            DWORD dmDisplayOrientation;
-            DWORD dmDisplayFixedOutput;
-        };
-    };
-    short dmColor;
-    short dmDuplex;
-    short dmYResolution;
-    short dmTTOption;
-    short dmCollate;
-    WCHAR dmFormName[CCHFORMNAME];
-    WORD dmLogPixels;
-    DWORD dmBitsPerPel;
-    DWORD dmPelsWidth;
-    DWORD dmPelsHeight;
-    union {
-        DWORD dmDisplayFlags;
-        DWORD dmNup;
-    };
-    DWORD dmDisplayFrequency;
-    DWORD dmICMMethod;
-    DWORD dmICMIntent;
-    DWORD dmMediaType;
-    DWORD dmDitherType;
-    DWORD dmReserved1;
-    DWORD dmReserved2;
-    DWORD dmPanningWidth;
-    DWORD dmPanningHeight;
-} DEVMODEW, *PDEVMODEW, *NPDEVMODEW, *LPDEVMODEW;
+typedef struct _devicemodeA { BYTE dmDeviceName[CCHDEVICENAME]; WORD dmSpecVersion; WORD dmDriverVersion; WORD dmSize; WORD dmDriverExtra; DWORD dmFields; union { struct { short dmOrientation; short dmPaperSize; short dmPaperLength;
+short dmPaperWidth; short dmScale; short dmCopies; short dmDefaultSource; short dmPrintQuality; }; struct { POINTL dmPosition; DWORD dmDisplayOrientation; DWORD dmDisplayFixedOutput; }; }; short dmColor; short dmDuplex; short dmYResolution;
+short dmTTOption; short dmCollate; BYTE dmFormName[CCHFORMNAME]; WORD dmLogPixels; DWORD dmBitsPerPel; DWORD dmPelsWidth; DWORD dmPelsHeight; union { DWORD dmDisplayFlags; DWORD dmNup; }; DWORD dmDisplayFrequency; DWORD dmICMMethod;
+DWORD dmICMIntent; DWORD dmMediaType; DWORD dmDitherType; DWORD dmReserved1; DWORD dmReserved2; DWORD dmPanningWidth; DWORD dmPanningHeight; } DEVMODEA, *PDEVMODEA, *NPDEVMODEA, *LPDEVMODEA; typedef struct _devicemodeW {
+WCHAR dmDeviceName[CCHDEVICENAME]; WORD dmSpecVersion; WORD dmDriverVersion; WORD dmSize; WORD dmDriverExtra; DWORD dmFields; union { struct { short dmOrientation; short dmPaperSize; short dmPaperLength; short dmPaperWidth; short dmScale;
+short dmCopies; short dmDefaultSource; short dmPrintQuality; }; struct { POINTL dmPosition; DWORD dmDisplayOrientation; DWORD dmDisplayFixedOutput; }; }; short dmColor; short dmDuplex; short dmYResolution; short dmTTOption; short dmCollate;
+WCHAR dmFormName[CCHFORMNAME]; WORD dmLogPixels; DWORD dmBitsPerPel; DWORD dmPelsWidth; DWORD dmPelsHeight; union { DWORD dmDisplayFlags; DWORD dmNup; }; DWORD dmDisplayFrequency; DWORD dmICMMethod; DWORD dmICMIntent; DWORD dmMediaType;
+DWORD dmDitherType; DWORD dmReserved1; DWORD dmReserved2; DWORD dmPanningWidth; DWORD dmPanningHeight; } DEVMODEW, *PDEVMODEW, *NPDEVMODEW, *LPDEVMODEW;
 #endif
-
 /* the values of the device mode members. */
 #define DMORIENT_PORTRAIT 1
 #define DMORIENT_LANDSCAPE 2
@@ -207,7 +110,6 @@ typedef struct _devicemodeW {
 #define DMMEDIA_STANDARD 1
 #define DMDITHER_NONE 1
 #define DMDITHER_FINE 3
-
 #define DC_COLLATE 22
 #define DC_MANUFACTURER 23
 #define DC_MODEL 24
@@ -227,7 +129,6 @@ typedef struct _devicemodeW {
 #define DCTT_DOWNLOAD 2
 #define DCTT_SUBDEV 4
 #define DCTT_DOWNLOAD_OUTLINE 8
-
 /* printer, job and port values. */
 #define PRINTER_CONTROL_PAUSE 1
 #define PRINTER_CONTROL_RESUME 2
@@ -308,7 +209,6 @@ typedef struct _devicemodeW {
 #ifndef ERROR_PRINTER_DRIVER_ALREADY_INSTALLED
 #define ERROR_PRINTER_DRIVER_ALREADY_INSTALLED 1795L
 #endif
-
 /* DocumentProperties modes. */
 #define DM_UPDATE 1
 #define DM_COPY 2
@@ -319,7 +219,6 @@ typedef struct _devicemodeW {
 #define DM_OUT_BUFFER DM_COPY
 #define DM_OUT_DEFAULT DM_UPDATE
 #define DM_NOPERMISSION 0x40000000
-
 /* DeviceCapabilities queries. */
 #define DC_FIELDS 1
 #define DC_PAPERS 2
@@ -339,9 +238,7 @@ typedef struct _devicemodeW {
 #define DC_PAPERNAMES 16
 #define DC_ORIENTATION 17
 #define DC_COPIES 18
-
 /* ------------------------------------------------------------------ constants */
-
 #define PRINTER_ENUM_DEFAULT 0x00000001
 #define PRINTER_ENUM_LOCAL 0x00000002
 #define PRINTER_ENUM_CONNECTIONS 0x00000004
@@ -356,7 +253,6 @@ typedef struct _devicemodeW {
 #define PRINTER_ENUM_HIDE 0x01000000
 #define PRINTER_ENUM_CATEGORY_ALL 0x02000000
 #define PRINTER_ENUM_CATEGORY_3D 0x04000000
-
 #define SERVER_ACCESS_ADMINISTER 0x00000001
 #define SERVER_ACCESS_ENUMERATE 0x00000002
 #define PRINTER_ACCESS_ADMINISTER 0x00000004
@@ -366,21 +262,17 @@ typedef struct _devicemodeW {
 #define PRINTER_ACCESS_MANAGE_LIMITED 0x00000040
 #define PRINTER_ALL_ACCESS 0x000F000C
 #define SERVER_ALL_ACCESS 0x000F0003
-
 #define PRINTER_CHANGE_ALL 0x7777FFFF
-
 #define PRINTER_OPTION_NO_CACHE 2
 #define PRINTER_OPTION_CACHE 4
 #define PRINTER_OPTION_CLIENT_CHANGE 8
 #define PRINTER_OPTION_NO_CLIENT_DATA 16
-
 #define PRINT_EXECUTION_CONTEXT_APPLICATION 0
 #define PRINT_EXECUTION_CONTEXT_SPOOLER_SERVICE 1
 #define PRINT_EXECUTION_CONTEXT_SPOOLER_ISOLATION_HOST 2
 #define PRINT_EXECUTION_CONTEXT_FILTER_PIPELINE 3
 #define PRINT_EXECUTION_CONTEXT_WOW64 4
 #define PRINT_EXECUTION_DATA_LEVEL_1 1
-
 #ifndef ERROR_UNKNOWN_PORT
 #define ERROR_UNKNOWN_PORT 1796L
 #endif
@@ -399,412 +291,65 @@ typedef struct _devicemodeW {
 #ifndef ERROR_UNKNOWN_PRINT_MONITOR
 #define ERROR_UNKNOWN_PRINT_MONITOR 3000L
 #endif
-
 /* ------------------------------------------------------------------ structures */
-
-typedef struct _PRINTER_DEFAULTSA {
-    LPSTR pDatatype;
-    LPDEVMODEA pDevMode;
-    ACCESS_MASK DesiredAccess;
-} PRINTER_DEFAULTSA, *PPRINTER_DEFAULTSA, *LPPRINTER_DEFAULTSA;
-
-typedef struct _PRINTER_DEFAULTSW {
-    LPWSTR pDatatype;
-    LPDEVMODEW pDevMode;
-    ACCESS_MASK DesiredAccess;
-} PRINTER_DEFAULTSW, *PPRINTER_DEFAULTSW, *LPPRINTER_DEFAULTSW;
-
-typedef struct _PRINTER_OPTIONSA {
-    UINT cbSize;
-    DWORD dwFlags;
-} PRINTER_OPTIONSA, *PPRINTER_OPTIONSA, *LPPRINTER_OPTIONSA;
-
-typedef struct _PRINTER_OPTIONSW {
-    UINT cbSize;
-    DWORD dwFlags;
-} PRINTER_OPTIONSW, *PPRINTER_OPTIONSW, *LPPRINTER_OPTIONSW;
-
-typedef struct _PRINTER_INFO_1W {
-    DWORD Flags;
-    LPWSTR pDescription;
-    LPWSTR pName;
-    LPWSTR pComment;
-} PRINTER_INFO_1W, *PPRINTER_INFO_1W, *LPPRINTER_INFO_1W;
-
-typedef struct _PRINTER_INFO_2W {
-    LPWSTR pServerName;
-    LPWSTR pPrinterName;
-    LPWSTR pShareName;
-    LPWSTR pPortName;
-    LPWSTR pDriverName;
-    LPWSTR pComment;
-    LPWSTR pLocation;
-    LPDEVMODEW pDevMode;
-    LPWSTR pSepFile;
-    LPWSTR pPrintProcessor;
-    LPWSTR pDatatype;
-    LPWSTR pParameters;
-    PSECURITY_DESCRIPTOR pSecurityDescriptor;
-    DWORD Attributes;
-    DWORD Priority;
-    DWORD DefaultPriority;
-    DWORD StartTime;
-    DWORD UntilTime;
-    DWORD Status;
-    DWORD cJobs;
-    DWORD AveragePPM;
-} PRINTER_INFO_2W, *PPRINTER_INFO_2W, *LPPRINTER_INFO_2W;
-
-typedef struct _PRINTER_INFO_4W {
-    LPWSTR pPrinterName;
-    LPWSTR pServerName;
-    DWORD Attributes;
-} PRINTER_INFO_4W, *PPRINTER_INFO_4W, *LPPRINTER_INFO_4W;
-
-typedef struct _PRINTER_INFO_0W {
-    LPWSTR pPrinterName;
-    LPWSTR pServerName;
-    DWORD cJobs;
-    DWORD cTotalJobs;
-    DWORD cTotalBytes;
-    SYSTEMTIME stUpTime;
-    DWORD MaxSpooling;
-    DWORD cTotalPagesPrinted;
-    DWORD dwStatus;
-    DWORD dwAttributes;
-    DWORD dwDriverVersion;
-    DWORD dwDriverMajorVersion;
-    DWORD dwDriverMinorVersion;
-    DWORD dwDriverBuild;
-    DWORD dwDriverMajorBuild;
-} PRINTER_INFO_0W, *PPRINTER_INFO_0W;
-
-typedef struct _PRINTER_INFO_1A {
-    DWORD Flags;
-    LPSTR pDescription;
-    LPSTR pName;
-    LPSTR pComment;
-} PRINTER_INFO_1A, *PPRINTER_INFO_1A, *LPPRINTER_INFO_1A;
-
-typedef struct _PRINTER_INFO_2A {
-    LPSTR pServerName;
-    LPSTR pPrinterName;
-    LPSTR pShareName;
-    LPSTR pPortName;
-    LPSTR pDriverName;
-    LPSTR pComment;
-    LPSTR pLocation;
-    LPDEVMODEA pDevMode;
-    LPSTR pSepFile;
-    LPSTR pPrintProcessor;
-    LPSTR pDatatype;
-    LPSTR pParameters;
-    PSECURITY_DESCRIPTOR pSecurityDescriptor;
-    DWORD Attributes;
-    DWORD Priority;
-    DWORD DefaultPriority;
-    DWORD StartTime;
-    DWORD UntilTime;
-    DWORD Status;
-    DWORD cJobs;
-    DWORD AveragePPM;
-} PRINTER_INFO_2A, *PPRINTER_INFO_2A, *LPPRINTER_INFO_2A;
-
-typedef struct _PRINTER_INFO_4A {
-    LPSTR pPrinterName;
-    LPSTR pServerName;
-    DWORD Attributes;
-} PRINTER_INFO_4A, *PPRINTER_INFO_4A, *LPPRINTER_INFO_4A;
-
-typedef struct _PRINTER_INFO_5W {
-    LPWSTR pPrinterName;
-    LPWSTR pPortName;
-    DWORD Attributes;
-    DWORD DeviceNotSelectedTimeout;
-    DWORD TransmissionRetryTimeout;
-} PRINTER_INFO_5W, *PPRINTER_INFO_5W, *LPPRINTER_INFO_5W;
-
-typedef struct _PRINTER_INFO_5A {
-    LPSTR pPrinterName;
-    LPSTR pPortName;
-    DWORD Attributes;
-    DWORD DeviceNotSelectedTimeout;
-    DWORD TransmissionRetryTimeout;
-} PRINTER_INFO_5A, *PPRINTER_INFO_5A, *LPPRINTER_INFO_5A;
-
-typedef struct _PRINTER_INFO_7W {
-    LPWSTR pszObjectGUID;
-    DWORD dwAction;
-} PRINTER_INFO_7W, *PPRINTER_INFO_7W;
-
-typedef struct _PRINTER_INFO_8W {
-    LPDEVMODEW pDevMode;
-} PRINTER_INFO_8W, *PPRINTER_INFO_8W;
-
-typedef struct _PRINTER_INFO_9W {
-    LPDEVMODEW pDevMode;
-} PRINTER_INFO_9W, *PPRINTER_INFO_9W;
-
-typedef struct _JOB_INFO_1W {
-    DWORD JobId;
-    LPWSTR pPrinterName;
-    LPWSTR pMachineName;
-    LPWSTR pUserName;
-    LPWSTR pDocument;
-    LPWSTR pDatatype;
-    LPWSTR pStatus;
-    DWORD Status;
-    DWORD Priority;
-    DWORD Position;
-    DWORD TotalPages;
-    DWORD PagesPrinted;
-    SYSTEMTIME Submitted;
-} JOB_INFO_1W, *PJOB_INFO_1W;
-
-typedef struct _JOB_INFO_1A {
-    DWORD JobId;
-    LPSTR pPrinterName;
-    LPSTR pMachineName;
-    LPSTR pUserName;
-    LPSTR pDocument;
-    LPSTR pDatatype;
-    LPSTR pStatus;
-    DWORD Status;
-    DWORD Priority;
-    DWORD Position;
-    DWORD TotalPages;
-    DWORD PagesPrinted;
-    SYSTEMTIME Submitted;
-} JOB_INFO_1A, *PJOB_INFO_1A;
-
-typedef struct _JOB_INFO_2W {
-    DWORD JobId;
-    LPWSTR pPrinterName;
-    LPWSTR pMachineName;
-    LPWSTR pUserName;
-    LPWSTR pDocument;
-    LPWSTR pNotifyName;
-    LPWSTR pDatatype;
-    LPWSTR pPrintProcessor;
-    LPWSTR pParameters;
-    LPWSTR pDriverName;
-    LPDEVMODEW pDevMode;
-    LPWSTR pStatus;
-    PSECURITY_DESCRIPTOR pSecurityDescriptor;
-    DWORD Status;
-    DWORD Priority;
-    DWORD Position;
-    DWORD StartTime;
-    DWORD UntilTime;
-    DWORD TotalPages;
-    DWORD Size;
-    SYSTEMTIME Submitted;
-    DWORD Time;
-    DWORD PagesPrinted;
-} JOB_INFO_2W, *PJOB_INFO_2W;
-
-typedef struct _ADDJOB_INFO_1W {
-    LPWSTR Path;
-    DWORD JobId;
-} ADDJOB_INFO_1W, *PADDJOB_INFO_1W;
-
-typedef struct _DRIVER_INFO_1W {
-    LPWSTR pName;
-} DRIVER_INFO_1W, *PDRIVER_INFO_1W;
-
-typedef struct _DRIVER_INFO_2W {
-    DWORD cVersion;
-    LPWSTR pName;
-    LPWSTR pEnvironment;
-    LPWSTR pDriverPath;
-    LPWSTR pDataFile;
-    LPWSTR pConfigFile;
-} DRIVER_INFO_2W, *PDRIVER_INFO_2W;
-
-typedef struct _DRIVER_INFO_3W {
-    DWORD cVersion;
-    LPWSTR pName;
-    LPWSTR pEnvironment;
-    LPWSTR pDriverPath;
-    LPWSTR pDataFile;
-    LPWSTR pConfigFile;
-    LPWSTR pHelpFile;
-    LPWSTR pDependentFiles;
-    LPWSTR pMonitorName;
-    LPWSTR pDefaultDataType;
-} DRIVER_INFO_3W, *PDRIVER_INFO_3W;
-
-typedef struct _PORT_INFO_1W {
-    LPWSTR pName;
-} PORT_INFO_1W, *PPORT_INFO_1W;
-
-typedef struct _PORT_INFO_2W {
-    LPWSTR pPortName;
-    LPWSTR pMonitorName;
-    LPWSTR pDescription;
-    DWORD fPortType;
-    DWORD Reserved;
-} PORT_INFO_2W, *PPORT_INFO_2W;
-
-typedef struct _MONITOR_INFO_1W {
-    LPWSTR pName;
-} MONITOR_INFO_1W, *PMONITOR_INFO_1W;
-
-typedef struct _PRINTPROCESSOR_INFO_1W {
-    LPWSTR pName;
-} PRINTPROCESSOR_INFO_1W, *PPRINTPROCESSOR_INFO_1W;
-
-typedef struct _DATATYPES_INFO_1W {
-    LPWSTR pName;
-} DATATYPES_INFO_1W, *PDATATYPES_INFO_1W;
-
-typedef struct _FORM_INFO_1A {
-    DWORD Flags;
-    LPSTR pName;
-    SIZEL Size;
-    RECTL ImageableArea;
-} FORM_INFO_1A, *PFORM_INFO_1A, *LPFORM_INFO_1A;
-
-typedef struct _FORM_INFO_2W {
-    DWORD Flags;
-    LPCWSTR pName;
-    SIZEL Size;
-    RECTL ImageableArea;
-    PCSTR pKeyword;
-    DWORD StringType;
-    PCWSTR pMuiDll;
-    DWORD dwResourceId;
-    PCWSTR pDisplayName;
-    LANGID wLangId;
-} FORM_INFO_2W, *PFORM_INFO_2W;
-
-typedef struct _DOC_INFO_1A {
-    LPSTR pDocName;
-    LPSTR pOutputFile;
-    LPSTR pDatatype;
-} DOC_INFO_1A, *PDOC_INFO_1A, *LPDOC_INFO_1A;
-
-typedef struct _DOC_INFO_1W {
-    LPWSTR pDocName;
-    LPWSTR pOutputFile;
-    LPWSTR pDatatype;
-} DOC_INFO_1W, *PDOC_INFO_1W, *LPDOC_INFO_1W;
-
-typedef struct _FORM_INFO_1W {
-    DWORD Flags;
-    LPWSTR pName;
-    SIZEL Size;
-    RECTL ImageableArea;
-} FORM_INFO_1W, *PFORM_INFO_1W, *LPFORM_INFO_1W;
-
-typedef struct _DRIVER_DIRECTORY_INFO_1W {
-    LPWSTR pDirectory;
-} DRIVER_DIRECTORY_INFO_1W;
-
-typedef struct _PRINTER_NOTIFY_OPTIONS_TYPE {
-    WORD Type;
-    WORD Reserved0;
-    DWORD Reserved1;
-    DWORD Reserved2;
-    DWORD Count;
-    PWORD pFields;
-} PRINTER_NOTIFY_OPTIONS_TYPE, *PPRINTER_NOTIFY_OPTIONS_TYPE;
-
-typedef struct _PRINTER_NOTIFY_OPTIONS {
-    DWORD Version;
-    DWORD Flags;
-    DWORD Count;
-    PPRINTER_NOTIFY_OPTIONS_TYPE pTypes;
-} PRINTER_NOTIFY_OPTIONS, *PPRINTER_NOTIFY_OPTIONS;
-
-typedef struct _PRINTER_NOTIFY_INFO {
-    DWORD Version;
-    DWORD Flags;
-    DWORD Count;
+typedef struct _PRINTER_DEFAULTSA { LPSTR pDatatype; LPDEVMODEA pDevMode; ACCESS_MASK DesiredAccess; } PRINTER_DEFAULTSA, *PPRINTER_DEFAULTSA, *LPPRINTER_DEFAULTSA; typedef struct _PRINTER_DEFAULTSW { LPWSTR pDatatype; LPDEVMODEW pDevMode;
+ACCESS_MASK DesiredAccess; } PRINTER_DEFAULTSW, *PPRINTER_DEFAULTSW, *LPPRINTER_DEFAULTSW; typedef struct _PRINTER_OPTIONSA { UINT cbSize; DWORD dwFlags; } PRINTER_OPTIONSA, *PPRINTER_OPTIONSA, *LPPRINTER_OPTIONSA;
+typedef struct _PRINTER_OPTIONSW { UINT cbSize; DWORD dwFlags; } PRINTER_OPTIONSW, *PPRINTER_OPTIONSW, *LPPRINTER_OPTIONSW; typedef struct _PRINTER_INFO_1W { DWORD Flags; LPWSTR pDescription; LPWSTR pName; LPWSTR pComment;
+} PRINTER_INFO_1W, *PPRINTER_INFO_1W, *LPPRINTER_INFO_1W; typedef struct _PRINTER_INFO_2W { LPWSTR pServerName; LPWSTR pPrinterName; LPWSTR pShareName; LPWSTR pPortName; LPWSTR pDriverName; LPWSTR pComment; LPWSTR pLocation;
+LPDEVMODEW pDevMode; LPWSTR pSepFile; LPWSTR pPrintProcessor; LPWSTR pDatatype; LPWSTR pParameters; PSECURITY_DESCRIPTOR pSecurityDescriptor; DWORD Attributes; DWORD Priority; DWORD DefaultPriority; DWORD StartTime; DWORD UntilTime;
+DWORD Status; DWORD cJobs; DWORD AveragePPM; } PRINTER_INFO_2W, *PPRINTER_INFO_2W, *LPPRINTER_INFO_2W; typedef struct _PRINTER_INFO_4W { LPWSTR pPrinterName; LPWSTR pServerName; DWORD Attributes;
+} PRINTER_INFO_4W, *PPRINTER_INFO_4W, *LPPRINTER_INFO_4W; typedef struct _PRINTER_INFO_0W { LPWSTR pPrinterName; LPWSTR pServerName; DWORD cJobs; DWORD cTotalJobs; DWORD cTotalBytes; SYSTEMTIME stUpTime; DWORD MaxSpooling;
+DWORD cTotalPagesPrinted; DWORD dwStatus; DWORD dwAttributes; DWORD dwDriverVersion; DWORD dwDriverMajorVersion; DWORD dwDriverMinorVersion; DWORD dwDriverBuild; DWORD dwDriverMajorBuild; } PRINTER_INFO_0W, *PPRINTER_INFO_0W;
+typedef struct _PRINTER_INFO_1A { DWORD Flags; LPSTR pDescription; LPSTR pName; LPSTR pComment; } PRINTER_INFO_1A, *PPRINTER_INFO_1A, *LPPRINTER_INFO_1A; typedef struct _PRINTER_INFO_2A { LPSTR pServerName; LPSTR pPrinterName;
+LPSTR pShareName; LPSTR pPortName; LPSTR pDriverName; LPSTR pComment; LPSTR pLocation; LPDEVMODEA pDevMode; LPSTR pSepFile; LPSTR pPrintProcessor; LPSTR pDatatype; LPSTR pParameters; PSECURITY_DESCRIPTOR pSecurityDescriptor;
+DWORD Attributes; DWORD Priority; DWORD DefaultPriority; DWORD StartTime; DWORD UntilTime; DWORD Status; DWORD cJobs; DWORD AveragePPM; } PRINTER_INFO_2A, *PPRINTER_INFO_2A, *LPPRINTER_INFO_2A; typedef struct _PRINTER_INFO_4A {
+LPSTR pPrinterName; LPSTR pServerName; DWORD Attributes; } PRINTER_INFO_4A, *PPRINTER_INFO_4A, *LPPRINTER_INFO_4A; typedef struct _PRINTER_INFO_5W { LPWSTR pPrinterName; LPWSTR pPortName; DWORD Attributes; DWORD DeviceNotSelectedTimeout;
+DWORD TransmissionRetryTimeout; } PRINTER_INFO_5W, *PPRINTER_INFO_5W, *LPPRINTER_INFO_5W; typedef struct _PRINTER_INFO_5A { LPSTR pPrinterName; LPSTR pPortName; DWORD Attributes; DWORD DeviceNotSelectedTimeout;
+DWORD TransmissionRetryTimeout; } PRINTER_INFO_5A, *PPRINTER_INFO_5A, *LPPRINTER_INFO_5A; typedef struct _PRINTER_INFO_7W { LPWSTR pszObjectGUID; DWORD dwAction; } PRINTER_INFO_7W, *PPRINTER_INFO_7W; typedef struct _PRINTER_INFO_8W {
+LPDEVMODEW pDevMode; } PRINTER_INFO_8W, *PPRINTER_INFO_8W; typedef struct _PRINTER_INFO_9W { LPDEVMODEW pDevMode; } PRINTER_INFO_9W, *PPRINTER_INFO_9W; typedef struct _JOB_INFO_1W { DWORD JobId; LPWSTR pPrinterName; LPWSTR pMachineName;
+LPWSTR pUserName; LPWSTR pDocument; LPWSTR pDatatype; LPWSTR pStatus; DWORD Status; DWORD Priority; DWORD Position; DWORD TotalPages; DWORD PagesPrinted; SYSTEMTIME Submitted; } JOB_INFO_1W, *PJOB_INFO_1W; typedef struct _JOB_INFO_1A {
+DWORD JobId; LPSTR pPrinterName; LPSTR pMachineName; LPSTR pUserName; LPSTR pDocument; LPSTR pDatatype; LPSTR pStatus; DWORD Status; DWORD Priority; DWORD Position; DWORD TotalPages; DWORD PagesPrinted; SYSTEMTIME Submitted;
+} JOB_INFO_1A, *PJOB_INFO_1A; typedef struct _JOB_INFO_2W { DWORD JobId; LPWSTR pPrinterName; LPWSTR pMachineName; LPWSTR pUserName; LPWSTR pDocument; LPWSTR pNotifyName; LPWSTR pDatatype; LPWSTR pPrintProcessor; LPWSTR pParameters;
+LPWSTR pDriverName; LPDEVMODEW pDevMode; LPWSTR pStatus; PSECURITY_DESCRIPTOR pSecurityDescriptor; DWORD Status; DWORD Priority; DWORD Position; DWORD StartTime; DWORD UntilTime; DWORD TotalPages; DWORD Size; SYSTEMTIME Submitted;
+DWORD Time; DWORD PagesPrinted; } JOB_INFO_2W, *PJOB_INFO_2W; typedef struct _ADDJOB_INFO_1W { LPWSTR Path; DWORD JobId; } ADDJOB_INFO_1W, *PADDJOB_INFO_1W; typedef struct _DRIVER_INFO_1W { LPWSTR pName; } DRIVER_INFO_1W, *PDRIVER_INFO_1W;
+typedef struct _DRIVER_INFO_2W { DWORD cVersion; LPWSTR pName; LPWSTR pEnvironment; LPWSTR pDriverPath; LPWSTR pDataFile; LPWSTR pConfigFile; } DRIVER_INFO_2W, *PDRIVER_INFO_2W; typedef struct _DRIVER_INFO_3W { DWORD cVersion; LPWSTR pName;
+LPWSTR pEnvironment; LPWSTR pDriverPath; LPWSTR pDataFile; LPWSTR pConfigFile; LPWSTR pHelpFile; LPWSTR pDependentFiles; LPWSTR pMonitorName; LPWSTR pDefaultDataType; } DRIVER_INFO_3W, *PDRIVER_INFO_3W; typedef struct _PORT_INFO_1W {
+LPWSTR pName; } PORT_INFO_1W, *PPORT_INFO_1W; typedef struct _PORT_INFO_2W { LPWSTR pPortName; LPWSTR pMonitorName; LPWSTR pDescription; DWORD fPortType; DWORD Reserved; } PORT_INFO_2W, *PPORT_INFO_2W; typedef struct _MONITOR_INFO_1W {
+LPWSTR pName; } MONITOR_INFO_1W, *PMONITOR_INFO_1W; typedef struct _PRINTPROCESSOR_INFO_1W { LPWSTR pName; } PRINTPROCESSOR_INFO_1W, *PPRINTPROCESSOR_INFO_1W; typedef struct _DATATYPES_INFO_1W { LPWSTR pName;
+} DATATYPES_INFO_1W, *PDATATYPES_INFO_1W; typedef struct _FORM_INFO_1A { DWORD Flags; LPSTR pName; SIZEL Size; RECTL ImageableArea; } FORM_INFO_1A, *PFORM_INFO_1A, *LPFORM_INFO_1A; typedef struct _FORM_INFO_2W { DWORD Flags; LPCWSTR pName;
+SIZEL Size; RECTL ImageableArea; PCSTR pKeyword; DWORD StringType; PCWSTR pMuiDll; DWORD dwResourceId; PCWSTR pDisplayName; LANGID wLangId; } FORM_INFO_2W, *PFORM_INFO_2W; typedef struct _DOC_INFO_1A { LPSTR pDocName; LPSTR pOutputFile;
+LPSTR pDatatype; } DOC_INFO_1A, *PDOC_INFO_1A, *LPDOC_INFO_1A; typedef struct _DOC_INFO_1W { LPWSTR pDocName; LPWSTR pOutputFile; LPWSTR pDatatype; } DOC_INFO_1W, *PDOC_INFO_1W, *LPDOC_INFO_1W; typedef struct _FORM_INFO_1W { DWORD Flags;
+LPWSTR pName; SIZEL Size; RECTL ImageableArea; } FORM_INFO_1W, *PFORM_INFO_1W, *LPFORM_INFO_1W; typedef struct _DRIVER_DIRECTORY_INFO_1W { LPWSTR pDirectory; } DRIVER_DIRECTORY_INFO_1W; typedef struct _PRINTER_NOTIFY_OPTIONS_TYPE {
+WORD Type; WORD Reserved0; DWORD Reserved1; DWORD Reserved2; DWORD Count; PWORD pFields; } PRINTER_NOTIFY_OPTIONS_TYPE, *PPRINTER_NOTIFY_OPTIONS_TYPE; typedef struct _PRINTER_NOTIFY_OPTIONS { DWORD Version; DWORD Flags; DWORD Count;
+PPRINTER_NOTIFY_OPTIONS_TYPE pTypes; } PRINTER_NOTIFY_OPTIONS, *PPRINTER_NOTIFY_OPTIONS; typedef struct _PRINTER_NOTIFY_INFO { DWORD Version; DWORD Flags; DWORD Count;
     /* followed by Count PRINTER_NOTIFY_INFO_DATA entries. */
-} PRINTER_NOTIFY_INFO, *PPRINTER_NOTIFY_INFO;
-
-typedef struct _PRINT_EXECUTION_DATA {
-    DWORD context;
-    DWORD clientAppPID;
-} PRINT_EXECUTION_DATA;
-
+} PRINTER_NOTIFY_INFO, *PPRINTER_NOTIFY_INFO; typedef struct _PRINT_EXECUTION_DATA { DWORD context; DWORD clientAppPID; } PRINT_EXECUTION_DATA;
 /* ------------------------------------------------------------------ functions */
-
-WINSPOOLAPI BOOL WINAPI EnumPrintersA(DWORD flags, LPSTR name, DWORD level, LPBYTE buffer, DWORD size,
-                                      LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumPrintersW(DWORD flags, LPWSTR name, DWORD level, LPBYTE buffer, DWORD size,
-                                      LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI OpenPrinterA(LPSTR name, LPHANDLE printer, LPPRINTER_DEFAULTSA defaults);
-WINSPOOLAPI BOOL WINAPI OpenPrinterW(LPWSTR name, LPHANDLE printer, LPPRINTER_DEFAULTSW defaults);
-WINSPOOLAPI BOOL WINAPI OpenPrinter2A(LPCSTR name, LPHANDLE printer, PPRINTER_DEFAULTSA defaults,
-                                      PPRINTER_OPTIONSA options);
-WINSPOOLAPI BOOL WINAPI OpenPrinter2W(LPCWSTR name, LPHANDLE printer, PPRINTER_DEFAULTSW defaults,
-                                      PPRINTER_OPTIONSW options);
-WINSPOOLAPI BOOL WINAPI ClosePrinter(HANDLE printer);
-WINSPOOLAPI BOOL WINAPI GetPrinterA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI GetPrinterW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI SetPrinterA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD command);
-WINSPOOLAPI BOOL WINAPI SetPrinterW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD command);
-WINSPOOLAPI BOOL WINAPI GetDefaultPrinterA(LPSTR buffer, LPDWORD size);
-WINSPOOLAPI BOOL WINAPI GetDefaultPrinterW(LPWSTR buffer, LPDWORD size);
-WINSPOOLAPI BOOL WINAPI SetDefaultPrinterA(LPCSTR printer);
-WINSPOOLAPI BOOL WINAPI SetDefaultPrinterW(LPCWSTR printer);
-WINSPOOLAPI LONG WINAPI DocumentPropertiesA(HWND window, HANDLE printer, LPSTR device, PDEVMODEA output,
-                                            PDEVMODEA input, DWORD mode);
-WINSPOOLAPI LONG WINAPI DocumentPropertiesW(HWND window, HANDLE printer, LPWSTR device, PDEVMODEW output,
-                                            PDEVMODEW input, DWORD mode);
-WINSPOOLAPI int WINAPI DeviceCapabilitiesA(LPCSTR device, LPCSTR port, WORD capability, LPSTR output,
-                                           const DEVMODEA *devmode);
-WINSPOOLAPI int WINAPI DeviceCapabilitiesW(LPCWSTR device, LPCWSTR port, WORD capability, LPWSTR output,
-                                           const DEVMODEW *devmode);
-WINSPOOLAPI BOOL WINAPI IsValidDevmodeA(PDEVMODEA devmode, SIZE_T size);
-WINSPOOLAPI BOOL WINAPI IsValidDevmodeW(PDEVMODEW devmode, SIZE_T size);
-WINSPOOLAPI DWORD WINAPI StartDocPrinterA(HANDLE printer, DWORD level, LPBYTE info);
-WINSPOOLAPI DWORD WINAPI StartDocPrinterW(HANDLE printer, DWORD level, LPBYTE info);
-WINSPOOLAPI BOOL WINAPI StartPagePrinter(HANDLE printer);
-WINSPOOLAPI BOOL WINAPI EndPagePrinter(HANDLE printer);
-WINSPOOLAPI BOOL WINAPI EndDocPrinter(HANDLE printer);
-WINSPOOLAPI BOOL WINAPI AbortPrinter(HANDLE printer);
-WINSPOOLAPI BOOL WINAPI WritePrinter(HANDLE printer, LPVOID buffer, DWORD size, LPDWORD written);
-WINSPOOLAPI BOOL WINAPI ReadPrinter(HANDLE printer, LPVOID buffer, DWORD size, LPDWORD read);
-WINSPOOLAPI BOOL WINAPI EnumFormsA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed,
-                                   LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumFormsW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed,
-                                   LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumJobsA(HANDLE printer, DWORD first, DWORD count, DWORD level, LPBYTE buffer, DWORD size,
-                                  LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumJobsW(HANDLE printer, DWORD first, DWORD count, DWORD level, LPBYTE buffer, DWORD size,
-                                  LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumPrinterDriversA(LPSTR name, LPSTR environment, DWORD level, LPBYTE buffer, DWORD size,
-                                            LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI EnumPrinterDriversW(LPWSTR name, LPWSTR environment, DWORD level, LPBYTE buffer, DWORD size,
-                                            LPDWORD needed, LPDWORD returned);
-WINSPOOLAPI BOOL WINAPI GetPrinterDriverA(HANDLE printer, LPSTR environment, DWORD level, LPBYTE buffer, DWORD size,
-                                          LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI GetPrinterDriverW(HANDLE printer, LPWSTR environment, DWORD level, LPBYTE buffer,
-                                          DWORD size, LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI GetPrinterDriverDirectoryA(LPSTR name, LPSTR environment, DWORD level, LPBYTE buffer,
-                                                   DWORD size, LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI GetPrinterDriverDirectoryW(LPWSTR name, LPWSTR environment, DWORD level, LPBYTE buffer,
-                                                   DWORD size, LPDWORD needed);
-WINSPOOLAPI HANDLE WINAPI AddPrinterA(LPSTR name, DWORD level, LPBYTE printer);
-WINSPOOLAPI HANDLE WINAPI AddPrinterW(LPWSTR name, DWORD level, LPBYTE printer);
-WINSPOOLAPI BOOL WINAPI DeletePrinter(HANDLE printer);
-WINSPOOLAPI DWORD WINAPI GetPrinterDataA(HANDLE printer, LPSTR name, LPDWORD type, LPBYTE data, DWORD size,
-                                         LPDWORD needed);
-WINSPOOLAPI DWORD WINAPI GetPrinterDataW(HANDLE printer, LPWSTR name, LPDWORD type, LPBYTE data, DWORD size,
-                                         LPDWORD needed);
-
-WINSPOOLAPI BOOL WINAPI GetJobW(HANDLE printer, DWORD job, DWORD level, LPBYTE buffer, DWORD size,
-                                LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI SetJobW(HANDLE printer, DWORD job, DWORD level, LPBYTE buffer, DWORD command);
-WINSPOOLAPI BOOL WINAPI GetFormW(HANDLE printer, LPWSTR name, DWORD level, LPBYTE buffer, DWORD size,
-                                 LPDWORD needed);
-WINSPOOLAPI BOOL WINAPI EnumPortsW(LPWSTR name, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed,
-                                   LPDWORD returned);
-WINSPOOLAPI LPWSTR WINAPI StartDocDlgW(HANDLE printer, DOC_INFO_1W *info);
-WINSPOOLAPI LONG WINAPI AdvancedDocumentPropertiesW(HWND window, HANDLE printer, LPWSTR device, PDEVMODEW output,
-                                                    PDEVMODEW input);
-
+WINSPOOLAPI BOOL WINAPI EnumPrintersA(DWORD flags, LPSTR name, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumPrintersW(DWORD flags, LPWSTR name, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned); WINSPOOLAPI BOOL WINAPI OpenPrinterA(LPSTR name, LPHANDLE printer, LPPRINTER_DEFAULTSA defaults);
+WINSPOOLAPI BOOL WINAPI OpenPrinterW(LPWSTR name, LPHANDLE printer, LPPRINTER_DEFAULTSW defaults); WINSPOOLAPI BOOL WINAPI OpenPrinter2A(LPCSTR name, LPHANDLE printer, PPRINTER_DEFAULTSA defaults, PPRINTER_OPTIONSA options);
+WINSPOOLAPI BOOL WINAPI OpenPrinter2W(LPCWSTR name, LPHANDLE printer, PPRINTER_DEFAULTSW defaults, PPRINTER_OPTIONSW options); WINSPOOLAPI BOOL WINAPI ClosePrinter(HANDLE printer);
+WINSPOOLAPI BOOL WINAPI GetPrinterA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed); WINSPOOLAPI BOOL WINAPI GetPrinterW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed);
+WINSPOOLAPI BOOL WINAPI SetPrinterA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD command); WINSPOOLAPI BOOL WINAPI SetPrinterW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD command);
+WINSPOOLAPI BOOL WINAPI GetDefaultPrinterA(LPSTR buffer, LPDWORD size); WINSPOOLAPI BOOL WINAPI GetDefaultPrinterW(LPWSTR buffer, LPDWORD size); WINSPOOLAPI BOOL WINAPI SetDefaultPrinterA(LPCSTR printer);
+WINSPOOLAPI BOOL WINAPI SetDefaultPrinterW(LPCWSTR printer); WINSPOOLAPI LONG WINAPI DocumentPropertiesA(HWND window, HANDLE printer, LPSTR device, PDEVMODEA output, PDEVMODEA input, DWORD mode);
+WINSPOOLAPI LONG WINAPI DocumentPropertiesW(HWND window, HANDLE printer, LPWSTR device, PDEVMODEW output, PDEVMODEW input, DWORD mode); WINSPOOLAPI int WINAPI DeviceCapabilitiesA(LPCSTR device, LPCSTR port, WORD capability, LPSTR output,
+const DEVMODEA *devmode); WINSPOOLAPI int WINAPI DeviceCapabilitiesW(LPCWSTR device, LPCWSTR port, WORD capability, LPWSTR output, const DEVMODEW *devmode); WINSPOOLAPI BOOL WINAPI IsValidDevmodeA(PDEVMODEA devmode, SIZE_T size);
+WINSPOOLAPI BOOL WINAPI IsValidDevmodeW(PDEVMODEW devmode, SIZE_T size); WINSPOOLAPI DWORD WINAPI StartDocPrinterA(HANDLE printer, DWORD level, LPBYTE info);
+WINSPOOLAPI DWORD WINAPI StartDocPrinterW(HANDLE printer, DWORD level, LPBYTE info); WINSPOOLAPI BOOL WINAPI StartPagePrinter(HANDLE printer); WINSPOOLAPI BOOL WINAPI EndPagePrinter(HANDLE printer);
+WINSPOOLAPI BOOL WINAPI EndDocPrinter(HANDLE printer); WINSPOOLAPI BOOL WINAPI AbortPrinter(HANDLE printer); WINSPOOLAPI BOOL WINAPI WritePrinter(HANDLE printer, LPVOID buffer, DWORD size, LPDWORD written);
+WINSPOOLAPI BOOL WINAPI ReadPrinter(HANDLE printer, LPVOID buffer, DWORD size, LPDWORD read); WINSPOOLAPI BOOL WINAPI EnumFormsA(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumFormsW(HANDLE printer, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumJobsA(HANDLE printer, DWORD first, DWORD count, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumJobsW(HANDLE printer, DWORD first, DWORD count, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumPrinterDriversA(LPSTR name, LPSTR environment, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI EnumPrinterDriversW(LPWSTR name, LPWSTR environment, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed, LPDWORD returned);
+WINSPOOLAPI BOOL WINAPI GetPrinterDriverA(HANDLE printer, LPSTR environment, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed); WINSPOOLAPI BOOL WINAPI GetPrinterDriverW(HANDLE printer, LPWSTR environment, DWORD level, LPBYTE buffer,
+DWORD size, LPDWORD needed); WINSPOOLAPI BOOL WINAPI GetPrinterDriverDirectoryA(LPSTR name, LPSTR environment, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed);
+WINSPOOLAPI BOOL WINAPI GetPrinterDriverDirectoryW(LPWSTR name, LPWSTR environment, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed); WINSPOOLAPI HANDLE WINAPI AddPrinterA(LPSTR name, DWORD level, LPBYTE printer);
+WINSPOOLAPI HANDLE WINAPI AddPrinterW(LPWSTR name, DWORD level, LPBYTE printer); WINSPOOLAPI BOOL WINAPI DeletePrinter(HANDLE printer);
+WINSPOOLAPI DWORD WINAPI GetPrinterDataA(HANDLE printer, LPSTR name, LPDWORD type, LPBYTE data, DWORD size, LPDWORD needed); WINSPOOLAPI DWORD WINAPI GetPrinterDataW(HANDLE printer, LPWSTR name, LPDWORD type, LPBYTE data, DWORD size,
+LPDWORD needed); WINSPOOLAPI BOOL WINAPI GetJobW(HANDLE printer, DWORD job, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed); WINSPOOLAPI BOOL WINAPI SetJobW(HANDLE printer, DWORD job, DWORD level, LPBYTE buffer, DWORD command);
+WINSPOOLAPI BOOL WINAPI GetFormW(HANDLE printer, LPWSTR name, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed); WINSPOOLAPI BOOL WINAPI EnumPortsW(LPWSTR name, DWORD level, LPBYTE buffer, DWORD size, LPDWORD needed,
+LPDWORD returned); WINSPOOLAPI LPWSTR WINAPI StartDocDlgW(HANDLE printer, DOC_INFO_1W *info); WINSPOOLAPI LONG WINAPI AdvancedDocumentPropertiesW(HWND window, HANDLE printer, LPWSTR device, PDEVMODEW output, PDEVMODEW input);
 #endif

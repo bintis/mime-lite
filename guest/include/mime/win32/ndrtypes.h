@@ -1,9 +1,7 @@
 /* ndr format characters: the bytes midl writes into type and procedure format strings, and procedure header flags. */
 #ifndef MIME_WIN32_NDRTYPES_H
 #define MIME_WIN32_NDRTYPES_H
-
 #include <mime/win32/winbase.h>
-
 #define FC_ZERO 0x00
 #define FC_BYTE 0x01
 #define FC_CHAR 0x02
@@ -112,49 +110,41 @@
 #define FC_RANGE 0xB7
 #define FC_INT3264 0xB8
 #define FC_UINT3264 0xB9
-
 /* conformance and variance descriptor kinds, in the high nibble of the first byte. */
 #define FC_NORMAL_CONFORMANCE 0x00
 #define FC_POINTER_CONFORMANCE 0x10
 #define FC_TOP_LEVEL_CONFORMANCE 0x20
 #define FC_CONSTANT_CONFORMANCE 0x40
 #define FC_TOP_LEVEL_MULTID_CONFORMANCE 0x80
-
 /* descriptor correlation flags in the new correlation format. */
 #define FC_EARLY_CORRELATION 0x01
 #define FC_SPLIT_CORRELATION 0x02
 #define FC_IID_CORRELATION 0x04
 #define FC_NOCHECK_CORRELATION 0x08
-
 /* pointer attributes, in a pointer's second byte. */
 #define FC_ALLOCATE_ALL_NODES 0x01
 #define FC_DONT_FREE 0x02
 #define FC_ALLOCED_ON_STACK 0x04
 #define FC_SIMPLE_POINTER 0x08
 #define FC_POINTER_DEREF 0x10
-
 #define OPERATION_MAYBE 0x0001
 #define OPERATION_BROADCAST 0x0002
 #define OPERATION_IDEMPOTENT 0x0004
 #define OPERATION_INPUT_SYNC 0x0008
 #define OPERATION_ASYNC 0x0010
 #define OPERATION_MESSAGE 0x0020
-
 #define USER_MARSHAL_POINTER 0xC0
 #define USER_MARSHAL_UNIQUE 0x80
 #define USER_MARSHAL_REF 0x40
 #define USER_MARSHAL_IID 0x20
-
 #define HANDLE_PARAM_IS_VIA_PTR 0x80
 #define HANDLE_PARAM_IS_IN 0x40
 #define HANDLE_PARAM_IS_OUT 0x20
 #define HANDLE_PARAM_IS_RETURN 0x10
-
 #define NDR_STRICT_CONTEXT_HANDLE 0x08
 #define NDR_CONTEXT_HANDLE_NOSERIALIZE 0x04
 #define NDR_CONTEXT_HANDLE_SERIALIZE 0x02
 #define NDR_CONTEXT_HANDLE_CANNOT_BE_NULL 0x01
-
 #define Oi_FULL_PTR_USED 0x01
 #define Oi_RPCSS_ALLOC_USED 0x02
 #define Oi_OBJECT_PROC 0x04
@@ -162,27 +152,22 @@
 #define Oi_IGNORE_OBJECT_EXCEPTION_HANDLING 0x10
 #define Oi_HAS_COMM_OR_FAULT 0x20
 #define Oi_USE_NEW_INIT_ROUTINES 0x40
-
 #define UNION_CONSECUTIVE_ARMS 1
 #define UNION_SMALL_ARMS 2
 #define UNION_LARGE_ARMS 3
 #define MAGIC_UNION_SHORT 0x8000
-
 #define FC_BIG_PIPE 0x80
 #define FC_OBJECT_PIPE 0x40
 #define FC_PIPE_HAS_RANGE 0x20
-
 #define PRESENTED_TYPE_IS_ARRAY 0x10
 #define PRESENTED_TYPE_ALIGN_4 0x20
 #define PRESENTED_TYPE_ALIGN_8 0x40
-
 #define NDR_VERSION_2_0 0x00020000
 #define NDR_VERSION_5_0 0x00050000
 #define NDR_VERSION_5_2 0x00050002
 #define NDR_VERSION_5_4 0x00050004
 /* the newest stub version accepted, like windows. */
 #define NDR_STUB_VERSION_MAX 0x000A000C
-
 /* oif procedure parameter attributes, a 16-bit field. */
 #define PA_MUST_SIZE 0x0001
 #define PA_MUST_FREE 0x0002
@@ -196,7 +181,6 @@
 #define PA_DONT_CALL_FREE_INST 0x0200
 #define PA_SAVE_FOR_ASYNC_FINISH 0x0400
 #define PA_SERVER_ALLOC_SHIFT 13
-
 /* oi2 procedure optimization flags. */
 #define OIF_SERVER_MUST_SIZE 0x01
 #define OIF_CLIENT_MUST_SIZE 0x02
@@ -205,11 +189,9 @@
 #define OIF_HAS_ASYNC_UUID 0x20
 #define OIF_HAS_EXTENSIONS 0x40
 #define OIF_HAS_ASYNC_HANDLE 0x80
-
 #define OIF2_HAS_NEW_CORR_DESC 0x01
 #define OIF2_CLIENT_CORR_CHECK 0x02
 #define OIF2_SERVER_CORR_CHECK 0x04
 #define OIF2_HAS_NOTIFY 0x08
 #define OIF2_HAS_NOTIFY2 0x10
-
 #endif

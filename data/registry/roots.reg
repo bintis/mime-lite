@@ -1,5 +1,4 @@
 ; the roots of the ROOT store of Windows 11 out of the box.
-
 ; Microsoft Root Authority.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\A43489159A520F0D93D032CCAF37E7FE20A8B419]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,a4,34,89,15,9a,52,0f,0d,93,d0,\
@@ -46,7 +45,6 @@
   2c,e4,7a,e4,a8,77,e3,76,a0,00,d0,6a,3f,c1,d2,36,8a,e0,41,12,a8,35,6a,1b,6a,\
   db,35,e1,d4,1c,04,e4,a8,45,04,c8,5a,33,38,6e,4d,1c,0d,62,b7,0a,a2,8c,d3,d5,\
   54,3f,46,cd,1c,55,a6,70,db,12,3a,87,93,75,9f,a7,d2,a0
-
 ; Microsoft Authenticode(tm) Root Authority.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\7F88CD7223F3C813818C994614A89C99FA3B5247]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,7f,88,cd,72,23,f3,c8,13,81,8c,\
@@ -91,7 +89,6 @@
   44,d2,44,c8,a5,a2,1f,a9,5a,8e,56,c2,c3,7b,cf,42,60,dc,82,1f,fb,ce,74,06,7e,\
   d6,f1,ac,19,6a,4f,74,5c,c5,15,66,31,6c,c1,62,71,91,0f,59,5b,7d,2a,82,1a,df,\
   b1,b4,d8,1d,37,de,0d,0f
-
 ; Microsoft Root Certificate Authority.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\CDD4EEAE6000AC7F40C3802C171E30148030C072]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,cd,d4,ee,ae,60,00,ac,7f,40,c3,\
@@ -154,7 +151,6 @@
   d9,30,88,9f,c8,10,fb,89,8d,e6,a1,85,75,33,7e,6c,9e,db,73,13,64,62,69,a5,2f,\
   7d,ca,96,6d,9f,f8,04,4d,30,92,3d,6e,21,14,21,c9,3d,e0,c3,fd,8a,6b,9d,4a,fd,\
   d1,a1,9d,99,43,77,3f,b0,da
-
 ; Microsoft Root Certificate Authority 2010.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\3B1EFD3A66EA28B16697394703A72CA340A05BD5]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,3b,1e,fd,3a,66,ea,28,b1,66,97,\
@@ -220,7 +216,6 @@
   36,32,2e,dc,95,f3,83,c1,5a,cf,8b,8d,f6,ea,b3,21,f8,a4,ed,1e,31,0e,b6,4c,11,\
   ab,60,0b,a4,12,23,22,17,a3,36,64,82,91,04,12,e0,ab,6f,1e,cb,50,05,61,b4,40,\
   ff,59,86,71,d1,d5,33,69,7c,a9,73,8a,38,d7,64,0c,f1,69
-
 ; Microsoft Root Certificate Authority 2011.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\8F43288AD272F3103B6FB1428485EA3014C0BCFE]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,8f,43,28,8a,d2,72,f3,10,3b,6f,\
@@ -286,7 +281,6 @@
   6e,e6,87,3b,ce,eb,f0,e0,81,37,9d,13,3c,52,8e,bd,b9,1d,34,c6,1d,d5,0a,6a,3d,\
   98,29,70,8c,89,2a,d1,ab,82,10,48,1f,dc,f4,ef,a5,c5,bb,55,1a,38,63,84,4e,b7,\
   6c,ad,95,54,ec,65,22,10,49,17,b8,c0,1e,c7,0f,ac,54,47
-
 ; Microsoft ECC Product Root Certificate Authority 2018.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\06F1AA330B927B753A40E68CDF22E34BCBEF3352]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,06,f1,aa,33,0b,92,7b,75,3a,40,\
@@ -324,7 +318,6 @@
   1c,45,bf,02,31,00,c5,d3,28,eb,72,c7,3e,b0,ac,27,09,7f,62,3d,60,79,e5,92,f1,\
   45,2a,b9,a5,02,e4,60,bb,fe,7a,2b,9c,60,a7,b5,99,14,f2,b0,be,f0,bb,05,96,56,\
   56,8f,c1,68
-
 ; Microsoft ECC TS Root Certificate Authority 2018.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\31F9FC8BA3805986B721EA7295C65B3A44534274]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,31,f9,fc,8b,a3,80,59,86,b7,21,\
@@ -361,7 +354,6 @@
   e1,a5,9d,78,19,82,a1,43,6e,1a,d7,58,a3,55,03,42,db,02,30,18,94,b4,1e,3a,8d,\
   64,fa,0c,27,1b,87,13,4a,d2,b7,3a,00,94,c6,f2,e5,63,bf,af,e3,fa,dc,93,d5,e7,\
   46,9a,6b,81,69,3e,02,df,51,0d,8f,28,71,41,89,91,2f
-
 ; Microsoft Timestamp Root.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\245C97DF7514E7CF2DF8BE72AE957B9E04741E85]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,24,5c,97,df,75,14,e7,cf,2d,f8,\
@@ -394,7 +386,6 @@
   76,3e,c5,4c,8e,e2,a7,51,fa,ca,c1,63,ba,5e,83,24,47,0b,93,72,f6,44,9a,ce,a7,\
   95,3a,8f,50,10,9e,1d,b1,59,16,ab,cf,3e,df,83,8b,c7,fa,c3,6b,dc,64,9f,40,2b,\
   1f,45,24,04,ae,49,2f,f6,df,0c,91
-
 ; VeriSign Time Stamping CA.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\18F7C1FCC3090203FD5BAA2F861A754976C8DD25]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,18,f7,c1,fc,c3,09,02,03,fd,5b,\
@@ -428,7 +419,6 @@
   a9,d2,5d,cd,0a,ca,10,09,8f,ce,b3,af,28,96,c4,79,29,84,92,dc,ff,ba,67,42,48,\
   a6,90,10,e4,bf,61,f8,9c,53,e5,93,d1,73,3f,f8,fd,9d,4f,84,ac,55,d1,fd,11,63,\
   63
-
 ; Thawte Timestamping CA.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\BE36A4562FB2EE05DBB3D32323ADF445084ED656]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,be,36,a4,56,2f,b2,ee,05,db,b3,\
@@ -460,7 +450,6 @@
   5b,88,b6,7b,db,e3,27,e5,76,c3,f0,35,c1,cb,b5,27,9b,33,79,dc,90,a6,00,9e,77,\
   fa,fc,cd,27,94,42,16,9c,d3,1c,68,ec,bf,5c,dd,e5,a9,7b,10,0a,32,74,54,13,31,\
   8b,85,03,84,91,b7,58,01,30,14,38,af,28,ca,fc,b1,50,19,19,09,ac,89,49,d3
-
 ; Symantec Enterprise Mobile Root for Microsoft.
 [HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\92B46C76E13054E104F230517E6E504D43AB10B5]
 "Blob"=hex:03,00,00,00,01,00,00,00,14,00,00,00,92,b4,6c,76,e1,30,54,e1,04,f2,\

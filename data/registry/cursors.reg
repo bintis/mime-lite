@@ -1,7 +1,6 @@
 ; the cursor scheme of a new account and the schemes windows offers, as the hives of the 26300.9457 image have them.
 ; win32k loads the files the user's values name into the system cursors, see guest/win32k/cursor.c. an empty value keeps the
 ; cursor of user32.
-
 [HKCU\Control Panel\Cursors]
 "AppStarting"=expand:"%SystemRoot%\\cursors\\aero_working.ani"
 "Arrow"=expand:"%SystemRoot%\\cursors\\aero_arrow.cur"
@@ -22,9 +21,7 @@
 "SizeWE"=expand:"%SystemRoot%\\cursors\\aero_ew.cur"
 "UpArrow"=expand:"%SystemRoot%\\cursors\\aero_up.cur"
 "Wait"=expand:"%SystemRoot%\\cursors\\aero_busy.ani"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors]
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Default]
 @="@main.cpl,-1020"
 "AppStarting"=expand:"%SystemRoot%\\cursors\\aero_working.ani"
@@ -45,7 +42,6 @@
 "SizeWE"=expand:"%SystemRoot%\\cursors\\aero_ew.cur"
 "UpArrow"=expand:"%SystemRoot%\\cursors\\aero_up.cur"
 "Wait"=expand:"%SystemRoot%\\cursors\\aero_busy.ani"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes]
 "Magnified"=expand:"%SystemRoot%\\cursors\\larrow.cur,,%SystemRoot%\\cursors\\lappstrt.cur,%SystemRoot%\\cursors\\lwait.cur,%SystemRoot%\\cursors\\lcross.cur,%SystemRoot%\\cursors\\libeam.cur,,%SystemRoot%\\cursors\\lnodrop.cur,%SystemRoot%\\cursors\\lns.cur,%SystemRoot%\\cursors\\lwe.cur,%SystemRoot%\\cursors\\lnwse.cur,%SystemRoot%\\cursors\\lnesw.cur,%SystemRoot%\\cursors\\lmove.cur,,,%SystemRoot%\\cursors\\lpin.cur,%SystemRoot%\\cursors\\lperson.cur,@%systemroot%\\system32\\main.cpl,-1007"
 "Windows Aero"=expand:"%SystemRoot%\\cursors\\aero_arrow.cur,%SystemRoot%\\cursors\\aero_helpsel.cur,%SystemRoot%\\cursors\\aero_working.ani,%SystemRoot%\\cursors\\aero_busy.ani,,,%SystemRoot%\\cursors\\aero_pen.cur,%SystemRoot%\\cursors\\aero_unavail.cur,%SystemRoot%\\cursors\\aero_ns.cur,%SystemRoot%\\cursors\\aero_ew.cur,%SystemRoot%\\cursors\\aero_nwse.cur,%SystemRoot%\\cursors\\aero_nesw.cur,%SystemRoot%\\cursors\\aero_move.cur,%SystemRoot%\\cursors\\aero_up.cur,%SystemRoot%\\cursors\\aero_link.cur,%SystemRoot%\\cursors\\aero_pin.cur,%SystemRoot%\\cursors\\aero_person.cur,@%systemroot%\\system32\\main.cpl,-1020"

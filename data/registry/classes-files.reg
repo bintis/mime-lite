@@ -1,7 +1,6 @@
 ; the file types that Mime handles: registry files merged by regedit, installer packages run by msiexec, zip files the
 ; shell opens as folders, and the pictures and text the shell names an icon for. programs, batch files and shortcuts are
 ; the image's, see classes-programs.reg.
-
 [HKCR\.reg]
 @="regfile"
 "Content Type"="text/plain"
@@ -11,13 +10,11 @@
 @=expand:"%SystemRoot%\\regedit.exe \"%1\""
 [HKCR\regedit\shell\open\command]
 @=expand:"%SystemRoot%\\regedit.exe \"%1\""
-
 [HKCR\.msi]
 @="Msi.Package"
 "Content Type"="application/x-msi"
 [HKCR\Msi.Package\shell\open\command]
 @=expand:"%SystemRoot%\\System32\\msiexec.exe /i \"%1\" %*"
-
 [HKCR\.txt]
 @="txtfile"
 "Content Type"="text/plain"
@@ -28,7 +25,6 @@
 "PerceivedType"="text"
 [HKCR\txtfile\DefaultIcon]
 @=expand:"%SystemRoot%\\System32\\imageres.dll,-102"
-
 [HKCR\.html]
 @="htmlfile"
 "Content Type"="text/html"
@@ -39,7 +35,6 @@
 "PerceivedType"="text"
 [HKCR\htmlfile]
 @="HTML Document"
-
 ; zip files are folders of the class CompressedFolder, which the shell opens like a directory, see zipfldr.dll.
 [HKCR\.zip]
 @="CompressedFolder"
@@ -51,24 +46,20 @@
 @="{E88DCCE0-B7B3-11D1-A9F0-00AA0060FA31}"
 [HKCR\CompressedFolder\DefaultIcon]
 @=expand:"%SystemRoot%\\System32\\zipfldr.dll"
-
 [HKCR\.pdf]
 "Content Type"="application/pdf"
-
 [HKCR\.ico]
 @="icofile"
 "Content Type"="image/x-icon"
 "PerceivedType"="image"
 [HKCR\icofile\DefaultIcon]
 @="%1"
-
 [HKCR\.png]
 @="pngfile"
 "Content Type"="image/png"
 "PerceivedType"="image"
 [HKCR\pngfile\DefaultIcon]
 @=expand:"%SystemRoot%\\System32\\imageres.dll,-83"
-
 ; what the shell looks at for a type that has no program of its own: the type and its kind.
 [HKCR\SystemFileAssociations\{.html,.ico,.png,.txt,image}]
 [HKCR\SystemFileAssociations\text\DefaultIcon]
@@ -76,13 +67,11 @@
 ; as on windows, a type whose kind is text opens in notepad when it has no program of its own.
 [HKCR\SystemFileAssociations\text\shell\{edit,open}\command]
 @=expand:"%SystemRoot%\\system32\\NOTEPAD.EXE %1"
-
 ; a folder opens in explorer.exe, which hands it to the file manager of the host.
 [HKCR\Folder]
 @="Folder"
 [HKCR\Folder\shell\{explore,open}\command]
 @=expand:"%SystemRoot%\\explorer.exe \"%1\""
-
 ; the machine has no browser: explorer.exe gives a web address to the browser of the host.
 [HKCR\{http,https}]
 "URL Protocol"=""
@@ -92,7 +81,6 @@
 @="URL:HyperText Transfer Protocol with Privacy"
 [HKCR\{http,https}\shell\open\command]
 @=expand:"%SystemRoot%\\explorer.exe \"%1\""
-
 ; the script hosts: the file types wscript.exe and cscript.exe run. A file type names its engine in ScriptEngine, which is a
 ; program id the host makes the class of. Shell holds the verb that opens the file, Open for wscript and Open2 for cscript,
 ; which //H changes.
@@ -112,7 +100,6 @@
 @="WSFFile"
 [HKCR\.wsh]
 @="WSHFile"
-
 [HKCR\VBSFile]
 @="VBScript Script File"
 [HKCR\VBSFile\DefaultIcon]
@@ -133,7 +120,6 @@
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
 [HKCR\VBSFile\Shell\Print\Command]
 @=expand:"\"%SystemRoot%\\System32\\Notepad.exe\" /p %1"
-
 [HKCR\VBEFile]
 @="VBScript Encoded File"
 [HKCR\VBEFile\DefaultIcon]
@@ -152,7 +138,6 @@
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
 [HKCR\VBEFile\Shell\Print\Command]
 @=expand:"\"%SystemRoot%\\System32\\Notepad.exe\" /p %1"
-
 [HKCR\JSFile]
 @="JavaScript File"
 [HKCR\JSFile\DefaultIcon]
@@ -173,7 +158,6 @@
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
 [HKCR\JSFile\Shell\Print\Command]
 @=expand:"\"%SystemRoot%\\System32\\Notepad.exe\" /p %1"
-
 [HKCR\JSEFile]
 @="JScript Encoded File"
 [HKCR\JSEFile\DefaultIcon]
@@ -192,7 +176,6 @@
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
 [HKCR\JSEFile\Shell\Print\Command]
 @=expand:"\"%SystemRoot%\\System32\\Notepad.exe\" /p %1"
-
 [HKCR\WSFFile]
 @=expand:"Windows Script File"
 [HKCR\WSFFile\DefaultIcon]
@@ -209,7 +192,6 @@
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
 [HKCR\WSFFile\Shell\Print\Command]
 @=expand:"\"%SystemRoot%\\System32\\Notepad.exe\" /p %1"
-
 [HKCR\WSHFile]
 @="Windows Script Host Settings File"
 "IsShortcut"="Yes"
@@ -223,7 +205,6 @@
 @="Open &with Command Prompt"
 [HKCR\WSHFile\Shell\Open2\Command]
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
-
 ; whether the name of a file shows its extension. NeverShowExt on the class of a type hides it and AlwaysShowExt keeps it,
 ; whatever the user chose. a type with no class is of the Unknown class, which is why its extension stays. the classes
 ; below are the ones windows hides the extension of beside shortcuts, with what their keys say of the type and no more:
@@ -235,7 +216,6 @@
 "AlwaysShowExt"=""
 "EditFlags"=dword:00100001
 "NoOpen"=""
-
 [HKCR\.url]
 @="InternetShortcut"
 [HKCR\InternetShortcut]

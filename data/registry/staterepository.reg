@@ -2,7 +2,6 @@
 ; its indexes, empty, and the two users every machine has, the system account and the null sid the provisioned
 ; packages belong to. Windows.StateRepositoryCore.dll reads it for the launcher and the shell, which find no packaged
 ; handler in it. tables and indexes as a windows 11 26100 machine has them.
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel\StateRepository\Cache\Metadata]
 "LastChangeId"=qword:0000000000000000
 "Revision"=dword:00000001

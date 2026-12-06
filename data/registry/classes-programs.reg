@@ -1,11 +1,9 @@
 ; the file types of programs and shortcuts, with every key below them, as the SOFTWARE hive of the pinned image has
 ; them. genuine windows.storage runs a program through the open verb of its type.
-
 [HKCR\.bat]
 @="batfile"
 [HKCR\.bat\PersistentHandler]
 @="{5e941d80-bf96-11cd-b579-08002b30bfeb}"
-
 [HKCR\batfile]
 @="Windows Batch File"
 "EditFlags"=hex:30,04,00,00
@@ -44,12 +42,10 @@
 @="{513D916F-2A8E-4F51-AEAB-0CBC76FB1AF8}"
 [HKCR\batfile\shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}]
 @="{1531d583-8375-4d3f-b5fb-d23bbd169f22}"
-
 [HKCR\.cmd]
 @="cmdfile"
 [HKCR\.cmd\PersistentHandler]
 @="{5e941d80-bf96-11cd-b579-08002b30bfeb}"
-
 [HKCR\cmdfile]
 @="Windows Command Script"
 "EditFlags"=hex:30,04,00,00
@@ -89,12 +85,10 @@
 @="{513D916F-2A8E-4F51-AEAB-0CBC76FB1AF8}"
 [HKCR\cmdfile\shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}]
 @="{1531d583-8375-4d3f-b5fb-d23bbd169f22}"
-
 [HKCR\.com]
 @="comfile"
 [HKCR\.com\PersistentHandler]
 @="{098f2470-bae0-11cd-b579-08002b30bfeb}"
-
 [HKCR\comfile]
 @="MS-DOS Application"
 "EditFlags"=hex:30,00,00,00
@@ -109,13 +103,11 @@
 [HKCR\comfile\shellex]
 [HKCR\comfile\shellex\DropHandler]
 @="{86C86720-42A0-1069-A2E8-08002B30309D}"
-
 [HKCR\.exe]
 @="exefile"
 "Content Type"="application/x-msdownload"
 [HKCR\.exe\PersistentHandler]
 @="{098f2470-bae0-11cd-b579-08002b30bfeb}"
-
 [HKCR\exefile]
 @="Application"
 "EditFlags"=hex:38,07,00,00
@@ -151,7 +143,6 @@
 [HKCR\exefile\shellex\PropertySheetHandlers]
 [HKCR\exefile\shellex\PropertySheetHandlers\ShimLayer Property Page]
 @="{513D916F-2A8E-4F51-AEAB-0CBC76FB1AF8}"
-
 [HKCR\.lnk]
 @="lnkfile"
 [HKCR\.lnk\ShellEx]
@@ -173,7 +164,6 @@
 "NullFile"=""
 [HKCR\.lnk\ShellNew\Config]
 "DontRename"=""
-
 [HKCR\lnkfile]
 @="Shortcut"
 "EditFlags"=dword:00000001
@@ -199,10 +189,8 @@
 @="{513D916F-2A8E-4F51-AEAB-0CBC76FB1AF8}"
 [HKCR\lnkfile\tabsets]
 "selection"=dword:00000705
-
 [HKCR\.pif]
 @="piffile"
-
 [HKCR\piffile]
 @="Shortcut to MS-DOS Program"
 "EditFlags"=hex:01,00,00,00
@@ -221,10 +209,8 @@
 [HKCR\piffile\shellex\PropertySheetHandlers]
 [HKCR\piffile\shellex\PropertySheetHandlers\ShimLayer Property Page]
 @="{513D916F-2A8E-4F51-AEAB-0CBC76FB1AF8}"
-
 [HKCR\.scr]
 @="scrfile"
-
 [HKCR\scrfile]
 @="Screen saver"
 "FriendlyTypeName"="@shell32,-10162"

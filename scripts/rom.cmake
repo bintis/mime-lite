@@ -26,7 +26,7 @@ if(MANIFEST AND EXISTS "${MANIFEST}")
     endforeach()
 endif()
 list(LENGTH genuine_paths genuine_count)
-if(genuine_count GREATER 1024)
+if(genuine_count GREATER 4096)
     message(FATAL_ERROR "${MANIFEST} lists more files than MIME_GENUINE_MAX")
 endif()
 

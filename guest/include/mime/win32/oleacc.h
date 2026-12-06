@@ -1,16 +1,12 @@
 /* active accessibility: the object proxies of oleacc.dll. */
 #ifndef MIME_WIN32_OLEACC_H
 #define MIME_WIN32_OLEACC_H
-
 #include <mime/win32/objbase.h>
 #include <mime/win32/oleauto.h>
-
 #ifndef OLEACCAPI
 #define OLEACCAPI DECLSPEC_IMPORT
 #endif
-
 #define CHILDID_SELF 0
-
 #define OBJID_WINDOW ((LONG)0x00000000)
 #define OBJID_SYSMENU ((LONG)0xFFFFFFFF)
 #define OBJID_TITLEBAR ((LONG)0xFFFFFFFE)
@@ -25,7 +21,6 @@
 #define OBJID_SOUND ((LONG)0xFFFFFFF5)
 #define OBJID_QUERYCLASSNAMEIDX ((LONG)0xFFFFFFF4)
 #define OBJID_NATIVEOM ((LONG)0xFFFFFFF0)
-
 #define NAVDIR_UP 1
 #define NAVDIR_DOWN 2
 #define NAVDIR_LEFT 3
@@ -34,13 +29,11 @@
 #define NAVDIR_PREVIOUS 6
 #define NAVDIR_FIRSTCHILD 7
 #define NAVDIR_LASTCHILD 8
-
 #define SELFLAG_TAKEFOCUS 0x1
 #define SELFLAG_TAKESELECTION 0x2
 #define SELFLAG_EXTENDSELECTION 0x4
 #define SELFLAG_ADDSELECTION 0x8
 #define SELFLAG_REMOVESELECTION 0x10
-
 #define ROLE_SYSTEM_TITLEBAR 0x1
 #define ROLE_SYSTEM_MENUBAR 0x2
 #define ROLE_SYSTEM_SCROLLBAR 0x3
@@ -105,7 +98,6 @@
 #define ROLE_SYSTEM_SPLITBUTTON 0x3e
 #define ROLE_SYSTEM_IPADDRESS 0x3f
 #define ROLE_SYSTEM_OUTLINEBUTTON 0x40
-
 #define STATE_SYSTEM_NORMAL 0
 #ifndef STATE_SYSTEM_UNAVAILABLE
 #define STATE_SYSTEM_UNAVAILABLE 0x00000001
@@ -144,28 +136,12 @@
 #define STATE_SYSTEM_ALERT_HIGH 0x10000000
 #define STATE_SYSTEM_PROTECTED 0x20000000
 #define STATE_SYSTEM_HASPOPUP 0x40000000
-
-typedef struct IAccessible IAccessible;
-
-OLEACCAPI LRESULT WINAPI LresultFromObject(REFIID riid, WPARAM wparam, IUnknown *object);
-OLEACCAPI HRESULT WINAPI ObjectFromLresult(LRESULT lresult, REFIID riid, WPARAM wparam, void **object);
-OLEACCAPI HRESULT WINAPI AccessibleObjectFromWindow(HWND hwnd, DWORD object_id, REFIID riid, void **object);
-OLEACCAPI HRESULT WINAPI AccessibleObjectFromPoint(POINT point, IAccessible **accessible, VARIANT *child);
-OLEACCAPI HRESULT WINAPI AccessibleObjectFromEvent(HWND hwnd, DWORD object_id, DWORD child_id, IAccessible **accessible,
-                                                   VARIANT *child);
-OLEACCAPI HRESULT WINAPI CreateStdAccessibleObject(HWND hwnd, LONG object_id, REFIID riid, void **object);
-OLEACCAPI HRESULT WINAPI CreateStdAccessibleProxyW(HWND hwnd, LPCWSTR class_name, LONG object_id, REFIID riid,
-                                                   void **object);
-OLEACCAPI HRESULT WINAPI CreateStdAccessibleProxyA(HWND hwnd, LPCSTR class_name, LONG object_id, REFIID riid,
-                                                   void **object);
-OLEACCAPI UINT WINAPI GetRoleTextW(DWORD role, LPWSTR text, UINT length);
-OLEACCAPI UINT WINAPI GetRoleTextA(DWORD role, LPSTR text, UINT length);
-OLEACCAPI UINT WINAPI GetStateTextW(DWORD state, LPWSTR text, UINT length);
-OLEACCAPI UINT WINAPI GetStateTextA(DWORD state, LPSTR text, UINT length);
-OLEACCAPI HRESULT WINAPI AccessibleChildren(IAccessible *container, LONG start, LONG count, VARIANT *children,
-                                           LONG *obtained);
-OLEACCAPI HRESULT WINAPI WindowFromAccessibleObject(IAccessible *object, HWND *hwnd);
-OLEACCAPI void WINAPI GetOleaccVersionInfo(DWORD *version, DWORD *build);
-OLEACCAPI HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd);
-
+typedef struct IAccessible IAccessible; OLEACCAPI LRESULT WINAPI LresultFromObject(REFIID riid, WPARAM wparam, IUnknown *object); OLEACCAPI HRESULT WINAPI ObjectFromLresult(LRESULT lresult, REFIID riid, WPARAM wparam, void **object);
+OLEACCAPI HRESULT WINAPI AccessibleObjectFromWindow(HWND hwnd, DWORD object_id, REFIID riid, void **object); OLEACCAPI HRESULT WINAPI AccessibleObjectFromPoint(POINT point, IAccessible **accessible, VARIANT *child);
+OLEACCAPI HRESULT WINAPI AccessibleObjectFromEvent(HWND hwnd, DWORD object_id, DWORD child_id, IAccessible **accessible, VARIANT *child);
+OLEACCAPI HRESULT WINAPI CreateStdAccessibleObject(HWND hwnd, LONG object_id, REFIID riid, void **object); OLEACCAPI HRESULT WINAPI CreateStdAccessibleProxyW(HWND hwnd, LPCWSTR class_name, LONG object_id, REFIID riid, void **object);
+OLEACCAPI HRESULT WINAPI CreateStdAccessibleProxyA(HWND hwnd, LPCSTR class_name, LONG object_id, REFIID riid, void **object); OLEACCAPI UINT WINAPI GetRoleTextW(DWORD role, LPWSTR text, UINT length);
+OLEACCAPI UINT WINAPI GetRoleTextA(DWORD role, LPSTR text, UINT length); OLEACCAPI UINT WINAPI GetStateTextW(DWORD state, LPWSTR text, UINT length); OLEACCAPI UINT WINAPI GetStateTextA(DWORD state, LPSTR text, UINT length);
+OLEACCAPI HRESULT WINAPI AccessibleChildren(IAccessible *container, LONG start, LONG count, VARIANT *children, LONG *obtained); OLEACCAPI HRESULT WINAPI WindowFromAccessibleObject(IAccessible *object, HWND *hwnd);
+OLEACCAPI void WINAPI GetOleaccVersionInfo(DWORD *version, DWORD *build); OLEACCAPI HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd);
 #endif

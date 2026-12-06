@@ -1,17 +1,13 @@
 /* gdi definitions shared by gdi32, user32, win32k and applications. */
 #ifndef MIME_WIN32_WINGDI_H
 #define MIME_WIN32_WINGDI_H
-
 #include <mime/win32/windef.h>
-
 #ifdef MIME_BUILD_GDI32
 #undef WINGDIAPI
 #define WINGDIAPI DECLSPEC_EXPORT
 #endif
-
 #define LF_FACESIZE 32
 #define LF_FULLFACESIZE 64
-
 /* stock objects. */
 #define WHITE_BRUSH 0
 #define LTGRAY_BRUSH 1
@@ -34,7 +30,6 @@
 #define DC_BRUSH 18
 #define DC_PEN 19
 #define STOCK_LAST 19
-
 /* object types. */
 #define OBJ_PEN 1
 #define OBJ_BRUSH 2
@@ -50,7 +45,6 @@
 #define OBJ_ENHMETADC 12
 #define OBJ_ENHMETAFILE 13
 #define OBJ_COLORSPACE 14
-
 /* ternary raster operations. */
 #define SRCCOPY 0x00CC0020
 #define SRCPAINT 0x00EE0086
@@ -69,7 +63,6 @@
 #define WHITENESS 0x00FF0062
 #define NOMIRRORBITMAP 0x80000000
 #define CAPTUREBLT 0x40000000
-
 /* binary raster operations. */
 #define R2_BLACK 1
 #define R2_NOTMERGEPEN 2
@@ -87,14 +80,11 @@
 #define R2_MERGEPENNOT 14
 #define R2_MERGEPEN 15
 #define R2_WHITE 16
-
 #define TRANSPARENT 1
 #define OPAQUE 2
-
 #define CLR_INVALID 0xFFFFFFFF
 #define GDI_ERROR 0xFFFFFFFFL
 #define HGDI_ERROR ((HANDLE)(LONG_PTR)-1)
-
 /* region results and combine modes. */
 #define ERROR 0
 #define NULLREGION 1
@@ -106,7 +96,6 @@
 #define RGN_XOR 3
 #define RGN_DIFF 4
 #define RGN_COPY 5
-
 /* text alignment. */
 #define TA_NOUPDATECP 0
 #define TA_UPDATECP 1
@@ -117,14 +106,12 @@
 #define TA_BOTTOM 8
 #define TA_BASELINE 24
 #define TA_RTLREADING 256
-
 #define ETO_OPAQUE 0x0002
 #define ETO_CLIPPED 0x0004
 #define ETO_GLYPH_INDEX 0x0010
 #define ETO_RTLREADING 0x0080
 #define ETO_IGNORELANGUAGE 0x1000
 #define ETO_PDY 0x2000
-
 /* device capabilities. */
 #define DRIVERVERSION 0
 #define TECHNOLOGY 2
@@ -188,7 +175,6 @@
 #define RC_FLOODFILL 0x1000
 #define RC_OP_DX_OUTPUT 0x4000
 #define RC_DEVBITS 0x8000
-
 /* fonts. */
 #define FW_DONTCARE 0
 #define FW_THIN 100
@@ -200,7 +186,6 @@
 #define FW_BOLD 700
 #define FW_EXTRABOLD 800
 #define FW_HEAVY 900
-
 #define ANSI_CHARSET 0
 #define DEFAULT_CHARSET 1
 #define SYMBOL_CHARSET 2
@@ -208,7 +193,6 @@
 #define GB2312_CHARSET 134
 #define CHINESEBIG5_CHARSET 136
 #define OEM_CHARSET 255
-
 #define OUT_DEFAULT_PRECIS 0
 #define OUT_STRING_PRECIS 1
 #define OUT_TT_PRECIS 4
@@ -236,7 +220,6 @@
 #define TMPF_VECTOR 0x02
 #define TMPF_DEVICE 0x08
 #define TMPF_TRUETYPE 0x04
-
 /* brushes and pens. */
 #define BS_SOLID 0
 #define BS_NULL 1
@@ -266,7 +249,6 @@
 #define PS_GEOMETRIC 0x00010000
 #define PS_COSMETIC 0x00000000
 #define PS_TYPE_MASK 0x000F0000
-
 /* bitmaps. */
 #define BI_RGB 0
 #define BI_RLE8 1
@@ -277,10 +259,8 @@
 #define DIB_RGB_COLORS 0
 #define DIB_PAL_COLORS 1
 #define CBM_INIT 0x04
-
 #define AC_SRC_OVER 0x00
 #define AC_SRC_ALPHA 0x01
-
 #define GM_COMPATIBLE 1
 #define GM_ADVANCED 2
 #define MM_TEXT 1
@@ -291,7 +271,6 @@
 #define MM_TWIPS 6
 #define MM_ISOTROPIC 7
 #define MM_ANISOTROPIC 8
-
 #define STRETCH_ANDSCANS 1
 #define STRETCH_ORSCANS 2
 #define STRETCH_DELETESCANS 3
@@ -299,7 +278,6 @@
 #define BLACKONWHITE STRETCH_ANDSCANS
 #define COLORONCOLOR STRETCH_DELETESCANS
 #define HALFTONE STRETCH_HALFTONE
-
 #define DCX_WINDOW 0x00000001
 #define DCX_CACHE 0x00000002
 #define DCX_NORESETATTRS 0x00000004
@@ -312,317 +290,68 @@
 #define DCX_INTERSECTUPDATE 0x00000200
 #define DCX_LOCKWINDOWUPDATE 0x00000400
 #define DCX_VALIDATE 0x00200000
-
-typedef struct tagLOGFONTW {
-    LONG lfHeight;
-    LONG lfWidth;
-    LONG lfEscapement;
-    LONG lfOrientation;
-    LONG lfWeight;
-    BYTE lfItalic;
-    BYTE lfUnderline;
-    BYTE lfStrikeOut;
-    BYTE lfCharSet;
-    BYTE lfOutPrecision;
-    BYTE lfClipPrecision;
-    BYTE lfQuality;
-    BYTE lfPitchAndFamily;
-    WCHAR lfFaceName[LF_FACESIZE];
-} LOGFONTW, *PLOGFONTW, *LPLOGFONTW;
-
-typedef struct tagLOGFONTA {
-    LONG lfHeight;
-    LONG lfWidth;
-    LONG lfEscapement;
-    LONG lfOrientation;
-    LONG lfWeight;
-    BYTE lfItalic;
-    BYTE lfUnderline;
-    BYTE lfStrikeOut;
-    BYTE lfCharSet;
-    BYTE lfOutPrecision;
-    BYTE lfClipPrecision;
-    BYTE lfQuality;
-    BYTE lfPitchAndFamily;
-    CHAR lfFaceName[LF_FACESIZE];
-} LOGFONTA, *PLOGFONTA, *LPLOGFONTA;
-
-typedef struct tagTEXTMETRICW {
-    LONG tmHeight;
-    LONG tmAscent;
-    LONG tmDescent;
-    LONG tmInternalLeading;
-    LONG tmExternalLeading;
-    LONG tmAveCharWidth;
-    LONG tmMaxCharWidth;
-    LONG tmWeight;
-    LONG tmOverhang;
-    LONG tmDigitizedAspectX;
-    LONG tmDigitizedAspectY;
-    WCHAR tmFirstChar;
-    WCHAR tmLastChar;
-    WCHAR tmDefaultChar;
-    WCHAR tmBreakChar;
-    BYTE tmItalic;
-    BYTE tmUnderlined;
-    BYTE tmStruckOut;
-    BYTE tmPitchAndFamily;
-    BYTE tmCharSet;
-} TEXTMETRICW, *PTEXTMETRICW, *LPTEXTMETRICW;
-
-typedef struct tagTEXTMETRICA {
-    LONG tmHeight;
-    LONG tmAscent;
-    LONG tmDescent;
-    LONG tmInternalLeading;
-    LONG tmExternalLeading;
-    LONG tmAveCharWidth;
-    LONG tmMaxCharWidth;
-    LONG tmWeight;
-    LONG tmOverhang;
-    LONG tmDigitizedAspectX;
-    LONG tmDigitizedAspectY;
-    BYTE tmFirstChar;
-    BYTE tmLastChar;
-    BYTE tmDefaultChar;
-    BYTE tmBreakChar;
-    BYTE tmItalic;
-    BYTE tmUnderlined;
-    BYTE tmStruckOut;
-    BYTE tmPitchAndFamily;
-    BYTE tmCharSet;
-} TEXTMETRICA, *PTEXTMETRICA, *LPTEXTMETRICA;
-
-typedef struct tagRGBQUAD {
-    BYTE rgbBlue;
-    BYTE rgbGreen;
-    BYTE rgbRed;
-    BYTE rgbReserved;
-} RGBQUAD, *LPRGBQUAD;
-
-typedef struct tagBITMAPINFOHEADER {
-    DWORD biSize;
-    LONG biWidth;
-    LONG biHeight;
-    WORD biPlanes;
-    WORD biBitCount;
-    DWORD biCompression;
-    DWORD biSizeImage;
-    LONG biXPelsPerMeter;
-    LONG biYPelsPerMeter;
-    DWORD biClrUsed;
-    DWORD biClrImportant;
-} BITMAPINFOHEADER, *PBITMAPINFOHEADER, *LPBITMAPINFOHEADER;
-
-typedef struct tagBITMAPINFO {
-    BITMAPINFOHEADER bmiHeader;
-    RGBQUAD bmiColors[1];
+typedef struct tagLOGFONTW { LONG lfHeight; LONG lfWidth; LONG lfEscapement; LONG lfOrientation; LONG lfWeight; BYTE lfItalic; BYTE lfUnderline; BYTE lfStrikeOut; BYTE lfCharSet; BYTE lfOutPrecision; BYTE lfClipPrecision; BYTE lfQuality;
+BYTE lfPitchAndFamily; WCHAR lfFaceName[LF_FACESIZE]; } LOGFONTW, *PLOGFONTW, *LPLOGFONTW; typedef struct tagLOGFONTA { LONG lfHeight; LONG lfWidth; LONG lfEscapement; LONG lfOrientation; LONG lfWeight; BYTE lfItalic; BYTE lfUnderline;
+BYTE lfStrikeOut; BYTE lfCharSet; BYTE lfOutPrecision; BYTE lfClipPrecision; BYTE lfQuality; BYTE lfPitchAndFamily; CHAR lfFaceName[LF_FACESIZE]; } LOGFONTA, *PLOGFONTA, *LPLOGFONTA; typedef struct tagTEXTMETRICW { LONG tmHeight;
+LONG tmAscent; LONG tmDescent; LONG tmInternalLeading; LONG tmExternalLeading; LONG tmAveCharWidth; LONG tmMaxCharWidth; LONG tmWeight; LONG tmOverhang; LONG tmDigitizedAspectX; LONG tmDigitizedAspectY; WCHAR tmFirstChar; WCHAR tmLastChar;
+WCHAR tmDefaultChar; WCHAR tmBreakChar; BYTE tmItalic; BYTE tmUnderlined; BYTE tmStruckOut; BYTE tmPitchAndFamily; BYTE tmCharSet; } TEXTMETRICW, *PTEXTMETRICW, *LPTEXTMETRICW; typedef struct tagTEXTMETRICA { LONG tmHeight; LONG tmAscent;
+LONG tmDescent; LONG tmInternalLeading; LONG tmExternalLeading; LONG tmAveCharWidth; LONG tmMaxCharWidth; LONG tmWeight; LONG tmOverhang; LONG tmDigitizedAspectX; LONG tmDigitizedAspectY; BYTE tmFirstChar; BYTE tmLastChar;
+BYTE tmDefaultChar; BYTE tmBreakChar; BYTE tmItalic; BYTE tmUnderlined; BYTE tmStruckOut; BYTE tmPitchAndFamily; BYTE tmCharSet; } TEXTMETRICA, *PTEXTMETRICA, *LPTEXTMETRICA; typedef struct tagRGBQUAD { BYTE rgbBlue; BYTE rgbGreen;
+BYTE rgbRed; BYTE rgbReserved; } RGBQUAD, *LPRGBQUAD; typedef struct tagBITMAPINFOHEADER { DWORD biSize; LONG biWidth; LONG biHeight; WORD biPlanes; WORD biBitCount; DWORD biCompression; DWORD biSizeImage; LONG biXPelsPerMeter;
+LONG biYPelsPerMeter; DWORD biClrUsed; DWORD biClrImportant; } BITMAPINFOHEADER, *PBITMAPINFOHEADER, *LPBITMAPINFOHEADER; typedef struct tagBITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1];
 } BITMAPINFO, *PBITMAPINFO, *LPBITMAPINFO;
-
 #pragma pack(push, 2)
-typedef struct tagBITMAPFILEHEADER {
-    WORD bfType;
-    DWORD bfSize;
-    WORD bfReserved1;
-    WORD bfReserved2;
-    DWORD bfOffBits;
-} BITMAPFILEHEADER, *PBITMAPFILEHEADER;
+typedef struct tagBITMAPFILEHEADER { WORD bfType; DWORD bfSize; WORD bfReserved1; WORD bfReserved2; DWORD bfOffBits; } BITMAPFILEHEADER, *PBITMAPFILEHEADER;
 #pragma pack(pop)
-
-typedef struct tagBITMAP {
-    LONG bmType;
-    LONG bmWidth;
-    LONG bmHeight;
-    LONG bmWidthBytes;
-    WORD bmPlanes;
-    WORD bmBitsPixel;
-    LPVOID bmBits;
-} BITMAP, *PBITMAP, *LPBITMAP;
-
-typedef struct tagDIBSECTION {
-    BITMAP dsBm;
-    BITMAPINFOHEADER dsBmih;
-    DWORD dsBitfields[3];
-    HANDLE dshSection;
-    DWORD dsOffset;
-} DIBSECTION, *PDIBSECTION, *LPDIBSECTION;
-
-typedef struct tagLOGBRUSH {
-    UINT lbStyle;
-    COLORREF lbColor;
-    ULONG_PTR lbHatch;
-} LOGBRUSH, *PLOGBRUSH, *LPLOGBRUSH;
-
-typedef struct tagLOGPEN {
-    UINT lopnStyle;
-    POINT lopnWidth;
-    COLORREF lopnColor;
-} LOGPEN, *PLOGPEN, *LPLOGPEN;
-
-typedef struct tagEXTLOGPEN {
-    DWORD elpPenStyle;
-    DWORD elpWidth;
-    UINT elpBrushStyle;
-    COLORREF elpColor;
-    ULONG_PTR elpHatch;
-    DWORD elpNumEntries;
-    DWORD elpStyleEntry[1];
-} EXTLOGPEN, *PEXTLOGPEN, *LPEXTLOGPEN;
-
-typedef struct _BLENDFUNCTION {
-    BYTE BlendOp;
-    BYTE BlendFlags;
-    BYTE SourceConstantAlpha;
-    BYTE AlphaFormat;
-} BLENDFUNCTION, *PBLENDFUNCTION;
-
-typedef struct _ABC {
-    int abcA;
-    UINT abcB;
-    int abcC;
-} ABC, *PABC, *LPABC;
-
-typedef struct tagXFORM {
-    FLOAT eM11;
-    FLOAT eM12;
-    FLOAT eM21;
-    FLOAT eM22;
-    FLOAT eDx;
-    FLOAT eDy;
-} XFORM, *PXFORM, *LPXFORM;
-
-typedef struct _RGNDATAHEADER {
-    DWORD dwSize;
-    DWORD iType;
-    DWORD nCount;
-    DWORD nRgnSize;
-    RECT rcBound;
-} RGNDATAHEADER, *PRGNDATAHEADER;
-
-typedef struct _RGNDATA {
-    RGNDATAHEADER rdh;
-    char Buffer[1];
-} RGNDATA, *PRGNDATA, *LPRGNDATA;
+typedef struct tagBITMAP { LONG bmType; LONG bmWidth; LONG bmHeight; LONG bmWidthBytes; WORD bmPlanes; WORD bmBitsPixel; LPVOID bmBits; } BITMAP, *PBITMAP, *LPBITMAP; typedef struct tagDIBSECTION { BITMAP dsBm; BITMAPINFOHEADER dsBmih;
+DWORD dsBitfields[3]; HANDLE dshSection; DWORD dsOffset; } DIBSECTION, *PDIBSECTION, *LPDIBSECTION; typedef struct tagLOGBRUSH { UINT lbStyle; COLORREF lbColor; ULONG_PTR lbHatch; } LOGBRUSH, *PLOGBRUSH, *LPLOGBRUSH;
+typedef struct tagLOGPEN { UINT lopnStyle; POINT lopnWidth; COLORREF lopnColor; } LOGPEN, *PLOGPEN, *LPLOGPEN; typedef struct tagEXTLOGPEN { DWORD elpPenStyle; DWORD elpWidth; UINT elpBrushStyle; COLORREF elpColor; ULONG_PTR elpHatch;
+DWORD elpNumEntries; DWORD elpStyleEntry[1]; } EXTLOGPEN, *PEXTLOGPEN, *LPEXTLOGPEN; typedef struct _BLENDFUNCTION { BYTE BlendOp; BYTE BlendFlags; BYTE SourceConstantAlpha; BYTE AlphaFormat; } BLENDFUNCTION, *PBLENDFUNCTION;
+typedef struct _ABC { int abcA; UINT abcB; int abcC; } ABC, *PABC, *LPABC; typedef struct tagXFORM { FLOAT eM11; FLOAT eM12; FLOAT eM21; FLOAT eM22; FLOAT eDx; FLOAT eDy; } XFORM, *PXFORM, *LPXFORM; typedef struct _RGNDATAHEADER {
+DWORD dwSize; DWORD iType; DWORD nCount; DWORD nRgnSize; RECT rcBound; } RGNDATAHEADER, *PRGNDATAHEADER; typedef struct _RGNDATA { RGNDATAHEADER rdh; char Buffer[1]; } RGNDATA, *PRGNDATA, *LPRGNDATA;
 #define RDH_RECTANGLES 1
-
 typedef int(CALLBACK *FONTENUMPROCW)(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM param);
-
 /* ------------------------------------------------------------------ gdi32 exports */
-
-WINGDIAPI HGDIOBJ WINAPI GetStockObject(int index);
-WINGDIAPI HGDIOBJ WINAPI SelectObject(HDC dc, HGDIOBJ object);
-WINGDIAPI BOOL WINAPI DeleteObject(HGDIOBJ object);
-WINGDIAPI DWORD WINAPI GetObjectType(HGDIOBJ object);
-WINGDIAPI int WINAPI GetObjectW(HANDLE object, int size, LPVOID buffer);
-WINGDIAPI HDC WINAPI CreateCompatibleDC(HDC dc);
-WINGDIAPI HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const void *mode);
-WINGDIAPI HDC WINAPI CreateDCA(LPCSTR driver, LPCSTR device, LPCSTR port, const void *mode);
-WINGDIAPI HDC WINAPI CreateICW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const void *mode);
-WINGDIAPI HDC WINAPI CreateICA(LPCSTR driver, LPCSTR device, LPCSTR port, const void *mode);
-WINGDIAPI BOOL WINAPI DeleteDC(HDC dc);
-WINGDIAPI int WINAPI SaveDC(HDC dc);
-WINGDIAPI BOOL WINAPI RestoreDC(HDC dc, int saved);
-WINGDIAPI int WINAPI GetDeviceCaps(HDC dc, int index);
-WINGDIAPI BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID ramp);
-WINGDIAPI BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID ramp);
-WINGDIAPI HBITMAP WINAPI CreateCompatibleBitmap(HDC dc, int width, int height);
-WINGDIAPI HBITMAP WINAPI CreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits);
-WINGDIAPI HBITMAP WINAPI CreateDIBSection(HDC dc, const BITMAPINFO *info, UINT usage, void **bits, HANDLE section,
-                                          DWORD offset);
-WINGDIAPI HBITMAP WINAPI CreateDIBitmap(HDC dc, const BITMAPINFOHEADER *header, DWORD init, const void *bits,
-                                        const BITMAPINFO *info, UINT usage);
-WINGDIAPI int WINAPI GetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, LPVOID bits, LPBITMAPINFO info,
-                               UINT usage);
-WINGDIAPI int WINAPI SetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, const void *bits, const BITMAPINFO *info,
-                               UINT usage);
-WINGDIAPI int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, int src_x, int src_y,
-                                       UINT start, UINT lines, const void *bits, const BITMAPINFO *info, UINT usage);
-WINGDIAPI int WINAPI StretchDIBits(HDC dc, int x, int y, int width, int height, int src_x, int src_y, int src_width,
-                                   int src_height, const void *bits, const BITMAPINFO *info, UINT usage, DWORD rop);
-WINGDIAPI BOOL WINAPI BitBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, DWORD rop);
-WINGDIAPI BOOL WINAPI StretchBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
-                                 int src_width, int src_height, DWORD rop);
-WINGDIAPI BOOL WINAPI PatBlt(HDC dc, int x, int y, int width, int height, DWORD rop);
-WINGDIAPI BOOL WINAPI GdiAlphaBlend(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
-                                    int src_width, int src_height, BLENDFUNCTION blend);
-WINGDIAPI BOOL WINAPI GdiFlush(void);
-WINGDIAPI HBRUSH WINAPI CreateSolidBrush(COLORREF color);
-WINGDIAPI HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *brush);
-WINGDIAPI HPEN WINAPI CreatePen(int style, int width, COLORREF color);
-WINGDIAPI HPEN WINAPI CreatePenIndirect(const LOGPEN *pen);
-WINGDIAPI HFONT WINAPI CreateFontIndirectW(const LOGFONTW *font);
-WINGDIAPI HFONT WINAPI CreateFontW(int height, int width, int escapement, int orientation, int weight, DWORD italic,
-                                   DWORD underline, DWORD strikeout, DWORD charset, DWORD out_precision,
-                                   DWORD clip_precision, DWORD quality, DWORD pitch_family, LPCWSTR face);
-WINGDIAPI COLORREF WINAPI SetTextColor(HDC dc, COLORREF color);
-WINGDIAPI COLORREF WINAPI GetTextColor(HDC dc);
-WINGDIAPI COLORREF WINAPI SetBkColor(HDC dc, COLORREF color);
-WINGDIAPI COLORREF WINAPI GetBkColor(HDC dc);
-WINGDIAPI int WINAPI SetBkMode(HDC dc, int mode);
-WINGDIAPI int WINAPI GetBkMode(HDC dc);
-WINGDIAPI UINT WINAPI SetTextAlign(HDC dc, UINT align);
-WINGDIAPI UINT WINAPI GetTextAlign(HDC dc);
-WINGDIAPI COLORREF WINAPI SetDCBrushColor(HDC dc, COLORREF color);
-WINGDIAPI COLORREF WINAPI SetDCPenColor(HDC dc, COLORREF color);
-WINGDIAPI int WINAPI SetROP2(HDC dc, int rop);
-WINGDIAPI BOOL WINAPI TextOutW(HDC dc, int x, int y, LPCWSTR text, int count);
-WINGDIAPI BOOL WINAPI ExtTextOutW(HDC dc, int x, int y, UINT options, const RECT *rect, LPCWSTR text, UINT count,
-                                  const INT *dx);
-WINGDIAPI BOOL WINAPI GetTextExtentPoint32W(HDC dc, LPCWSTR text, int count, LPSIZE size);
-WINGDIAPI BOOL WINAPI GetTextExtentExPointW(HDC dc, LPCWSTR text, int count, int max_extent, LPINT fit,
-                                            LPINT dx, LPSIZE size);
-WINGDIAPI BOOL WINAPI GetTextMetricsW(HDC dc, LPTEXTMETRICW metrics);
-WINGDIAPI int WINAPI GetTextFaceW(HDC dc, int count, LPWSTR name);
-WINGDIAPI BOOL WINAPI GetCharWidth32W(HDC dc, UINT first, UINT last, LPINT widths);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsW(HDC dc, UINT first, UINT last, LPABC abc);
-WINGDIAPI BOOL WINAPI MoveToEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI GetCurrentPositionEx(HDC dc, LPPOINT point);
-WINGDIAPI BOOL WINAPI LineTo(HDC dc, int x, int y);
-WINGDIAPI BOOL WINAPI Rectangle(HDC dc, int left, int top, int right, int bottom);
-WINGDIAPI BOOL WINAPI RoundRect(HDC dc, int left, int top, int right, int bottom, int width, int height);
-WINGDIAPI BOOL WINAPI Ellipse(HDC dc, int left, int top, int right, int bottom);
-WINGDIAPI BOOL WINAPI Polyline(HDC dc, const POINT *points, int count);
-WINGDIAPI BOOL WINAPI Polygon(HDC dc, const POINT *points, int count);
-WINGDIAPI COLORREF WINAPI SetPixel(HDC dc, int x, int y, COLORREF color);
-WINGDIAPI COLORREF WINAPI GetPixel(HDC dc, int x, int y);
-WINGDIAPI BOOL WINAPI SetViewportOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI GetViewportOrgEx(HDC dc, LPPOINT point);
-WINGDIAPI BOOL WINAPI SetWindowOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI GetWindowOrgEx(HDC dc, LPPOINT point);
-WINGDIAPI BOOL WINAPI OffsetViewportOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI LPtoDP(HDC dc, LPPOINT points, int count);
-WINGDIAPI BOOL WINAPI DPtoLP(HDC dc, LPPOINT points, int count);
-WINGDIAPI HRGN WINAPI CreateRectRgn(int left, int top, int right, int bottom);
-WINGDIAPI HRGN WINAPI CreateRectRgnIndirect(const RECT *rect);
-WINGDIAPI HRGN WINAPI CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-WINGDIAPI int WINAPI CombineRgn(HRGN dst, HRGN a, HRGN b, int mode);
-WINGDIAPI BOOL WINAPI SetRectRgn(HRGN region, int left, int top, int right, int bottom);
-WINGDIAPI int WINAPI OffsetRgn(HRGN region, int x, int y);
-WINGDIAPI int WINAPI GetRgnBox(HRGN region, LPRECT rect);
-WINGDIAPI BOOL WINAPI PtInRegion(HRGN region, int x, int y);
-WINGDIAPI BOOL WINAPI RectInRegion(HRGN region, const RECT *rect);
-WINGDIAPI BOOL WINAPI EqualRgn(HRGN a, HRGN b);
-WINGDIAPI BOOL WINAPI FillRgn(HDC dc, HRGN region, HBRUSH brush);
-WINGDIAPI BOOL WINAPI FrameRgn(HDC dc, HRGN region, HBRUSH brush, int width, int height);
-WINGDIAPI BOOL WINAPI PaintRgn(HDC dc, HRGN region);
-WINGDIAPI DWORD WINAPI GetRegionData(HRGN region, DWORD size, LPRGNDATA data);
-WINGDIAPI int WINAPI SelectClipRgn(HDC dc, HRGN region);
-WINGDIAPI int WINAPI ExtSelectClipRgn(HDC dc, HRGN region, int mode);
-WINGDIAPI int WINAPI GetClipBox(HDC dc, LPRECT rect);
-WINGDIAPI BOOL WINAPI GetDCOrgEx(HDC dc, LPPOINT point);
-WINGDIAPI int WINAPI GetClipRgn(HDC dc, HRGN region);
-WINGDIAPI int WINAPI IntersectClipRect(HDC dc, int left, int top, int right, int bottom);
-WINGDIAPI int WINAPI ExcludeClipRect(HDC dc, int left, int top, int right, int bottom);
-WINGDIAPI HGDIOBJ WINAPI GetCurrentObject(HDC dc, UINT type);
-WINGDIAPI int WINAPI SetStretchBltMode(HDC dc, int mode);
-WINGDIAPI int WINAPI SetGraphicsMode(HDC dc, int mode);
-WINGDIAPI int WINAPI SetMapMode(HDC dc, int mode);
-WINGDIAPI int WINAPI EnumFontFamiliesExW(HDC dc, LPLOGFONTW lf, FONTENUMPROCW proc, LPARAM param, DWORD flags);
-WINGDIAPI int WINAPI AddFontResourceExW(LPCWSTR name, DWORD flags, PVOID reserved);
-
-WINGDIAPI LONG WINAPI GdiGetCharDimensions(HDC dc, LPTEXTMETRICW tm, LONG *height);
-WINGDIAPI BOOL WINAPI GetTextExtentPointW(HDC dc, LPCWSTR text, int count, LPSIZE size);
-WINGDIAPI DWORD WINAPI SetLayout(HDC dc, DWORD layout);
+WINGDIAPI HGDIOBJ WINAPI GetStockObject(int index); WINGDIAPI HGDIOBJ WINAPI SelectObject(HDC dc, HGDIOBJ object); WINGDIAPI BOOL WINAPI DeleteObject(HGDIOBJ object); WINGDIAPI DWORD WINAPI GetObjectType(HGDIOBJ object);
+WINGDIAPI int WINAPI GetObjectW(HANDLE object, int size, LPVOID buffer); WINGDIAPI HDC WINAPI CreateCompatibleDC(HDC dc); WINGDIAPI HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const void *mode);
+WINGDIAPI HDC WINAPI CreateDCA(LPCSTR driver, LPCSTR device, LPCSTR port, const void *mode); WINGDIAPI HDC WINAPI CreateICW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const void *mode);
+WINGDIAPI HDC WINAPI CreateICA(LPCSTR driver, LPCSTR device, LPCSTR port, const void *mode); WINGDIAPI BOOL WINAPI DeleteDC(HDC dc); WINGDIAPI int WINAPI SaveDC(HDC dc); WINGDIAPI BOOL WINAPI RestoreDC(HDC dc, int saved);
+WINGDIAPI int WINAPI GetDeviceCaps(HDC dc, int index); WINGDIAPI BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID ramp); WINGDIAPI BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID ramp);
+WINGDIAPI HBITMAP WINAPI CreateCompatibleBitmap(HDC dc, int width, int height); WINGDIAPI HBITMAP WINAPI CreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits);
+WINGDIAPI HBITMAP WINAPI CreateDIBSection(HDC dc, const BITMAPINFO *info, UINT usage, void **bits, HANDLE section, DWORD offset); WINGDIAPI HBITMAP WINAPI CreateDIBitmap(HDC dc, const BITMAPINFOHEADER *header, DWORD init, const void *bits,
+const BITMAPINFO *info, UINT usage); WINGDIAPI int WINAPI GetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, LPVOID bits, LPBITMAPINFO info, UINT usage);
+WINGDIAPI int WINAPI SetDIBits(HDC dc, HBITMAP bitmap, UINT start, UINT lines, const void *bits, const BITMAPINFO *info, UINT usage);
+WINGDIAPI int WINAPI SetDIBitsToDevice(HDC dc, int x, int y, DWORD width, DWORD height, int src_x, int src_y, UINT start, UINT lines, const void *bits, const BITMAPINFO *info, UINT usage);
+WINGDIAPI int WINAPI StretchDIBits(HDC dc, int x, int y, int width, int height, int src_x, int src_y, int src_width, int src_height, const void *bits, const BITMAPINFO *info, UINT usage, DWORD rop);
+WINGDIAPI BOOL WINAPI BitBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, DWORD rop); WINGDIAPI BOOL WINAPI StretchBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
+int src_width, int src_height, DWORD rop); WINGDIAPI BOOL WINAPI PatBlt(HDC dc, int x, int y, int width, int height, DWORD rop);
+WINGDIAPI BOOL WINAPI GdiAlphaBlend(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, int src_width, int src_height, BLENDFUNCTION blend); WINGDIAPI BOOL WINAPI GdiFlush(void);
+WINGDIAPI HBRUSH WINAPI CreateSolidBrush(COLORREF color); WINGDIAPI HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *brush); WINGDIAPI HPEN WINAPI CreatePen(int style, int width, COLORREF color);
+WINGDIAPI HPEN WINAPI CreatePenIndirect(const LOGPEN *pen); WINGDIAPI HFONT WINAPI CreateFontIndirectW(const LOGFONTW *font);
+WINGDIAPI HFONT WINAPI CreateFontW(int height, int width, int escapement, int orientation, int weight, DWORD italic, DWORD underline, DWORD strikeout, DWORD charset, DWORD out_precision,
+DWORD clip_precision, DWORD quality, DWORD pitch_family, LPCWSTR face); WINGDIAPI COLORREF WINAPI SetTextColor(HDC dc, COLORREF color); WINGDIAPI COLORREF WINAPI GetTextColor(HDC dc);
+WINGDIAPI COLORREF WINAPI SetBkColor(HDC dc, COLORREF color); WINGDIAPI COLORREF WINAPI GetBkColor(HDC dc); WINGDIAPI int WINAPI SetBkMode(HDC dc, int mode); WINGDIAPI int WINAPI GetBkMode(HDC dc);
+WINGDIAPI UINT WINAPI SetTextAlign(HDC dc, UINT align); WINGDIAPI UINT WINAPI GetTextAlign(HDC dc); WINGDIAPI COLORREF WINAPI SetDCBrushColor(HDC dc, COLORREF color); WINGDIAPI COLORREF WINAPI SetDCPenColor(HDC dc, COLORREF color);
+WINGDIAPI int WINAPI SetROP2(HDC dc, int rop); WINGDIAPI BOOL WINAPI TextOutW(HDC dc, int x, int y, LPCWSTR text, int count); WINGDIAPI BOOL WINAPI ExtTextOutW(HDC dc, int x, int y, UINT options, const RECT *rect, LPCWSTR text, UINT count,
+const INT *dx); WINGDIAPI BOOL WINAPI GetTextExtentPoint32W(HDC dc, LPCWSTR text, int count, LPSIZE size); WINGDIAPI BOOL WINAPI GetTextExtentExPointW(HDC dc, LPCWSTR text, int count, int max_extent, LPINT fit, LPINT dx, LPSIZE size);
+WINGDIAPI BOOL WINAPI GetTextMetricsW(HDC dc, LPTEXTMETRICW metrics); WINGDIAPI int WINAPI GetTextFaceW(HDC dc, int count, LPWSTR name); WINGDIAPI BOOL WINAPI GetCharWidth32W(HDC dc, UINT first, UINT last, LPINT widths);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsW(HDC dc, UINT first, UINT last, LPABC abc); WINGDIAPI BOOL WINAPI MoveToEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI GetCurrentPositionEx(HDC dc, LPPOINT point);
+WINGDIAPI BOOL WINAPI LineTo(HDC dc, int x, int y); WINGDIAPI BOOL WINAPI Rectangle(HDC dc, int left, int top, int right, int bottom); WINGDIAPI BOOL WINAPI RoundRect(HDC dc, int left, int top, int right, int bottom, int width, int height);
+WINGDIAPI BOOL WINAPI Ellipse(HDC dc, int left, int top, int right, int bottom); WINGDIAPI BOOL WINAPI Polyline(HDC dc, const POINT *points, int count); WINGDIAPI BOOL WINAPI Polygon(HDC dc, const POINT *points, int count);
+WINGDIAPI COLORREF WINAPI SetPixel(HDC dc, int x, int y, COLORREF color); WINGDIAPI COLORREF WINAPI GetPixel(HDC dc, int x, int y); WINGDIAPI BOOL WINAPI SetViewportOrgEx(HDC dc, int x, int y, LPPOINT old);
+WINGDIAPI BOOL WINAPI GetViewportOrgEx(HDC dc, LPPOINT point); WINGDIAPI BOOL WINAPI SetWindowOrgEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI GetWindowOrgEx(HDC dc, LPPOINT point);
+WINGDIAPI BOOL WINAPI OffsetViewportOrgEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI LPtoDP(HDC dc, LPPOINT points, int count); WINGDIAPI BOOL WINAPI DPtoLP(HDC dc, LPPOINT points, int count);
+WINGDIAPI HRGN WINAPI CreateRectRgn(int left, int top, int right, int bottom); WINGDIAPI HRGN WINAPI CreateRectRgnIndirect(const RECT *rect);
+WINGDIAPI HRGN WINAPI CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height); WINGDIAPI int WINAPI CombineRgn(HRGN dst, HRGN a, HRGN b, int mode);
+WINGDIAPI BOOL WINAPI SetRectRgn(HRGN region, int left, int top, int right, int bottom); WINGDIAPI int WINAPI OffsetRgn(HRGN region, int x, int y); WINGDIAPI int WINAPI GetRgnBox(HRGN region, LPRECT rect);
+WINGDIAPI BOOL WINAPI PtInRegion(HRGN region, int x, int y); WINGDIAPI BOOL WINAPI RectInRegion(HRGN region, const RECT *rect); WINGDIAPI BOOL WINAPI EqualRgn(HRGN a, HRGN b);
+WINGDIAPI BOOL WINAPI FillRgn(HDC dc, HRGN region, HBRUSH brush); WINGDIAPI BOOL WINAPI FrameRgn(HDC dc, HRGN region, HBRUSH brush, int width, int height); WINGDIAPI BOOL WINAPI PaintRgn(HDC dc, HRGN region);
+WINGDIAPI DWORD WINAPI GetRegionData(HRGN region, DWORD size, LPRGNDATA data); WINGDIAPI int WINAPI SelectClipRgn(HDC dc, HRGN region); WINGDIAPI int WINAPI ExtSelectClipRgn(HDC dc, HRGN region, int mode);
+WINGDIAPI int WINAPI GetClipBox(HDC dc, LPRECT rect); WINGDIAPI BOOL WINAPI GetDCOrgEx(HDC dc, LPPOINT point); WINGDIAPI int WINAPI GetClipRgn(HDC dc, HRGN region);
+WINGDIAPI int WINAPI IntersectClipRect(HDC dc, int left, int top, int right, int bottom); WINGDIAPI int WINAPI ExcludeClipRect(HDC dc, int left, int top, int right, int bottom); WINGDIAPI HGDIOBJ WINAPI GetCurrentObject(HDC dc, UINT type);
+WINGDIAPI int WINAPI SetStretchBltMode(HDC dc, int mode); WINGDIAPI int WINAPI SetGraphicsMode(HDC dc, int mode); WINGDIAPI int WINAPI SetMapMode(HDC dc, int mode);
+WINGDIAPI int WINAPI EnumFontFamiliesExW(HDC dc, LPLOGFONTW lf, FONTENUMPROCW proc, LPARAM param, DWORD flags); WINGDIAPI int WINAPI AddFontResourceExW(LPCWSTR name, DWORD flags, PVOID reserved);
+WINGDIAPI LONG WINAPI GdiGetCharDimensions(HDC dc, LPTEXTMETRICW tm, LONG *height); WINGDIAPI BOOL WINAPI GetTextExtentPointW(HDC dc, LPCWSTR text, int count, LPSIZE size); WINGDIAPI DWORD WINAPI SetLayout(HDC dc, DWORD layout);
 WINGDIAPI DWORD WINAPI GetLayout(HDC dc);
 #define LAYOUT_RTL 0x00000001
 #define LAYOUT_BTT 0x00000002
@@ -630,13 +359,10 @@ WINGDIAPI DWORD WINAPI GetLayout(HDC dc);
 #define LAYOUT_ORIENTATIONMASK (LAYOUT_RTL | LAYOUT_BTT | LAYOUT_VBH)
 #define LAYOUT_BITMAPORIENTATIONPRESERVED 0x00000008
 WINGDIAPI int WINAPI SetPolyFillMode(HDC dc, int mode);
-
 /* ------------------------------------------------------------------ font enumeration and outlines */
-
 #define RASTER_FONTTYPE 0x0001
 #define DEVICE_FONTTYPE 0x0002
 #define TRUETYPE_FONTTYPE 0x0004
-
 #define NTM_REGULAR 0x00000040L
 #define NTM_BOLD 0x00000020L
 #define NTM_ITALIC 0x00000001L
@@ -646,10 +372,8 @@ WINGDIAPI int WINAPI SetPolyFillMode(HDC dc, int mode);
 #define NTM_MULTIPLEMASTER 0x00080000
 #define NTM_TYPE1 0x00100000
 #define NTM_DSIG 0x00200000
-
 #define FR_PRIVATE 0x10
 #define FR_NOT_ENUM 0x20
-
 #define HANGUL_CHARSET 129
 #define HANGEUL_CHARSET 129
 #define GREEK_CHARSET 161
@@ -663,223 +387,30 @@ WINGDIAPI int WINAPI SetPolyFillMode(HDC dc, int mode);
 #define EASTEUROPE_CHARSET 238
 #define MAC_CHARSET 77
 #define JOHAB_CHARSET 130
-
-typedef struct tagFONTSIGNATURE {
-    DWORD fsUsb[4];
-    DWORD fsCsb[2];
-} FONTSIGNATURE, *PFONTSIGNATURE, *LPFONTSIGNATURE;
-
-typedef struct tagCHARSETINFO {
-    UINT ciCharset;
-    UINT ciACP;
-    FONTSIGNATURE fs;
+typedef struct tagFONTSIGNATURE { DWORD fsUsb[4]; DWORD fsCsb[2]; } FONTSIGNATURE, *PFONTSIGNATURE, *LPFONTSIGNATURE; typedef struct tagCHARSETINFO { UINT ciCharset; UINT ciACP; FONTSIGNATURE fs;
 } CHARSETINFO, *PCHARSETINFO, *LPCHARSETINFO;
-
 #define TCI_SRCCHARSET 1
 #define TCI_SRCCODEPAGE 2
 #define TCI_SRCFONTSIG 3
 #define TCI_SRCLOCALE 0x1000
-
-typedef struct tagENUMLOGFONTEXW {
-    LOGFONTW elfLogFont;
-    WCHAR elfFullName[LF_FULLFACESIZE];
-    WCHAR elfStyle[LF_FACESIZE];
-    WCHAR elfScript[LF_FACESIZE];
-} ENUMLOGFONTEXW, *LPENUMLOGFONTEXW;
-
-typedef struct tagENUMLOGFONTEXA {
-    LOGFONTA elfLogFont;
-    BYTE elfFullName[LF_FULLFACESIZE];
-    BYTE elfStyle[LF_FACESIZE];
-    BYTE elfScript[LF_FACESIZE];
-} ENUMLOGFONTEXA, *LPENUMLOGFONTEXA;
-
-typedef struct tagNEWTEXTMETRICW {
-    LONG tmHeight;
-    LONG tmAscent;
-    LONG tmDescent;
-    LONG tmInternalLeading;
-    LONG tmExternalLeading;
-    LONG tmAveCharWidth;
-    LONG tmMaxCharWidth;
-    LONG tmWeight;
-    LONG tmOverhang;
-    LONG tmDigitizedAspectX;
-    LONG tmDigitizedAspectY;
-    WCHAR tmFirstChar;
-    WCHAR tmLastChar;
-    WCHAR tmDefaultChar;
-    WCHAR tmBreakChar;
-    BYTE tmItalic;
-    BYTE tmUnderlined;
-    BYTE tmStruckOut;
-    BYTE tmPitchAndFamily;
-    BYTE tmCharSet;
-    DWORD ntmFlags;
-    UINT ntmSizeEM;
-    UINT ntmCellHeight;
-    UINT ntmAvgWidth;
-} NEWTEXTMETRICW, *PNEWTEXTMETRICW, *LPNEWTEXTMETRICW;
-
-typedef struct tagNEWTEXTMETRICA {
-    LONG tmHeight;
-    LONG tmAscent;
-    LONG tmDescent;
-    LONG tmInternalLeading;
-    LONG tmExternalLeading;
-    LONG tmAveCharWidth;
-    LONG tmMaxCharWidth;
-    LONG tmWeight;
-    LONG tmOverhang;
-    LONG tmDigitizedAspectX;
-    LONG tmDigitizedAspectY;
-    BYTE tmFirstChar;
-    BYTE tmLastChar;
-    BYTE tmDefaultChar;
-    BYTE tmBreakChar;
-    BYTE tmItalic;
-    BYTE tmUnderlined;
-    BYTE tmStruckOut;
-    BYTE tmPitchAndFamily;
-    BYTE tmCharSet;
-    DWORD ntmFlags;
-    UINT ntmSizeEM;
-    UINT ntmCellHeight;
-    UINT ntmAvgWidth;
-} NEWTEXTMETRICA, *PNEWTEXTMETRICA, *LPNEWTEXTMETRICA;
-
-typedef struct tagNEWTEXTMETRICEXW {
-    NEWTEXTMETRICW ntmTm;
-    FONTSIGNATURE ntmFontSig;
-} NEWTEXTMETRICEXW;
-
-typedef struct tagNEWTEXTMETRICEXA {
-    NEWTEXTMETRICA ntmTm;
-    FONTSIGNATURE ntmFontSig;
-} NEWTEXTMETRICEXA;
-
-typedef int(CALLBACK *FONTENUMPROCA)(const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type, LPARAM param);
-
-typedef struct tagPANOSE {
-    BYTE bFamilyType;
-    BYTE bSerifStyle;
-    BYTE bWeight;
-    BYTE bProportion;
-    BYTE bContrast;
-    BYTE bStrokeVariation;
-    BYTE bArmStyle;
-    BYTE bLetterform;
-    BYTE bMidline;
-    BYTE bXHeight;
-} PANOSE, *LPPANOSE;
-
-typedef struct _OUTLINETEXTMETRICW {
-    UINT otmSize;
-    TEXTMETRICW otmTextMetrics;
-    BYTE otmFiller;
-    PANOSE otmPanoseNumber;
-    UINT otmfsSelection;
-    UINT otmfsType;
-    int otmsCharSlopeRise;
-    int otmsCharSlopeRun;
-    int otmItalicAngle;
-    UINT otmEMSquare;
-    int otmAscent;
-    int otmDescent;
-    UINT otmLineGap;
-    UINT otmsCapEmHeight;
-    UINT otmsXHeight;
-    RECT otmrcFontBox;
-    int otmMacAscent;
-    int otmMacDescent;
-    UINT otmMacLineGap;
-    UINT otmusMinimumPPEM;
-    POINT otmptSubscriptSize;
-    POINT otmptSubscriptOffset;
-    POINT otmptSuperscriptSize;
-    POINT otmptSuperscriptOffset;
-    UINT otmsStrikeoutSize;
-    int otmsStrikeoutPosition;
-    int otmsUnderscoreSize;
-    int otmsUnderscorePosition;
-    PSTR otmpFamilyName;
-    PSTR otmpFaceName;
-    PSTR otmpStyleName;
-    PSTR otmpFullName;
-} OUTLINETEXTMETRICW, *POUTLINETEXTMETRICW, *LPOUTLINETEXTMETRICW;
-
-typedef struct _OUTLINETEXTMETRICA {
-    UINT otmSize;
-    TEXTMETRICA otmTextMetrics;
-    BYTE otmFiller;
-    PANOSE otmPanoseNumber;
-    UINT otmfsSelection;
-    UINT otmfsType;
-    int otmsCharSlopeRise;
-    int otmsCharSlopeRun;
-    int otmItalicAngle;
-    UINT otmEMSquare;
-    int otmAscent;
-    int otmDescent;
-    UINT otmLineGap;
-    UINT otmsCapEmHeight;
-    UINT otmsXHeight;
-    RECT otmrcFontBox;
-    int otmMacAscent;
-    int otmMacDescent;
-    UINT otmMacLineGap;
-    UINT otmusMinimumPPEM;
-    POINT otmptSubscriptSize;
-    POINT otmptSubscriptOffset;
-    POINT otmptSuperscriptSize;
-    POINT otmptSuperscriptOffset;
-    UINT otmsStrikeoutSize;
-    int otmsStrikeoutPosition;
-    int otmsUnderscoreSize;
-    int otmsUnderscorePosition;
-    PSTR otmpFamilyName;
-    PSTR otmpFaceName;
-    PSTR otmpStyleName;
-    PSTR otmpFullName;
-} OUTLINETEXTMETRICA, *POUTLINETEXTMETRICA, *LPOUTLINETEXTMETRICA;
-
-typedef struct _FIXED {
-    WORD fract;
-    short value;
-} FIXED;
-
-typedef struct _MAT2 {
-    FIXED eM11;
-    FIXED eM12;
-    FIXED eM21;
-    FIXED eM22;
-} MAT2, *LPMAT2;
-
-typedef struct _GLYPHMETRICS {
-    UINT gmBlackBoxX;
-    UINT gmBlackBoxY;
-    POINT gmptGlyphOrigin;
-    short gmCellIncX;
-    short gmCellIncY;
-} GLYPHMETRICS, *LPGLYPHMETRICS;
-
-typedef struct tagPOINTFX {
-    FIXED x;
-    FIXED y;
-} POINTFX, *LPPOINTFX;
-
-typedef struct tagTTPOLYCURVE {
-    WORD wType;
-    WORD cpfx;
-    POINTFX apfx[1];
-} TTPOLYCURVE, *LPTTPOLYCURVE;
-
-typedef struct tagTTPOLYGONHEADER {
-    DWORD cb;
-    DWORD dwType;
-    POINTFX pfxStart;
-} TTPOLYGONHEADER, *LPTTPOLYGONHEADER;
-
+typedef struct tagENUMLOGFONTEXW { LOGFONTW elfLogFont; WCHAR elfFullName[LF_FULLFACESIZE]; WCHAR elfStyle[LF_FACESIZE]; WCHAR elfScript[LF_FACESIZE]; } ENUMLOGFONTEXW, *LPENUMLOGFONTEXW; typedef struct tagENUMLOGFONTEXA {
+LOGFONTA elfLogFont; BYTE elfFullName[LF_FULLFACESIZE]; BYTE elfStyle[LF_FACESIZE]; BYTE elfScript[LF_FACESIZE]; } ENUMLOGFONTEXA, *LPENUMLOGFONTEXA; typedef struct tagNEWTEXTMETRICW { LONG tmHeight; LONG tmAscent; LONG tmDescent;
+LONG tmInternalLeading; LONG tmExternalLeading; LONG tmAveCharWidth; LONG tmMaxCharWidth; LONG tmWeight; LONG tmOverhang; LONG tmDigitizedAspectX; LONG tmDigitizedAspectY; WCHAR tmFirstChar; WCHAR tmLastChar; WCHAR tmDefaultChar;
+WCHAR tmBreakChar; BYTE tmItalic; BYTE tmUnderlined; BYTE tmStruckOut; BYTE tmPitchAndFamily; BYTE tmCharSet; DWORD ntmFlags; UINT ntmSizeEM; UINT ntmCellHeight; UINT ntmAvgWidth; } NEWTEXTMETRICW, *PNEWTEXTMETRICW, *LPNEWTEXTMETRICW;
+typedef struct tagNEWTEXTMETRICA { LONG tmHeight; LONG tmAscent; LONG tmDescent; LONG tmInternalLeading; LONG tmExternalLeading; LONG tmAveCharWidth; LONG tmMaxCharWidth; LONG tmWeight; LONG tmOverhang; LONG tmDigitizedAspectX;
+LONG tmDigitizedAspectY; BYTE tmFirstChar; BYTE tmLastChar; BYTE tmDefaultChar; BYTE tmBreakChar; BYTE tmItalic; BYTE tmUnderlined; BYTE tmStruckOut; BYTE tmPitchAndFamily; BYTE tmCharSet; DWORD ntmFlags; UINT ntmSizeEM; UINT ntmCellHeight;
+UINT ntmAvgWidth; } NEWTEXTMETRICA, *PNEWTEXTMETRICA, *LPNEWTEXTMETRICA; typedef struct tagNEWTEXTMETRICEXW { NEWTEXTMETRICW ntmTm; FONTSIGNATURE ntmFontSig; } NEWTEXTMETRICEXW; typedef struct tagNEWTEXTMETRICEXA { NEWTEXTMETRICA ntmTm;
+FONTSIGNATURE ntmFontSig; } NEWTEXTMETRICEXA; typedef int(CALLBACK *FONTENUMPROCA)(const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type, LPARAM param); typedef struct tagPANOSE { BYTE bFamilyType; BYTE bSerifStyle; BYTE bWeight;
+BYTE bProportion; BYTE bContrast; BYTE bStrokeVariation; BYTE bArmStyle; BYTE bLetterform; BYTE bMidline; BYTE bXHeight; } PANOSE, *LPPANOSE; typedef struct _OUTLINETEXTMETRICW { UINT otmSize; TEXTMETRICW otmTextMetrics; BYTE otmFiller;
+PANOSE otmPanoseNumber; UINT otmfsSelection; UINT otmfsType; int otmsCharSlopeRise; int otmsCharSlopeRun; int otmItalicAngle; UINT otmEMSquare; int otmAscent; int otmDescent; UINT otmLineGap; UINT otmsCapEmHeight; UINT otmsXHeight;
+RECT otmrcFontBox; int otmMacAscent; int otmMacDescent; UINT otmMacLineGap; UINT otmusMinimumPPEM; POINT otmptSubscriptSize; POINT otmptSubscriptOffset; POINT otmptSuperscriptSize; POINT otmptSuperscriptOffset; UINT otmsStrikeoutSize;
+int otmsStrikeoutPosition; int otmsUnderscoreSize; int otmsUnderscorePosition; PSTR otmpFamilyName; PSTR otmpFaceName; PSTR otmpStyleName; PSTR otmpFullName; } OUTLINETEXTMETRICW, *POUTLINETEXTMETRICW, *LPOUTLINETEXTMETRICW;
+typedef struct _OUTLINETEXTMETRICA { UINT otmSize; TEXTMETRICA otmTextMetrics; BYTE otmFiller; PANOSE otmPanoseNumber; UINT otmfsSelection; UINT otmfsType; int otmsCharSlopeRise; int otmsCharSlopeRun; int otmItalicAngle; UINT otmEMSquare;
+int otmAscent; int otmDescent; UINT otmLineGap; UINT otmsCapEmHeight; UINT otmsXHeight; RECT otmrcFontBox; int otmMacAscent; int otmMacDescent; UINT otmMacLineGap; UINT otmusMinimumPPEM; POINT otmptSubscriptSize; POINT otmptSubscriptOffset;
+POINT otmptSuperscriptSize; POINT otmptSuperscriptOffset; UINT otmsStrikeoutSize; int otmsStrikeoutPosition; int otmsUnderscoreSize; int otmsUnderscorePosition; PSTR otmpFamilyName; PSTR otmpFaceName; PSTR otmpStyleName; PSTR otmpFullName;
+} OUTLINETEXTMETRICA, *POUTLINETEXTMETRICA, *LPOUTLINETEXTMETRICA; typedef struct _FIXED { WORD fract; short value; } FIXED; typedef struct _MAT2 { FIXED eM11; FIXED eM12; FIXED eM21; FIXED eM22; } MAT2, *LPMAT2;
+typedef struct _GLYPHMETRICS { UINT gmBlackBoxX; UINT gmBlackBoxY; POINT gmptGlyphOrigin; short gmCellIncX; short gmCellIncY; } GLYPHMETRICS, *LPGLYPHMETRICS; typedef struct tagPOINTFX { FIXED x; FIXED y; } POINTFX, *LPPOINTFX;
+typedef struct tagTTPOLYCURVE { WORD wType; WORD cpfx; POINTFX apfx[1]; } TTPOLYCURVE, *LPTTPOLYCURVE; typedef struct tagTTPOLYGONHEADER { DWORD cb; DWORD dwType; POINTFX pfxStart; } TTPOLYGONHEADER, *LPTTPOLYGONHEADER;
 #define GGO_METRICS 0
 #define GGO_BITMAP 1
 #define GGO_NATIVE 2
@@ -893,53 +424,13 @@ typedef struct tagTTPOLYGONHEADER {
 #define TT_PRIM_LINE 1
 #define TT_PRIM_QSPLINE 2
 #define TT_PRIM_CSPLINE 3
-
-typedef struct tagWCRANGE {
-    WCHAR wcLow;
-    USHORT cGlyphs;
-} WCRANGE, *PWCRANGE, *LPWCRANGE;
-
-typedef struct tagGLYPHSET {
-    DWORD cbThis;
-    DWORD flAccel;
-    DWORD cGlyphsSupported;
-    DWORD cRanges;
-    WCRANGE ranges[1];
+typedef struct tagWCRANGE { WCHAR wcLow; USHORT cGlyphs; } WCRANGE, *PWCRANGE, *LPWCRANGE; typedef struct tagGLYPHSET { DWORD cbThis; DWORD flAccel; DWORD cGlyphsSupported; DWORD cRanges; WCRANGE ranges[1];
 } GLYPHSET, *PGLYPHSET, *LPGLYPHSET;
-
 #define GS_8BIT_INDICES 0x00000001
 #define GGI_MARK_NONEXISTING_GLYPHS 0x0001
-
-typedef struct _ABCFLOAT {
-    FLOAT abcfA;
-    FLOAT abcfB;
-    FLOAT abcfC;
-} ABCFLOAT, *PABCFLOAT, *LPABCFLOAT;
-
-typedef struct tagGCP_RESULTSW {
-    DWORD lStructSize;
-    LPWSTR lpOutString;
-    UINT *lpOrder;
-    int *lpDx;
-    int *lpCaretPos;
-    LPSTR lpClass;
-    LPWSTR lpGlyphs;
-    UINT nGlyphs;
-    int nMaxFit;
-} GCP_RESULTSW, *LPGCP_RESULTSW;
-
-typedef struct tagGCP_RESULTSA {
-    DWORD lStructSize;
-    LPSTR lpOutString;
-    UINT *lpOrder;
-    int *lpDx;
-    int *lpCaretPos;
-    LPSTR lpClass;
-    LPWSTR lpGlyphs;
-    UINT nGlyphs;
-    int nMaxFit;
-} GCP_RESULTSA, *LPGCP_RESULTSA;
-
+typedef struct _ABCFLOAT { FLOAT abcfA; FLOAT abcfB; FLOAT abcfC; } ABCFLOAT, *PABCFLOAT, *LPABCFLOAT; typedef struct tagGCP_RESULTSW { DWORD lStructSize; LPWSTR lpOutString; UINT *lpOrder; int *lpDx; int *lpCaretPos; LPSTR lpClass;
+LPWSTR lpGlyphs; UINT nGlyphs; int nMaxFit; } GCP_RESULTSW, *LPGCP_RESULTSW; typedef struct tagGCP_RESULTSA { DWORD lStructSize; LPSTR lpOutString; UINT *lpOrder; int *lpDx; int *lpCaretPos; LPSTR lpClass; LPWSTR lpGlyphs; UINT nGlyphs;
+int nMaxFit; } GCP_RESULTSA, *LPGCP_RESULTSA;
 #define GCP_DBCS 0x0001
 #define GCP_REORDER 0x0002
 #define GCP_USEKERNING 0x0008
@@ -958,41 +449,28 @@ typedef struct tagGCP_RESULTSA {
 #define GCP_NEUTRALOVERRIDE 0x02000000L
 #define GCP_NUMERICSLATIN 0x04000000L
 #define GCP_NUMERICSLOCAL 0x08000000L
-
 #define MM_MAX_NUMAXES 16
-typedef struct tagDESIGNVECTOR {
-    DWORD dvReserved;
-    DWORD dvNumAxes;
-    LONG dvValues[MM_MAX_NUMAXES];
-} DESIGNVECTOR, *PDESIGNVECTOR, *LPDESIGNVECTOR;
-
+typedef struct tagDESIGNVECTOR { DWORD dvReserved; DWORD dvNumAxes; LONG dvValues[MM_MAX_NUMAXES]; } DESIGNVECTOR, *PDESIGNVECTOR, *LPDESIGNVECTOR;
 /* ------------------------------------------------------------------ paths and transforms */
-
 #define PT_CLOSEFIGURE 0x01
 #define PT_LINETO 0x02
 #define PT_BEZIERTO 0x04
 #define PT_MOVETO 0x06
-
 #define ALTERNATE 1
 #define WINDING 2
-
 #define MWT_IDENTITY 1
 #define MWT_LEFTMULTIPLY 2
 #define MWT_RIGHTMULTIPLY 3
 #define MWT_SET 4
-
 #define AD_COUNTERCLOCKWISE 1
 #define AD_CLOCKWISE 2
-
 /* ------------------------------------------------------------------ printing and escapes */
-
 #define SP_NOTREPORTED 0x4000
 #define SP_ERROR (-1)
 #define SP_APPABORT (-2)
 #define SP_USERABORT (-3)
 #define SP_OUTOFDISK (-4)
 #define SP_OUTOFMEMORY (-5)
-
 #define NEWFRAME 1
 #define ABORTDOC 2
 #define NEXTBAND 3
@@ -1014,96 +492,15 @@ typedef struct tagDESIGNVECTOR {
 #define POSTSCRIPT_PASSTHROUGH 4115
 #define CHECKJPEGFORMAT 4119
 #define CHECKPNGFORMAT 4120
-
-typedef struct _DOCINFOW {
-    int cbSize;
-    LPCWSTR lpszDocName;
-    LPCWSTR lpszOutput;
-    LPCWSTR lpszDatatype;
-    DWORD fwType;
-} DOCINFOW, *LPDOCINFOW;
-
-typedef struct _DOCINFOA {
-    int cbSize;
-    LPCSTR lpszDocName;
-    LPCSTR lpszOutput;
-    LPCSTR lpszDatatype;
-    DWORD fwType;
-} DOCINFOA, *LPDOCINFOA;
-
-typedef int(CALLBACK *ABORTPROC)(HDC dc, int code);
-
+typedef struct _DOCINFOW { int cbSize; LPCWSTR lpszDocName; LPCWSTR lpszOutput; LPCWSTR lpszDatatype; DWORD fwType; } DOCINFOW, *LPDOCINFOW; typedef struct _DOCINFOA { int cbSize; LPCSTR lpszDocName; LPCSTR lpszOutput; LPCSTR lpszDatatype;
+DWORD fwType; } DOCINFOA, *LPDOCINFOA; typedef int(CALLBACK *ABORTPROC)(HDC dc, int code);
 /* ------------------------------------------------------------------ pixel formats */
-
-typedef struct tagPIXELFORMATDESCRIPTOR {
-    WORD nSize;
-    WORD nVersion;
-    DWORD dwFlags;
-    BYTE iPixelType;
-    BYTE cColorBits;
-    BYTE cRedBits;
-    BYTE cRedShift;
-    BYTE cGreenBits;
-    BYTE cGreenShift;
-    BYTE cBlueBits;
-    BYTE cBlueShift;
-    BYTE cAlphaBits;
-    BYTE cAlphaShift;
-    BYTE cAccumBits;
-    BYTE cAccumRedBits;
-    BYTE cAccumGreenBits;
-    BYTE cAccumBlueBits;
-    BYTE cAccumAlphaBits;
-    BYTE cDepthBits;
-    BYTE cStencilBits;
-    BYTE cAuxBuffers;
-    BYTE iLayerType;
-    BYTE bReserved;
-    DWORD dwLayerMask;
-    DWORD dwVisibleMask;
-    DWORD dwDamageMask;
-} PIXELFORMATDESCRIPTOR, *PPIXELFORMATDESCRIPTOR, *LPPIXELFORMATDESCRIPTOR;
-
-typedef struct tagLAYERPLANEDESCRIPTOR {
-    WORD nSize;
-    WORD nVersion;
-    DWORD dwFlags;
-    BYTE iPixelType;
-    BYTE cColorBits;
-    BYTE cRedBits;
-    BYTE cRedShift;
-    BYTE cGreenBits;
-    BYTE cGreenShift;
-    BYTE cBlueBits;
-    BYTE cBlueShift;
-    BYTE cAlphaBits;
-    BYTE cAlphaShift;
-    BYTE cAccumBits;
-    BYTE cAccumRedBits;
-    BYTE cAccumGreenBits;
-    BYTE cAccumBlueBits;
-    BYTE cAccumAlphaBits;
-    BYTE cDepthBits;
-    BYTE cStencilBits;
-    BYTE cAuxBuffers;
-    BYTE iLayerPlane;
-    BYTE bReserved;
-    COLORREF crTransparent;
-} LAYERPLANEDESCRIPTOR, *PLAYERPLANEDESCRIPTOR, *LPLAYERPLANEDESCRIPTOR;
-
-typedef struct _POINTFLOAT {
-    FLOAT x;
-    FLOAT y;
-} POINTFLOAT, *PPOINTFLOAT;
-
-typedef struct _GLYPHMETRICSFLOAT {
-    FLOAT gmfBlackBoxX;
-    FLOAT gmfBlackBoxY;
-    POINTFLOAT gmfptGlyphOrigin;
-    FLOAT gmfCellIncX;
-    FLOAT gmfCellIncY;
-} GLYPHMETRICSFLOAT, *PGLYPHMETRICSFLOAT, *LPGLYPHMETRICSFLOAT;
-
+typedef struct tagPIXELFORMATDESCRIPTOR { WORD nSize; WORD nVersion; DWORD dwFlags; BYTE iPixelType; BYTE cColorBits; BYTE cRedBits; BYTE cRedShift; BYTE cGreenBits; BYTE cGreenShift; BYTE cBlueBits; BYTE cBlueShift; BYTE cAlphaBits;
+BYTE cAlphaShift; BYTE cAccumBits; BYTE cAccumRedBits; BYTE cAccumGreenBits; BYTE cAccumBlueBits; BYTE cAccumAlphaBits; BYTE cDepthBits; BYTE cStencilBits; BYTE cAuxBuffers; BYTE iLayerType; BYTE bReserved; DWORD dwLayerMask;
+DWORD dwVisibleMask; DWORD dwDamageMask; } PIXELFORMATDESCRIPTOR, *PPIXELFORMATDESCRIPTOR, *LPPIXELFORMATDESCRIPTOR; typedef struct tagLAYERPLANEDESCRIPTOR { WORD nSize; WORD nVersion; DWORD dwFlags; BYTE iPixelType; BYTE cColorBits;
+BYTE cRedBits; BYTE cRedShift; BYTE cGreenBits; BYTE cGreenShift; BYTE cBlueBits; BYTE cBlueShift; BYTE cAlphaBits; BYTE cAlphaShift; BYTE cAccumBits; BYTE cAccumRedBits; BYTE cAccumGreenBits; BYTE cAccumBlueBits; BYTE cAccumAlphaBits;
+BYTE cDepthBits; BYTE cStencilBits; BYTE cAuxBuffers; BYTE iLayerPlane; BYTE bReserved; COLORREF crTransparent; } LAYERPLANEDESCRIPTOR, *PLAYERPLANEDESCRIPTOR, *LPLAYERPLANEDESCRIPTOR; typedef struct _POINTFLOAT { FLOAT x; FLOAT y;
+} POINTFLOAT, *PPOINTFLOAT; typedef struct _GLYPHMETRICSFLOAT { FLOAT gmfBlackBoxX; FLOAT gmfBlackBoxY; POINTFLOAT gmfptGlyphOrigin; FLOAT gmfCellIncX; FLOAT gmfCellIncY; } GLYPHMETRICSFLOAT, *PGLYPHMETRICSFLOAT, *LPGLYPHMETRICSFLOAT;
 #define PFD_TYPE_RGBA 0
 #define PFD_TYPE_COLORINDEX 1
 #define PFD_MAIN_PLANE 0
@@ -1128,252 +525,88 @@ typedef struct _GLYPHMETRICSFLOAT {
 #define PFD_DEPTH_DONTCARE 0x20000000
 #define PFD_DOUBLEBUFFER_DONTCARE 0x40000000
 #define PFD_STEREO_DONTCARE 0x80000000
-
 /* ------------------------------------------------------------------ more gdi32 exports */
-
-WINGDIAPI int WINAPI GetPixelFormat(HDC dc);
-WINGDIAPI int WINAPI ChoosePixelFormat(HDC dc, const PIXELFORMATDESCRIPTOR *pfd);
-WINGDIAPI int WINAPI DescribePixelFormat(HDC dc, int format, UINT size, LPPIXELFORMATDESCRIPTOR pfd);
-WINGDIAPI BOOL WINAPI SetPixelFormat(HDC dc, int format, const PIXELFORMATDESCRIPTOR *pfd);
-WINGDIAPI BOOL WINAPI SwapBuffers(HDC dc);
-WINGDIAPI BOOL WINAPI BeginPath(HDC dc);
-WINGDIAPI BOOL WINAPI EndPath(HDC dc);
-WINGDIAPI BOOL WINAPI AbortPath(HDC dc);
-WINGDIAPI BOOL WINAPI CloseFigure(HDC dc);
-WINGDIAPI BOOL WINAPI FillPath(HDC dc);
-WINGDIAPI BOOL WINAPI StrokePath(HDC dc);
-WINGDIAPI BOOL WINAPI StrokeAndFillPath(HDC dc);
-WINGDIAPI BOOL WINAPI FlattenPath(HDC dc);
-WINGDIAPI BOOL WINAPI SelectClipPath(HDC dc, int mode);
-WINGDIAPI HRGN WINAPI PathToRegion(HDC dc);
-WINGDIAPI int WINAPI GetPath(HDC dc, LPPOINT points, LPBYTE types, int count);
-WINGDIAPI BOOL WINAPI PolyBezier(HDC dc, const POINT *points, DWORD count);
-WINGDIAPI BOOL WINAPI PolyBezierTo(HDC dc, const POINT *points, DWORD count);
-WINGDIAPI BOOL WINAPI PolylineTo(HDC dc, const POINT *points, DWORD count);
-WINGDIAPI BOOL WINAPI SetWorldTransform(HDC dc, const XFORM *xform);
-WINGDIAPI BOOL WINAPI GetWorldTransform(HDC dc, LPXFORM xform);
-WINGDIAPI BOOL WINAPI ModifyWorldTransform(HDC dc, const XFORM *xform, DWORD mode);
-WINGDIAPI int WINAPI StartDocW(HDC dc, const DOCINFOW *info);
-WINGDIAPI int WINAPI StartDocA(HDC dc, const DOCINFOA *info);
-WINGDIAPI int WINAPI EndDoc(HDC dc);
-WINGDIAPI int WINAPI StartPage(HDC dc);
-WINGDIAPI int WINAPI EndPage(HDC dc);
-WINGDIAPI int WINAPI AbortDoc(HDC dc);
-WINGDIAPI int WINAPI SetAbortProc(HDC dc, ABORTPROC proc);
-WINGDIAPI HDC WINAPI ResetDCW(HDC dc, const void *mode);
-WINGDIAPI HDC WINAPI ResetDCA(HDC dc, const void *mode);
-WINGDIAPI int WINAPI DrawEscape(HDC dc, int escape, int in_size, LPCSTR in);
-WINGDIAPI int WINAPI ExtEscape(HDC dc, int escape, int in_size, LPCSTR in, int out_size, LPSTR out);
-WINGDIAPI int WINAPI Escape(HDC dc, int escape, int in_size, LPCSTR in, LPVOID out);
-WINGDIAPI LONG WINAPI GetBitmapBits(HBITMAP bitmap, LONG size, LPVOID bits);
-WINGDIAPI LONG WINAPI SetBitmapBits(HBITMAP bitmap, DWORD size, const void *bits);
-WINGDIAPI HANDLE WINAPI AddFontMemResourceEx(PVOID data, DWORD size, PVOID reserved, DWORD *count);
-WINGDIAPI BOOL WINAPI RemoveFontMemResourceEx(HANDLE handle);
-WINGDIAPI BOOL WINAPI RemoveFontResourceExW(LPCWSTR name, DWORD flags, PVOID reserved);
-WINGDIAPI BOOL WINAPI RemoveFontResourceW(LPCWSTR name);
-WINGDIAPI UINT WINAPI GetOutlineTextMetricsW(HDC dc, UINT size, LPOUTLINETEXTMETRICW otm);
-WINGDIAPI UINT WINAPI GetOutlineTextMetricsA(HDC dc, UINT size, LPOUTLINETEXTMETRICA otm);
-WINGDIAPI DWORD WINAPI GetFontUnicodeRanges(HDC dc, LPGLYPHSET set);
-WINGDIAPI DWORD WINAPI GetGlyphOutlineW(HDC dc, UINT ch, UINT format, LPGLYPHMETRICS gm, DWORD size, LPVOID buffer,
-                                        const MAT2 *mat);
-WINGDIAPI DWORD WINAPI GetGlyphOutlineA(HDC dc, UINT ch, UINT format, LPGLYPHMETRICS gm, DWORD size, LPVOID buffer,
-                                        const MAT2 *mat);
-WINGDIAPI DWORD WINAPI GetGlyphIndicesW(HDC dc, LPCWSTR text, int count, LPWORD indices, DWORD flags);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatW(HDC dc, UINT first, UINT last, LPABCFLOAT abc);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPABC abc);
-WINGDIAPI BOOL WINAPI GetCharWidth32A(HDC dc, UINT first, UINT last, LPINT widths);
-WINGDIAPI BOOL WINAPI GetCharWidthI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPINT widths);
-WINGDIAPI BOOL WINAPI GetTextExtentPointI(HDC dc, LPWORD glyphs, int count, LPSIZE size);
-WINGDIAPI DWORD WINAPI GetCharacterPlacementW(HDC dc, LPCWSTR text, int count, int max_extent,
-                                              LPGCP_RESULTSW results, DWORD flags);
-WINGDIAPI DWORD WINAPI GetCharacterPlacementA(HDC dc, LPCSTR text, int count, int max_extent,
-                                              LPGCP_RESULTSA results, DWORD flags);
-WINGDIAPI BOOL WINAPI TranslateCharsetInfo(DWORD *source, LPCHARSETINFO info, DWORD flags);
-WINGDIAPI int WINAPI EnumFontFamiliesExA(HDC dc, LPLOGFONTA lf, FONTENUMPROCA proc, LPARAM param, DWORD flags);
-WINGDIAPI int WINAPI EnumFontFamiliesW(HDC dc, LPCWSTR family, FONTENUMPROCW proc, LPARAM param);
-WINGDIAPI DWORD WINAPI GetFontData(HDC dc, DWORD table, DWORD offset, PVOID buffer, DWORD size);
-WINGDIAPI HRGN WINAPI ExtCreateRegion(const XFORM *xform, DWORD size, const RGNDATA *data);
-
+WINGDIAPI int WINAPI GetPixelFormat(HDC dc); WINGDIAPI int WINAPI ChoosePixelFormat(HDC dc, const PIXELFORMATDESCRIPTOR *pfd); WINGDIAPI int WINAPI DescribePixelFormat(HDC dc, int format, UINT size, LPPIXELFORMATDESCRIPTOR pfd);
+WINGDIAPI BOOL WINAPI SetPixelFormat(HDC dc, int format, const PIXELFORMATDESCRIPTOR *pfd); WINGDIAPI BOOL WINAPI SwapBuffers(HDC dc); WINGDIAPI BOOL WINAPI BeginPath(HDC dc); WINGDIAPI BOOL WINAPI EndPath(HDC dc);
+WINGDIAPI BOOL WINAPI AbortPath(HDC dc); WINGDIAPI BOOL WINAPI CloseFigure(HDC dc); WINGDIAPI BOOL WINAPI FillPath(HDC dc); WINGDIAPI BOOL WINAPI StrokePath(HDC dc); WINGDIAPI BOOL WINAPI StrokeAndFillPath(HDC dc);
+WINGDIAPI BOOL WINAPI FlattenPath(HDC dc); WINGDIAPI BOOL WINAPI SelectClipPath(HDC dc, int mode); WINGDIAPI HRGN WINAPI PathToRegion(HDC dc); WINGDIAPI int WINAPI GetPath(HDC dc, LPPOINT points, LPBYTE types, int count);
+WINGDIAPI BOOL WINAPI PolyBezier(HDC dc, const POINT *points, DWORD count); WINGDIAPI BOOL WINAPI PolyBezierTo(HDC dc, const POINT *points, DWORD count); WINGDIAPI BOOL WINAPI PolylineTo(HDC dc, const POINT *points, DWORD count);
+WINGDIAPI BOOL WINAPI SetWorldTransform(HDC dc, const XFORM *xform); WINGDIAPI BOOL WINAPI GetWorldTransform(HDC dc, LPXFORM xform); WINGDIAPI BOOL WINAPI ModifyWorldTransform(HDC dc, const XFORM *xform, DWORD mode);
+WINGDIAPI int WINAPI StartDocW(HDC dc, const DOCINFOW *info); WINGDIAPI int WINAPI StartDocA(HDC dc, const DOCINFOA *info); WINGDIAPI int WINAPI EndDoc(HDC dc); WINGDIAPI int WINAPI StartPage(HDC dc); WINGDIAPI int WINAPI EndPage(HDC dc);
+WINGDIAPI int WINAPI AbortDoc(HDC dc); WINGDIAPI int WINAPI SetAbortProc(HDC dc, ABORTPROC proc); WINGDIAPI HDC WINAPI ResetDCW(HDC dc, const void *mode); WINGDIAPI HDC WINAPI ResetDCA(HDC dc, const void *mode);
+WINGDIAPI int WINAPI DrawEscape(HDC dc, int escape, int in_size, LPCSTR in); WINGDIAPI int WINAPI ExtEscape(HDC dc, int escape, int in_size, LPCSTR in, int out_size, LPSTR out);
+WINGDIAPI int WINAPI Escape(HDC dc, int escape, int in_size, LPCSTR in, LPVOID out); WINGDIAPI LONG WINAPI GetBitmapBits(HBITMAP bitmap, LONG size, LPVOID bits);
+WINGDIAPI LONG WINAPI SetBitmapBits(HBITMAP bitmap, DWORD size, const void *bits); WINGDIAPI HANDLE WINAPI AddFontMemResourceEx(PVOID data, DWORD size, PVOID reserved, DWORD *count);
+WINGDIAPI BOOL WINAPI RemoveFontMemResourceEx(HANDLE handle); WINGDIAPI BOOL WINAPI RemoveFontResourceExW(LPCWSTR name, DWORD flags, PVOID reserved); WINGDIAPI BOOL WINAPI RemoveFontResourceW(LPCWSTR name);
+WINGDIAPI UINT WINAPI GetOutlineTextMetricsW(HDC dc, UINT size, LPOUTLINETEXTMETRICW otm); WINGDIAPI UINT WINAPI GetOutlineTextMetricsA(HDC dc, UINT size, LPOUTLINETEXTMETRICA otm);
+WINGDIAPI DWORD WINAPI GetFontUnicodeRanges(HDC dc, LPGLYPHSET set); WINGDIAPI DWORD WINAPI GetGlyphOutlineW(HDC dc, UINT ch, UINT format, LPGLYPHMETRICS gm, DWORD size, LPVOID buffer, const MAT2 *mat);
+WINGDIAPI DWORD WINAPI GetGlyphOutlineA(HDC dc, UINT ch, UINT format, LPGLYPHMETRICS gm, DWORD size, LPVOID buffer, const MAT2 *mat); WINGDIAPI DWORD WINAPI GetGlyphIndicesW(HDC dc, LPCWSTR text, int count, LPWORD indices, DWORD flags);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatW(HDC dc, UINT first, UINT last, LPABCFLOAT abc); WINGDIAPI BOOL WINAPI GetCharABCWidthsI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPABC abc);
+WINGDIAPI BOOL WINAPI GetCharWidth32A(HDC dc, UINT first, UINT last, LPINT widths); WINGDIAPI BOOL WINAPI GetCharWidthI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPINT widths);
+WINGDIAPI BOOL WINAPI GetTextExtentPointI(HDC dc, LPWORD glyphs, int count, LPSIZE size); WINGDIAPI DWORD WINAPI GetCharacterPlacementW(HDC dc, LPCWSTR text, int count, int max_extent, LPGCP_RESULTSW results, DWORD flags);
+WINGDIAPI DWORD WINAPI GetCharacterPlacementA(HDC dc, LPCSTR text, int count, int max_extent, LPGCP_RESULTSA results, DWORD flags); WINGDIAPI BOOL WINAPI TranslateCharsetInfo(DWORD *source, LPCHARSETINFO info, DWORD flags);
+WINGDIAPI int WINAPI EnumFontFamiliesExA(HDC dc, LPLOGFONTA lf, FONTENUMPROCA proc, LPARAM param, DWORD flags); WINGDIAPI int WINAPI EnumFontFamiliesW(HDC dc, LPCWSTR family, FONTENUMPROCW proc, LPARAM param);
+WINGDIAPI DWORD WINAPI GetFontData(HDC dc, DWORD table, DWORD offset, PVOID buffer, DWORD size); WINGDIAPI HRGN WINAPI ExtCreateRegion(const XFORM *xform, DWORD size, const RGNDATA *data);
 /* ------------------------------------------------------------------ palettes */
-
-typedef struct tagPALETTEENTRY {
-    BYTE peRed;
-    BYTE peGreen;
-    BYTE peBlue;
-    BYTE peFlags;
-} PALETTEENTRY, *PPALETTEENTRY, *LPPALETTEENTRY;
-
-typedef struct tagLOGPALETTE {
-    WORD palVersion;
-    WORD palNumEntries;
-    PALETTEENTRY palPalEntry[1];
+typedef struct tagPALETTEENTRY { BYTE peRed; BYTE peGreen; BYTE peBlue; BYTE peFlags; } PALETTEENTRY, *PPALETTEENTRY, *LPPALETTEENTRY; typedef struct tagLOGPALETTE { WORD palVersion; WORD palNumEntries; PALETTEENTRY palPalEntry[1];
 } LOGPALETTE, *PLOGPALETTE, *LPLOGPALETTE;
-
 #define PC_RESERVED 0x01
 #define PC_EXPLICIT 0x02
 #define PC_NOCOLLAPSE 0x04
 #define PALETTERGB(r, g, b) (0x02000000 | RGB(r, g, b))
 #define PALETTEINDEX(i) ((COLORREF)(0x01000000 | (DWORD)(WORD)(i)))
-
-WINGDIAPI HPALETTE WINAPI CreatePalette(const LOGPALETTE *palette);
-WINGDIAPI HPALETTE WINAPI SelectPalette(HDC dc, HPALETTE palette, BOOL background);
-WINGDIAPI UINT WINAPI RealizePalette(HDC dc);
-WINGDIAPI UINT WINAPI GetPaletteEntries(HPALETTE palette, UINT start, UINT count, LPPALETTEENTRY entries);
-WINGDIAPI UINT WINAPI SetPaletteEntries(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries);
-WINGDIAPI UINT WINAPI GetNearestPaletteIndex(HPALETTE palette, COLORREF color);
-WINGDIAPI UINT WINAPI GetSystemPaletteEntries(HDC dc, UINT start, UINT count, LPPALETTEENTRY entries);
-WINGDIAPI UINT WINAPI SetDIBColorTable(HDC dc, UINT start, UINT count, const RGBQUAD *colors);
-
-typedef struct tagRASTERIZER_STATUS {
-    short nSize;
-    short wFlags;
-    short nLanguageID;
-} RASTERIZER_STATUS, *LPRASTERIZER_STATUS;
+WINGDIAPI HPALETTE WINAPI CreatePalette(const LOGPALETTE *palette); WINGDIAPI HPALETTE WINAPI SelectPalette(HDC dc, HPALETTE palette, BOOL background); WINGDIAPI UINT WINAPI RealizePalette(HDC dc);
+WINGDIAPI UINT WINAPI GetPaletteEntries(HPALETTE palette, UINT start, UINT count, LPPALETTEENTRY entries); WINGDIAPI UINT WINAPI SetPaletteEntries(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries);
+WINGDIAPI UINT WINAPI GetNearestPaletteIndex(HPALETTE palette, COLORREF color); WINGDIAPI UINT WINAPI GetSystemPaletteEntries(HDC dc, UINT start, UINT count, LPPALETTEENTRY entries);
+WINGDIAPI UINT WINAPI SetDIBColorTable(HDC dc, UINT start, UINT count, const RGBQUAD *colors); typedef struct tagRASTERIZER_STATUS { short nSize; short wFlags; short nLanguageID; } RASTERIZER_STATUS, *LPRASTERIZER_STATUS;
 #define TT_AVAILABLE 0x0001
 #define TT_ENABLED 0x0002
 #define SYSPAL_ERROR 0
 #define SYSPAL_STATIC 1
 #define SYSPAL_NOSTATIC 2
 #define SYSPAL_NOSTATIC256 3
-typedef struct tagPOLYTEXTA {
-    int x, y;
-    UINT n;
-    LPCSTR lpstr;
-    UINT uiFlags;
-    RECT rcl;
-    int *pdx;
-} POLYTEXTA, *PPOLYTEXTA, *LPPOLYTEXTA;
-typedef struct tagPOLYTEXTW {
-    int x, y;
-    UINT n;
-    LPCWSTR lpstr;
-    UINT uiFlags;
-    RECT rcl;
-    int *pdx;
-} POLYTEXTW, *PPOLYTEXTW, *LPPOLYTEXTW;
-typedef void(CALLBACK *LINEDDAPROC)(int x, int y, LPARAM param);
-WINGDIAPI BOOL WINAPI GetCharWidthA(HDC dc, UINT first, UINT last, LPINT widths);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsA(HDC dc, UINT first, UINT last, LPABC abc);
-WINGDIAPI BOOL WINAPI GetCharWidthFloatA(HDC dc, UINT first, UINT last, PFLOAT widths);
-WINGDIAPI BOOL WINAPI GetCharWidthFloatW(HDC dc, UINT first, UINT last, PFLOAT widths);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatA(HDC dc, UINT first, UINT last, LPABCFLOAT abc);
-WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPABCFLOAT abc);
-WINGDIAPI BOOL WINAPI GetTextExtentExPointA(HDC dc, LPCSTR text, int count, int max_extent, LPINT fit, LPINT dx, LPSIZE size);
-WINGDIAPI BOOL WINAPI GetTextExtentExPointI(HDC dc, LPWORD glyphs, int count, int max_extent, LPINT fit, LPINT dx, LPSIZE size);
-WINGDIAPI DWORD WINAPI GetGlyphIndicesA(HDC dc, LPCSTR text, int count, LPWORD indices, DWORD flags);
-WINGDIAPI int WINAPI EnumFontFamiliesA(HDC dc, LPCSTR family, FONTENUMPROCA proc, LPARAM param);
-WINGDIAPI int WINAPI EnumFontsA(HDC dc, LPCSTR face, FONTENUMPROCA proc, LPARAM param);
-WINGDIAPI int WINAPI EnumFontsW(HDC dc, LPCWSTR face, FONTENUMPROCW proc, LPARAM param);
-WINGDIAPI int WINAPI AddFontResourceA(LPCSTR name);
-WINGDIAPI int WINAPI AddFontResourceExA(LPCSTR name, DWORD flags, PVOID reserved);
-WINGDIAPI BOOL WINAPI RemoveFontResourceA(LPCSTR name);
-WINGDIAPI BOOL WINAPI RemoveFontResourceExA(LPCSTR name, DWORD flags, PVOID reserved);
-WINGDIAPI BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS status, UINT bytes);
-WINGDIAPI BOOL WINAPI PolyTextOutA(HDC dc, const POLYTEXTA *texts, int count);
-WINGDIAPI BOOL WINAPI PolyTextOutW(HDC dc, const POLYTEXTW *texts, int count);
-WINGDIAPI HBITMAP WINAPI CreateDiscardableBitmap(HDC dc, int width, int height);
-WINGDIAPI HRGN WINAPI CreateEllipticRgnIndirect(const RECT *r);
-WINGDIAPI HRGN WINAPI CreatePolyPolygonRgn(const POINT *points, const INT *counts, int polygons, int mode);
-WINGDIAPI HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL packed, UINT usage);
-WINGDIAPI BOOL WINAPI FloodFill(HDC dc, int x, int y, COLORREF color);
-WINGDIAPI BOOL WINAPI LineDDA(int x0, int y0, int x1, int y1, LINEDDAPROC proc, LPARAM param);
-WINGDIAPI BOOL WINAPI CombineTransform(LPXFORM out, const XFORM *first, const XFORM *second);
-WINGDIAPI BOOL WINAPI GetAspectRatioFilterEx(HDC dc, LPSIZE size);
-WINGDIAPI BOOL WINAPI UpdateColors(HDC dc);
-WINGDIAPI BOOL WINAPI UnrealizeObject(HGDIOBJ object);
-WINGDIAPI BOOL WINAPI GetBrushOrgEx(HDC dc, LPPOINT point);
-WINGDIAPI UINT WINAPI GetDIBColorTable(HDC dc, UINT start, UINT count, RGBQUAD *colors);
-WINGDIAPI BOOL WINAPI AnimatePalette(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries);
-WINGDIAPI BOOL WINAPI ResizePalette(HPALETTE palette, UINT count);
-WINGDIAPI UINT WINAPI GetSystemPaletteUse(HDC dc);
-WINGDIAPI UINT WINAPI SetSystemPaletteUse(HDC dc, UINT use);
-WINGDIAPI HPALETTE WINAPI CreateHalftonePalette(HDC dc);
-WINGDIAPI COLORREF WINAPI GetNearestColor(HDC dc, COLORREF color);
-
-
+typedef struct tagPOLYTEXTA { int x, y; UINT n; LPCSTR lpstr; UINT uiFlags; RECT rcl; int *pdx; } POLYTEXTA, *PPOLYTEXTA, *LPPOLYTEXTA; typedef struct tagPOLYTEXTW { int x, y; UINT n; LPCWSTR lpstr; UINT uiFlags; RECT rcl; int *pdx;
+} POLYTEXTW, *PPOLYTEXTW, *LPPOLYTEXTW; typedef void(CALLBACK *LINEDDAPROC)(int x, int y, LPARAM param); WINGDIAPI BOOL WINAPI GetCharWidthA(HDC dc, UINT first, UINT last, LPINT widths);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsA(HDC dc, UINT first, UINT last, LPABC abc); WINGDIAPI BOOL WINAPI GetCharWidthFloatA(HDC dc, UINT first, UINT last, PFLOAT widths);
+WINGDIAPI BOOL WINAPI GetCharWidthFloatW(HDC dc, UINT first, UINT last, PFLOAT widths); WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatA(HDC dc, UINT first, UINT last, LPABCFLOAT abc);
+WINGDIAPI BOOL WINAPI GetCharABCWidthsFloatI(HDC dc, UINT first, UINT count, LPWORD glyphs, LPABCFLOAT abc); WINGDIAPI BOOL WINAPI GetTextExtentExPointA(HDC dc, LPCSTR text, int count, int max_extent, LPINT fit, LPINT dx, LPSIZE size);
+WINGDIAPI BOOL WINAPI GetTextExtentExPointI(HDC dc, LPWORD glyphs, int count, int max_extent, LPINT fit, LPINT dx, LPSIZE size); WINGDIAPI DWORD WINAPI GetGlyphIndicesA(HDC dc, LPCSTR text, int count, LPWORD indices, DWORD flags);
+WINGDIAPI int WINAPI EnumFontFamiliesA(HDC dc, LPCSTR family, FONTENUMPROCA proc, LPARAM param); WINGDIAPI int WINAPI EnumFontsA(HDC dc, LPCSTR face, FONTENUMPROCA proc, LPARAM param);
+WINGDIAPI int WINAPI EnumFontsW(HDC dc, LPCWSTR face, FONTENUMPROCW proc, LPARAM param); WINGDIAPI int WINAPI AddFontResourceA(LPCSTR name); WINGDIAPI int WINAPI AddFontResourceExA(LPCSTR name, DWORD flags, PVOID reserved);
+WINGDIAPI BOOL WINAPI RemoveFontResourceA(LPCSTR name); WINGDIAPI BOOL WINAPI RemoveFontResourceExA(LPCSTR name, DWORD flags, PVOID reserved); WINGDIAPI BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS status, UINT bytes);
+WINGDIAPI BOOL WINAPI PolyTextOutA(HDC dc, const POLYTEXTA *texts, int count); WINGDIAPI BOOL WINAPI PolyTextOutW(HDC dc, const POLYTEXTW *texts, int count); WINGDIAPI HBITMAP WINAPI CreateDiscardableBitmap(HDC dc, int width, int height);
+WINGDIAPI HRGN WINAPI CreateEllipticRgnIndirect(const RECT *r); WINGDIAPI HRGN WINAPI CreatePolyPolygonRgn(const POINT *points, const INT *counts, int polygons, int mode);
+WINGDIAPI HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL packed, UINT usage); WINGDIAPI BOOL WINAPI FloodFill(HDC dc, int x, int y, COLORREF color); WINGDIAPI BOOL WINAPI LineDDA(int x0, int y0, int x1, int y1, LINEDDAPROC proc, LPARAM param);
+WINGDIAPI BOOL WINAPI CombineTransform(LPXFORM out, const XFORM *first, const XFORM *second); WINGDIAPI BOOL WINAPI GetAspectRatioFilterEx(HDC dc, LPSIZE size); WINGDIAPI BOOL WINAPI UpdateColors(HDC dc);
+WINGDIAPI BOOL WINAPI UnrealizeObject(HGDIOBJ object); WINGDIAPI BOOL WINAPI GetBrushOrgEx(HDC dc, LPPOINT point); WINGDIAPI UINT WINAPI GetDIBColorTable(HDC dc, UINT start, UINT count, RGBQUAD *colors);
+WINGDIAPI BOOL WINAPI AnimatePalette(HPALETTE palette, UINT start, UINT count, const PALETTEENTRY *entries); WINGDIAPI BOOL WINAPI ResizePalette(HPALETTE palette, UINT count); WINGDIAPI UINT WINAPI GetSystemPaletteUse(HDC dc);
+WINGDIAPI UINT WINAPI SetSystemPaletteUse(HDC dc, UINT use); WINGDIAPI HPALETTE WINAPI CreateHalftonePalette(HDC dc); WINGDIAPI COLORREF WINAPI GetNearestColor(HDC dc, COLORREF color);
 /* ------------------------------------------------------------------ gradients and blending */
-
-typedef USHORT COLOR16;
-
-typedef struct _TRIVERTEX {
-    LONG x;
-    LONG y;
-    COLOR16 Red;
-    COLOR16 Green;
-    COLOR16 Blue;
-    COLOR16 Alpha;
-} TRIVERTEX, *PTRIVERTEX, *LPTRIVERTEX;
-
-typedef struct _GRADIENT_RECT {
-    ULONG UpperLeft;
-    ULONG LowerRight;
-} GRADIENT_RECT, *PGRADIENT_RECT, *LPGRADIENT_RECT;
-
-typedef struct _GRADIENT_TRIANGLE {
-    ULONG Vertex1;
-    ULONG Vertex2;
-    ULONG Vertex3;
-} GRADIENT_TRIANGLE, *PGRADIENT_TRIANGLE, *LPGRADIENT_TRIANGLE;
-
+typedef USHORT COLOR16; typedef struct _TRIVERTEX { LONG x; LONG y; COLOR16 Red; COLOR16 Green; COLOR16 Blue; COLOR16 Alpha; } TRIVERTEX, *PTRIVERTEX, *LPTRIVERTEX; typedef struct _GRADIENT_RECT { ULONG UpperLeft; ULONG LowerRight;
+} GRADIENT_RECT, *PGRADIENT_RECT, *LPGRADIENT_RECT; typedef struct _GRADIENT_TRIANGLE { ULONG Vertex1; ULONG Vertex2; ULONG Vertex3; } GRADIENT_TRIANGLE, *PGRADIENT_TRIANGLE, *LPGRADIENT_TRIANGLE;
 #define GRADIENT_FILL_RECT_H 0x00000000
 #define GRADIENT_FILL_RECT_V 0x00000001
 #define GRADIENT_FILL_TRIANGLE 0x00000002
 #define GRADIENT_FILL_OP_FLAG 0x000000FF
-
-WINGDIAPI BOOL WINAPI GdiTransparentBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
-                                        int src_width, int src_height, UINT transparent);
-WINGDIAPI BOOL WINAPI GdiGradientFill(HDC dc, PTRIVERTEX vertices, ULONG vertex_count, PVOID mesh, ULONG mesh_count,
-                                      ULONG mode);
-
+WINGDIAPI BOOL WINAPI GdiTransparentBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, int src_width, int src_height, UINT transparent);
+WINGDIAPI BOOL WINAPI GdiGradientFill(HDC dc, PTRIVERTEX vertices, ULONG vertex_count, PVOID mesh, ULONG mesh_count, ULONG mode);
 /* msimg32 exports. */
 #ifdef MIME_BUILD_MSIMG32
 #define MSIMG32API DECLSPEC_EXPORT
 #else
 #define MSIMG32API DECLSPEC_IMPORT
 #endif
-
-MSIMG32API BOOL WINAPI AlphaBlend(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
-                                  int src_width, int src_height, BLENDFUNCTION blend);
-MSIMG32API BOOL WINAPI TransparentBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y,
-                                      int src_width, int src_height, UINT transparent);
-MSIMG32API BOOL WINAPI GradientFill(HDC dc, PTRIVERTEX vertices, ULONG vertex_count, PVOID mesh, ULONG mesh_count,
-                                    ULONG mode);
-
+MSIMG32API BOOL WINAPI AlphaBlend(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, int src_width, int src_height, BLENDFUNCTION blend);
+MSIMG32API BOOL WINAPI TransparentBlt(HDC dst, int x, int y, int width, int height, HDC src, int src_x, int src_y, int src_width, int src_height, UINT transparent);
+MSIMG32API BOOL WINAPI GradientFill(HDC dc, PTRIVERTEX vertices, ULONG vertex_count, PVOID mesh, ULONG mesh_count, ULONG mode);
 /* ------------------------------------------------------------------ metafiles */
-
-typedef struct tagMETARECORD {
-    DWORD rdSize;
-    WORD rdFunction;
-    WORD rdParm[1];
-} METARECORD, *PMETARECORD, *LPMETARECORD;
-
+typedef struct tagMETARECORD { DWORD rdSize; WORD rdFunction; WORD rdParm[1]; } METARECORD, *PMETARECORD, *LPMETARECORD;
 #pragma pack(push, 2)
-typedef struct tagMETAHEADER {
-    WORD mtType;
-    WORD mtHeaderSize;
-    WORD mtVersion;
-    DWORD mtSize;
-    WORD mtNoObjects;
-    DWORD mtMaxRecord;
-    WORD mtNoParameters;
-} METAHEADER, *PMETAHEADER, *LPMETAHEADER;
+typedef struct tagMETAHEADER { WORD mtType; WORD mtHeaderSize; WORD mtVersion; DWORD mtSize; WORD mtNoObjects; DWORD mtMaxRecord; WORD mtNoParameters; } METAHEADER, *PMETAHEADER, *LPMETAHEADER;
 #pragma pack(pop)
-
-typedef struct tagMETAFILEPICT {
-    LONG mm;
-    LONG xExt;
-    LONG yExt;
-    HMETAFILE hMF;
-} METAFILEPICT, *LPMETAFILEPICT;
-
-typedef struct tagHANDLETABLE {
-    HGDIOBJ objectHandle[1];
-} HANDLETABLE, *PHANDLETABLE, *LPHANDLETABLE;
-
+typedef struct tagMETAFILEPICT { LONG mm; LONG xExt; LONG yExt; HMETAFILE hMF; } METAFILEPICT, *LPMETAFILEPICT; typedef struct tagHANDLETABLE { HGDIOBJ objectHandle[1]; } HANDLETABLE, *PHANDLETABLE, *LPHANDLETABLE;
 typedef int(CALLBACK *MFENUMPROC)(HDC dc, HANDLETABLE *table, METARECORD *record, int objects, LPARAM param);
-
 #define MFCOMMENT 15
-
 /* windows metafile record functions. */
 #define META_SETBKCOLOR 0x0201
 #define META_SETBKMODE 0x0102
@@ -1444,11 +677,9 @@ typedef int(CALLBACK *MFENUMPROC)(HDC dc, HANDLETABLE *table, METARECORD *record
 #define META_CREATEFONTINDIRECT 0x02FB
 #define META_CREATEBRUSHINDIRECT 0x02FC
 #define META_CREATEREGION 0x06FF
-
 /* enhanced metafiles. */
 #define ENHMETA_SIGNATURE 0x464D4520
 #define ENHMETA_STOCK_OBJECT 0x80000000
-
 #define GDICOMMENT_IDENTIFIER 0x43494447
 #define GDICOMMENT_WINDOWS_METAFILE 0x80000001
 #define GDICOMMENT_BEGINGROUP 0x00000002
@@ -1457,7 +688,6 @@ typedef int(CALLBACK *MFENUMPROC)(HDC dc, HANDLETABLE *table, METARECORD *record
 #define EPS_SIGNATURE 0x46535045
 #define GDICOMMENT_UNICODE_STRING 0x00000040
 #define GDICOMMENT_UNICODE_END 0x00000080
-
 #define EMR_HEADER 1
 #define EMR_POLYBEZIER 2
 #define EMR_POLYGON 3
@@ -1579,617 +809,101 @@ typedef int(CALLBACK *MFENUMPROC)(HDC dc, HANDLETABLE *table, METARECORD *record
 #define EMR_CREATECOLORSPACEW 122
 #define EMR_MIN 1
 #define EMR_MAX 122
-
-typedef struct tagENHMETAHEADER {
-    DWORD iType;
-    DWORD nSize;
-    RECTL rclBounds;
-    RECTL rclFrame;
-    DWORD dSignature;
-    DWORD nVersion;
-    DWORD nBytes;
-    DWORD nRecords;
-    WORD nHandles;
-    WORD sReserved;
-    DWORD nDescription;
-    DWORD offDescription;
-    DWORD nPalEntries;
-    SIZEL szlDevice;
-    SIZEL szlMillimeters;
-    DWORD cbPixelFormat;
-    DWORD offPixelFormat;
-    DWORD bOpenGL;
-    SIZEL szlMicrometers;
-} ENHMETAHEADER, *PENHMETAHEADER, *LPENHMETAHEADER;
-
-typedef struct tagENHMETARECORD {
-    DWORD iType;
-    DWORD nSize;
-    DWORD dParm[1];
-} ENHMETARECORD, *PENHMETARECORD, *LPENHMETARECORD;
-
-typedef int(CALLBACK *ENHMFENUMPROC)(HDC dc, HANDLETABLE *table, const ENHMETARECORD *record, int objects,
-                                     LPARAM param);
-
-typedef struct tagEMR {
-    DWORD iType;
-    DWORD nSize;
-} EMR, *PEMR;
-
-typedef struct tagEMRTEXT {
-    POINTL ptlReference;
-    DWORD nChars;
-    DWORD offString;
-    DWORD fOptions;
-    RECTL rcl;
-    DWORD offDx;
-} EMRTEXT, *PEMRTEXT;
-
-typedef struct tagEMREXTTEXTOUTW {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD iGraphicsMode;
-    FLOAT exScale;
-    FLOAT eyScale;
-    EMRTEXT emrtext;
-} EMREXTTEXTOUTW, *PEMREXTTEXTOUTW, EMREXTTEXTOUTA, *PEMREXTTEXTOUTA;
-
-typedef struct tagEMRPOLYTEXTOUTW {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD iGraphicsMode;
-    FLOAT exScale;
-    FLOAT eyScale;
-    LONG cStrings;
-    EMRTEXT aemrtext[1];
-} EMRPOLYTEXTOUTW, *PEMRPOLYTEXTOUTW, EMRPOLYTEXTOUTA, *PEMRPOLYTEXTOUTA;
-
-typedef struct tagEMRBITBLT {
-    EMR emr;
-    RECTL rclBounds;
-    LONG xDest;
-    LONG yDest;
-    LONG cxDest;
-    LONG cyDest;
-    DWORD dwRop;
-    LONG xSrc;
-    LONG ySrc;
-    XFORM xformSrc;
-    COLORREF crBkColorSrc;
-    DWORD iUsageSrc;
-    DWORD offBmiSrc;
-    DWORD cbBmiSrc;
-    DWORD offBitsSrc;
-    DWORD cbBitsSrc;
-} EMRBITBLT, *PEMRBITBLT;
-
-typedef struct tagEMRSTRETCHBLT {
-    EMR emr;
-    RECTL rclBounds;
-    LONG xDest;
-    LONG yDest;
-    LONG cxDest;
-    LONG cyDest;
-    DWORD dwRop;
-    LONG xSrc;
-    LONG ySrc;
-    XFORM xformSrc;
-    COLORREF crBkColorSrc;
-    DWORD iUsageSrc;
-    DWORD offBmiSrc;
-    DWORD cbBmiSrc;
-    DWORD offBitsSrc;
-    DWORD cbBitsSrc;
-    LONG cxSrc;
-    LONG cySrc;
-} EMRSTRETCHBLT, *PEMRSTRETCHBLT, EMRALPHABLEND, *PEMRALPHABLEND, EMRTRANSPARENTBLT, *PEMRTRANSPARENTBLT;
-
-typedef struct tagEMRSTRETCHDIBITS {
-    EMR emr;
-    RECTL rclBounds;
-    LONG xDest;
-    LONG yDest;
-    LONG xSrc;
-    LONG ySrc;
-    LONG cxSrc;
-    LONG cySrc;
-    DWORD offBmiSrc;
-    DWORD cbBmiSrc;
-    DWORD offBitsSrc;
-    DWORD cbBitsSrc;
-    DWORD iUsageSrc;
-    DWORD dwRop;
-    LONG cxDest;
-    LONG cyDest;
-} EMRSTRETCHDIBITS, *PEMRSTRETCHDIBITS;
-
-typedef struct tagEMRSETDIBITSTODEVICE {
-    EMR emr;
-    RECTL rclBounds;
-    LONG xDest;
-    LONG yDest;
-    LONG xSrc;
-    LONG ySrc;
-    LONG cxSrc;
-    LONG cySrc;
-    DWORD offBmiSrc;
-    DWORD cbBmiSrc;
-    DWORD offBitsSrc;
-    DWORD cbBitsSrc;
-    DWORD iUsageSrc;
-    DWORD iStartScan;
-    DWORD cScans;
-} EMRSETDIBITSTODEVICE, *PEMRSETDIBITSTODEVICE;
-
-typedef struct tagEMRPOLYLINE {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cptl;
-    POINTL aptl[1];
-} EMRPOLYLINE, *PEMRPOLYLINE, EMRPOLYBEZIER, *PEMRPOLYBEZIER, EMRPOLYGON, *PEMRPOLYGON, EMRPOLYBEZIERTO,
-    *PEMRPOLYBEZIERTO, EMRPOLYLINETO, *PEMRPOLYLINETO;
-
-typedef struct tagEMRPOLYLINE16 {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cpts;
-    POINTS apts[1];
-} EMRPOLYLINE16, *PEMRPOLYLINE16, EMRPOLYBEZIER16, *PEMRPOLYBEZIER16, EMRPOLYGON16, *PEMRPOLYGON16,
-    EMRPOLYBEZIERTO16, *PEMRPOLYBEZIERTO16, EMRPOLYLINETO16, *PEMRPOLYLINETO16;
-
-typedef struct tagEMRPOLYPOLYLINE {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD nPolys;
-    DWORD cptl;
-    DWORD aPolyCounts[1];
-    POINTL aptl[1];
-} EMRPOLYPOLYLINE, *PEMRPOLYPOLYLINE, EMRPOLYPOLYGON, *PEMRPOLYPOLYGON;
-
-typedef struct tagEMRPOLYPOLYLINE16 {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD nPolys;
-    DWORD cpts;
-    DWORD aPolyCounts[1];
-    POINTS apts[1];
-} EMRPOLYPOLYLINE16, *PEMRPOLYPOLYLINE16, EMRPOLYPOLYGON16, *PEMRPOLYPOLYGON16;
-
-typedef struct tagEMRPOLYDRAW {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cptl;
-    POINTL aptl[1];
-    BYTE abTypes[1];
-} EMRPOLYDRAW, *PEMRPOLYDRAW;
-
-typedef struct tagEMRPOLYDRAW16 {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cpts;
-    POINTS apts[1];
-    BYTE abTypes[1];
-} EMRPOLYDRAW16, *PEMRPOLYDRAW16;
-
-typedef struct tagEMRCREATEPEN {
-    EMR emr;
-    DWORD ihPen;
-    LOGPEN lopn;
-} EMRCREATEPEN, *PEMRCREATEPEN;
-
-typedef struct tagEXTLOGPEN32 {
-    DWORD elpPenStyle;
-    DWORD elpWidth;
-    UINT elpBrushStyle;
-    COLORREF elpColor;
-    ULONG elpHatch;
-    DWORD elpNumEntries;
-    DWORD elpStyleEntry[1];
-} EXTLOGPEN32, *PEXTLOGPEN32;
-
-typedef struct tagEMREXTCREATEPEN {
-    EMR emr;
-    DWORD ihPen;
-    DWORD offBmi;
-    DWORD cbBmi;
-    DWORD offBits;
-    DWORD cbBits;
-    EXTLOGPEN32 elp;
-} EMREXTCREATEPEN, *PEMREXTCREATEPEN;
-
-typedef struct tagLOGBRUSH32 {
-    UINT lbStyle;
-    COLORREF lbColor;
-    ULONG lbHatch;
-} LOGBRUSH32, *PLOGBRUSH32;
-
-typedef struct tagEMRCREATEBRUSHINDIRECT {
-    EMR emr;
-    DWORD ihBrush;
-    LOGBRUSH32 lb;
-} EMRCREATEBRUSHINDIRECT, *PEMRCREATEBRUSHINDIRECT;
-
-typedef struct tagEMRCREATEDIBPATTERNBRUSHPT {
-    EMR emr;
-    DWORD ihBrush;
-    DWORD iUsage;
-    DWORD offBmi;
-    DWORD cbBmi;
-    DWORD offBits;
-    DWORD cbBits;
-} EMRCREATEDIBPATTERNBRUSHPT, *PEMRCREATEDIBPATTERNBRUSHPT, EMRCREATEMONOBRUSH, *PEMRCREATEMONOBRUSH;
-
-typedef struct tagEMREXTCREATEFONTINDIRECTW {
-    EMR emr;
-    DWORD ihFont;
+typedef struct tagENHMETAHEADER { DWORD iType; DWORD nSize; RECTL rclBounds; RECTL rclFrame; DWORD dSignature; DWORD nVersion; DWORD nBytes; DWORD nRecords; WORD nHandles; WORD sReserved; DWORD nDescription; DWORD offDescription;
+DWORD nPalEntries; SIZEL szlDevice; SIZEL szlMillimeters; DWORD cbPixelFormat; DWORD offPixelFormat; DWORD bOpenGL; SIZEL szlMicrometers; } ENHMETAHEADER, *PENHMETAHEADER, *LPENHMETAHEADER; typedef struct tagENHMETARECORD { DWORD iType;
+DWORD nSize; DWORD dParm[1]; } ENHMETARECORD, *PENHMETARECORD, *LPENHMETARECORD; typedef int(CALLBACK *ENHMFENUMPROC)(HDC dc, HANDLETABLE *table, const ENHMETARECORD *record, int objects, LPARAM param); typedef struct tagEMR { DWORD iType;
+DWORD nSize; } EMR, *PEMR; typedef struct tagEMRTEXT { POINTL ptlReference; DWORD nChars; DWORD offString; DWORD fOptions; RECTL rcl; DWORD offDx; } EMRTEXT, *PEMRTEXT; typedef struct tagEMREXTTEXTOUTW { EMR emr; RECTL rclBounds;
+DWORD iGraphicsMode; FLOAT exScale; FLOAT eyScale; EMRTEXT emrtext; } EMREXTTEXTOUTW, *PEMREXTTEXTOUTW, EMREXTTEXTOUTA, *PEMREXTTEXTOUTA; typedef struct tagEMRPOLYTEXTOUTW { EMR emr; RECTL rclBounds; DWORD iGraphicsMode; FLOAT exScale;
+FLOAT eyScale; LONG cStrings; EMRTEXT aemrtext[1]; } EMRPOLYTEXTOUTW, *PEMRPOLYTEXTOUTW, EMRPOLYTEXTOUTA, *PEMRPOLYTEXTOUTA; typedef struct tagEMRBITBLT { EMR emr; RECTL rclBounds; LONG xDest; LONG yDest; LONG cxDest; LONG cyDest;
+DWORD dwRop; LONG xSrc; LONG ySrc; XFORM xformSrc; COLORREF crBkColorSrc; DWORD iUsageSrc; DWORD offBmiSrc; DWORD cbBmiSrc; DWORD offBitsSrc; DWORD cbBitsSrc; } EMRBITBLT, *PEMRBITBLT; typedef struct tagEMRSTRETCHBLT { EMR emr;
+RECTL rclBounds; LONG xDest; LONG yDest; LONG cxDest; LONG cyDest; DWORD dwRop; LONG xSrc; LONG ySrc; XFORM xformSrc; COLORREF crBkColorSrc; DWORD iUsageSrc; DWORD offBmiSrc; DWORD cbBmiSrc; DWORD offBitsSrc; DWORD cbBitsSrc; LONG cxSrc;
+LONG cySrc; } EMRSTRETCHBLT, *PEMRSTRETCHBLT, EMRALPHABLEND, *PEMRALPHABLEND, EMRTRANSPARENTBLT, *PEMRTRANSPARENTBLT; typedef struct tagEMRSTRETCHDIBITS { EMR emr; RECTL rclBounds; LONG xDest; LONG yDest; LONG xSrc; LONG ySrc; LONG cxSrc;
+LONG cySrc; DWORD offBmiSrc; DWORD cbBmiSrc; DWORD offBitsSrc; DWORD cbBitsSrc; DWORD iUsageSrc; DWORD dwRop; LONG cxDest; LONG cyDest; } EMRSTRETCHDIBITS, *PEMRSTRETCHDIBITS; typedef struct tagEMRSETDIBITSTODEVICE { EMR emr;
+RECTL rclBounds; LONG xDest; LONG yDest; LONG xSrc; LONG ySrc; LONG cxSrc; LONG cySrc; DWORD offBmiSrc; DWORD cbBmiSrc; DWORD offBitsSrc; DWORD cbBitsSrc; DWORD iUsageSrc; DWORD iStartScan; DWORD cScans;
+} EMRSETDIBITSTODEVICE, *PEMRSETDIBITSTODEVICE; typedef struct tagEMRPOLYLINE { EMR emr; RECTL rclBounds; DWORD cptl; POINTL aptl[1]; } EMRPOLYLINE, *PEMRPOLYLINE, EMRPOLYBEZIER, *PEMRPOLYBEZIER, EMRPOLYGON, *PEMRPOLYGON, EMRPOLYBEZIERTO,
+*PEMRPOLYBEZIERTO, EMRPOLYLINETO, *PEMRPOLYLINETO; typedef struct tagEMRPOLYLINE16 { EMR emr; RECTL rclBounds; DWORD cpts; POINTS apts[1]; } EMRPOLYLINE16, *PEMRPOLYLINE16, EMRPOLYBEZIER16, *PEMRPOLYBEZIER16, EMRPOLYGON16, *PEMRPOLYGON16,
+EMRPOLYBEZIERTO16, *PEMRPOLYBEZIERTO16, EMRPOLYLINETO16, *PEMRPOLYLINETO16; typedef struct tagEMRPOLYPOLYLINE { EMR emr; RECTL rclBounds; DWORD nPolys; DWORD cptl; DWORD aPolyCounts[1]; POINTL aptl[1];
+} EMRPOLYPOLYLINE, *PEMRPOLYPOLYLINE, EMRPOLYPOLYGON, *PEMRPOLYPOLYGON; typedef struct tagEMRPOLYPOLYLINE16 { EMR emr; RECTL rclBounds; DWORD nPolys; DWORD cpts; DWORD aPolyCounts[1]; POINTS apts[1];
+} EMRPOLYPOLYLINE16, *PEMRPOLYPOLYLINE16, EMRPOLYPOLYGON16, *PEMRPOLYPOLYGON16; typedef struct tagEMRPOLYDRAW { EMR emr; RECTL rclBounds; DWORD cptl; POINTL aptl[1]; BYTE abTypes[1]; } EMRPOLYDRAW, *PEMRPOLYDRAW;
+typedef struct tagEMRPOLYDRAW16 { EMR emr; RECTL rclBounds; DWORD cpts; POINTS apts[1]; BYTE abTypes[1]; } EMRPOLYDRAW16, *PEMRPOLYDRAW16; typedef struct tagEMRCREATEPEN { EMR emr; DWORD ihPen; LOGPEN lopn; } EMRCREATEPEN, *PEMRCREATEPEN;
+typedef struct tagEXTLOGPEN32 { DWORD elpPenStyle; DWORD elpWidth; UINT elpBrushStyle; COLORREF elpColor; ULONG elpHatch; DWORD elpNumEntries; DWORD elpStyleEntry[1]; } EXTLOGPEN32, *PEXTLOGPEN32; typedef struct tagEMREXTCREATEPEN {
+EMR emr; DWORD ihPen; DWORD offBmi; DWORD cbBmi; DWORD offBits; DWORD cbBits; EXTLOGPEN32 elp; } EMREXTCREATEPEN, *PEMREXTCREATEPEN; typedef struct tagLOGBRUSH32 { UINT lbStyle; COLORREF lbColor; ULONG lbHatch; } LOGBRUSH32, *PLOGBRUSH32;
+typedef struct tagEMRCREATEBRUSHINDIRECT { EMR emr; DWORD ihBrush; LOGBRUSH32 lb; } EMRCREATEBRUSHINDIRECT, *PEMRCREATEBRUSHINDIRECT; typedef struct tagEMRCREATEDIBPATTERNBRUSHPT { EMR emr; DWORD ihBrush; DWORD iUsage; DWORD offBmi;
+DWORD cbBmi; DWORD offBits; DWORD cbBits; } EMRCREATEDIBPATTERNBRUSHPT, *PEMRCREATEDIBPATTERNBRUSHPT, EMRCREATEMONOBRUSH, *PEMRCREATEMONOBRUSH; typedef struct tagEMREXTCREATEFONTINDIRECTW { EMR emr; DWORD ihFont;
     LOGFONTW elfw; /* the rest of an ENUMLOGFONTEXDVW follows when the record is longer. */
-} EMREXTCREATEFONTINDIRECTW, *PEMREXTCREATEFONTINDIRECTW;
-
-typedef struct tagEMRCREATEPALETTE {
-    EMR emr;
-    DWORD ihPal;
-    LOGPALETTE lgpl;
-} EMRCREATEPALETTE, *PEMRCREATEPALETTE;
-
-typedef struct tagEMRSELECTOBJECT {
-    EMR emr;
-    DWORD ihObject;
-} EMRSELECTOBJECT, *PEMRSELECTOBJECT, EMRDELETEOBJECT, *PEMRDELETEOBJECT, EMRSELECTPALETTE, *PEMRSELECTPALETTE;
-
-typedef struct tagEMRSETTEXTCOLOR {
-    EMR emr;
-    COLORREF crColor;
-} EMRSETTEXTCOLOR, *PEMRSETTEXTCOLOR, EMRSETBKCOLOR, *PEMRSETBKCOLOR;
-
-typedef struct tagEMRSETMAPMODE {
-    EMR emr;
-    DWORD iMode;
-} EMRSETMAPMODE, *PEMRSETMAPMODE, EMRSETBKMODE, *PEMRSETBKMODE, EMRSETPOLYFILLMODE, *PEMRSETPOLYFILLMODE,
-    EMRSETROP2, *PEMRSETROP2, EMRSETSTRETCHBLTMODE, *PEMRSETSTRETCHBLTMODE, EMRSETTEXTALIGN, *PEMRSETTEXTALIGN,
-    EMRSETICMMODE, *PEMRSETICMMODE, EMRSELECTCLIPPATH, *PEMRSELECTCLIPPATH, EMRSETLAYOUT, *PEMRSETLAYOUT;
-
-typedef struct tagEMRSETMAPPERFLAGS {
-    EMR emr;
-    DWORD dwFlags;
-} EMRSETMAPPERFLAGS, *PEMRSETMAPPERFLAGS;
-
-typedef struct tagEMRSETARCDIRECTION {
-    EMR emr;
-    DWORD iArcDirection;
-} EMRSETARCDIRECTION, *PEMRSETARCDIRECTION;
-
-typedef struct tagEMRSETMITERLIMIT {
-    EMR emr;
-    FLOAT eMiterLimit;
-} EMRSETMITERLIMIT, *PEMRSETMITERLIMIT;
-
-typedef struct tagEMRSETVIEWPORTORGEX {
-    EMR emr;
-    POINTL ptlOrigin;
-} EMRSETVIEWPORTORGEX, *PEMRSETVIEWPORTORGEX, EMRSETWINDOWORGEX, *PEMRSETWINDOWORGEX, EMRSETBRUSHORGEX,
-    *PEMRSETBRUSHORGEX;
-
-typedef struct tagEMRSETVIEWPORTEXTEX {
-    EMR emr;
-    SIZEL szlExtent;
-} EMRSETVIEWPORTEXTEX, *PEMRSETVIEWPORTEXTEX, EMRSETWINDOWEXTEX, *PEMRSETWINDOWEXTEX;
-
-typedef struct tagEMRSCALEVIEWPORTEXTEX {
-    EMR emr;
-    LONG xNum;
-    LONG xDenom;
-    LONG yNum;
-    LONG yDenom;
-} EMRSCALEVIEWPORTEXTEX, *PEMRSCALEVIEWPORTEXTEX, EMRSCALEWINDOWEXTEX, *PEMRSCALEWINDOWEXTEX;
-
-typedef struct tagEMRSETWORLDTRANSFORM {
-    EMR emr;
-    XFORM xform;
-} EMRSETWORLDTRANSFORM, *PEMRSETWORLDTRANSFORM;
-
-typedef struct tagEMRMODIFYWORLDTRANSFORM {
-    EMR emr;
-    XFORM xform;
-    DWORD iMode;
-} EMRMODIFYWORLDTRANSFORM, *PEMRMODIFYWORLDTRANSFORM;
-
-typedef struct tagEMRLINETO {
-    EMR emr;
-    POINTL ptl;
-} EMRLINETO, *PEMRLINETO, EMRMOVETOEX, *PEMRMOVETOEX;
-
-typedef struct tagEMRELLIPSE {
-    EMR emr;
-    RECTL rclBox;
-} EMRELLIPSE, *PEMRELLIPSE, EMRRECTANGLE, *PEMRRECTANGLE;
-
-typedef struct tagEMRROUNDRECT {
-    EMR emr;
-    RECTL rclBox;
-    SIZEL szlCorner;
-} EMRROUNDRECT, *PEMRROUNDRECT;
-
-typedef struct tagEMRARC {
-    EMR emr;
-    RECTL rclBox;
-    POINTL ptlStart;
-    POINTL ptlEnd;
-} EMRARC, *PEMRARC, EMRARCTO, *PEMRARCTO, EMRCHORD, *PEMRCHORD, EMRPIE, *PEMRPIE;
-
-typedef struct tagEMRANGLEARC {
-    EMR emr;
-    POINTL ptlCenter;
-    DWORD nRadius;
-    FLOAT eStartAngle;
-    FLOAT eSweepAngle;
-} EMRANGLEARC, *PEMRANGLEARC;
-
-typedef struct tagEMRSETPIXELV {
-    EMR emr;
-    POINTL ptlPixel;
-    COLORREF crColor;
-} EMRSETPIXELV, *PEMRSETPIXELV;
-
-typedef struct tagEMREXCLUDECLIPRECT {
-    EMR emr;
-    RECTL rclClip;
-} EMREXCLUDECLIPRECT, *PEMREXCLUDECLIPRECT, EMRINTERSECTCLIPRECT, *PEMRINTERSECTCLIPRECT;
-
-typedef struct tagEMROFFSETCLIPRGN {
-    EMR emr;
-    POINTL ptlOffset;
-} EMROFFSETCLIPRGN, *PEMROFFSETCLIPRGN;
-
-typedef struct tagEMREXTSELECTCLIPRGN {
-    EMR emr;
-    DWORD cbRgnData;
-    DWORD iMode;
-    BYTE RgnData[1];
-} EMREXTSELECTCLIPRGN, *PEMREXTSELECTCLIPRGN;
-
-typedef struct tagEMRFILLRGN {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cbRgnData;
-    DWORD ihBrush;
-    BYTE RgnData[1];
-} EMRFILLRGN, *PEMRFILLRGN;
-
-typedef struct tagEMRFRAMERGN {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cbRgnData;
-    DWORD ihBrush;
-    SIZEL szlStroke;
-    BYTE RgnData[1];
-} EMRFRAMERGN, *PEMRFRAMERGN;
-
-typedef struct tagEMRINVERTRGN {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD cbRgnData;
-    BYTE RgnData[1];
-} EMRINVERTRGN, *PEMRINVERTRGN, EMRPAINTRGN, *PEMRPAINTRGN;
-
-typedef struct tagEMRSAVEDC {
-    EMR emr;
-} EMRSAVEDC, *PEMRSAVEDC, EMRREALIZEPALETTE, *PEMRREALIZEPALETTE, EMRSETMETARGN, *PEMRSETMETARGN, EMRBEGINPATH,
-    *PEMRBEGINPATH, EMRENDPATH, *PEMRENDPATH, EMRCLOSEFIGURE, *PEMRCLOSEFIGURE, EMRFLATTENPATH, *PEMRFLATTENPATH,
-    EMRWIDENPATH, *PEMRWIDENPATH, EMRABORTPATH, *PEMRABORTPATH;
-
-typedef struct tagEMRRESTOREDC {
-    EMR emr;
-    LONG iRelative;
-} EMRRESTOREDC, *PEMRRESTOREDC;
-
-typedef struct tagEMRFILLPATH {
-    EMR emr;
-    RECTL rclBounds;
-} EMRFILLPATH, *PEMRFILLPATH, EMRSTROKEANDFILLPATH, *PEMRSTROKEANDFILLPATH, EMRSTROKEPATH, *PEMRSTROKEPATH;
-
-typedef struct tagEMRGDICOMMENT {
-    EMR emr;
-    DWORD cbData;
-    BYTE Data[1];
-} EMRGDICOMMENT, *PEMRGDICOMMENT;
-
-typedef struct tagEMREOF {
-    EMR emr;
-    DWORD nPalEntries;
-    DWORD offPalEntries;
-    DWORD nSizeLast;
-} EMREOF, *PEMREOF;
-
-typedef struct tagEMREXTESCAPE {
-    EMR emr;
-    INT iEscape;
-    INT cbEscData;
-    BYTE EscData[1];
-} EMREXTESCAPE, *PEMREXTESCAPE;
-
-typedef struct tagEMRGRADIENTFILL {
-    EMR emr;
-    RECTL rclBounds;
-    DWORD nVer;
-    DWORD nTri;
-    ULONG ulMode;
-    TRIVERTEX Ver[1];
-} EMRGRADIENTFILL, *PEMRGRADIENTFILL;
-
-typedef struct tagEMRPIXELFORMAT {
-    EMR emr;
-    PIXELFORMATDESCRIPTOR pfd;
-} EMRPIXELFORMAT, *PEMRPIXELFORMAT;
-
-WINGDIAPI HDC WINAPI CreateMetaFileW(LPCWSTR file);
-WINGDIAPI HDC WINAPI CreateMetaFileA(LPCSTR file);
-WINGDIAPI HMETAFILE WINAPI CloseMetaFile(HDC dc);
-WINGDIAPI BOOL WINAPI DeleteMetaFile(HMETAFILE metafile);
-WINGDIAPI BOOL WINAPI PlayMetaFile(HDC dc, HMETAFILE metafile);
-WINGDIAPI BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE table, LPMETARECORD record, UINT handles);
-WINGDIAPI BOOL WINAPI EnumMetaFile(HDC dc, HMETAFILE metafile, MFENUMPROC proc, LPARAM param);
-WINGDIAPI HMETAFILE WINAPI CopyMetaFileW(HMETAFILE metafile, LPCWSTR file);
-WINGDIAPI HMETAFILE WINAPI CopyMetaFileA(HMETAFILE metafile, LPCSTR file);
-WINGDIAPI HMETAFILE WINAPI GetMetaFileW(LPCWSTR file);
-WINGDIAPI HMETAFILE WINAPI GetMetaFileA(LPCSTR file);
-WINGDIAPI UINT WINAPI GetMetaFileBitsEx(HMETAFILE metafile, UINT size, LPVOID data);
-WINGDIAPI HMETAFILE WINAPI SetMetaFileBitsEx(UINT size, const BYTE *data);
-WINGDIAPI HDC WINAPI CreateEnhMetaFileW(HDC ref, LPCWSTR file, const RECT *frame, LPCWSTR description);
-WINGDIAPI HDC WINAPI CreateEnhMetaFileA(HDC ref, LPCSTR file, const RECT *frame, LPCSTR description);
-WINGDIAPI HENHMETAFILE WINAPI CloseEnhMetaFile(HDC dc);
-WINGDIAPI BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE metafile);
-WINGDIAPI BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE metafile, const RECT *rect);
-WINGDIAPI BOOL WINAPI PlayEnhMetaFileRecord(HDC dc, LPHANDLETABLE table, const ENHMETARECORD *record, UINT handles);
-WINGDIAPI BOOL WINAPI EnumEnhMetaFile(HDC dc, HENHMETAFILE metafile, ENHMFENUMPROC proc, LPVOID param,
-                                      const RECT *rect);
-WINGDIAPI UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE metafile, UINT size, LPBYTE data);
-WINGDIAPI HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT size, const BYTE *data);
-WINGDIAPI UINT WINAPI GetEnhMetaFileHeader(HENHMETAFILE metafile, UINT size, LPENHMETAHEADER header);
-WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionW(HENHMETAFILE metafile, UINT count, LPWSTR description);
-WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionA(HENHMETAFILE metafile, UINT count, LPSTR description);
-WINGDIAPI UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE metafile, UINT count, LPPALETTEENTRY entries);
-WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileW(HENHMETAFILE metafile, LPCWSTR file);
-WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE metafile, LPCSTR file);
-WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileW(LPCWSTR file);
-WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileA(LPCSTR file);
-WINGDIAPI BOOL WINAPI GdiComment(HDC dc, UINT size, const BYTE *data);
-WINGDIAPI UINT WINAPI GetWinMetaFileBits(HENHMETAFILE metafile, UINT size, LPBYTE data, INT map_mode, HDC ref);
-WINGDIAPI HENHMETAFILE WINAPI SetWinMetaFileBits(UINT size, const BYTE *data, HDC ref, const METAFILEPICT *picture);
-
+} EMREXTCREATEFONTINDIRECTW, *PEMREXTCREATEFONTINDIRECTW; typedef struct tagEMRCREATEPALETTE { EMR emr; DWORD ihPal; LOGPALETTE lgpl; } EMRCREATEPALETTE, *PEMRCREATEPALETTE; typedef struct tagEMRSELECTOBJECT { EMR emr; DWORD ihObject;
+} EMRSELECTOBJECT, *PEMRSELECTOBJECT, EMRDELETEOBJECT, *PEMRDELETEOBJECT, EMRSELECTPALETTE, *PEMRSELECTPALETTE; typedef struct tagEMRSETTEXTCOLOR { EMR emr; COLORREF crColor;
+} EMRSETTEXTCOLOR, *PEMRSETTEXTCOLOR, EMRSETBKCOLOR, *PEMRSETBKCOLOR; typedef struct tagEMRSETMAPMODE { EMR emr; DWORD iMode; } EMRSETMAPMODE, *PEMRSETMAPMODE, EMRSETBKMODE, *PEMRSETBKMODE, EMRSETPOLYFILLMODE, *PEMRSETPOLYFILLMODE,
+EMRSETROP2, *PEMRSETROP2, EMRSETSTRETCHBLTMODE, *PEMRSETSTRETCHBLTMODE, EMRSETTEXTALIGN, *PEMRSETTEXTALIGN, EMRSETICMMODE, *PEMRSETICMMODE, EMRSELECTCLIPPATH, *PEMRSELECTCLIPPATH, EMRSETLAYOUT, *PEMRSETLAYOUT;
+typedef struct tagEMRSETMAPPERFLAGS { EMR emr; DWORD dwFlags; } EMRSETMAPPERFLAGS, *PEMRSETMAPPERFLAGS; typedef struct tagEMRSETARCDIRECTION { EMR emr; DWORD iArcDirection; } EMRSETARCDIRECTION, *PEMRSETARCDIRECTION;
+typedef struct tagEMRSETMITERLIMIT { EMR emr; FLOAT eMiterLimit; } EMRSETMITERLIMIT, *PEMRSETMITERLIMIT; typedef struct tagEMRSETVIEWPORTORGEX { EMR emr; POINTL ptlOrigin;
+} EMRSETVIEWPORTORGEX, *PEMRSETVIEWPORTORGEX, EMRSETWINDOWORGEX, *PEMRSETWINDOWORGEX, EMRSETBRUSHORGEX, *PEMRSETBRUSHORGEX; typedef struct tagEMRSETVIEWPORTEXTEX { EMR emr; SIZEL szlExtent;
+} EMRSETVIEWPORTEXTEX, *PEMRSETVIEWPORTEXTEX, EMRSETWINDOWEXTEX, *PEMRSETWINDOWEXTEX; typedef struct tagEMRSCALEVIEWPORTEXTEX { EMR emr; LONG xNum; LONG xDenom; LONG yNum; LONG yDenom;
+} EMRSCALEVIEWPORTEXTEX, *PEMRSCALEVIEWPORTEXTEX, EMRSCALEWINDOWEXTEX, *PEMRSCALEWINDOWEXTEX; typedef struct tagEMRSETWORLDTRANSFORM { EMR emr; XFORM xform; } EMRSETWORLDTRANSFORM, *PEMRSETWORLDTRANSFORM;
+typedef struct tagEMRMODIFYWORLDTRANSFORM { EMR emr; XFORM xform; DWORD iMode; } EMRMODIFYWORLDTRANSFORM, *PEMRMODIFYWORLDTRANSFORM; typedef struct tagEMRLINETO { EMR emr; POINTL ptl; } EMRLINETO, *PEMRLINETO, EMRMOVETOEX, *PEMRMOVETOEX;
+typedef struct tagEMRELLIPSE { EMR emr; RECTL rclBox; } EMRELLIPSE, *PEMRELLIPSE, EMRRECTANGLE, *PEMRRECTANGLE; typedef struct tagEMRROUNDRECT { EMR emr; RECTL rclBox; SIZEL szlCorner; } EMRROUNDRECT, *PEMRROUNDRECT;
+typedef struct tagEMRARC { EMR emr; RECTL rclBox; POINTL ptlStart; POINTL ptlEnd; } EMRARC, *PEMRARC, EMRARCTO, *PEMRARCTO, EMRCHORD, *PEMRCHORD, EMRPIE, *PEMRPIE; typedef struct tagEMRANGLEARC { EMR emr; POINTL ptlCenter; DWORD nRadius;
+FLOAT eStartAngle; FLOAT eSweepAngle; } EMRANGLEARC, *PEMRANGLEARC; typedef struct tagEMRSETPIXELV { EMR emr; POINTL ptlPixel; COLORREF crColor; } EMRSETPIXELV, *PEMRSETPIXELV; typedef struct tagEMREXCLUDECLIPRECT { EMR emr; RECTL rclClip;
+} EMREXCLUDECLIPRECT, *PEMREXCLUDECLIPRECT, EMRINTERSECTCLIPRECT, *PEMRINTERSECTCLIPRECT; typedef struct tagEMROFFSETCLIPRGN { EMR emr; POINTL ptlOffset; } EMROFFSETCLIPRGN, *PEMROFFSETCLIPRGN; typedef struct tagEMREXTSELECTCLIPRGN {
+EMR emr; DWORD cbRgnData; DWORD iMode; BYTE RgnData[1]; } EMREXTSELECTCLIPRGN, *PEMREXTSELECTCLIPRGN; typedef struct tagEMRFILLRGN { EMR emr; RECTL rclBounds; DWORD cbRgnData; DWORD ihBrush; BYTE RgnData[1]; } EMRFILLRGN, *PEMRFILLRGN;
+typedef struct tagEMRFRAMERGN { EMR emr; RECTL rclBounds; DWORD cbRgnData; DWORD ihBrush; SIZEL szlStroke; BYTE RgnData[1]; } EMRFRAMERGN, *PEMRFRAMERGN; typedef struct tagEMRINVERTRGN { EMR emr; RECTL rclBounds; DWORD cbRgnData;
+BYTE RgnData[1]; } EMRINVERTRGN, *PEMRINVERTRGN, EMRPAINTRGN, *PEMRPAINTRGN; typedef struct tagEMRSAVEDC { EMR emr; } EMRSAVEDC, *PEMRSAVEDC, EMRREALIZEPALETTE, *PEMRREALIZEPALETTE, EMRSETMETARGN, *PEMRSETMETARGN, EMRBEGINPATH,
+*PEMRBEGINPATH, EMRENDPATH, *PEMRENDPATH, EMRCLOSEFIGURE, *PEMRCLOSEFIGURE, EMRFLATTENPATH, *PEMRFLATTENPATH, EMRWIDENPATH, *PEMRWIDENPATH, EMRABORTPATH, *PEMRABORTPATH; typedef struct tagEMRRESTOREDC { EMR emr; LONG iRelative;
+} EMRRESTOREDC, *PEMRRESTOREDC; typedef struct tagEMRFILLPATH { EMR emr; RECTL rclBounds; } EMRFILLPATH, *PEMRFILLPATH, EMRSTROKEANDFILLPATH, *PEMRSTROKEANDFILLPATH, EMRSTROKEPATH, *PEMRSTROKEPATH; typedef struct tagEMRGDICOMMENT { EMR emr;
+DWORD cbData; BYTE Data[1]; } EMRGDICOMMENT, *PEMRGDICOMMENT; typedef struct tagEMREOF { EMR emr; DWORD nPalEntries; DWORD offPalEntries; DWORD nSizeLast; } EMREOF, *PEMREOF; typedef struct tagEMREXTESCAPE { EMR emr; INT iEscape;
+INT cbEscData; BYTE EscData[1]; } EMREXTESCAPE, *PEMREXTESCAPE; typedef struct tagEMRGRADIENTFILL { EMR emr; RECTL rclBounds; DWORD nVer; DWORD nTri; ULONG ulMode; TRIVERTEX Ver[1]; } EMRGRADIENTFILL, *PEMRGRADIENTFILL;
+typedef struct tagEMRPIXELFORMAT { EMR emr; PIXELFORMATDESCRIPTOR pfd; } EMRPIXELFORMAT, *PEMRPIXELFORMAT; WINGDIAPI HDC WINAPI CreateMetaFileW(LPCWSTR file); WINGDIAPI HDC WINAPI CreateMetaFileA(LPCSTR file);
+WINGDIAPI HMETAFILE WINAPI CloseMetaFile(HDC dc); WINGDIAPI BOOL WINAPI DeleteMetaFile(HMETAFILE metafile); WINGDIAPI BOOL WINAPI PlayMetaFile(HDC dc, HMETAFILE metafile);
+WINGDIAPI BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE table, LPMETARECORD record, UINT handles); WINGDIAPI BOOL WINAPI EnumMetaFile(HDC dc, HMETAFILE metafile, MFENUMPROC proc, LPARAM param);
+WINGDIAPI HMETAFILE WINAPI CopyMetaFileW(HMETAFILE metafile, LPCWSTR file); WINGDIAPI HMETAFILE WINAPI CopyMetaFileA(HMETAFILE metafile, LPCSTR file); WINGDIAPI HMETAFILE WINAPI GetMetaFileW(LPCWSTR file);
+WINGDIAPI HMETAFILE WINAPI GetMetaFileA(LPCSTR file); WINGDIAPI UINT WINAPI GetMetaFileBitsEx(HMETAFILE metafile, UINT size, LPVOID data); WINGDIAPI HMETAFILE WINAPI SetMetaFileBitsEx(UINT size, const BYTE *data);
+WINGDIAPI HDC WINAPI CreateEnhMetaFileW(HDC ref, LPCWSTR file, const RECT *frame, LPCWSTR description); WINGDIAPI HDC WINAPI CreateEnhMetaFileA(HDC ref, LPCSTR file, const RECT *frame, LPCSTR description);
+WINGDIAPI HENHMETAFILE WINAPI CloseEnhMetaFile(HDC dc); WINGDIAPI BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE metafile); WINGDIAPI BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE metafile, const RECT *rect);
+WINGDIAPI BOOL WINAPI PlayEnhMetaFileRecord(HDC dc, LPHANDLETABLE table, const ENHMETARECORD *record, UINT handles); WINGDIAPI BOOL WINAPI EnumEnhMetaFile(HDC dc, HENHMETAFILE metafile, ENHMFENUMPROC proc, LPVOID param, const RECT *rect);
+WINGDIAPI UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE metafile, UINT size, LPBYTE data); WINGDIAPI HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT size, const BYTE *data);
+WINGDIAPI UINT WINAPI GetEnhMetaFileHeader(HENHMETAFILE metafile, UINT size, LPENHMETAHEADER header); WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionW(HENHMETAFILE metafile, UINT count, LPWSTR description);
+WINGDIAPI UINT WINAPI GetEnhMetaFileDescriptionA(HENHMETAFILE metafile, UINT count, LPSTR description); WINGDIAPI UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE metafile, UINT count, LPPALETTEENTRY entries);
+WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileW(HENHMETAFILE metafile, LPCWSTR file); WINGDIAPI HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE metafile, LPCSTR file); WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileW(LPCWSTR file);
+WINGDIAPI HENHMETAFILE WINAPI GetEnhMetaFileA(LPCSTR file); WINGDIAPI BOOL WINAPI GdiComment(HDC dc, UINT size, const BYTE *data);
+WINGDIAPI UINT WINAPI GetWinMetaFileBits(HENHMETAFILE metafile, UINT size, LPBYTE data, INT map_mode, HDC ref); WINGDIAPI HENHMETAFILE WINAPI SetWinMetaFileBits(UINT size, const BYTE *data, HDC ref, const METAFILEPICT *picture);
 /* ------------------------------------------------------------------ more drawing and state */
-
-WINGDIAPI BOOL WINAPI SetWindowExtEx(HDC dc, int x, int y, LPSIZE old);
-WINGDIAPI BOOL WINAPI PolyPolygon(HDC dc, const POINT *points, const INT *counts, int polygons);
-WINGDIAPI BOOL WINAPI PolyPolyline(HDC dc, const POINT *points, const DWORD *counts, DWORD lines);
-WINGDIAPI BOOL WINAPI ExtTextOutA(HDC dc, int x, int y, UINT options, const RECT *rect, LPCSTR text, UINT count,
-                                  const INT *dx);
-WINGDIAPI BOOL WINAPI InvertRgn(HDC dc, HRGN region);
-WINGDIAPI BOOL WINAPI SetBrushOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI SetPixelV(HDC dc, int x, int y, COLORREF color);
-WINGDIAPI HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF color);
-WINGDIAPI int WINAPI SetArcDirection(HDC dc, int direction);
-WINGDIAPI int WINAPI GetGraphicsMode(HDC dc);
-WINGDIAPI int WINAPI SetTextCharacterExtra(HDC dc, int extra);
-WINGDIAPI BOOL WINAPI OffsetWindowOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI OffsetViewportOrgEx(HDC dc, int x, int y, LPPOINT old);
-WINGDIAPI BOOL WINAPI TextOutA(HDC dc, int x, int y, LPCSTR text, int count);
-WINGDIAPI HFONT WINAPI CreateFontIndirectA(const LOGFONTA *font);
-WINGDIAPI BOOL WINAPI SetViewportExtEx(HDC dc, int x, int y, LPSIZE old);
-WINGDIAPI HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *brush, DWORD count, const DWORD *styles);
-WINGDIAPI BOOL WINAPI WidenPath(HDC dc);
-WINGDIAPI BOOL WINAPI SetMiterLimit(HDC dc, FLOAT limit, PFLOAT old);
-WINGDIAPI BOOL WINAPI GetMiterLimit(HDC dc, PFLOAT limit);
-WINGDIAPI BOOL WINAPI CancelDC(HDC dc);
-WINGDIAPI BOOL WINAPI GetICMProfileW(HDC dc, LPDWORD size, LPWSTR file);
-WINGDIAPI BOOL WINAPI GetICMProfileA(HDC dc, LPDWORD size, LPSTR file);
-WINGDIAPI int WINAPI SetMetaRgn(HDC dc);
-WINGDIAPI int WINAPI GetMetaRgn(HDC dc, HRGN region);
-WINGDIAPI int WINAPI GetRandomRgn(HDC dc, HRGN region, INT which);
-WINGDIAPI UINT WINAPI SetBoundsRect(HDC dc, const RECT *rect, UINT flags);
-WINGDIAPI BOOL WINAPI Arc(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
-WINGDIAPI BOOL WINAPI Chord(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
-WINGDIAPI BOOL WINAPI Pie(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
+WINGDIAPI BOOL WINAPI SetWindowExtEx(HDC dc, int x, int y, LPSIZE old); WINGDIAPI BOOL WINAPI PolyPolygon(HDC dc, const POINT *points, const INT *counts, int polygons);
+WINGDIAPI BOOL WINAPI PolyPolyline(HDC dc, const POINT *points, const DWORD *counts, DWORD lines); WINGDIAPI BOOL WINAPI ExtTextOutA(HDC dc, int x, int y, UINT options, const RECT *rect, LPCSTR text, UINT count, const INT *dx);
+WINGDIAPI BOOL WINAPI InvertRgn(HDC dc, HRGN region); WINGDIAPI BOOL WINAPI SetBrushOrgEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI SetPixelV(HDC dc, int x, int y, COLORREF color);
+WINGDIAPI HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF color); WINGDIAPI int WINAPI SetArcDirection(HDC dc, int direction); WINGDIAPI int WINAPI GetGraphicsMode(HDC dc); WINGDIAPI int WINAPI SetTextCharacterExtra(HDC dc, int extra);
+WINGDIAPI BOOL WINAPI OffsetWindowOrgEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI OffsetViewportOrgEx(HDC dc, int x, int y, LPPOINT old); WINGDIAPI BOOL WINAPI TextOutA(HDC dc, int x, int y, LPCSTR text, int count);
+WINGDIAPI HFONT WINAPI CreateFontIndirectA(const LOGFONTA *font); WINGDIAPI BOOL WINAPI SetViewportExtEx(HDC dc, int x, int y, LPSIZE old);
+WINGDIAPI HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *brush, DWORD count, const DWORD *styles); WINGDIAPI BOOL WINAPI WidenPath(HDC dc); WINGDIAPI BOOL WINAPI SetMiterLimit(HDC dc, FLOAT limit, PFLOAT old);
+WINGDIAPI BOOL WINAPI GetMiterLimit(HDC dc, PFLOAT limit); WINGDIAPI BOOL WINAPI CancelDC(HDC dc); WINGDIAPI BOOL WINAPI GetICMProfileW(HDC dc, LPDWORD size, LPWSTR file);
+WINGDIAPI BOOL WINAPI GetICMProfileA(HDC dc, LPDWORD size, LPSTR file); WINGDIAPI int WINAPI SetMetaRgn(HDC dc); WINGDIAPI int WINAPI GetMetaRgn(HDC dc, HRGN region); WINGDIAPI int WINAPI GetRandomRgn(HDC dc, HRGN region, INT which);
+WINGDIAPI UINT WINAPI SetBoundsRect(HDC dc, const RECT *rect, UINT flags); WINGDIAPI BOOL WINAPI Arc(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
+WINGDIAPI BOOL WINAPI Chord(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2); WINGDIAPI BOOL WINAPI Pie(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
 WINGDIAPI BOOL WINAPI AngleArc(HDC dc, int x, int y, DWORD radius, FLOAT start, FLOAT sweep);
-
 /* ------------------------------------------------------------------ mapping, clipping and miscellany */
-
-typedef struct tagCOLORADJUSTMENT {
-    WORD caSize;
-    WORD caFlags;
-    WORD caIlluminantIndex;
-    WORD caRedGamma;
-    WORD caGreenGamma;
-    WORD caBlueGamma;
-    WORD caReferenceBlack;
-    WORD caReferenceWhite;
-    SHORT caContrast;
-    SHORT caBrightness;
-    SHORT caColorfulness;
-    SHORT caRedGreenTint;
-} COLORADJUSTMENT, *PCOLORADJUSTMENT, *LPCOLORADJUSTMENT;
-
+typedef struct tagCOLORADJUSTMENT { WORD caSize; WORD caFlags; WORD caIlluminantIndex; WORD caRedGamma; WORD caGreenGamma; WORD caBlueGamma; WORD caReferenceBlack; WORD caReferenceWhite; SHORT caContrast; SHORT caBrightness;
+SHORT caColorfulness; SHORT caRedGreenTint; } COLORADJUSTMENT, *PCOLORADJUSTMENT, *LPCOLORADJUSTMENT;
 #define DCB_RESET 0x0001
 #define DCB_ACCUMULATE 0x0002
 #define DCB_DIRTY DCB_ACCUMULATE
 #define DCB_SET (DCB_RESET | DCB_ACCUMULATE)
 #define DCB_ENABLE 0x0004
 #define DCB_DISABLE 0x0008
-
 #define FLOODFILLBORDER 0
 #define FLOODFILLSURFACE 1
-
 #define ASPECT_FILTERING 0x0001
-
-WINGDIAPI BOOL WINAPI GetWindowExtEx(HDC dc, LPSIZE size);
-WINGDIAPI BOOL WINAPI GetViewportExtEx(HDC dc, LPSIZE size);
-WINGDIAPI BOOL WINAPI ScaleViewportExtEx(HDC dc, int x_num, int x_denom, int y_num, int y_denom, LPSIZE old);
-WINGDIAPI BOOL WINAPI ScaleWindowExtEx(HDC dc, int x_num, int x_denom, int y_num, int y_denom, LPSIZE old);
-WINGDIAPI HRGN WINAPI CreateEllipticRgn(int left, int top, int right, int bottom);
-WINGDIAPI BOOL WINAPI RectVisible(HDC dc, const RECT *rect);
-WINGDIAPI BOOL WINAPI PtVisible(HDC dc, int x, int y);
-WINGDIAPI int WINAPI OffsetClipRgn(HDC dc, int x, int y);
-WINGDIAPI HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap);
-WINGDIAPI HBRUSH WINAPI CreateDIBPatternBrushPt(const void *packed, UINT usage);
-WINGDIAPI BOOL WINAPI GetBitmapDimensionEx(HBITMAP bitmap, LPSIZE size);
-WINGDIAPI BOOL WINAPI SetBitmapDimensionEx(HBITMAP bitmap, int width, int height, LPSIZE old);
-WINGDIAPI BOOL WINAPI SetTextJustification(HDC dc, int extra, int breaks);
-WINGDIAPI DWORD WINAPI SetMapperFlags(HDC dc, DWORD flags);
-WINGDIAPI BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *adjustment);
-WINGDIAPI BOOL WINAPI GetColorAdjustment(HDC dc, LPCOLORADJUSTMENT adjustment);
-
-typedef struct tagRGBTRIPLE {
-    BYTE rgbtBlue;
-    BYTE rgbtGreen;
-    BYTE rgbtRed;
-} RGBTRIPLE, *PRGBTRIPLE, *LPRGBTRIPLE;
-
-typedef struct tagBITMAPCOREHEADER {
-    DWORD bcSize;
-    WORD bcWidth;
-    WORD bcHeight;
-    WORD bcPlanes;
-    WORD bcBitCount;
-} BITMAPCOREHEADER, *LPBITMAPCOREHEADER, *PBITMAPCOREHEADER;
-
-typedef struct tagCIEXYZ {
-    LONG ciexyzX;
-    LONG ciexyzY;
-    LONG ciexyzZ;
-} CIEXYZ;
-
-typedef struct tagICEXYZTRIPLE {
-    CIEXYZ ciexyzRed;
-    CIEXYZ ciexyzGreen;
-    CIEXYZ ciexyzBlue;
-} CIEXYZTRIPLE;
-
-typedef struct tagLOGCOLORSPACEW {
-    DWORD lcsSignature;
-    DWORD lcsVersion;
-    DWORD lcsSize;
-    LONG lcsCSType;
-    LONG lcsIntent;
-    CIEXYZTRIPLE lcsEndpoints;
-    DWORD lcsGammaRed;
-    DWORD lcsGammaGreen;
-    DWORD lcsGammaBlue;
-    WCHAR lcsFilename[MAX_PATH];
-} LOGCOLORSPACEW, *LPLOGCOLORSPACEW;
-
-typedef int(CALLBACK *GOBJENUMPROC)(LPVOID object, LPARAM param);
-
-WINGDIAPI int WINAPI EnumObjects(HDC dc, int type, GOBJENUMPROC callback, LPARAM param);
-WINGDIAPI HCOLORSPACE WINAPI CreateColorSpaceW(LPLOGCOLORSPACEW color_space);
-WINGDIAPI BOOL WINAPI DeleteColorSpace(HCOLORSPACE color_space);
-WINGDIAPI HCOLORSPACE WINAPI SetColorSpace(HDC dc, HCOLORSPACE color_space);
-WINGDIAPI BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE color_space, LPLOGCOLORSPACEW buffer, DWORD size);
-WINGDIAPI BOOL WINAPI CheckColorsInGamut(HDC dc, LPRGBTRIPLE colors, LPVOID result, DWORD count);
-WINGDIAPI BOOL WINAPI ColorMatchToTarget(HDC dc, HDC target, DWORD action);
-WINGDIAPI BOOL WINAPI ColorCorrectPalette(HDC dc, HPALETTE palette, DWORD first, DWORD count);
-WINGDIAPI BOOL WINAPI SetICMProfileW(HDC dc, LPWSTR file);
-WINGDIAPI UINT WINAPI GetBoundsRect(HDC dc, LPRECT rect, UINT flags);
-WINGDIAPI BOOL WINAPI ArcTo(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
-WINGDIAPI BOOL WINAPI PolyDraw(HDC dc, const POINT *points, const BYTE *types, int count);
-WINGDIAPI BOOL WINAPI ExtFloodFill(HDC dc, int x, int y, COLORREF color, UINT type);
-
+WINGDIAPI BOOL WINAPI GetWindowExtEx(HDC dc, LPSIZE size); WINGDIAPI BOOL WINAPI GetViewportExtEx(HDC dc, LPSIZE size); WINGDIAPI BOOL WINAPI ScaleViewportExtEx(HDC dc, int x_num, int x_denom, int y_num, int y_denom, LPSIZE old);
+WINGDIAPI BOOL WINAPI ScaleWindowExtEx(HDC dc, int x_num, int x_denom, int y_num, int y_denom, LPSIZE old); WINGDIAPI HRGN WINAPI CreateEllipticRgn(int left, int top, int right, int bottom);
+WINGDIAPI BOOL WINAPI RectVisible(HDC dc, const RECT *rect); WINGDIAPI BOOL WINAPI PtVisible(HDC dc, int x, int y); WINGDIAPI int WINAPI OffsetClipRgn(HDC dc, int x, int y); WINGDIAPI HBRUSH WINAPI CreatePatternBrush(HBITMAP bitmap);
+WINGDIAPI HBRUSH WINAPI CreateDIBPatternBrushPt(const void *packed, UINT usage); WINGDIAPI BOOL WINAPI GetBitmapDimensionEx(HBITMAP bitmap, LPSIZE size);
+WINGDIAPI BOOL WINAPI SetBitmapDimensionEx(HBITMAP bitmap, int width, int height, LPSIZE old); WINGDIAPI BOOL WINAPI SetTextJustification(HDC dc, int extra, int breaks); WINGDIAPI DWORD WINAPI SetMapperFlags(HDC dc, DWORD flags);
+WINGDIAPI BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *adjustment); WINGDIAPI BOOL WINAPI GetColorAdjustment(HDC dc, LPCOLORADJUSTMENT adjustment); typedef struct tagRGBTRIPLE { BYTE rgbtBlue; BYTE rgbtGreen; BYTE rgbtRed;
+} RGBTRIPLE, *PRGBTRIPLE, *LPRGBTRIPLE; typedef struct tagBITMAPCOREHEADER { DWORD bcSize; WORD bcWidth; WORD bcHeight; WORD bcPlanes; WORD bcBitCount; } BITMAPCOREHEADER, *LPBITMAPCOREHEADER, *PBITMAPCOREHEADER; typedef struct tagCIEXYZ {
+LONG ciexyzX; LONG ciexyzY; LONG ciexyzZ; } CIEXYZ; typedef struct tagICEXYZTRIPLE { CIEXYZ ciexyzRed; CIEXYZ ciexyzGreen; CIEXYZ ciexyzBlue; } CIEXYZTRIPLE; typedef struct tagLOGCOLORSPACEW { DWORD lcsSignature; DWORD lcsVersion;
+DWORD lcsSize; LONG lcsCSType; LONG lcsIntent; CIEXYZTRIPLE lcsEndpoints; DWORD lcsGammaRed; DWORD lcsGammaGreen; DWORD lcsGammaBlue; WCHAR lcsFilename[MAX_PATH]; } LOGCOLORSPACEW, *LPLOGCOLORSPACEW;
+typedef int(CALLBACK *GOBJENUMPROC)(LPVOID object, LPARAM param); WINGDIAPI int WINAPI EnumObjects(HDC dc, int type, GOBJENUMPROC callback, LPARAM param); WINGDIAPI HCOLORSPACE WINAPI CreateColorSpaceW(LPLOGCOLORSPACEW color_space);
+WINGDIAPI BOOL WINAPI DeleteColorSpace(HCOLORSPACE color_space); WINGDIAPI HCOLORSPACE WINAPI SetColorSpace(HDC dc, HCOLORSPACE color_space);
+WINGDIAPI BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE color_space, LPLOGCOLORSPACEW buffer, DWORD size); WINGDIAPI BOOL WINAPI CheckColorsInGamut(HDC dc, LPRGBTRIPLE colors, LPVOID result, DWORD count);
+WINGDIAPI BOOL WINAPI ColorMatchToTarget(HDC dc, HDC target, DWORD action); WINGDIAPI BOOL WINAPI ColorCorrectPalette(HDC dc, HPALETTE palette, DWORD first, DWORD count); WINGDIAPI BOOL WINAPI SetICMProfileW(HDC dc, LPWSTR file);
+WINGDIAPI UINT WINAPI GetBoundsRect(HDC dc, LPRECT rect, UINT flags); WINGDIAPI BOOL WINAPI ArcTo(HDC dc, int left, int top, int right, int bottom, int x1, int y1, int x2, int y2);
+WINGDIAPI BOOL WINAPI PolyDraw(HDC dc, const POINT *points, const BYTE *types, int count); WINGDIAPI BOOL WINAPI ExtFloodFill(HDC dc, int x, int y, COLORREF color, UINT type);
 #endif

@@ -5,7 +5,6 @@
  */
 #ifndef MIME_WIN32_D3D8_H
 #define MIME_WIN32_D3D8_H
-
 #ifdef MIME_WIN32_D3D9TYPES_H
 #define MIME_D3D8_NAME(n) n##8
 #define MIME_D3D8_RENAMED 1
@@ -13,11 +12,9 @@
 #define MIME_D3D8_TYPES 1
 #define MIME_D3D8_NAME(n) n
 #endif
-
 #include <mime/win32/objbase.h>
 #include <mime/win32/d3d9types.h>
 #include <mime/win32/d3d9caps.h>
-
 #ifndef MIME_D3D8_RENAMED
 #define D3D_SDK_VERSION 220
 #define D3DSWAPEFFECT_DISCARD 1
@@ -61,7 +58,6 @@ typedef DWORD D3DSWAPEFFECT;
 #define D3DERR_INVALIDCALL MAKE_D3DHRESULT(2156)
 #define D3DERR_DRIVERINVALIDCALL MAKE_D3DHRESULT(2157)
 #endif
-
 /* the swap effect, states and caps that direct3d 9 renamed or dropped. */
 #define D3DSWAPEFFECT_COPY_VSYNC 4
 #define D3DCAPS2_NO2DDURING3DSCENE 0x00000002
@@ -101,14 +97,8 @@ typedef DWORD D3DSWAPEFFECT;
 #define D3DSPD_IUNKNOWN 0x00000001
 #endif
 #define D3DPRESENT_INTERVAL_DEFAULT_8 0
-
-typedef D3DVIEWPORT9 D3DVIEWPORT8;
-typedef D3DMATERIAL9 D3DMATERIAL8;
-typedef D3DLIGHT9 D3DLIGHT8;
-typedef D3DCLIPSTATUS9 D3DCLIPSTATUS8;
-
+typedef D3DVIEWPORT9 D3DVIEWPORT8; typedef D3DMATERIAL9 D3DMATERIAL8; typedef D3DLIGHT9 D3DLIGHT8; typedef D3DCLIPSTATUS9 D3DCLIPSTATUS8;
 /* ------------------------------------------------------------------ vertex declarations */
-
 #define D3DVSD_TOKENTYPESHIFT 29
 #define D3DVSD_TOKENTYPEMASK (7u << D3DVSD_TOKENTYPESHIFT)
 #define D3DVSD_TOKEN_NOP 0
@@ -168,91 +158,28 @@ typedef D3DCLIPSTATUS9 D3DCLIPSTATUS8;
 #define D3DVSDE_TEXCOORD7 14
 #define D3DVSDE_POSITION2 15
 #define D3DVSDE_NORMAL2 16
-
 /* ------------------------------------------------------------------ types of its own */
-
-typedef struct MIME_D3D8_NAME(_D3DPRESENT_PARAMETERS_) {
-    UINT BackBufferWidth, BackBufferHeight;
-    D3DFORMAT BackBufferFormat;
-    UINT BackBufferCount;
-    D3DMULTISAMPLE_TYPE MultiSampleType;
-    DWORD SwapEffect;
-    HWND hDeviceWindow;
-    BOOL Windowed;
-    BOOL EnableAutoDepthStencil;
-    D3DFORMAT AutoDepthStencilFormat;
-    DWORD Flags;
-    UINT FullScreen_RefreshRateInHz;
-    UINT FullScreen_PresentationInterval;
-} MIME_D3D8_NAME(D3DPRESENT_PARAMETERS);
-
-typedef struct MIME_D3D8_NAME(_D3DSURFACE_DESC) {
-    D3DFORMAT Format;
-    D3DRESOURCETYPE Type;
-    DWORD Usage;
-    D3DPOOL Pool;
-    UINT Size;
-    D3DMULTISAMPLE_TYPE MultiSampleType;
-    UINT Width, Height;
-} MIME_D3D8_NAME(D3DSURFACE_DESC);
-
-typedef struct MIME_D3D8_NAME(_D3DVOLUME_DESC) {
-    D3DFORMAT Format;
-    D3DRESOURCETYPE Type;
-    DWORD Usage;
-    D3DPOOL Pool;
-    UINT Size;
-    UINT Width, Height, Depth;
-} MIME_D3D8_NAME(D3DVOLUME_DESC);
-
+typedef struct MIME_D3D8_NAME(_D3DPRESENT_PARAMETERS_) { UINT BackBufferWidth, BackBufferHeight; D3DFORMAT BackBufferFormat; UINT BackBufferCount; D3DMULTISAMPLE_TYPE MultiSampleType; DWORD SwapEffect; HWND hDeviceWindow; BOOL Windowed;
+BOOL EnableAutoDepthStencil; D3DFORMAT AutoDepthStencilFormat; DWORD Flags; UINT FullScreen_RefreshRateInHz; UINT FullScreen_PresentationInterval; } MIME_D3D8_NAME(D3DPRESENT_PARAMETERS); typedef struct MIME_D3D8_NAME(_D3DSURFACE_DESC) {
+D3DFORMAT Format; D3DRESOURCETYPE Type; DWORD Usage; D3DPOOL Pool; UINT Size; D3DMULTISAMPLE_TYPE MultiSampleType; UINT Width, Height; } MIME_D3D8_NAME(D3DSURFACE_DESC); typedef struct MIME_D3D8_NAME(_D3DVOLUME_DESC) { D3DFORMAT Format;
+D3DRESOURCETYPE Type; DWORD Usage; D3DPOOL Pool; UINT Size; UINT Width, Height, Depth; } MIME_D3D8_NAME(D3DVOLUME_DESC);
 #define D3D8_PRESENT MIME_D3D8_NAME(D3DPRESENT_PARAMETERS)
 #define D3D8_SURFACE_DESC MIME_D3D8_NAME(D3DSURFACE_DESC)
 #define D3D8_VOLUME_DESC MIME_D3D8_NAME(D3DVOLUME_DESC)
-
 /* windows packs the direct3d 8 types to 4 bytes, which matters for DriverVersion. */
 #pragma pack(push, 4)
-typedef struct _D3DADAPTER_IDENTIFIER8 {
-    char Driver[512];
-    char Description[512];
-    LARGE_INTEGER DriverVersion;
-    DWORD VendorId, DeviceId, SubSysId, Revision;
-    GUID DeviceIdentifier;
-    DWORD WHQLLevel;
-} D3DADAPTER_IDENTIFIER8;
+typedef struct _D3DADAPTER_IDENTIFIER8 { char Driver[512]; char Description[512]; LARGE_INTEGER DriverVersion; DWORD VendorId, DeviceId, SubSysId, Revision; GUID DeviceIdentifier; DWORD WHQLLevel; } D3DADAPTER_IDENTIFIER8;
 #pragma pack(pop)
-
 /* the first 212 bytes of D3DCAPS9, whose last field direct3d 9 renamed. */
-typedef struct _D3DCAPS8 {
-    D3DDEVTYPE DeviceType;
-    UINT AdapterOrdinal;
-    DWORD Caps, Caps2, Caps3, PresentationIntervals, CursorCaps, DevCaps, PrimitiveMiscCaps, RasterCaps, ZCmpCaps;
-    DWORD SrcBlendCaps, DestBlendCaps, AlphaCmpCaps, ShadeCaps, TextureCaps, TextureFilterCaps;
-    DWORD CubeTextureFilterCaps, VolumeTextureFilterCaps, TextureAddressCaps, VolumeTextureAddressCaps, LineCaps;
-    DWORD MaxTextureWidth, MaxTextureHeight, MaxVolumeExtent, MaxTextureRepeat, MaxTextureAspectRatio, MaxAnisotropy;
-    float MaxVertexW, GuardBandLeft, GuardBandTop, GuardBandRight, GuardBandBottom, ExtentsAdjust;
-    DWORD StencilCaps, FVFCaps, TextureOpCaps, MaxTextureBlendStages, MaxSimultaneousTextures, VertexProcessingCaps;
-    DWORD MaxActiveLights, MaxUserClipPlanes, MaxVertexBlendMatrices, MaxVertexBlendMatrixIndex;
-    float MaxPointSize;
-    DWORD MaxPrimitiveCount, MaxVertexIndex, MaxStreams, MaxStreamStride, VertexShaderVersion, MaxVertexShaderConst;
-    DWORD PixelShaderVersion;
-    float MaxPixelShaderValue;
-} D3DCAPS8;
-
+typedef struct _D3DCAPS8 { D3DDEVTYPE DeviceType; UINT AdapterOrdinal; DWORD Caps, Caps2, Caps3, PresentationIntervals, CursorCaps, DevCaps, PrimitiveMiscCaps, RasterCaps, ZCmpCaps;
+DWORD SrcBlendCaps, DestBlendCaps, AlphaCmpCaps, ShadeCaps, TextureCaps, TextureFilterCaps; DWORD CubeTextureFilterCaps, VolumeTextureFilterCaps, TextureAddressCaps, VolumeTextureAddressCaps, LineCaps;
+DWORD MaxTextureWidth, MaxTextureHeight, MaxVolumeExtent, MaxTextureRepeat, MaxTextureAspectRatio, MaxAnisotropy; float MaxVertexW, GuardBandLeft, GuardBandTop, GuardBandRight, GuardBandBottom, ExtentsAdjust;
+DWORD StencilCaps, FVFCaps, TextureOpCaps, MaxTextureBlendStages, MaxSimultaneousTextures, VertexProcessingCaps; DWORD MaxActiveLights, MaxUserClipPlanes, MaxVertexBlendMatrices, MaxVertexBlendMatrixIndex; float MaxPointSize;
+DWORD MaxPrimitiveCount, MaxVertexIndex, MaxStreams, MaxStreamStride, VertexShaderVersion, MaxVertexShaderConst; DWORD PixelShaderVersion; float MaxPixelShaderValue; } D3DCAPS8;
 /* ------------------------------------------------------------------ interfaces */
-
-typedef struct IDirect3D8 IDirect3D8;
-typedef struct IDirect3DDevice8 IDirect3DDevice8;
-typedef struct IDirect3DSwapChain8 IDirect3DSwapChain8;
-typedef struct IDirect3DResource8 IDirect3DResource8;
-typedef struct IDirect3DBaseTexture8 IDirect3DBaseTexture8;
-typedef struct IDirect3DTexture8 IDirect3DTexture8;
-typedef struct IDirect3DVolumeTexture8 IDirect3DVolumeTexture8;
-typedef struct IDirect3DCubeTexture8 IDirect3DCubeTexture8;
-typedef struct IDirect3DVertexBuffer8 IDirect3DVertexBuffer8;
-typedef struct IDirect3DIndexBuffer8 IDirect3DIndexBuffer8;
-typedef struct IDirect3DSurface8 IDirect3DSurface8;
-typedef struct IDirect3DVolume8 IDirect3DVolume8;
-
+typedef struct IDirect3D8 IDirect3D8; typedef struct IDirect3DDevice8 IDirect3DDevice8; typedef struct IDirect3DSwapChain8 IDirect3DSwapChain8; typedef struct IDirect3DResource8 IDirect3DResource8;
+typedef struct IDirect3DBaseTexture8 IDirect3DBaseTexture8; typedef struct IDirect3DTexture8 IDirect3DTexture8; typedef struct IDirect3DVolumeTexture8 IDirect3DVolumeTexture8; typedef struct IDirect3DCubeTexture8 IDirect3DCubeTexture8;
+typedef struct IDirect3DVertexBuffer8 IDirect3DVertexBuffer8; typedef struct IDirect3DIndexBuffer8 IDirect3DIndexBuffer8; typedef struct IDirect3DSurface8 IDirect3DSurface8; typedef struct IDirect3DVolume8 IDirect3DVolume8;
 #define IDirect3D8_METHODS(T)                                                                                          \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *RegisterSoftwareDevice)(T * This, void *initialize);                                    \
@@ -275,7 +202,6 @@ typedef struct IDirect3DVolume8 IDirect3DVolume8;
     HMONITOR(STDMETHODCALLTYPE *GetAdapterMonitor)(T * This, UINT adapter);                                            \
     HRESULT(STDMETHODCALLTYPE *CreateDevice)(T * This, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD flags,         \
                                              D3D8_PRESENT *parameters, IDirect3DDevice8 **device);
-
 #define IDirect3DDevice8_METHODS(T)                                                                                    \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *TestCooperativeLevel)(T * This);                                                        \
@@ -398,34 +324,29 @@ typedef struct IDirect3DVolume8 IDirect3DVolume8;
     HRESULT(STDMETHODCALLTYPE *DrawTriPatch)(T * This, UINT handle, const float *segments,                             \
                                              const D3DTRIPATCH_INFO *info);                                            \
     HRESULT(STDMETHODCALLTYPE *DeletePatch)(T * This, UINT handle);
-
 #define IDirect3DSwapChain8_METHODS(T)                                                                                 \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *Present)(T * This, const RECT *source, const RECT *dest, HWND window,                   \
                                         const RGNDATA *dirty);                                                         \
     HRESULT(STDMETHODCALLTYPE *GetBackBuffer)(T * This, UINT index, D3DBACKBUFFER_TYPE type,                           \
                                               IDirect3DSurface8 **buffer);
-
 #define IDirect3DResource8_COMMON(T)                                                                                   \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetDevice)(T * This, IDirect3DDevice8 **device);                                        \
     HRESULT(STDMETHODCALLTYPE *SetPrivateData)(T * This, REFGUID guid, const void *data, DWORD size, DWORD flags);     \
     HRESULT(STDMETHODCALLTYPE *GetPrivateData)(T * This, REFGUID guid, void *data, DWORD *size);                       \
     HRESULT(STDMETHODCALLTYPE *FreePrivateData)(T * This, REFGUID guid);
-
 #define IDirect3DResource8_METHODS(T)                                                                                  \
     IDirect3DResource8_COMMON(T)                                                                                       \
     DWORD(STDMETHODCALLTYPE *SetPriority)(T * This, DWORD priority);                                                   \
     DWORD(STDMETHODCALLTYPE *GetPriority)(T * This);                                                                   \
     void(STDMETHODCALLTYPE *PreLoad)(T * This);                                                                        \
     D3DRESOURCETYPE(STDMETHODCALLTYPE *GetType)(T * This);
-
 #define IDirect3DBaseTexture8_METHODS(T)                                                                               \
     IDirect3DResource8_METHODS(T)                                                                                      \
     DWORD(STDMETHODCALLTYPE *SetLOD)(T * This, DWORD lod);                                                             \
     DWORD(STDMETHODCALLTYPE *GetLOD)(T * This);                                                                        \
     DWORD(STDMETHODCALLTYPE *GetLevelCount)(T * This);
-
 #define IDirect3DTexture8_METHODS(T)                                                                                   \
     IDirect3DBaseTexture8_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3D8_SURFACE_DESC *desc);                           \
@@ -434,7 +355,6 @@ typedef struct IDirect3DVolume8 IDirect3DVolume8;
                                          DWORD flags);                                                                 \
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This, UINT level);                                                      \
     HRESULT(STDMETHODCALLTYPE *AddDirtyRect)(T * This, const RECT *rect);
-
 #define IDirect3DCubeTexture8_METHODS(T)                                                                               \
     IDirect3DBaseTexture8_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3D8_SURFACE_DESC *desc);                           \
@@ -444,7 +364,6 @@ typedef struct IDirect3DVolume8 IDirect3DVolume8;
                                          const RECT *rect, DWORD flags);                                               \
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This, D3DCUBEMAP_FACES face, UINT level);                               \
     HRESULT(STDMETHODCALLTYPE *AddDirtyRect)(T * This, D3DCUBEMAP_FACES face, const RECT *rect);
-
 #define IDirect3DVolumeTexture8_METHODS(T)                                                                             \
     IDirect3DBaseTexture8_METHODS(T)                                                                                   \
     HRESULT(STDMETHODCALLTYPE *GetLevelDesc)(T * This, UINT level, D3D8_VOLUME_DESC *desc);                            \
@@ -453,33 +372,28 @@ typedef struct IDirect3DVolume8 IDirect3DVolume8;
                                         DWORD flags);                                                                  \
     HRESULT(STDMETHODCALLTYPE *UnlockBox)(T * This, UINT level);                                                       \
     HRESULT(STDMETHODCALLTYPE *AddDirtyBox)(T * This, const D3DBOX *box);
-
 #define IDirect3DVertexBuffer8_METHODS(T)                                                                              \
     IDirect3DResource8_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, UINT offset, UINT size, BYTE **data, DWORD flags);                      \
     HRESULT(STDMETHODCALLTYPE *Unlock)(T * This);                                                                      \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3DVERTEXBUFFER_DESC *desc);
-
 #define IDirect3DIndexBuffer8_METHODS(T)                                                                               \
     IDirect3DResource8_METHODS(T)                                                                                      \
     HRESULT(STDMETHODCALLTYPE *Lock)(T * This, UINT offset, UINT size, BYTE **data, DWORD flags);                      \
     HRESULT(STDMETHODCALLTYPE *Unlock)(T * This);                                                                      \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3DINDEXBUFFER_DESC *desc);
-
 #define IDirect3DSurface8_METHODS(T)                                                                                   \
     IDirect3DResource8_COMMON(T)                                                                                       \
     HRESULT(STDMETHODCALLTYPE *GetContainer)(T * This, REFIID riid, void **container);                                 \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3D8_SURFACE_DESC *desc);                                            \
     HRESULT(STDMETHODCALLTYPE *LockRect)(T * This, D3DLOCKED_RECT *locked, const RECT *rect, DWORD flags);             \
     HRESULT(STDMETHODCALLTYPE *UnlockRect)(T * This);
-
 #define IDirect3DVolume8_METHODS(T)                                                                                    \
     IDirect3DResource8_COMMON(T)                                                                                       \
     HRESULT(STDMETHODCALLTYPE *GetContainer)(T * This, REFIID riid, void **container);                                 \
     HRESULT(STDMETHODCALLTYPE *GetDesc)(T * This, D3D8_VOLUME_DESC *desc);                                             \
     HRESULT(STDMETHODCALLTYPE *LockBox)(T * This, D3DLOCKED_BOX *locked, const D3DBOX *box, DWORD flags);              \
     HRESULT(STDMETHODCALLTYPE *UnlockBox)(T * This);
-
 MIME_COM_INTERFACE(IDirect3D8)
 MIME_COM_INTERFACE(IDirect3DDevice8)
 MIME_COM_INTERFACE(IDirect3DSwapChain8)
@@ -492,24 +406,14 @@ MIME_COM_INTERFACE(IDirect3DVertexBuffer8)
 MIME_COM_INTERFACE(IDirect3DIndexBuffer8)
 MIME_COM_INTERFACE(IDirect3DSurface8)
 MIME_COM_INTERFACE(IDirect3DVolume8)
-
-MIME_DEFINE_GUID(IID_IDirect3D8, 0x1DD9E8DA, 0x1C77, 0x4D40, 0xB0, 0xCF, 0x98, 0xFE, 0xFD, 0xFF, 0x95, 0x12);
-MIME_DEFINE_GUID(IID_IDirect3DDevice8, 0x7385E5DF, 0x8FE8, 0x41D5, 0x86, 0xB6, 0xD7, 0xB4, 0x85, 0x47, 0xB6, 0xCF);
-MIME_DEFINE_GUID(IID_IDirect3DResource8, 0x1B36BB7B, 0x09B7, 0x410A, 0xB4, 0x45, 0x7D, 0x14, 0x30, 0xD7, 0xB3, 0x3F);
-MIME_DEFINE_GUID(IID_IDirect3DBaseTexture8, 0xB4211CFA, 0x51B9, 0x4A9F, 0xAB, 0x78, 0xDB, 0x99, 0xB2, 0xBB, 0x67, 0x8E);
-MIME_DEFINE_GUID(IID_IDirect3DTexture8, 0xE4CDD575, 0x2866, 0x4F01, 0xB1, 0x2E, 0x7E, 0xEC, 0xE1, 0xEC, 0x93, 0x58);
-MIME_DEFINE_GUID(IID_IDirect3DCubeTexture8, 0x3EE5B968, 0x2ACA, 0x4C34, 0x8B, 0xB5, 0x7E, 0x0C, 0x3D, 0x19, 0xB7, 0x50);
-MIME_DEFINE_GUID(IID_IDirect3DVolumeTexture8, 0x4B8AAAFA, 0x140F, 0x42BA, 0x91, 0x31, 0x59, 0x7E, 0xAF, 0xAA, 0x2E,
-                 0xAD);
-MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer8, 0x8AEEEAC7, 0x05F9, 0x44D4, 0xB5, 0x91, 0x00, 0x0B, 0x0D, 0xF1, 0xCB,
-                 0x95);
-MIME_DEFINE_GUID(IID_IDirect3DIndexBuffer8, 0x0E689C9A, 0x053D, 0x44A0, 0x9D, 0x92, 0xDB, 0x0E, 0x3D, 0x75, 0x0F, 0x86);
-MIME_DEFINE_GUID(IID_IDirect3DSurface8, 0xB96EEBCA, 0xB326, 0x4EA5, 0x88, 0x2F, 0x2F, 0xF5, 0xBA, 0xE0, 0x21, 0xDD);
-MIME_DEFINE_GUID(IID_IDirect3DVolume8, 0xBD7349F5, 0x14F1, 0x42E4, 0x9C, 0x79, 0x97, 0x23, 0x80, 0xDB, 0x40, 0xC0);
+MIME_DEFINE_GUID(IID_IDirect3D8, 0x1DD9E8DA, 0x1C77, 0x4D40, 0xB0, 0xCF, 0x98, 0xFE, 0xFD, 0xFF, 0x95, 0x12); MIME_DEFINE_GUID(IID_IDirect3DDevice8, 0x7385E5DF, 0x8FE8, 0x41D5, 0x86, 0xB6, 0xD7, 0xB4, 0x85, 0x47, 0xB6, 0xCF);
+MIME_DEFINE_GUID(IID_IDirect3DResource8, 0x1B36BB7B, 0x09B7, 0x410A, 0xB4, 0x45, 0x7D, 0x14, 0x30, 0xD7, 0xB3, 0x3F); MIME_DEFINE_GUID(IID_IDirect3DBaseTexture8, 0xB4211CFA, 0x51B9, 0x4A9F, 0xAB, 0x78, 0xDB, 0x99, 0xB2, 0xBB, 0x67, 0x8E);
+MIME_DEFINE_GUID(IID_IDirect3DTexture8, 0xE4CDD575, 0x2866, 0x4F01, 0xB1, 0x2E, 0x7E, 0xEC, 0xE1, 0xEC, 0x93, 0x58); MIME_DEFINE_GUID(IID_IDirect3DCubeTexture8, 0x3EE5B968, 0x2ACA, 0x4C34, 0x8B, 0xB5, 0x7E, 0x0C, 0x3D, 0x19, 0xB7, 0x50);
+MIME_DEFINE_GUID(IID_IDirect3DVolumeTexture8, 0x4B8AAAFA, 0x140F, 0x42BA, 0x91, 0x31, 0x59, 0x7E, 0xAF, 0xAA, 0x2E, 0xAD); MIME_DEFINE_GUID(IID_IDirect3DVertexBuffer8, 0x8AEEEAC7, 0x05F9, 0x44D4, 0xB5, 0x91, 0x00, 0x0B, 0x0D, 0xF1, 0xCB,
+0x95); MIME_DEFINE_GUID(IID_IDirect3DIndexBuffer8, 0x0E689C9A, 0x053D, 0x44A0, 0x9D, 0x92, 0xDB, 0x0E, 0x3D, 0x75, 0x0F, 0x86);
+MIME_DEFINE_GUID(IID_IDirect3DSurface8, 0xB96EEBCA, 0xB326, 0x4EA5, 0x88, 0x2F, 0x2F, 0xF5, 0xBA, 0xE0, 0x21, 0xDD); MIME_DEFINE_GUID(IID_IDirect3DVolume8, 0xBD7349F5, 0x14F1, 0x42E4, 0x9C, 0x79, 0x97, 0x23, 0x80, 0xDB, 0x40, 0xC0);
 MIME_DEFINE_GUID(IID_IDirect3DSwapChain8, 0x928C088B, 0x76B9, 0x4C6B, 0xA5, 0x36, 0xA5, 0x90, 0x85, 0x38, 0x76, 0xCD);
-
 #ifndef MIME_BUILD_D3D8
 __declspec(dllimport) IDirect3D8 *WINAPI Direct3DCreate8(UINT sdk);
 #endif
-
 #endif

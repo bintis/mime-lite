@@ -1,6 +1,5 @@
 ; the default user, the template of every profile, and the settings of the system account. the kernel writes the locale of
 ; the user at each boot, see guest/ntos/cm/boot.c.
-
 ; the places of the user's folders, read by windows.storage and by every program that asks for a known folder, as the
 ; default user of the pinned image has them.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders]
@@ -24,21 +23,17 @@
 "Startup"=expand:"%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
 "Templates"=expand:"%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Templates"
 "{374DE290-123F-4565-9164-39C4925E467B}"=expand:"%USERPROFILE%\\Downloads"
-
 ; the region of a machine in the United States, 244 is its geographic identifier. the language is written at each boot.
 [HKCU\Control Panel\International\Geo]
 "Name"="US"
 "Nation"="244"
-
 [HKU\.DEFAULT\Control Panel\International\Geo]
 "Name"="US"
 "Nation"="244"
-
 ; keys that programs open and that are empty on a new profile.
 [HKCU\Control Panel\Accessibility]
 [HKCU\Software\Microsoft\Accessibility]
 [HKCU\Software\Microsoft\Windows\DWM]
-
 ; the internet settings and their policy keys of the default user of windows 11, with what its first logon adds.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings]
 "CertificateRevocation"=dword:00000001
@@ -51,84 +46,65 @@
 "SecureProtocols"=dword:00002800
 "User Agent"="Mozilla/4.0 (compatible; MSIE 8.0; Win32)"
 "WarnonZoneCrossing"=dword:00000000
-
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Connections,Http Filters\RPA,P3P\History,Passport}]
-
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Cache]
 "Persistent"=dword:00000001
-
 [HKCU\Software\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Cache}]
-
 ; chrome and the shell read whether windows are translucent.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize]
 "EnableTransparency"=dword:00000001
-
 ; the folders for temporary files of the user and of the system account. every program that makes a temporary file reads them.
 [HKCU\Environment]
 "TEMP"=expand:"%USERPROFILE%\\AppData\\Local\\Temp"
 "TMP"=expand:"%USERPROFILE%\\AppData\\Local\\Temp"
-
 [HKU\.DEFAULT\Environment]
 "TEMP"=expand:"%USERPROFILE%\\AppData\\Local\\Temp"
 "TMP"=expand:"%USERPROFILE%\\AppData\\Local\\Temp"
-
 ; the printers of the user for programs that read them from win.ini: the default one, and each with its port. the only
 ; printer is the one winspool.dll has.
 [HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows]
 "Device"="Microsoft Print to PDF,winspool,PORTPROMPT:"
-
 [HKCU\Software\Microsoft\Windows NT\CurrentVersion\Devices]
 "Microsoft Print to PDF"="winspool,PORTPROMPT:"
-
 [HKCU\Software\Microsoft\Windows NT\CurrentVersion\PrinterPorts]
 "Microsoft Print to PDF"="winspool,PORTPROMPT:,15,45"
-
 ; the hot keys of input methods a new user of windows 11 has, which user32 gives the window manager.
 [HKCU\Control Panel\Input Method\Hot Keys\00000010]
 "Key Modifiers"=hex:02,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:20,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000011]
 "Key Modifiers"=hex:04,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:20,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000012]
 "Key Modifiers"=hex:02,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:be,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000070]
 "Key Modifiers"=hex:02,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:20,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000071]
 "Key Modifiers"=hex:04,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:20,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000072]
 "Key Modifiers"=hex:03,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:bc,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000104]
 "Key Modifiers"=hex:06,c0,00,00
 "Target IME"=hex:11,04,01,e0
 "Virtual Key"=hex:30,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000200]
 "Key Modifiers"=hex:03,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:47,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000201]
 "Key Modifiers"=hex:03,c0,00,00
 "Target IME"=hex:00,00,00,00
 "Virtual Key"=hex:4b,00,00,00
-
 [HKCU\Control Panel\Input Method\Hot Keys\00000202]
 "Key Modifiers"=hex:03,c0,00,00
 "Target IME"=hex:00,00,00,00

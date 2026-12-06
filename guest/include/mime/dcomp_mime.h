@@ -4,9 +4,7 @@
  */
 #ifndef MIME_DCOMP_MIME_H
 #define MIME_DCOMP_MIME_H
-
 #include <mime/win32/dcomp.h>
-
 typedef struct IMimeDCompositionDevice IMimeDCompositionDevice;
 #define IMimeDCompositionDevice_METHODS(T)                                                                             \
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
@@ -15,5 +13,4 @@ typedef struct IMimeDCompositionDevice IMimeDCompositionDevice;
                                            UINT pitch);
 MIME_COM_INTERFACE(IMimeDCompositionDevice)
 MIME_DEFINE_GUID(IID_IMimeDCompositionDevice, 0x5A0E2C8B, 0x91D3, 0x4C6E, 0xA4, 0x17, 0x6B, 0xD2, 0xF3, 0x08, 0x7E, 0x51);
-
 #endif

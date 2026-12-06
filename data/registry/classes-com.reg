@@ -1,5 +1,4 @@
 ; program ids, automation interfaces, type libraries and app ids of the classes in classes-servers.reg and of the shell.
-
 ; the automation proxies, which oleaut32 serves.
 [HKCR\CLSID\{00020420-0000-0000-C000-000000000046}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\oleaut32.dll"
@@ -22,7 +21,6 @@
 [HKCR\CLSID\{00020426-0000-0000-C000-000000000046}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\oleaut32.dll"
 "ThreadingModel"="Both"
-
 ; IDispatch and IEnumVARIANT go through the automation proxies. IServiceProvider is marshaled by the proxy library that
 ; Mime keeps in onecorecommonproxystub.dll and the interfaces of the shell's windows by the one in
 ; onecoreuapcommonproxystub.dll, as the proxy libraries in the ROM serve them. IFileDialog2 and IFileDialogControlEvents
@@ -60,14 +58,12 @@
 @="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
 [HKCR\Interface\{2659B475-EEB8-48B7-8F07-B378810F48CF}\ProxyStubClsid32]
 @="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
-
 [HKCR\CLSID\{A6FF50C0-56C0-71CA-5732-BED303A59628}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\onecorecommonproxystub.dll"
 "ThreadingModel"="Both"
 [HKCR\CLSID\{95E15D0A-66E6-93D9-C53C-76E6219D3341}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\onecoreuapcommonproxystub.dll"
 "ThreadingModel"="Both"
-
 [HKCR\Interface\{61744FC7-85B5-4791-A9B0-272276309B13}\ProxyStubClsid32]
 @="{C90250F3-4D7D-4991-9B69-A5C5BC1C2AE6}"
 [HKCR\Interface\{36116642-D713-4B97-9B83-7484A9D00433}\ProxyStubClsid32]
@@ -75,7 +71,6 @@
 [HKCR\CLSID\{C90250F3-4D7D-4991-9B69-A5C5BC1C2AE6}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\actxprxy.dll"
 "ThreadingModel"="Both"
-
 ; the statics of HttpDiagnosticProvider and the handlers of its events go through the proxies of
 ; Windows.Web.Diagnostics.dll, Windows.Web.Http.Diagnostics.ProxyStubFactory.
 [HKCR\Interface\{5B824EC1-6A6C-47CC-AFEC-1E86BC26053B}]
@@ -99,14 +94,12 @@
 [HKCR\CLSID\{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}\InprocServer32]
 @=expand:"%SystemRoot%\\system32\\Windows.Web.Diagnostics.dll"
 "ThreadingModel"="Both"
-
 ; IShellWindows is in the library of the internet controls.
 [HKCR\Interface\{85CB6900-4D95-11CF-960C-0080C7F4EE85}\ProxyStubClsid32]
 @="{00020424-0000-0000-C000-000000000046}"
 [HKCR\Interface\{85CB6900-4D95-11CF-960C-0080C7F4EE85}\TypeLib]
 @="{EAB22AC0-30C1-11CF-A7EB-0000C05BAE0B}"
 "Version"="1.1"
-
 ; the regular expressions of vbscript.dll: libraries 1.0 and 5.5 as its resources 2 and 3, as on windows 11.
 [HKCR\TypeLib\{3F4DACA7-160D-11D2-A8E9-00104B365C9F}\1.0]
 @="Microsoft VBScript Regular Expressions 1.0"
@@ -173,7 +166,6 @@
 [HKCR\Interface\{3F4DACB3-160D-11D2-A8E9-00104B365C9F}\TypeLib]
 @="{3F4DACA7-160D-11D2-A8E9-00104B365C9F}"
 "Version"="5.5"
-
 ; IShellDispatch2 and IShellFolderViewDual are in the library of the shell.
 [HKCR\Interface\{A4C6892C-3BA9-11D2-9DEA-00C04FB16162}\ProxyStubClsid32]
 @="{00020424-0000-0000-C000-000000000046}"
@@ -185,7 +177,6 @@
 [HKCR\Interface\{E7A1AF80-4D96-11CF-960C-0080C7F4EE85}\TypeLib]
 @="{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}"
 "Version"="1.0"
-
 ; the automation library that the other libraries import, as Windows registers it.
 [HKCR\TypeLib\{00020430-0000-0000-C000-000000000046}\2.0]
 @="OLE Automation"
@@ -197,7 +188,6 @@
 @="0"
 [HKCR\TypeLib\{00020430-0000-0000-C000-000000000046}\2.0\HELPDIR]
 @="C:\\Windows\\System32\\"
-
 ; the type libraries of the shell. Mime keeps the first in its own shell32.dll and the second, the part its shell windows
 ; use, in explorerframe.dll, where Windows has ieframe.dll.
 [HKCR\TypeLib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}\1.0\0\win32]
@@ -208,7 +198,6 @@
 @="C:\\Windows\\SysWOW64\\explorerframe.dll"
 [HKCR\TypeLib\{EAB22AC0-30C1-11CF-A7EB-0000C05BAE0B}\1.1\0\win64]
 @="C:\\Windows\\System32\\explorerframe.dll"
-
 ; the accessibility type library, which IAccessible's dispatch reads, kept in oleacc.dll as on Windows.
 [HKCR\TypeLib\{1EA4DBF0-3C3B-11CF-810C-00AA00389B71}\1.1]
 @="Accessibility"
@@ -223,7 +212,6 @@
 [HKCR\Interface\{618736E0-3C3D-11CF-810C-00AA00389B71}\TypeLib]
 @="{1EA4DBF0-3C3B-11CF-810C-00AA00389B71}"
 "Version"="1.1"
-
 ; the shell windows are served by shell32 run by rundll32, as the interactive user, since Mime has no explorer.
 [HKCR\CLSID\{9BA05972-F6A8-11CF-A442-00A0C90A8F39}]
 "AppID"="{9BA05972-F6A8-11CF-A442-00A0C90A8F39}"
@@ -231,7 +219,6 @@
 @=expand:"%SystemRoot%\\system32\\rundll32.exe %SystemRoot%\\system32\\shell32.dll,SHCreateLocalServerRunDll {9BA05972-F6A8-11CF-A442-00A0C90A8F39}"
 [HKCR\AppID\{9BA05972-F6A8-11CF-A442-00A0C90A8F39}]
 "RunAs"="Interactive User"
-
 ; the shell service host broker queried by windows.storage.dll!GetUserChoiceForUrl for http/https app-URI handlers,
 ; served by explorer.exe in the user session alongside the genuine Windows.Shell.ServiceHostBuilder and
 ; OneCoreUAPCommonProxyStub proxy-stubs.
@@ -250,20 +237,17 @@
 @="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
 [HKCR\Interface\{FA7937E4-AABA-5DC9-BE17-0D54955AA9B3}\ProxyStubClsid32]
 @="{95E15D0A-66E6-93D9-C53C-76E6219D3341}"
-
 ; the host of the user mode drivers, which every windows registers whether a driver runs in it or not.
 [HKCR\AppID\WUDFHost.exe]
 "AppID"="{ea7e288b-94c7-4045-bc54-0433a4c87976}"
 [HKCR\AppID\{ea7e288b-94c7-4045-bc54-0433a4c87976}]
 "MGOTFlags"=dword:00000001
 "RunAs"="nt authority\\localservice"
-
 ; the notifications of the shell to the user, the first class id under AppID on windows 11.
 [HKCR\AppID\{0010890e-8789-413c-adbc-48f5b511b3af}]
 @="User Notification"
 "DllSurrogate"=""
 "RunAs"="Interactive User"
-
 ; the cache of wininet, which holds its cookies: wininet's own class in a surrogate of the user, as windows 11 registers it.
 [HKCR\CLSID\{0358b920-0ac7-461f-98f4-58e32cd89148}]
 @="Wininet Cache task object"
@@ -276,7 +260,6 @@
 "AccessPermission"=hex:01,00,04,80,a4,00,00,00,b4,00,00,00,00,00,00,00,14,00,00,00,02,00,90,00,06,00,00,00,00,00,14,00,03,00,00,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,03,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,01,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,02,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,03,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
 "DllSurrogate"=""
 "ProcessMitigationPolicy"=hex:05,13,11,01,11,11,11,11,10,01,00,00,00,00,00,00
-
 ; the program ids of the document object models and sax readers of msxml3 and msxml6, and of the installer's automation object.
 [HKCR\MSXML.DOMDocument\CLSID]
 @="{2933BF90-7B36-11D2-B20E-00C04F983E60}"
@@ -316,7 +299,6 @@
 @="{88D96A08-F192-11D4-A65F-0040963251E5}"
 [HKCR\WindowsInstaller.Installer\CLSID]
 @="{000C1090-0000-0000-C000-000000000046}"
-
 ; the compressed folder, the class of zip files, see classes-files.reg.
 [HKCR\CLSID\{E88DCCE0-B7B3-11D1-A9F0-00AA0060FA31}]
 @="CompressedFolder"
@@ -326,7 +308,6 @@
 @="CompressedFolder"
 [HKCR\CLSID\{E88DCCE0-B7B3-11D1-A9F0-00AA0060FA31}\ShellFolder]
 "Attributes"=dword:200001a0
-
 ; the handlers of AVIFile: the names of the classes, the file types the AVI and wave handlers read and write, and the
 ; classes that compress the streams of a type. avifil32 opens a file with the class it finds here for the form type of
 ; the file, else for its extension.
@@ -356,7 +337,6 @@
 @="{00020000-0000-0000-C000-000000000046}"
 [HKCR\AVIFile\RIFFHandlers\WAVE]
 @="{00020003-0000-0000-C000-000000000046}"
-
 ; the program ids of the ADO connection and recordset, which msado15.dll serves over ODBC.
 [HKCR\ADODB.Connection\CLSID]
 @="{00000514-0000-0010-8000-00AA006D2EA4}"
@@ -370,7 +350,6 @@
 @="ADODB.Recordset.6.1"
 [HKCR\ADODB.Recordset.6.1\CLSID]
 @="{00000535-0000-0010-8000-00AA006D2EA4}"
-
 ; the scripting runtime: the file system object, the dictionary and the encoder, with their program ids and the type
 ; library of scrrun.dll, which also holds the interfaces the script host shares.
 [HKCR\CLSID\{0D43FE01-F093-11CF-8940-00A0C9054228}\ProgID]
@@ -479,7 +458,6 @@
 [HKCR\Interface\{AADC65F6-CFF1-11D1-B747-00C04FC2B085}\TypeLib]
 @="{420B2830-E718-11CF-893D-00A0C9054228}"
 "Version"="1.0"
-
 ; the script host object model: the shell and the network objects of wshom.ocx.
 [HKCR\CLSID\{72C24DD5-D70A-438B-8A42-98424B88AFB8}\Implemented Categories\{40FC6ED5-2438-11CF-A3DB-080036F12502}]
 [HKCR\CLSID\{72C24DD5-D70A-438B-8A42-98424B88AFB8}\ProgID]
@@ -611,7 +589,6 @@
 [HKCR\Interface\{F935DC2B-1CF0-11D0-ADB9-00C04FD58A0B}\TypeLib]
 @="{F935DC20-1CF0-11D0-ADB9-00C04FD58A0B}"
 "Version"="1.0"
-
 ; the program ids of the VBScript engine and its RegExp, which vbscript.dll serves.
 [HKCR\VBScript]
 @="VB Script Language"
@@ -641,7 +618,6 @@
 [HKCR\VBScript.RegExp\CLSID]
 @="{3F4DACA4-160D-11D2-A8E9-00104B365C9F}"
 [HKCR\VBScript.RegExp\OLEScript]
-
 ; the program ids of the JScript engine, which jscript.dll serves.
 [HKCR\JScript]
 @="JScript Language"
@@ -666,7 +642,6 @@
 @="JScript Language Encoding"
 [HKCR\JScript.Encode.1\CLSID]
 @="{F414C262-6AC0-11CF-B6D1-00AA00BBBB58}"
-
 ; the new moniker of comsvcs, which CoGetObject and MkParseDisplayName make of "new:" followed by a class.
 [HKCR\new]
 @="New Moniker"
@@ -686,7 +661,6 @@
 "ThreadingModel"="Both"
 [HKCR\Wow6432Node\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}\ProgID]
 @="new"
-
 ; the class moniker of combase, which "clsid:" names: the program id clsid is the key CLSID itself, as on windows.
 [HKCR\CLSID\CLSID]
 @="{0000031A-0000-0000-C000-000000000046}"

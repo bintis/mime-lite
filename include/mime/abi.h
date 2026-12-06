@@ -538,7 +538,7 @@ enum {
 #define MIME_ROM_MAGIC 0x004D4F52454D494Dull /* "MIMEROM". */
 
 /* the entries of data/genuine-<arch>.manifest the rom and the host can know. */
-#define MIME_GENUINE_MAX 1024
+#define MIME_GENUINE_MAX 4096
 
 typedef struct MimeRomEntry {
     char path[128]; /* relative to C:, e.g. \Windows\System32\ntdll.dll, NUL padded: a file of the driver store has a long one. */

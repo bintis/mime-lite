@@ -1,21 +1,16 @@
 /* comctl32.dll property sheets and wizards: pages, headers, sheet messages and page notifications. */
 #ifndef MIME_WIN32_PRSHT_H
 #define MIME_WIN32_PRSHT_H
-
 #include <mime/win32/winuser.h>
 #include <mime/win32/wingdi.h>
-
 #ifndef WINCOMMCTRLAPI
 #define WINCOMMCTRLAPI DECLSPEC_IMPORT
 #endif
-
 #ifndef MIME_HPROPSHEETPAGE_DEFINED
 #define MIME_HPROPSHEETPAGE_DEFINED
 typedef struct _PSP *HPROPSHEETPAGE;
 #endif
-
 /* ------------------------------------------------------------------ pages */
-
 #define PSP_DEFAULT 0x00000000
 #define PSP_DLGINDIRECT 0x00000001
 #define PSP_USEHICON 0x00000002
@@ -30,16 +25,10 @@ typedef struct _PSP *HPROPSHEETPAGE;
 #define PSP_USEHEADERTITLE 0x00001000
 #define PSP_USEHEADERSUBTITLE 0x00002000
 #define PSP_USEFUSIONCONTEXT 0x00004000
-
 #define PSPCB_ADDREF 0
 #define PSPCB_RELEASE 1
 #define PSPCB_CREATE 2
-
-struct _PROPSHEETPAGEA;
-struct _PROPSHEETPAGEW;
-typedef UINT(CALLBACK *LPFNPSPCALLBACKA)(HWND hwnd, UINT msg, struct _PROPSHEETPAGEA *page);
-typedef UINT(CALLBACK *LPFNPSPCALLBACKW)(HWND hwnd, UINT msg, struct _PROPSHEETPAGEW *page);
-
+struct _PROPSHEETPAGEA; struct _PROPSHEETPAGEW; typedef UINT(CALLBACK *LPFNPSPCALLBACKA)(HWND hwnd, UINT msg, struct _PROPSHEETPAGEA *page); typedef UINT(CALLBACK *LPFNPSPCALLBACKW)(HWND hwnd, UINT msg, struct _PROPSHEETPAGEW *page);
 /* the four sizes of a page structure only differ by what follows pcRefParent. */
 #define MIME_PSP_V1(CHAR_T, CALLBACK_T)                                                                               \
     DWORD dwSize;                                                                                                     \
@@ -58,71 +47,32 @@ typedef UINT(CALLBACK *LPFNPSPCALLBACKW)(HWND hwnd, UINT msg, struct _PROPSHEETP
     LPARAM lParam;                                                                                                    \
     CALLBACK_T pfnCallback;                                                                                           \
     UINT *pcRefParent;
-
 #define MIME_PSP_V2(CHAR_T)                                                                                           \
     const CHAR_T *pszHeaderTitle;                                                                                     \
     const CHAR_T *pszHeaderSubTitle;
-
 #define MIME_PSP_V4(CHAR_T)                                                                                           \
     union {                                                                                                           \
         HBITMAP hbmHeader;                                                                                            \
         const CHAR_T *pszbmHeader;                                                                                    \
     };
-
-typedef struct _PROPSHEETPAGEA_V1 {
-    MIME_PSP_V1(char, LPFNPSPCALLBACKA)
-} PROPSHEETPAGEA_V1, *LPPROPSHEETPAGEA_V1;
-typedef const PROPSHEETPAGEA_V1 *LPCPROPSHEETPAGEA_V1;
-
-typedef struct _PROPSHEETPAGEA_V2 {
-    MIME_PSP_V1(char, LPFNPSPCALLBACKA)
-    MIME_PSP_V2(char)
-} PROPSHEETPAGEA_V2, *LPPROPSHEETPAGEA_V2;
-typedef const PROPSHEETPAGEA_V2 *LPCPROPSHEETPAGEA_V2;
-
-typedef struct _PROPSHEETPAGEA_V3 {
-    MIME_PSP_V1(char, LPFNPSPCALLBACKA)
-    MIME_PSP_V2(char)
-    HANDLE hActCtx;
-} PROPSHEETPAGEA_V3, *LPPROPSHEETPAGEA_V3;
-typedef const PROPSHEETPAGEA_V3 *LPCPROPSHEETPAGEA_V3;
-
-typedef struct _PROPSHEETPAGEA {
-    MIME_PSP_V1(char, LPFNPSPCALLBACKA)
-    MIME_PSP_V2(char)
-    HANDLE hActCtx;
-    MIME_PSP_V4(char)
-} PROPSHEETPAGEA, *LPPROPSHEETPAGEA;
-typedef const PROPSHEETPAGEA *LPCPROPSHEETPAGEA;
-
-typedef struct _PROPSHEETPAGEW_V1 {
-    MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
-} PROPSHEETPAGEW_V1, *LPPROPSHEETPAGEW_V1;
-typedef const PROPSHEETPAGEW_V1 *LPCPROPSHEETPAGEW_V1;
-
-typedef struct _PROPSHEETPAGEW_V2 {
-    MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
-    MIME_PSP_V2(WCHAR)
-} PROPSHEETPAGEW_V2, *LPPROPSHEETPAGEW_V2;
-typedef const PROPSHEETPAGEW_V2 *LPCPROPSHEETPAGEW_V2;
-
-typedef struct _PROPSHEETPAGEW_V3 {
-    MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
-    MIME_PSP_V2(WCHAR)
-    HANDLE hActCtx;
-} PROPSHEETPAGEW_V3, *LPPROPSHEETPAGEW_V3;
-typedef const PROPSHEETPAGEW_V3 *LPCPROPSHEETPAGEW_V3;
-
-typedef struct _PROPSHEETPAGEW {
-    MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
-    MIME_PSP_V2(WCHAR)
-    HANDLE hActCtx;
-    MIME_PSP_V4(WCHAR)
-} PROPSHEETPAGEW, *LPPROPSHEETPAGEW;
-typedef const PROPSHEETPAGEW *LPCPROPSHEETPAGEW;
-
+typedef struct _PROPSHEETPAGEA_V1 { MIME_PSP_V1(char, LPFNPSPCALLBACKA)
+} PROPSHEETPAGEA_V1, *LPPROPSHEETPAGEA_V1; typedef const PROPSHEETPAGEA_V1 *LPCPROPSHEETPAGEA_V1; typedef struct _PROPSHEETPAGEA_V2 { MIME_PSP_V1(char, LPFNPSPCALLBACKA)
+MIME_PSP_V2(char)
+} PROPSHEETPAGEA_V2, *LPPROPSHEETPAGEA_V2; typedef const PROPSHEETPAGEA_V2 *LPCPROPSHEETPAGEA_V2; typedef struct _PROPSHEETPAGEA_V3 { MIME_PSP_V1(char, LPFNPSPCALLBACKA)
+MIME_PSP_V2(char)
+HANDLE hActCtx; } PROPSHEETPAGEA_V3, *LPPROPSHEETPAGEA_V3; typedef const PROPSHEETPAGEA_V3 *LPCPROPSHEETPAGEA_V3; typedef struct _PROPSHEETPAGEA { MIME_PSP_V1(char, LPFNPSPCALLBACKA)
+MIME_PSP_V2(char)
+HANDLE hActCtx; MIME_PSP_V4(char)
+} PROPSHEETPAGEA, *LPPROPSHEETPAGEA; typedef const PROPSHEETPAGEA *LPCPROPSHEETPAGEA; typedef struct _PROPSHEETPAGEW_V1 { MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
+} PROPSHEETPAGEW_V1, *LPPROPSHEETPAGEW_V1; typedef const PROPSHEETPAGEW_V1 *LPCPROPSHEETPAGEW_V1; typedef struct _PROPSHEETPAGEW_V2 { MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
+MIME_PSP_V2(WCHAR)
+} PROPSHEETPAGEW_V2, *LPPROPSHEETPAGEW_V2; typedef const PROPSHEETPAGEW_V2 *LPCPROPSHEETPAGEW_V2; typedef struct _PROPSHEETPAGEW_V3 { MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
+MIME_PSP_V2(WCHAR)
+HANDLE hActCtx; } PROPSHEETPAGEW_V3, *LPPROPSHEETPAGEW_V3; typedef const PROPSHEETPAGEW_V3 *LPCPROPSHEETPAGEW_V3; typedef struct _PROPSHEETPAGEW { MIME_PSP_V1(WCHAR, LPFNPSPCALLBACKW)
+MIME_PSP_V2(WCHAR)
+HANDLE hActCtx; MIME_PSP_V4(WCHAR)
+} PROPSHEETPAGEW, *LPPROPSHEETPAGEW; typedef const PROPSHEETPAGEW *LPCPROPSHEETPAGEW;
 /* ------------------------------------------------------------------ headers */
-
 #define PSH_DEFAULT 0x00000000
 #define PSH_PROPTITLE 0x00000001
 #define PSH_USEHICON 0x00000002
@@ -152,11 +102,9 @@ typedef const PROPSHEETPAGEW *LPCPROPSHEETPAGEW;
 #define PSH_HEADERBITMAP 0x08000000
 #define PSH_NOMARGIN 0x10000000
 #define PSH_WIZARD97 0x01000000
-
 #define PSCB_INITIALIZED 1
 #define PSCB_PRECREATE 2
 #define PSCB_BUTTONPRESSED 3
-
 #define PSBTN_BACK 0
 #define PSBTN_NEXT 1
 #define PSBTN_FINISH 2
@@ -165,9 +113,7 @@ typedef const PROPSHEETPAGEW *LPCPROPSHEETPAGEW;
 #define PSBTN_CANCEL 5
 #define PSBTN_HELP 6
 #define PSBTN_MAX 6
-
 typedef int(CALLBACK *PFNPROPSHEETCALLBACK)(HWND hwnd, UINT msg, LPARAM param);
-
 #define MIME_PSH_V1(CHAR_T, PAGE_T)                                                                                   \
     DWORD dwSize;                                                                                                     \
     DWORD dwFlags;                                                                                                    \
@@ -188,7 +134,6 @@ typedef int(CALLBACK *PFNPROPSHEETCALLBACK)(HWND hwnd, UINT msg, LPARAM param);
         HPROPSHEETPAGE *phpage;                                                                                       \
     };                                                                                                                \
     PFNPROPSHEETCALLBACK pfnCallback;
-
 #define MIME_PSH_V2(CHAR_T)                                                                                           \
     union {                                                                                                           \
         HBITMAP hbmWatermark;                                                                                         \
@@ -199,39 +144,17 @@ typedef int(CALLBACK *PFNPROPSHEETCALLBACK)(HWND hwnd, UINT msg, LPARAM param);
         HBITMAP hbmHeader;                                                                                            \
         const CHAR_T *pszbmHeader;                                                                                    \
     };
-
-typedef struct _PROPSHEETHEADERA_V1 {
-    MIME_PSH_V1(char, PROPSHEETPAGEA)
-} PROPSHEETHEADERA_V1, *LPPROPSHEETHEADERA_V1;
-typedef const PROPSHEETHEADERA_V1 *LPCPROPSHEETHEADERA_V1;
-
-typedef struct _PROPSHEETHEADERA_V2 {
-    MIME_PSH_V1(char, PROPSHEETPAGEA)
-    MIME_PSH_V2(char)
-} PROPSHEETHEADERA_V2, *LPPROPSHEETHEADERA_V2, PROPSHEETHEADERA, *LPPROPSHEETHEADERA;
-typedef const PROPSHEETHEADERA *LPCPROPSHEETHEADERA;
-
-typedef struct _PROPSHEETHEADERW_V1 {
-    MIME_PSH_V1(WCHAR, PROPSHEETPAGEW)
-} PROPSHEETHEADERW_V1, *LPPROPSHEETHEADERW_V1;
-typedef const PROPSHEETHEADERW_V1 *LPCPROPSHEETHEADERW_V1;
-
-typedef struct _PROPSHEETHEADERW_V2 {
-    MIME_PSH_V1(WCHAR, PROPSHEETPAGEW)
-    MIME_PSH_V2(WCHAR)
-} PROPSHEETHEADERW_V2, *LPPROPSHEETHEADERW_V2, PROPSHEETHEADERW, *LPPROPSHEETHEADERW;
-typedef const PROPSHEETHEADERW *LPCPROPSHEETHEADERW;
-
-WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA page);
-WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPageW(LPCPROPSHEETPAGEW page);
-WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPage(LPCPROPSHEETPAGEA page);
-WINCOMMCTRLAPI BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE page);
-WINCOMMCTRLAPI INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA header);
-WINCOMMCTRLAPI INT_PTR WINAPI PropertySheetW(LPCPROPSHEETHEADERW header);
+typedef struct _PROPSHEETHEADERA_V1 { MIME_PSH_V1(char, PROPSHEETPAGEA)
+} PROPSHEETHEADERA_V1, *LPPROPSHEETHEADERA_V1; typedef const PROPSHEETHEADERA_V1 *LPCPROPSHEETHEADERA_V1; typedef struct _PROPSHEETHEADERA_V2 { MIME_PSH_V1(char, PROPSHEETPAGEA)
+MIME_PSH_V2(char)
+} PROPSHEETHEADERA_V2, *LPPROPSHEETHEADERA_V2, PROPSHEETHEADERA, *LPPROPSHEETHEADERA; typedef const PROPSHEETHEADERA *LPCPROPSHEETHEADERA; typedef struct _PROPSHEETHEADERW_V1 { MIME_PSH_V1(WCHAR, PROPSHEETPAGEW)
+} PROPSHEETHEADERW_V1, *LPPROPSHEETHEADERW_V1; typedef const PROPSHEETHEADERW_V1 *LPCPROPSHEETHEADERW_V1; typedef struct _PROPSHEETHEADERW_V2 { MIME_PSH_V1(WCHAR, PROPSHEETPAGEW)
+MIME_PSH_V2(WCHAR)
+} PROPSHEETHEADERW_V2, *LPPROPSHEETHEADERW_V2, PROPSHEETHEADERW, *LPPROPSHEETHEADERW; typedef const PROPSHEETHEADERW *LPCPROPSHEETHEADERW; WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA page);
+WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPageW(LPCPROPSHEETPAGEW page); WINCOMMCTRLAPI HPROPSHEETPAGE WINAPI CreatePropertySheetPage(LPCPROPSHEETPAGEA page);
+WINCOMMCTRLAPI BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE page); WINCOMMCTRLAPI INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA header); WINCOMMCTRLAPI INT_PTR WINAPI PropertySheetW(LPCPROPSHEETHEADERW header);
 WINCOMMCTRLAPI INT_PTR WINAPI PropertySheet(LPCPROPSHEETHEADERA header);
-
 /* ------------------------------------------------------------------ notifications */
-
 #define PSN_FIRST (0U - 200U)
 #define PSN_LAST (0U - 299U)
 #define PSN_SETACTIVE (PSN_FIRST - 0)
@@ -247,24 +170,16 @@ WINCOMMCTRLAPI INT_PTR WINAPI PropertySheet(LPCPROPSHEETHEADERA header);
 #define PSN_LASTCHANCEAPPLY (PSN_FIRST - 11)
 #define PSN_TRANSLATEACCELERATOR (PSN_FIRST - 12)
 #define PSN_QUERYINITIALFOCUS (PSN_FIRST - 13)
-
 #define PSNRET_NOERROR 0
 #define PSNRET_INVALID 1
 #define PSNRET_INVALID_NOCHANGEPAGE 2
 #define PSNRET_MESSAGEHANDLED 3
-
-typedef struct _PSHNOTIFY {
-    NMHDR hdr;
-    LPARAM lParam;
-} PSHNOTIFY, *LPPSHNOTIFY;
-
+typedef struct _PSHNOTIFY { NMHDR hdr; LPARAM lParam; } PSHNOTIFY, *LPPSHNOTIFY;
 /* ------------------------------------------------------------------ messages */
-
 #define PSWIZB_BACK 0x00000001
 #define PSWIZB_NEXT 0x00000002
 #define PSWIZB_FINISH 0x00000004
 #define PSWIZB_DISABLEDFINISH 0x00000008
-
 #define PSM_SETCURSEL (WM_USER + 101)
 #define PSM_REMOVEPAGE (WM_USER + 102)
 #define PSM_ADDPAGE (WM_USER + 103)
@@ -302,10 +217,8 @@ typedef struct _PSHNOTIFY {
 #define PSM_SETFINISHTEXT PSM_SETFINISHTEXTW
 #define PSM_SETHEADERTITLE PSM_SETHEADERTITLEW
 #define PSM_SETHEADERSUBTITLE PSM_SETHEADERSUBTITLEW
-
 #define ID_PSRESTARTWINDOWS 0x2
 #define ID_PSREBOOTSYSTEM (ID_PSRESTARTWINDOWS | 0x1)
-
 #define PropSheet_SetCurSel(hdlg, hpage, index) SendMessageW(hdlg, PSM_SETCURSEL, (WPARAM)(index), (LPARAM)(hpage))
 #define PropSheet_RemovePage(hdlg, index, hpage) SendMessageW(hdlg, PSM_REMOVEPAGE, (WPARAM)(index), (LPARAM)(hpage))
 #define PropSheet_AddPage(hdlg, hpage) SendMessageW(hdlg, PSM_ADDPAGE, 0, (LPARAM)(hpage))
@@ -339,5 +252,4 @@ typedef struct _PSHNOTIFY {
 #define PropSheet_IndexToId(hdlg, index) SendMessageW(hdlg, PSM_INDEXTOID, (WPARAM)(index), 0)
 #define PropSheet_GetResult(hdlg) SendMessageW(hdlg, PSM_GETRESULT, 0, 0)
 #define PropSheet_RecalcPageSizes(hdlg) ((BOOL)SendMessageW(hdlg, PSM_RECALCPAGESIZES, 0, 0))
-
 #endif

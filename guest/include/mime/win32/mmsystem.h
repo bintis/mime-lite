@@ -1,20 +1,14 @@
 /* multimedia timers and sounds, the subset of winmm.dll mime provides. */
 #ifndef MIME_WIN32_MMSYSTEM_H
 #define MIME_WIN32_MMSYSTEM_H
-
 #include <mime/win32/winbase.h>
 #include <mime/win32/mmreg.h>
-
 #ifdef MIME_BUILD_WINMM
 #define WINMMAPI DECLSPEC_EXPORT
 #else
 #define WINMMAPI DECLSPEC_IMPORT
 #endif
-
-typedef UINT MMRESULT;
-typedef UINT MMVERSION;
-typedef DWORD MCIERROR;
-
+typedef UINT MMRESULT; typedef UINT MMVERSION; typedef DWORD MCIERROR;
 #define MMSYSERR_BASE 0
 #define MMSYSERR_NOERROR 0
 #define MMSYSERR_ERROR 1
@@ -39,12 +33,10 @@ typedef DWORD MCIERROR;
 #define MMSYSERR_NODRIVERCB 20
 #define MMSYSERR_MOREDATA 21
 #define MMSYSERR_LASTERROR 21
-
 #define TIMERR_BASE 96
 #define TIMERR_NOERROR 0
 #define TIMERR_NOCANDO (TIMERR_BASE + 1)
 #define TIMERR_STRUCT (TIMERR_BASE + 33)
-
 /* timeSetEvent flags. */
 #define TIME_ONESHOT 0x0000
 #define TIME_PERIODIC 0x0001
@@ -52,14 +44,7 @@ typedef DWORD MCIERROR;
 #define TIME_CALLBACK_EVENT_SET 0x0010
 #define TIME_CALLBACK_EVENT_PULSE 0x0020
 #define TIME_KILL_SYNCHRONOUS 0x0100
-
-typedef void(CALLBACK *LPTIMECALLBACK)(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR dw1, DWORD_PTR dw2);
-
-typedef struct timecaps_tag {
-    UINT wPeriodMin;
-    UINT wPeriodMax;
-} TIMECAPS, *PTIMECAPS, *LPTIMECAPS;
-
+typedef void(CALLBACK *LPTIMECALLBACK)(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR dw1, DWORD_PTR dw2); typedef struct timecaps_tag { UINT wPeriodMin; UINT wPeriodMax; } TIMECAPS, *PTIMECAPS, *LPTIMECAPS;
 /* MMTIME formats. */
 #define TIME_MS 0x0001
 #define TIME_SAMPLES 0x0002
@@ -67,23 +52,7 @@ typedef struct timecaps_tag {
 #define TIME_SMPTE 0x0008
 #define TIME_MIDI 0x0010
 #define TIME_TICKS 0x0020
-
-typedef struct mmtime_tag {
-    UINT wType;
-    union {
-        DWORD ms;
-        DWORD sample;
-        DWORD cb;
-        DWORD ticks;
-        struct {
-            BYTE hour, min, sec, frame, fps, dummy, pad[2];
-        } smpte;
-        struct {
-            DWORD songptrpos;
-        } midi;
-    } u;
-} MMTIME, *PMMTIME, *LPMMTIME;
-
+typedef struct mmtime_tag { UINT wType; union { DWORD ms; DWORD sample; DWORD cb; DWORD ticks; struct { BYTE hour, min, sec, frame, fps, dummy, pad[2]; } smpte; struct { DWORD songptrpos; } midi; } u; } MMTIME, *PMMTIME, *LPMMTIME;
 /* PlaySound flags. */
 #define SND_SYNC 0x0000
 #define SND_ASYNC 0x0001
@@ -101,22 +70,11 @@ typedef struct mmtime_tag {
 #define SND_SENTRY 0x00080000L
 #define SND_RING 0x00100000L
 #define SND_SYSTEM 0x00200000L
-
-WINMMAPI DWORD WINAPI timeGetTime(void);
-WINMMAPI MMRESULT WINAPI timeGetSystemTime(LPMMTIME time, UINT size);
-WINMMAPI MMRESULT WINAPI timeGetDevCaps(LPTIMECAPS caps, UINT size);
-WINMMAPI MMRESULT WINAPI timeBeginPeriod(UINT period);
-WINMMAPI MMRESULT WINAPI timeEndPeriod(UINT period);
-WINMMAPI MMRESULT WINAPI timeSetEvent(UINT delay, UINT resolution, LPTIMECALLBACK callback, DWORD_PTR user,
-                                      UINT flags);
-WINMMAPI MMRESULT WINAPI timeKillEvent(UINT id);
-WINMMAPI BOOL WINAPI PlaySoundW(LPCWSTR sound, HMODULE module, DWORD flags);
-WINMMAPI BOOL WINAPI PlaySoundA(LPCSTR sound, HMODULE module, DWORD flags);
-WINMMAPI BOOL WINAPI sndPlaySoundW(LPCWSTR sound, UINT flags);
+WINMMAPI DWORD WINAPI timeGetTime(void); WINMMAPI MMRESULT WINAPI timeGetSystemTime(LPMMTIME time, UINT size); WINMMAPI MMRESULT WINAPI timeGetDevCaps(LPTIMECAPS caps, UINT size); WINMMAPI MMRESULT WINAPI timeBeginPeriod(UINT period);
+WINMMAPI MMRESULT WINAPI timeEndPeriod(UINT period); WINMMAPI MMRESULT WINAPI timeSetEvent(UINT delay, UINT resolution, LPTIMECALLBACK callback, DWORD_PTR user, UINT flags); WINMMAPI MMRESULT WINAPI timeKillEvent(UINT id);
+WINMMAPI BOOL WINAPI PlaySoundW(LPCWSTR sound, HMODULE module, DWORD flags); WINMMAPI BOOL WINAPI PlaySoundA(LPCSTR sound, HMODULE module, DWORD flags); WINMMAPI BOOL WINAPI sndPlaySoundW(LPCWSTR sound, UINT flags);
 WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
-
 /* ------------------------------------------------------------------ devices */
-
 #define MAXPNAMELEN 32
 #define MAXERRORLENGTH 256
 #define WAVERR_BASE 32
@@ -128,20 +86,17 @@ WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
 #define MIXERR_INVALLINE (MIXERR_BASE + 0)
 #define MIXERR_INVALCONTROL (MIXERR_BASE + 1)
 #define MIXERR_INVALVALUE (MIXERR_BASE + 2)
-
 #define MM_MICROSOFT 1
 #define MM_WAVE_MAPPER 2
 #define MM_MSFT_WDMAUDIO_WAVEOUT 100
 #define MM_MSFT_WDMAUDIO_WAVEIN 101
 #define MM_MSFT_WDMAUDIO_MIXER 104
-
 #define WAVE_MAPPER ((UINT)-1)
 #define WAVE_FORMAT_QUERY 0x0001
 #define WAVE_ALLOWSYNC 0x0002
 #define WAVE_MAPPED 0x0004
 #define WAVE_FORMAT_DIRECT 0x0008
 #define WAVE_MAPPED_DEFAULT_COMMUNICATION_DEVICE 0x0010
-
 #define CALLBACK_TYPEMASK 0x00070000
 #define CALLBACK_NULL 0x00000000
 #define CALLBACK_WINDOW 0x00010000
@@ -149,7 +104,6 @@ WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
 #define CALLBACK_FUNCTION 0x00030000
 #define CALLBACK_THREAD CALLBACK_TASK
 #define CALLBACK_EVENT 0x00050000
-
 #define DCB_NULL 0x0000
 #define DCB_WINDOW 0x0001
 #define DCB_TASK 0x0002
@@ -157,7 +111,6 @@ WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
 #define DCB_EVENT 0x0005
 #define DCB_TYPEMASK 0x0007
 #define DCB_NOSWITCH 0x0008
-
 #define MM_WOM_OPEN 0x3BB
 #define MM_WOM_CLOSE 0x3BC
 #define MM_WOM_DONE 0x3BD
@@ -172,7 +125,6 @@ WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
 #define WIM_OPEN MM_WIM_OPEN
 #define WIM_CLOSE MM_WIM_CLOSE
 #define WIM_DATA MM_WIM_DATA
-
 #define DRV_QUERYDEVICEINTERFACE 0x080C
 #define DRV_QUERYDEVICEINTERFACESIZE 0x080D
 #define DRV_QUERYFUNCTIONINSTANCEID 0x0811
@@ -183,91 +135,27 @@ WINMMAPI BOOL WINAPI sndPlaySoundA(LPCSTR sound, UINT flags);
 #define DRVM_MAPPER_PREFERRED_GET 0x2015
 #define DRVM_MAPPER_CONSOLEVOICECOM_GET 0x2017
 #define DRVM_MAPPER_PREFERRED_FLAGS_PREFERREDONLY 0x00000001
-
 #define WAVECAPS_PITCH 0x0001
 #define WAVECAPS_PLAYBACKRATE 0x0002
 #define WAVECAPS_VOLUME 0x0004
 #define WAVECAPS_LRVOLUME 0x0008
 #define WAVECAPS_SYNC 0x0010
 #define WAVECAPS_SAMPLEACCURATE 0x0020
-
 #define WAVE_INVALIDFORMAT 0x00000000
 #define WAVE_FORMAT_1M08 0x00000001
 #define WAVE_FORMAT_96S16 0x00080000
-
 #define WHDR_DONE 0x00000001
 #define WHDR_PREPARED 0x00000002
 #define WHDR_BEGINLOOP 0x00000004
 #define WHDR_ENDLOOP 0x00000008
 #define WHDR_INQUEUE 0x00000010
-
-DECLARE_HANDLE(HWAVE);
-DECLARE_HANDLE(HWAVEIN);
-DECLARE_HANDLE(HWAVEOUT);
-DECLARE_HANDLE(HMIXER);
-DECLARE_HANDLE(HMIXEROBJ);
-typedef HWAVEIN *LPHWAVEIN;
-typedef HWAVEOUT *LPHWAVEOUT;
-typedef HMIXER *LPHMIXER;
-
-typedef void(CALLBACK *LPDRVCALLBACK)(HANDLE device, UINT message, DWORD_PTR user, DWORD_PTR param1, DWORD_PTR param2);
-typedef LPDRVCALLBACK LPWAVECALLBACK;
-
-typedef struct wavehdr_tag {
-    LPSTR lpData;
-    DWORD dwBufferLength;
-    DWORD dwBytesRecorded;
-    DWORD_PTR dwUser;
-    DWORD dwFlags;
-    DWORD dwLoops;
-    struct wavehdr_tag *lpNext;
-    DWORD_PTR reserved;
-} WAVEHDR, *PWAVEHDR, *LPWAVEHDR;
-
-typedef struct tagWAVEOUTCAPSA {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    CHAR szPname[MAXPNAMELEN];
-    DWORD dwFormats;
-    WORD wChannels;
-    WORD wReserved1;
-    DWORD dwSupport;
-} WAVEOUTCAPSA, *LPWAVEOUTCAPSA;
-
-typedef struct tagWAVEOUTCAPSW {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    WCHAR szPname[MAXPNAMELEN];
-    DWORD dwFormats;
-    WORD wChannels;
-    WORD wReserved1;
-    DWORD dwSupport;
-} WAVEOUTCAPSW, *LPWAVEOUTCAPSW;
-
-typedef struct tagWAVEINCAPSA {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    CHAR szPname[MAXPNAMELEN];
-    DWORD dwFormats;
-    WORD wChannels;
-    WORD wReserved1;
-} WAVEINCAPSA, *LPWAVEINCAPSA;
-
-typedef struct tagWAVEINCAPSW {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    WCHAR szPname[MAXPNAMELEN];
-    DWORD dwFormats;
-    WORD wChannels;
-    WORD wReserved1;
-} WAVEINCAPSW, *LPWAVEINCAPSW;
-
+DECLARE_HANDLE(HWAVE); DECLARE_HANDLE(HWAVEIN); DECLARE_HANDLE(HWAVEOUT); DECLARE_HANDLE(HMIXER); DECLARE_HANDLE(HMIXEROBJ); typedef HWAVEIN *LPHWAVEIN; typedef HWAVEOUT *LPHWAVEOUT; typedef HMIXER *LPHMIXER;
+typedef void(CALLBACK *LPDRVCALLBACK)(HANDLE device, UINT message, DWORD_PTR user, DWORD_PTR param1, DWORD_PTR param2); typedef LPDRVCALLBACK LPWAVECALLBACK; typedef struct wavehdr_tag { LPSTR lpData; DWORD dwBufferLength;
+DWORD dwBytesRecorded; DWORD_PTR dwUser; DWORD dwFlags; DWORD dwLoops; struct wavehdr_tag *lpNext; DWORD_PTR reserved; } WAVEHDR, *PWAVEHDR, *LPWAVEHDR; typedef struct tagWAVEOUTCAPSA { WORD wMid; WORD wPid; MMVERSION vDriverVersion;
+CHAR szPname[MAXPNAMELEN]; DWORD dwFormats; WORD wChannels; WORD wReserved1; DWORD dwSupport; } WAVEOUTCAPSA, *LPWAVEOUTCAPSA; typedef struct tagWAVEOUTCAPSW { WORD wMid; WORD wPid; MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN];
+DWORD dwFormats; WORD wChannels; WORD wReserved1; DWORD dwSupport; } WAVEOUTCAPSW, *LPWAVEOUTCAPSW; typedef struct tagWAVEINCAPSA { WORD wMid; WORD wPid; MMVERSION vDriverVersion; CHAR szPname[MAXPNAMELEN]; DWORD dwFormats; WORD wChannels;
+WORD wReserved1; } WAVEINCAPSA, *LPWAVEINCAPSA; typedef struct tagWAVEINCAPSW { WORD wMid; WORD wPid; MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN]; DWORD dwFormats; WORD wChannels; WORD wReserved1; } WAVEINCAPSW, *LPWAVEINCAPSW;
 /* ------------------------------------------------------------------ midi */
-
 #define MIDIERR_BASE 64
 #define MIDIERR_UNPREPARED (MIDIERR_BASE + 0)
 #define MIDIERR_STILLPLAYING (MIDIERR_BASE + 1)
@@ -277,7 +165,6 @@ typedef struct tagWAVEINCAPSW {
 #define MIDIERR_INVALIDSETUP (MIDIERR_BASE + 5)
 #define MIDIERR_BADOPENMODE (MIDIERR_BASE + 6)
 #define MIDIERR_DONT_CONTINUE (MIDIERR_BASE + 7)
-
 #define MIDI_MAPPER ((UINT)-1)
 #define MIDI_IO_STATUS 0x00000020
 #define MIDI_IO_COOKED 0x00000002
@@ -285,7 +172,6 @@ typedef struct tagWAVEINCAPSW {
 #define MIDI_CACHE_BESTFIT 2
 #define MIDI_CACHE_QUERY 3
 #define MIDI_UNCACHE 4
-
 #define MM_MIM_OPEN 0x3C1
 #define MM_MIM_CLOSE 0x3C2
 #define MM_MIM_DATA 0x3C3
@@ -306,7 +192,6 @@ typedef struct tagWAVEINCAPSW {
 #define MOM_CLOSE MM_MOM_CLOSE
 #define MOM_DONE MM_MOM_DONE
 #define MOM_POSITIONCB MM_MOM_POSITIONCB
-
 #define MOD_MIDIPORT 1
 #define MOD_SYNTH 2
 #define MOD_SQSYNTH 3
@@ -314,17 +199,14 @@ typedef struct tagWAVEINCAPSW {
 #define MOD_MAPPER 5
 #define MOD_WAVETABLE 6
 #define MOD_SWSYNTH 7
-
 #define MIDICAPS_VOLUME 0x0001
 #define MIDICAPS_LRVOLUME 0x0002
 #define MIDICAPS_CACHE 0x0004
 #define MIDICAPS_STREAM 0x0008
-
 #define MHDR_DONE 0x00000001
 #define MHDR_PREPARED 0x00000002
 #define MHDR_INQUEUE 0x00000004
 #define MHDR_ISSTRM 0x00000008
-
 #define MEVT_F_SHORT 0x00000000
 #define MEVT_F_LONG 0x80000000
 #define MEVT_F_CALLBACK 0x40000000
@@ -336,153 +218,40 @@ typedef struct tagWAVEINCAPSW {
 #define MEVT_LONGMSG ((BYTE)0x80)
 #define MEVT_COMMENT ((BYTE)0x82)
 #define MEVT_VERSION ((BYTE)0x84)
-
 #define MIDIPROP_SET 0x80000000
 #define MIDIPROP_GET 0x40000000
 #define MIDIPROP_TIMEDIV 0x00000001
 #define MIDIPROP_TEMPO 0x00000002
-
 #define MIDISTRM_ERROR (-2)
 #define MIDIPATCHSIZE 128
-
-DECLARE_HANDLE(HMIDI);
-DECLARE_HANDLE(HMIDIIN);
-DECLARE_HANDLE(HMIDIOUT);
-DECLARE_HANDLE(HMIDISTRM);
-typedef HMIDIIN *LPHMIDIIN;
-typedef HMIDIOUT *LPHMIDIOUT;
-typedef HMIDISTRM *LPHMIDISTRM;
-typedef LPDRVCALLBACK LPMIDICALLBACK;
-typedef WORD PATCHARRAY[MIDIPATCHSIZE];
-typedef WORD *LPPATCHARRAY;
-typedef WORD KEYARRAY[MIDIPATCHSIZE];
-typedef WORD *LPKEYARRAY;
-
-typedef struct tagMIDIOUTCAPSA {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    CHAR szPname[MAXPNAMELEN];
-    WORD wTechnology;
-    WORD wVoices;
-    WORD wNotes;
-    WORD wChannelMask;
-    DWORD dwSupport;
-} MIDIOUTCAPSA, *PMIDIOUTCAPSA, *LPMIDIOUTCAPSA;
-
-typedef struct tagMIDIOUTCAPSW {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    WCHAR szPname[MAXPNAMELEN];
-    WORD wTechnology;
-    WORD wVoices;
-    WORD wNotes;
-    WORD wChannelMask;
-    DWORD dwSupport;
-} MIDIOUTCAPSW, *PMIDIOUTCAPSW, *LPMIDIOUTCAPSW;
-
-typedef struct tagMIDIINCAPSA {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    CHAR szPname[MAXPNAMELEN];
-    DWORD dwSupport;
-} MIDIINCAPSA, *PMIDIINCAPSA, *LPMIDIINCAPSA;
-
-typedef struct tagMIDIINCAPSW {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    WCHAR szPname[MAXPNAMELEN];
-    DWORD dwSupport;
-} MIDIINCAPSW, *PMIDIINCAPSW, *LPMIDIINCAPSW;
-
-typedef struct midihdr_tag {
-    LPSTR lpData;
-    DWORD dwBufferLength;
-    DWORD dwBytesRecorded;
-    DWORD_PTR dwUser;
-    DWORD dwFlags;
-    struct midihdr_tag *lpNext;
-    DWORD_PTR reserved;
-    DWORD dwOffset;
-    DWORD_PTR dwReserved[8];
-} MIDIHDR, *PMIDIHDR, *LPMIDIHDR;
-
-typedef struct midievent_tag {
-    DWORD dwDeltaTime;
-    DWORD dwStreamID;
-    DWORD dwEvent;
-    DWORD dwParms[1];
-} MIDIEVENT;
-
-typedef struct midistrmbuffver_tag {
-    DWORD dwVersion;
-    DWORD dwMid;
-    DWORD dwOEMVersion;
-} MIDISTRMBUFFVER;
-
-typedef struct midiproptimediv_tag {
-    DWORD cbStruct;
-    DWORD dwTimeDiv;
-} MIDIPROPTIMEDIV, *LPMIDIPROPTIMEDIV;
-
-typedef struct midiproptempo_tag {
-    DWORD cbStruct;
-    DWORD dwTempo;
-} MIDIPROPTEMPO, *LPMIDIPROPTEMPO;
-
-WINMMAPI UINT WINAPI midiOutGetNumDevs(void);
-WINMMAPI UINT WINAPI midiInGetNumDevs(void);
-WINMMAPI MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutGetDevCapsW(UINT_PTR id, LPMIDIOUTCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutGetVolume(HMIDIOUT h, LPDWORD volume);
-WINMMAPI MMRESULT WINAPI midiOutSetVolume(HMIDIOUT h, DWORD volume);
-WINMMAPI MMRESULT WINAPI midiOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutOpen(LPHMIDIOUT out, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI midiOutClose(HMIDIOUT h);
-WINMMAPI MMRESULT WINAPI midiOutPrepareHeader(HMIDIOUT h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD message);
-WINMMAPI MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiOutReset(HMIDIOUT h);
-WINMMAPI MMRESULT WINAPI midiOutCachePatches(HMIDIOUT h, UINT bank, LPWORD patches, UINT flags);
-WINMMAPI MMRESULT WINAPI midiOutCacheDrumPatches(HMIDIOUT h, UINT patch, LPWORD keys, UINT flags);
-WINMMAPI MMRESULT WINAPI midiOutGetID(HMIDIOUT h, LPUINT id);
-WINMMAPI MMRESULT WINAPI midiOutMessage(HMIDIOUT h, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-WINMMAPI MMRESULT WINAPI midiStreamOpen(LPHMIDISTRM out, LPUINT id, DWORD count, DWORD_PTR callback,
-                                        DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI midiStreamClose(HMIDISTRM h);
-WINMMAPI MMRESULT WINAPI midiStreamProperty(HMIDISTRM h, LPBYTE data, DWORD property);
-WINMMAPI MMRESULT WINAPI midiStreamPosition(HMIDISTRM h, LPMMTIME time, UINT size);
-WINMMAPI MMRESULT WINAPI midiStreamOut(HMIDISTRM h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiStreamPause(HMIDISTRM h);
-WINMMAPI MMRESULT WINAPI midiStreamRestart(HMIDISTRM h);
-WINMMAPI MMRESULT WINAPI midiStreamStop(HMIDISTRM h);
-WINMMAPI MMRESULT WINAPI midiInGetDevCapsA(UINT_PTR id, LPMIDIINCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI midiInGetDevCapsW(UINT_PTR id, LPMIDIINCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI midiInGetErrorTextA(MMRESULT error, LPSTR text, UINT size);
-WINMMAPI MMRESULT WINAPI midiInGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
-WINMMAPI MMRESULT WINAPI midiInOpen(LPHMIDIIN out, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI midiInClose(HMIDIIN h);
-WINMMAPI MMRESULT WINAPI midiInPrepareHeader(HMIDIIN h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiInUnprepareHeader(HMIDIIN h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI midiInStart(HMIDIIN h);
-WINMMAPI MMRESULT WINAPI midiInStop(HMIDIIN h);
-WINMMAPI MMRESULT WINAPI midiInReset(HMIDIIN h);
-WINMMAPI MMRESULT WINAPI midiInGetID(HMIDIIN h, LPUINT id);
-WINMMAPI MMRESULT WINAPI midiInMessage(HMIDIIN h, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-WINMMAPI MMRESULT WINAPI midiConnect(HMIDI h, HMIDIOUT out, LPVOID reserved);
+DECLARE_HANDLE(HMIDI); DECLARE_HANDLE(HMIDIIN); DECLARE_HANDLE(HMIDIOUT); DECLARE_HANDLE(HMIDISTRM); typedef HMIDIIN *LPHMIDIIN; typedef HMIDIOUT *LPHMIDIOUT; typedef HMIDISTRM *LPHMIDISTRM; typedef LPDRVCALLBACK LPMIDICALLBACK;
+typedef WORD PATCHARRAY[MIDIPATCHSIZE]; typedef WORD *LPPATCHARRAY; typedef WORD KEYARRAY[MIDIPATCHSIZE]; typedef WORD *LPKEYARRAY; typedef struct tagMIDIOUTCAPSA { WORD wMid; WORD wPid; MMVERSION vDriverVersion; CHAR szPname[MAXPNAMELEN];
+WORD wTechnology; WORD wVoices; WORD wNotes; WORD wChannelMask; DWORD dwSupport; } MIDIOUTCAPSA, *PMIDIOUTCAPSA, *LPMIDIOUTCAPSA; typedef struct tagMIDIOUTCAPSW { WORD wMid; WORD wPid; MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN];
+WORD wTechnology; WORD wVoices; WORD wNotes; WORD wChannelMask; DWORD dwSupport; } MIDIOUTCAPSW, *PMIDIOUTCAPSW, *LPMIDIOUTCAPSW; typedef struct tagMIDIINCAPSA { WORD wMid; WORD wPid; MMVERSION vDriverVersion; CHAR szPname[MAXPNAMELEN];
+DWORD dwSupport; } MIDIINCAPSA, *PMIDIINCAPSA, *LPMIDIINCAPSA; typedef struct tagMIDIINCAPSW { WORD wMid; WORD wPid; MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN]; DWORD dwSupport; } MIDIINCAPSW, *PMIDIINCAPSW, *LPMIDIINCAPSW;
+typedef struct midihdr_tag { LPSTR lpData; DWORD dwBufferLength; DWORD dwBytesRecorded; DWORD_PTR dwUser; DWORD dwFlags; struct midihdr_tag *lpNext; DWORD_PTR reserved; DWORD dwOffset; DWORD_PTR dwReserved[8];
+} MIDIHDR, *PMIDIHDR, *LPMIDIHDR; typedef struct midievent_tag { DWORD dwDeltaTime; DWORD dwStreamID; DWORD dwEvent; DWORD dwParms[1]; } MIDIEVENT; typedef struct midistrmbuffver_tag { DWORD dwVersion; DWORD dwMid; DWORD dwOEMVersion;
+} MIDISTRMBUFFVER; typedef struct midiproptimediv_tag { DWORD cbStruct; DWORD dwTimeDiv; } MIDIPROPTIMEDIV, *LPMIDIPROPTIMEDIV; typedef struct midiproptempo_tag { DWORD cbStruct; DWORD dwTempo; } MIDIPROPTEMPO, *LPMIDIPROPTEMPO;
+WINMMAPI UINT WINAPI midiOutGetNumDevs(void); WINMMAPI UINT WINAPI midiInGetNumDevs(void); WINMMAPI MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA caps, UINT size);
+WINMMAPI MMRESULT WINAPI midiOutGetDevCapsW(UINT_PTR id, LPMIDIOUTCAPSW caps, UINT size); WINMMAPI MMRESULT WINAPI midiOutGetVolume(HMIDIOUT h, LPDWORD volume); WINMMAPI MMRESULT WINAPI midiOutSetVolume(HMIDIOUT h, DWORD volume);
+WINMMAPI MMRESULT WINAPI midiOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size); WINMMAPI MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
+WINMMAPI MMRESULT WINAPI midiOutOpen(LPHMIDIOUT out, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags); WINMMAPI MMRESULT WINAPI midiOutClose(HMIDIOUT h);
+WINMMAPI MMRESULT WINAPI midiOutPrepareHeader(HMIDIOUT h, LPMIDIHDR header, UINT size); WINMMAPI MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT h, LPMIDIHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD message); WINMMAPI MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR header, UINT size); WINMMAPI MMRESULT WINAPI midiOutReset(HMIDIOUT h);
+WINMMAPI MMRESULT WINAPI midiOutCachePatches(HMIDIOUT h, UINT bank, LPWORD patches, UINT flags); WINMMAPI MMRESULT WINAPI midiOutCacheDrumPatches(HMIDIOUT h, UINT patch, LPWORD keys, UINT flags);
+WINMMAPI MMRESULT WINAPI midiOutGetID(HMIDIOUT h, LPUINT id); WINMMAPI MMRESULT WINAPI midiOutMessage(HMIDIOUT h, UINT message, DWORD_PTR param1, DWORD_PTR param2);
+WINMMAPI MMRESULT WINAPI midiStreamOpen(LPHMIDISTRM out, LPUINT id, DWORD count, DWORD_PTR callback, DWORD_PTR instance, DWORD flags); WINMMAPI MMRESULT WINAPI midiStreamClose(HMIDISTRM h);
+WINMMAPI MMRESULT WINAPI midiStreamProperty(HMIDISTRM h, LPBYTE data, DWORD property); WINMMAPI MMRESULT WINAPI midiStreamPosition(HMIDISTRM h, LPMMTIME time, UINT size);
+WINMMAPI MMRESULT WINAPI midiStreamOut(HMIDISTRM h, LPMIDIHDR header, UINT size); WINMMAPI MMRESULT WINAPI midiStreamPause(HMIDISTRM h); WINMMAPI MMRESULT WINAPI midiStreamRestart(HMIDISTRM h);
+WINMMAPI MMRESULT WINAPI midiStreamStop(HMIDISTRM h); WINMMAPI MMRESULT WINAPI midiInGetDevCapsA(UINT_PTR id, LPMIDIINCAPSA caps, UINT size); WINMMAPI MMRESULT WINAPI midiInGetDevCapsW(UINT_PTR id, LPMIDIINCAPSW caps, UINT size);
+WINMMAPI MMRESULT WINAPI midiInGetErrorTextA(MMRESULT error, LPSTR text, UINT size); WINMMAPI MMRESULT WINAPI midiInGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
+WINMMAPI MMRESULT WINAPI midiInOpen(LPHMIDIIN out, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags); WINMMAPI MMRESULT WINAPI midiInClose(HMIDIIN h);
+WINMMAPI MMRESULT WINAPI midiInPrepareHeader(HMIDIIN h, LPMIDIHDR header, UINT size); WINMMAPI MMRESULT WINAPI midiInUnprepareHeader(HMIDIIN h, LPMIDIHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR header, UINT size); WINMMAPI MMRESULT WINAPI midiInStart(HMIDIIN h); WINMMAPI MMRESULT WINAPI midiInStop(HMIDIIN h); WINMMAPI MMRESULT WINAPI midiInReset(HMIDIIN h);
+WINMMAPI MMRESULT WINAPI midiInGetID(HMIDIIN h, LPUINT id); WINMMAPI MMRESULT WINAPI midiInMessage(HMIDIIN h, UINT message, DWORD_PTR param1, DWORD_PTR param2); WINMMAPI MMRESULT WINAPI midiConnect(HMIDI h, HMIDIOUT out, LPVOID reserved);
 WINMMAPI MMRESULT WINAPI midiDisconnect(HMIDI h, HMIDIOUT out, LPVOID reserved);
-
 /* ------------------------------------------------------------------ mci */
-
-typedef UINT MCIDEVICEID;
-typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
-
+typedef UINT MCIDEVICEID; typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCIERR_BASE 256
 #define MCIERR_INVALID_DEVICE_ID (MCIERR_BASE + 1)
 #define MCIERR_UNRECOGNIZED_KEYWORD (MCIERR_BASE + 3)
@@ -560,7 +329,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCIERR_FILE_WRITE (MCIERR_BASE + 93)
 #define MCIERR_NO_IDENTITY (MCIERR_BASE + 94)
 #define MCIERR_CUSTOM_DRIVER_BASE (MCIERR_BASE + 256)
-
 #define MCI_FIRST DRV_MCI_FIRST
 #define DRV_MCI_FIRST 0x0800
 #define MCI_OPEN_DRIVER 0x0801
@@ -599,9 +367,7 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_DELETE 0x0856
 #define MCI_USER_MESSAGES (DRV_MCI_FIRST + 0x400)
 #define MCI_LAST 0x0FFF
-
 #define MCI_ALL_DEVICE_ID ((MCIDEVICEID)-1)
-
 #define MCI_DEVTYPE_VCR 513
 #define MCI_DEVTYPE_VIDEODISC 514
 #define MCI_DEVTYPE_OVERLAY 515
@@ -616,7 +382,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_DEVTYPE_FIRST MCI_DEVTYPE_VCR
 #define MCI_DEVTYPE_LAST MCI_DEVTYPE_SEQUENCER
 #define MCI_DEVTYPE_FIRST_USER 0x1000
-
 #define MCI_MODE_NOT_READY (MCI_STRING_OFFSET + 12)
 #define MCI_MODE_STOP (MCI_STRING_OFFSET + 13)
 #define MCI_MODE_PLAY (MCI_STRING_OFFSET + 14)
@@ -629,7 +394,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_CD_OFFSET 1088
 #define MCI_WAVE_OFFSET 1152
 #define MCI_SEQ_OFFSET 1216
-
 #define MCI_FORMAT_MILLISECONDS 0
 #define MCI_FORMAT_HMS 1
 #define MCI_FORMAT_MSF 2
@@ -641,7 +405,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_FORMAT_BYTES 8
 #define MCI_FORMAT_SAMPLES 9
 #define MCI_FORMAT_TMSF 10
-
 #define MCI_MSF_MINUTE(msf) ((BYTE)(msf))
 #define MCI_MSF_SECOND(msf) ((BYTE)(((WORD)(msf)) >> 8))
 #define MCI_MSF_FRAME(msf) ((BYTE)((msf) >> 16))
@@ -655,21 +418,18 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_HMS_MINUTE(hms) ((BYTE)(((WORD)(hms)) >> 8))
 #define MCI_HMS_SECOND(hms) ((BYTE)((hms) >> 16))
 #define MCI_MAKE_HMS(h, m, s) ((DWORD)(((BYTE)(h) | ((WORD)(m) << 8)) | (((DWORD)(BYTE)(s)) << 16)))
-
 #define MM_MCINOTIFY 0x3B9
 #define MM_MCISIGNAL 0x3CB
 #define MCI_NOTIFY_SUCCESSFUL 0x0001
 #define MCI_NOTIFY_SUPERSEDED 0x0002
 #define MCI_NOTIFY_ABORTED 0x0004
 #define MCI_NOTIFY_FAILURE 0x0008
-
 #define MCI_NOTIFY 0x00000001
 #define MCI_WAIT 0x00000002
 #define MCI_FROM 0x00000004
 #define MCI_TO 0x00000008
 #define MCI_TRACK 0x00000010
 #define MCI_TEST 0x00000020
-
 #define MCI_OPEN_SHAREABLE 0x00000100
 #define MCI_OPEN_ELEMENT 0x00000200
 #define MCI_OPEN_ALIAS 0x00000400
@@ -726,7 +486,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_SOUND_NAME 0x00000100
 #define MCI_SAVE_FILE 0x00000100
 #define MCI_LOAD_FILE 0x00000100
-
 #define MCI_WAVE_PCM (MCI_WAVE_OFFSET + 0)
 #define MCI_WAVE_MAPPER (MCI_WAVE_OFFSET + 1)
 #define MCI_WAVE_OPEN_BUFFER 0x00010000
@@ -749,7 +508,6 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_WAVE_SET_ANYOUTPUT 0x08000000
 #define MCI_WAVE_GETDEVCAPS_INPUTS 0x00004001
 #define MCI_WAVE_GETDEVCAPS_OUTPUTS 0x00004002
-
 #define MCI_SEQ_DIV_PPQN (0 + MCI_SEQ_OFFSET)
 #define MCI_SEQ_DIV_SMPTE_24 (1 + MCI_SEQ_OFFSET)
 #define MCI_SEQ_DIV_SMPTE_25 (2 + MCI_SEQ_OFFSET)
@@ -774,18 +532,15 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_SEQ_SET_SLAVE 0x00040000
 #define MCI_SEQ_SET_MASTER 0x00080000
 #define MCI_SEQ_SET_OFFSET 0x01000000
-
 #define MCI_CDA_STATUS_TYPE_TRACK 0x00004001
 #define MCI_CDA_TRACK_AUDIO (MCI_CD_OFFSET + 0)
 #define MCI_CDA_TRACK_OTHER (MCI_CD_OFFSET + 1)
-
 /* how drivers return values to the string interface. */
 #define MCI_RESOURCE_RETURNED 0x00010000
 #define MCI_COLONIZED3_RETURN 0x00020000
 #define MCI_COLONIZED4_RETURN 0x00040000
 #define MCI_INTEGER_RETURNED 0x00080000
 #define MCI_RESOURCE_DRIVER 0x00100000
-
 #define MCI_NO_COMMAND_TABLE 0xFFFF
 #define MCI_COMMAND_HEAD 0
 #define MCI_STRING 1
@@ -801,238 +556,52 @@ typedef UINT(CALLBACK *YIELDPROC)(MCIDEVICEID id, DWORD data);
 #define MCI_HPAL 11
 #define MCI_HDC 12
 #define MCI_INTEGER64 13
-
 #define MAKEMCIRESOURCE(value, id) MAKELONG((value), (id))
-
 /* parameter blocks are packed, like in windows' headers. */
 #pragma pack(push, 1)
-typedef struct tagMCI_GENERIC_PARMS {
-    DWORD_PTR dwCallback;
-} MCI_GENERIC_PARMS, *LPMCI_GENERIC_PARMS;
-
-typedef struct tagMCI_OPEN_PARMSA {
-    DWORD_PTR dwCallback;
-    MCIDEVICEID wDeviceID;
-    LPCSTR lpstrDeviceType;
-    LPCSTR lpstrElementName;
-    LPCSTR lpstrAlias;
-} MCI_OPEN_PARMSA, *LPMCI_OPEN_PARMSA;
-
-typedef struct tagMCI_OPEN_PARMSW {
-    DWORD_PTR dwCallback;
-    MCIDEVICEID wDeviceID;
-    LPCWSTR lpstrDeviceType;
-    LPCWSTR lpstrElementName;
-    LPCWSTR lpstrAlias;
-} MCI_OPEN_PARMSW, *LPMCI_OPEN_PARMSW;
-
-typedef struct tagMCI_PLAY_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwFrom;
-    DWORD dwTo;
-} MCI_PLAY_PARMS, *LPMCI_PLAY_PARMS;
-
-typedef struct tagMCI_SEEK_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwTo;
-} MCI_SEEK_PARMS, *LPMCI_SEEK_PARMS;
-
-typedef struct tagMCI_STATUS_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD_PTR dwReturn;
-    DWORD dwItem;
-    DWORD dwTrack;
-} MCI_STATUS_PARMS, *LPMCI_STATUS_PARMS;
-
-typedef struct tagMCI_INFO_PARMSA {
-    DWORD_PTR dwCallback;
-    LPSTR lpstrReturn;
-    DWORD dwRetSize;
-} MCI_INFO_PARMSA, *LPMCI_INFO_PARMSA;
-
-typedef struct tagMCI_INFO_PARMSW {
-    DWORD_PTR dwCallback;
-    LPWSTR lpstrReturn;
-    DWORD dwRetSize;
-} MCI_INFO_PARMSW, *LPMCI_INFO_PARMSW;
-
-typedef struct tagMCI_GETDEVCAPS_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwReturn;
-    DWORD dwItem;
-} MCI_GETDEVCAPS_PARMS, *LPMCI_GETDEVCAPS_PARMS;
-
-typedef struct tagMCI_SYSINFO_PARMSA {
-    DWORD_PTR dwCallback;
-    LPSTR lpstrReturn;
-    DWORD dwRetSize;
-    DWORD dwNumber;
-    UINT wDeviceType;
-} MCI_SYSINFO_PARMSA, *LPMCI_SYSINFO_PARMSA;
-
-typedef struct tagMCI_SYSINFO_PARMSW {
-    DWORD_PTR dwCallback;
-    LPWSTR lpstrReturn;
-    DWORD dwRetSize;
-    DWORD dwNumber;
-    UINT wDeviceType;
-} MCI_SYSINFO_PARMSW, *LPMCI_SYSINFO_PARMSW;
-
-typedef struct tagMCI_SET_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwTimeFormat;
-    DWORD dwAudio;
-} MCI_SET_PARMS, *LPMCI_SET_PARMS;
-
-typedef struct tagMCI_BREAK_PARMS {
-    DWORD_PTR dwCallback;
-    int nVirtKey;
-    HWND hwndBreak;
-} MCI_BREAK_PARMS, *LPMCI_BREAK_PARMS;
-
-typedef struct tagMCI_SOUND_PARMSW {
-    DWORD_PTR dwCallback;
-    LPCWSTR lpstrSoundName;
-} MCI_SOUND_PARMSW, *LPMCI_SOUND_PARMSW;
-
-typedef struct tagMCI_SAVE_PARMSW {
-    DWORD_PTR dwCallback;
-    LPCWSTR lpfilename;
-} MCI_SAVE_PARMSW, *LPMCI_SAVE_PARMSW;
-
-typedef struct tagMCI_LOAD_PARMSW {
-    DWORD_PTR dwCallback;
-    LPCWSTR lpfilename;
-} MCI_LOAD_PARMSW, *LPMCI_LOAD_PARMSW;
-
-typedef struct tagMCI_RECORD_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwFrom;
-    DWORD dwTo;
-} MCI_RECORD_PARMS, *LPMCI_RECORD_PARMS;
-
-typedef struct tagMCI_WAVE_OPEN_PARMSW {
-    DWORD_PTR dwCallback;
-    MCIDEVICEID wDeviceID;
-    LPCWSTR lpstrDeviceType;
-    LPCWSTR lpstrElementName;
-    LPCWSTR lpstrAlias;
-    DWORD dwBufferSeconds;
-} MCI_WAVE_OPEN_PARMSW, *LPMCI_WAVE_OPEN_PARMSW;
-
-typedef struct tagMCI_WAVE_DELETE_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwFrom;
-    DWORD dwTo;
-} MCI_WAVE_DELETE_PARMS, *LPMCI_WAVE_DELETE_PARMS;
-
-typedef struct tagMCI_WAVE_SET_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwTimeFormat;
-    DWORD dwAudio;
-    UINT wInput;
-    UINT wOutput;
-    WORD wFormatTag;
-    WORD wReserved2;
-    WORD nChannels;
-    WORD wReserved3;
-    DWORD nSamplesPerSec;
-    DWORD nAvgBytesPerSec;
-    WORD nBlockAlign;
-    WORD wReserved4;
-    WORD wBitsPerSample;
-    WORD wReserved5;
-} MCI_WAVE_SET_PARMS, *LPMCI_WAVE_SET_PARMS;
-
-typedef struct tagMCI_SEQ_SET_PARMS {
-    DWORD_PTR dwCallback;
-    DWORD dwTimeFormat;
-    DWORD dwAudio;
-    DWORD dwTempo;
-    DWORD dwPort;
-    DWORD dwSlave;
-    DWORD dwMaster;
-    DWORD dwOffset;
-} MCI_SEQ_SET_PARMS, *LPMCI_SEQ_SET_PARMS;
-
+typedef struct tagMCI_GENERIC_PARMS { DWORD_PTR dwCallback; } MCI_GENERIC_PARMS, *LPMCI_GENERIC_PARMS; typedef struct tagMCI_OPEN_PARMSA { DWORD_PTR dwCallback; MCIDEVICEID wDeviceID; LPCSTR lpstrDeviceType; LPCSTR lpstrElementName;
+LPCSTR lpstrAlias; } MCI_OPEN_PARMSA, *LPMCI_OPEN_PARMSA; typedef struct tagMCI_OPEN_PARMSW { DWORD_PTR dwCallback; MCIDEVICEID wDeviceID; LPCWSTR lpstrDeviceType; LPCWSTR lpstrElementName; LPCWSTR lpstrAlias;
+} MCI_OPEN_PARMSW, *LPMCI_OPEN_PARMSW; typedef struct tagMCI_PLAY_PARMS { DWORD_PTR dwCallback; DWORD dwFrom; DWORD dwTo; } MCI_PLAY_PARMS, *LPMCI_PLAY_PARMS; typedef struct tagMCI_SEEK_PARMS { DWORD_PTR dwCallback; DWORD dwTo;
+} MCI_SEEK_PARMS, *LPMCI_SEEK_PARMS; typedef struct tagMCI_STATUS_PARMS { DWORD_PTR dwCallback; DWORD_PTR dwReturn; DWORD dwItem; DWORD dwTrack; } MCI_STATUS_PARMS, *LPMCI_STATUS_PARMS; typedef struct tagMCI_INFO_PARMSA {
+DWORD_PTR dwCallback; LPSTR lpstrReturn; DWORD dwRetSize; } MCI_INFO_PARMSA, *LPMCI_INFO_PARMSA; typedef struct tagMCI_INFO_PARMSW { DWORD_PTR dwCallback; LPWSTR lpstrReturn; DWORD dwRetSize; } MCI_INFO_PARMSW, *LPMCI_INFO_PARMSW;
+typedef struct tagMCI_GETDEVCAPS_PARMS { DWORD_PTR dwCallback; DWORD dwReturn; DWORD dwItem; } MCI_GETDEVCAPS_PARMS, *LPMCI_GETDEVCAPS_PARMS; typedef struct tagMCI_SYSINFO_PARMSA { DWORD_PTR dwCallback; LPSTR lpstrReturn; DWORD dwRetSize;
+DWORD dwNumber; UINT wDeviceType; } MCI_SYSINFO_PARMSA, *LPMCI_SYSINFO_PARMSA; typedef struct tagMCI_SYSINFO_PARMSW { DWORD_PTR dwCallback; LPWSTR lpstrReturn; DWORD dwRetSize; DWORD dwNumber; UINT wDeviceType;
+} MCI_SYSINFO_PARMSW, *LPMCI_SYSINFO_PARMSW; typedef struct tagMCI_SET_PARMS { DWORD_PTR dwCallback; DWORD dwTimeFormat; DWORD dwAudio; } MCI_SET_PARMS, *LPMCI_SET_PARMS; typedef struct tagMCI_BREAK_PARMS { DWORD_PTR dwCallback;
+int nVirtKey; HWND hwndBreak; } MCI_BREAK_PARMS, *LPMCI_BREAK_PARMS; typedef struct tagMCI_SOUND_PARMSW { DWORD_PTR dwCallback; LPCWSTR lpstrSoundName; } MCI_SOUND_PARMSW, *LPMCI_SOUND_PARMSW; typedef struct tagMCI_SAVE_PARMSW {
+DWORD_PTR dwCallback; LPCWSTR lpfilename; } MCI_SAVE_PARMSW, *LPMCI_SAVE_PARMSW; typedef struct tagMCI_LOAD_PARMSW { DWORD_PTR dwCallback; LPCWSTR lpfilename; } MCI_LOAD_PARMSW, *LPMCI_LOAD_PARMSW; typedef struct tagMCI_RECORD_PARMS {
+DWORD_PTR dwCallback; DWORD dwFrom; DWORD dwTo; } MCI_RECORD_PARMS, *LPMCI_RECORD_PARMS; typedef struct tagMCI_WAVE_OPEN_PARMSW { DWORD_PTR dwCallback; MCIDEVICEID wDeviceID; LPCWSTR lpstrDeviceType; LPCWSTR lpstrElementName;
+LPCWSTR lpstrAlias; DWORD dwBufferSeconds; } MCI_WAVE_OPEN_PARMSW, *LPMCI_WAVE_OPEN_PARMSW; typedef struct tagMCI_WAVE_DELETE_PARMS { DWORD_PTR dwCallback; DWORD dwFrom; DWORD dwTo; } MCI_WAVE_DELETE_PARMS, *LPMCI_WAVE_DELETE_PARMS;
+typedef struct tagMCI_WAVE_SET_PARMS { DWORD_PTR dwCallback; DWORD dwTimeFormat; DWORD dwAudio; UINT wInput; UINT wOutput; WORD wFormatTag; WORD wReserved2; WORD nChannels; WORD wReserved3; DWORD nSamplesPerSec; DWORD nAvgBytesPerSec;
+WORD nBlockAlign; WORD wReserved4; WORD wBitsPerSample; WORD wReserved5; } MCI_WAVE_SET_PARMS, *LPMCI_WAVE_SET_PARMS; typedef struct tagMCI_SEQ_SET_PARMS { DWORD_PTR dwCallback; DWORD dwTimeFormat; DWORD dwAudio; DWORD dwTempo;
+DWORD dwPort; DWORD dwSlave; DWORD dwMaster; DWORD dwOffset; } MCI_SEQ_SET_PARMS, *LPMCI_SEQ_SET_PARMS;
 /* what winmm hands a driver at DRV_OPEN. */
-typedef struct tagMCI_OPEN_DRIVER_PARMS {
-    MCIDEVICEID wDeviceID;
-    LPCWSTR lpstrParams;
-    UINT wCustomCommandTable;
-    UINT wType;
-} MCI_OPEN_DRIVER_PARMS, *LPMCI_OPEN_DRIVER_PARMS;
+typedef struct tagMCI_OPEN_DRIVER_PARMS { MCIDEVICEID wDeviceID; LPCWSTR lpstrParams; UINT wCustomCommandTable; UINT wType; } MCI_OPEN_DRIVER_PARMS, *LPMCI_OPEN_DRIVER_PARMS;
 #pragma pack(pop)
-
-WINMMAPI MCIERROR WINAPI mciSendCommandA(MCIDEVICEID id, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-WINMMAPI MCIERROR WINAPI mciSendCommandW(MCIDEVICEID id, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-WINMMAPI MCIERROR WINAPI mciSendStringA(LPCSTR command, LPSTR ret, UINT size, HWND callback);
-WINMMAPI MCIERROR WINAPI mciSendStringW(LPCWSTR command, LPWSTR ret, UINT size, HWND callback);
-WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR device);
-WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDW(LPCWSTR device);
-WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDFromElementIDA(DWORD element, LPCSTR type);
-WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDFromElementIDW(DWORD element, LPCWSTR type);
-WINMMAPI BOOL WINAPI mciGetErrorStringA(MCIERROR error, LPSTR text, UINT size);
-WINMMAPI BOOL WINAPI mciGetErrorStringW(MCIERROR error, LPWSTR text, UINT size);
-WINMMAPI BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC proc, DWORD data);
-WINMMAPI YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD data);
-WINMMAPI HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id);
-WINMMAPI BOOL WINAPI mciExecute(LPCSTR command);
-WINMMAPI DWORD_PTR WINAPI mciGetDriverData(MCIDEVICEID id);
-WINMMAPI BOOL WINAPI mciSetDriverData(MCIDEVICEID id, DWORD_PTR data);
-WINMMAPI UINT WINAPI mciDriverYield(MCIDEVICEID id);
-WINMMAPI BOOL WINAPI mciDriverNotify(HANDLE callback, MCIDEVICEID id, UINT status);
-WINMMAPI UINT WINAPI mciLoadCommandResource(HANDLE instance, LPCWSTR name, UINT type);
-WINMMAPI BOOL WINAPI mciFreeCommandResource(UINT table);
-
-WINMMAPI LRESULT WINAPI DriverCallback(DWORD_PTR callback, DWORD flags, HANDLE device, DWORD message, DWORD_PTR user,
-                                       DWORD_PTR param1, DWORD_PTR param2);
-
-WINMMAPI UINT WINAPI waveOutGetNumDevs(void);
-WINMMAPI MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutGetDevCapsW(UINT_PTR id, LPWAVEOUTCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutOpen(LPHWAVEOUT out, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback,
-                                     DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI waveOutClose(HWAVEOUT wave);
-WINMMAPI MMRESULT WINAPI waveOutPrepareHeader(HWAVEOUT wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutUnprepareHeader(HWAVEOUT wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutWrite(HWAVEOUT wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutPause(HWAVEOUT wave);
-WINMMAPI MMRESULT WINAPI waveOutRestart(HWAVEOUT wave);
-WINMMAPI MMRESULT WINAPI waveOutReset(HWAVEOUT wave);
-WINMMAPI MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT wave);
-WINMMAPI MMRESULT WINAPI waveOutGetPosition(HWAVEOUT wave, LPMMTIME time, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutGetVolume(HWAVEOUT wave, LPDWORD volume);
-WINMMAPI MMRESULT WINAPI waveOutSetVolume(HWAVEOUT wave, DWORD volume);
-WINMMAPI MMRESULT WINAPI waveOutGetPitch(HWAVEOUT wave, LPDWORD pitch);
-WINMMAPI MMRESULT WINAPI waveOutSetPitch(HWAVEOUT wave, DWORD pitch);
-WINMMAPI MMRESULT WINAPI waveOutGetPlaybackRate(HWAVEOUT wave, LPDWORD rate);
-WINMMAPI MMRESULT WINAPI waveOutSetPlaybackRate(HWAVEOUT wave, DWORD rate);
-WINMMAPI MMRESULT WINAPI waveOutGetID(HWAVEOUT wave, LPUINT id);
-WINMMAPI MMRESULT WINAPI waveOutMessage(HWAVEOUT wave, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-WINMMAPI MMRESULT WINAPI waveOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size);
-WINMMAPI MMRESULT WINAPI waveOutGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
-
-WINMMAPI UINT WINAPI waveInGetNumDevs(void);
-WINMMAPI MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI waveInOpen(LPHWAVEIN in, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback,
-                                    DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI waveInClose(HWAVEIN wave);
-WINMMAPI MMRESULT WINAPI waveInPrepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveInAddBuffer(HWAVEIN wave, LPWAVEHDR header, UINT size);
-WINMMAPI MMRESULT WINAPI waveInStart(HWAVEIN wave);
-WINMMAPI MMRESULT WINAPI waveInStop(HWAVEIN wave);
-WINMMAPI MMRESULT WINAPI waveInReset(HWAVEIN wave);
-WINMMAPI MMRESULT WINAPI waveInGetPosition(HWAVEIN wave, LPMMTIME time, UINT size);
-WINMMAPI MMRESULT WINAPI waveInGetID(HWAVEIN wave, LPUINT id);
-
+WINMMAPI MCIERROR WINAPI mciSendCommandA(MCIDEVICEID id, UINT message, DWORD_PTR param1, DWORD_PTR param2); WINMMAPI MCIERROR WINAPI mciSendCommandW(MCIDEVICEID id, UINT message, DWORD_PTR param1, DWORD_PTR param2);
+WINMMAPI MCIERROR WINAPI mciSendStringA(LPCSTR command, LPSTR ret, UINT size, HWND callback); WINMMAPI MCIERROR WINAPI mciSendStringW(LPCWSTR command, LPWSTR ret, UINT size, HWND callback);
+WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR device); WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDW(LPCWSTR device); WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDFromElementIDA(DWORD element, LPCSTR type);
+WINMMAPI MCIDEVICEID WINAPI mciGetDeviceIDFromElementIDW(DWORD element, LPCWSTR type); WINMMAPI BOOL WINAPI mciGetErrorStringA(MCIERROR error, LPSTR text, UINT size);
+WINMMAPI BOOL WINAPI mciGetErrorStringW(MCIERROR error, LPWSTR text, UINT size); WINMMAPI BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC proc, DWORD data); WINMMAPI YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD data);
+WINMMAPI HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id); WINMMAPI BOOL WINAPI mciExecute(LPCSTR command); WINMMAPI DWORD_PTR WINAPI mciGetDriverData(MCIDEVICEID id); WINMMAPI BOOL WINAPI mciSetDriverData(MCIDEVICEID id, DWORD_PTR data);
+WINMMAPI UINT WINAPI mciDriverYield(MCIDEVICEID id); WINMMAPI BOOL WINAPI mciDriverNotify(HANDLE callback, MCIDEVICEID id, UINT status); WINMMAPI UINT WINAPI mciLoadCommandResource(HANDLE instance, LPCWSTR name, UINT type);
+WINMMAPI BOOL WINAPI mciFreeCommandResource(UINT table); WINMMAPI LRESULT WINAPI DriverCallback(DWORD_PTR callback, DWORD flags, HANDLE device, DWORD message, DWORD_PTR user, DWORD_PTR param1, DWORD_PTR param2);
+WINMMAPI UINT WINAPI waveOutGetNumDevs(void); WINMMAPI MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA caps, UINT size); WINMMAPI MMRESULT WINAPI waveOutGetDevCapsW(UINT_PTR id, LPWAVEOUTCAPSW caps, UINT size);
+WINMMAPI MMRESULT WINAPI waveOutOpen(LPHWAVEOUT out, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback, DWORD_PTR instance, DWORD flags); WINMMAPI MMRESULT WINAPI waveOutClose(HWAVEOUT wave);
+WINMMAPI MMRESULT WINAPI waveOutPrepareHeader(HWAVEOUT wave, LPWAVEHDR header, UINT size); WINMMAPI MMRESULT WINAPI waveOutUnprepareHeader(HWAVEOUT wave, LPWAVEHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI waveOutWrite(HWAVEOUT wave, LPWAVEHDR header, UINT size); WINMMAPI MMRESULT WINAPI waveOutPause(HWAVEOUT wave); WINMMAPI MMRESULT WINAPI waveOutRestart(HWAVEOUT wave);
+WINMMAPI MMRESULT WINAPI waveOutReset(HWAVEOUT wave); WINMMAPI MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT wave); WINMMAPI MMRESULT WINAPI waveOutGetPosition(HWAVEOUT wave, LPMMTIME time, UINT size);
+WINMMAPI MMRESULT WINAPI waveOutGetVolume(HWAVEOUT wave, LPDWORD volume); WINMMAPI MMRESULT WINAPI waveOutSetVolume(HWAVEOUT wave, DWORD volume); WINMMAPI MMRESULT WINAPI waveOutGetPitch(HWAVEOUT wave, LPDWORD pitch);
+WINMMAPI MMRESULT WINAPI waveOutSetPitch(HWAVEOUT wave, DWORD pitch); WINMMAPI MMRESULT WINAPI waveOutGetPlaybackRate(HWAVEOUT wave, LPDWORD rate); WINMMAPI MMRESULT WINAPI waveOutSetPlaybackRate(HWAVEOUT wave, DWORD rate);
+WINMMAPI MMRESULT WINAPI waveOutGetID(HWAVEOUT wave, LPUINT id); WINMMAPI MMRESULT WINAPI waveOutMessage(HWAVEOUT wave, UINT message, DWORD_PTR param1, DWORD_PTR param2);
+WINMMAPI MMRESULT WINAPI waveOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size); WINMMAPI MMRESULT WINAPI waveOutGetErrorTextW(MMRESULT error, LPWSTR text, UINT size); WINMMAPI UINT WINAPI waveInGetNumDevs(void);
+WINMMAPI MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA caps, UINT size); WINMMAPI MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW caps, UINT size);
+WINMMAPI MMRESULT WINAPI waveInOpen(LPHWAVEIN in, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback, DWORD_PTR instance, DWORD flags); WINMMAPI MMRESULT WINAPI waveInClose(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInPrepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size); WINMMAPI MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI waveInAddBuffer(HWAVEIN wave, LPWAVEHDR header, UINT size); WINMMAPI MMRESULT WINAPI waveInStart(HWAVEIN wave); WINMMAPI MMRESULT WINAPI waveInStop(HWAVEIN wave); WINMMAPI MMRESULT WINAPI waveInReset(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInGetPosition(HWAVEIN wave, LPMMTIME time, UINT size); WINMMAPI MMRESULT WINAPI waveInGetID(HWAVEIN wave, LPUINT id);
 /* ------------------------------------------------------------------ mixers */
-
 #define MIXER_SHORT_NAME_CHARS 16
 #define MIXER_LONG_NAME_CHARS 64
-
 #define MIXER_OBJECTF_HANDLE 0x80000000
 #define MIXER_OBJECTF_MIXER 0x00000000
 #define MIXER_OBJECTF_HMIXER (MIXER_OBJECTF_HANDLE | MIXER_OBJECTF_MIXER)
@@ -1045,32 +614,26 @@ WINMMAPI MMRESULT WINAPI waveInGetID(HWAVEIN wave, LPUINT id);
 #define MIXER_OBJECTF_MIDIIN 0x40000000
 #define MIXER_OBJECTF_HMIDIIN (MIXER_OBJECTF_HANDLE | MIXER_OBJECTF_MIDIIN)
 #define MIXER_OBJECTF_AUX 0x50000000
-
 #define MIXERLINE_LINEF_ACTIVE 0x00000001
 #define MIXERLINE_LINEF_DISCONNECTED 0x00008000
 #define MIXERLINE_LINEF_SOURCE 0x80000000
-
 #define MIXERLINE_COMPONENTTYPE_DST_FIRST 0x00000000
 #define MIXERLINE_COMPONENTTYPE_DST_SPEAKERS (MIXERLINE_COMPONENTTYPE_DST_FIRST + 4)
 #define MIXERLINE_COMPONENTTYPE_DST_WAVEIN (MIXERLINE_COMPONENTTYPE_DST_FIRST + 7)
 #define MIXERLINE_COMPONENTTYPE_SRC_FIRST 0x00001000
 #define MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT (MIXERLINE_COMPONENTTYPE_SRC_FIRST + 8)
-
 #define MIXERLINE_TARGETTYPE_UNDEFINED 0
 #define MIXERLINE_TARGETTYPE_WAVEOUT 1
 #define MIXERLINE_TARGETTYPE_WAVEIN 2
-
 #define MIXER_GETLINEINFOF_DESTINATION 0x00000000
 #define MIXER_GETLINEINFOF_SOURCE 0x00000001
 #define MIXER_GETLINEINFOF_LINEID 0x00000002
 #define MIXER_GETLINEINFOF_COMPONENTTYPE 0x00000003
 #define MIXER_GETLINEINFOF_TARGETTYPE 0x00000004
 #define MIXER_GETLINEINFOF_QUERYMASK 0x0000000F
-
 #define MIXERCONTROL_CONTROLF_UNIFORM 0x00000001
 #define MIXERCONTROL_CONTROLF_MULTIPLE 0x00000002
 #define MIXERCONTROL_CONTROLF_DISABLED 0x80000000
-
 #define MIXERCONTROL_CT_CLASS_FADER 0x50000000
 #define MIXERCONTROL_CT_CLASS_SWITCH 0x20000000
 #define MIXERCONTROL_CT_SC_SWITCH_BOOLEAN 0x00000000
@@ -1081,203 +644,40 @@ WINMMAPI MMRESULT WINAPI waveInGetID(HWAVEIN wave, LPUINT id);
 #define MIXERCONTROL_CONTROLTYPE_BOOLEAN \
     (MIXERCONTROL_CT_CLASS_SWITCH | MIXERCONTROL_CT_SC_SWITCH_BOOLEAN | MIXERCONTROL_CT_UNITS_BOOLEAN)
 #define MIXERCONTROL_CONTROLTYPE_MUTE (MIXERCONTROL_CONTROLTYPE_BOOLEAN + 2)
-
 #define MIXER_GETLINECONTROLSF_ALL 0x00000000
 #define MIXER_GETLINECONTROLSF_ONEBYID 0x00000001
 #define MIXER_GETLINECONTROLSF_ONEBYTYPE 0x00000002
 #define MIXER_GETLINECONTROLSF_QUERYMASK 0x0000000F
-
 #define MIXER_GETCONTROLDETAILSF_VALUE 0x00000000
 #define MIXER_GETCONTROLDETAILSF_LISTTEXT 0x00000001
 #define MIXER_GETCONTROLDETAILSF_QUERYMASK 0x0000000F
 #define MIXER_SETCONTROLDETAILSF_VALUE 0x00000000
 #define MIXER_SETCONTROLDETAILSF_CUSTOM 0x00000001
 #define MIXER_SETCONTROLDETAILSF_QUERYMASK 0x0000000F
-
-typedef struct tagMIXERCAPSA {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    CHAR szPname[MAXPNAMELEN];
-    DWORD fdwSupport;
-    DWORD cDestinations;
-} MIXERCAPSA, *LPMIXERCAPSA;
-
-typedef struct tagMIXERCAPSW {
-    WORD wMid;
-    WORD wPid;
-    MMVERSION vDriverVersion;
-    WCHAR szPname[MAXPNAMELEN];
-    DWORD fdwSupport;
-    DWORD cDestinations;
-} MIXERCAPSW, *LPMIXERCAPSW;
-
-typedef struct tagMIXERLINEA {
-    DWORD cbStruct;
-    DWORD dwDestination;
-    DWORD dwSource;
-    DWORD dwLineID;
-    DWORD fdwLine;
-    DWORD_PTR dwUser;
-    DWORD dwComponentType;
-    DWORD cChannels;
-    DWORD cConnections;
-    DWORD cControls;
-    CHAR szShortName[MIXER_SHORT_NAME_CHARS];
-    CHAR szName[MIXER_LONG_NAME_CHARS];
-    struct {
-        DWORD dwType;
-        DWORD dwDeviceID;
-        WORD wMid;
-        WORD wPid;
-        MMVERSION vDriverVersion;
-        CHAR szPname[MAXPNAMELEN];
-    } Target;
-} MIXERLINEA, *LPMIXERLINEA;
-
-typedef struct tagMIXERLINEW {
-    DWORD cbStruct;
-    DWORD dwDestination;
-    DWORD dwSource;
-    DWORD dwLineID;
-    DWORD fdwLine;
-    DWORD_PTR dwUser;
-    DWORD dwComponentType;
-    DWORD cChannels;
-    DWORD cConnections;
-    DWORD cControls;
-    WCHAR szShortName[MIXER_SHORT_NAME_CHARS];
-    WCHAR szName[MIXER_LONG_NAME_CHARS];
-    struct {
-        DWORD dwType;
-        DWORD dwDeviceID;
-        WORD wMid;
-        WORD wPid;
-        MMVERSION vDriverVersion;
-        WCHAR szPname[MAXPNAMELEN];
-    } Target;
-} MIXERLINEW, *LPMIXERLINEW;
-
-typedef struct tagMIXERCONTROLA {
-    DWORD cbStruct;
-    DWORD dwControlID;
-    DWORD dwControlType;
-    DWORD fdwControl;
-    DWORD cMultipleItems;
-    CHAR szShortName[MIXER_SHORT_NAME_CHARS];
-    CHAR szName[MIXER_LONG_NAME_CHARS];
-    union {
-        struct {
-            LONG lMinimum;
-            LONG lMaximum;
-        };
-        struct {
-            DWORD dwMinimum;
-            DWORD dwMaximum;
-        };
-        DWORD dwReserved[6];
-    } Bounds;
-    union {
-        DWORD cSteps;
-        DWORD cbCustomData;
-        DWORD dwReserved[6];
-    } Metrics;
-} MIXERCONTROLA, *LPMIXERCONTROLA;
-
-typedef struct tagMIXERCONTROLW {
-    DWORD cbStruct;
-    DWORD dwControlID;
-    DWORD dwControlType;
-    DWORD fdwControl;
-    DWORD cMultipleItems;
-    WCHAR szShortName[MIXER_SHORT_NAME_CHARS];
-    WCHAR szName[MIXER_LONG_NAME_CHARS];
-    union {
-        struct {
-            LONG lMinimum;
-            LONG lMaximum;
-        };
-        struct {
-            DWORD dwMinimum;
-            DWORD dwMaximum;
-        };
-        DWORD dwReserved[6];
-    } Bounds;
-    union {
-        DWORD cSteps;
-        DWORD cbCustomData;
-        DWORD dwReserved[6];
-    } Metrics;
-} MIXERCONTROLW, *LPMIXERCONTROLW;
-
-typedef struct tagMIXERLINECONTROLSA {
-    DWORD cbStruct;
-    DWORD dwLineID;
-    union {
-        DWORD dwControlID;
-        DWORD dwControlType;
-    };
-    DWORD cControls;
-    DWORD cbmxctrl;
-    LPMIXERCONTROLA pamxctrl;
-} MIXERLINECONTROLSA, *LPMIXERLINECONTROLSA;
-
-typedef struct tagMIXERLINECONTROLSW {
-    DWORD cbStruct;
-    DWORD dwLineID;
-    union {
-        DWORD dwControlID;
-        DWORD dwControlType;
-    };
-    DWORD cControls;
-    DWORD cbmxctrl;
-    LPMIXERCONTROLW pamxctrl;
-} MIXERLINECONTROLSW, *LPMIXERLINECONTROLSW;
-
-typedef struct tMIXERCONTROLDETAILS {
-    DWORD cbStruct;
-    DWORD dwControlID;
-    DWORD cChannels;
-    union {
-        HWND hwndOwner;
-        DWORD cMultipleItems;
-    };
-    DWORD cbDetails;
-    LPVOID paDetails;
-} MIXERCONTROLDETAILS, *LPMIXERCONTROLDETAILS;
-
-typedef struct tMIXERCONTROLDETAILS_UNSIGNED {
-    DWORD dwValue;
-} MIXERCONTROLDETAILS_UNSIGNED;
-
-typedef struct tMIXERCONTROLDETAILS_BOOLEAN {
-    LONG fValue;
-} MIXERCONTROLDETAILS_BOOLEAN;
-
-WINMMAPI UINT WINAPI mixerGetNumDevs(void);
-WINMMAPI MMRESULT WINAPI mixerGetDevCapsA(UINT_PTR id, LPMIXERCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI mixerGetDevCapsW(UINT_PTR id, LPMIXERCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI mixerOpen(LPHMIXER mixer, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerClose(HMIXER mixer);
-WINMMAPI MMRESULT WINAPI mixerGetID(HMIXEROBJ object, UINT *id, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetLineInfoA(HMIXEROBJ object, LPMIXERLINEA line, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetLineInfoW(HMIXEROBJ object, LPMIXERLINEW line, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetLineControlsA(HMIXEROBJ object, LPMIXERLINECONTROLSA controls, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetLineControlsW(HMIXEROBJ object, LPMIXERLINECONTROLSW controls, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetControlDetailsA(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerGetControlDetailsW(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags);
-WINMMAPI MMRESULT WINAPI mixerSetControlDetails(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags);
+typedef struct tagMIXERCAPSA { WORD wMid; WORD wPid; MMVERSION vDriverVersion; CHAR szPname[MAXPNAMELEN]; DWORD fdwSupport; DWORD cDestinations; } MIXERCAPSA, *LPMIXERCAPSA; typedef struct tagMIXERCAPSW { WORD wMid; WORD wPid;
+MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN]; DWORD fdwSupport; DWORD cDestinations; } MIXERCAPSW, *LPMIXERCAPSW; typedef struct tagMIXERLINEA { DWORD cbStruct; DWORD dwDestination; DWORD dwSource; DWORD dwLineID; DWORD fdwLine;
+DWORD_PTR dwUser; DWORD dwComponentType; DWORD cChannels; DWORD cConnections; DWORD cControls; CHAR szShortName[MIXER_SHORT_NAME_CHARS]; CHAR szName[MIXER_LONG_NAME_CHARS]; struct { DWORD dwType; DWORD dwDeviceID; WORD wMid; WORD wPid;
+MMVERSION vDriverVersion; CHAR szPname[MAXPNAMELEN]; } Target; } MIXERLINEA, *LPMIXERLINEA; typedef struct tagMIXERLINEW { DWORD cbStruct; DWORD dwDestination; DWORD dwSource; DWORD dwLineID; DWORD fdwLine; DWORD_PTR dwUser;
+DWORD dwComponentType; DWORD cChannels; DWORD cConnections; DWORD cControls; WCHAR szShortName[MIXER_SHORT_NAME_CHARS]; WCHAR szName[MIXER_LONG_NAME_CHARS]; struct { DWORD dwType; DWORD dwDeviceID; WORD wMid; WORD wPid;
+MMVERSION vDriverVersion; WCHAR szPname[MAXPNAMELEN]; } Target; } MIXERLINEW, *LPMIXERLINEW; typedef struct tagMIXERCONTROLA { DWORD cbStruct; DWORD dwControlID; DWORD dwControlType; DWORD fdwControl; DWORD cMultipleItems;
+CHAR szShortName[MIXER_SHORT_NAME_CHARS]; CHAR szName[MIXER_LONG_NAME_CHARS]; union { struct { LONG lMinimum; LONG lMaximum; }; struct { DWORD dwMinimum; DWORD dwMaximum; }; DWORD dwReserved[6]; } Bounds; union { DWORD cSteps;
+DWORD cbCustomData; DWORD dwReserved[6]; } Metrics; } MIXERCONTROLA, *LPMIXERCONTROLA; typedef struct tagMIXERCONTROLW { DWORD cbStruct; DWORD dwControlID; DWORD dwControlType; DWORD fdwControl; DWORD cMultipleItems;
+WCHAR szShortName[MIXER_SHORT_NAME_CHARS]; WCHAR szName[MIXER_LONG_NAME_CHARS]; union { struct { LONG lMinimum; LONG lMaximum; }; struct { DWORD dwMinimum; DWORD dwMaximum; }; DWORD dwReserved[6]; } Bounds; union { DWORD cSteps;
+DWORD cbCustomData; DWORD dwReserved[6]; } Metrics; } MIXERCONTROLW, *LPMIXERCONTROLW; typedef struct tagMIXERLINECONTROLSA { DWORD cbStruct; DWORD dwLineID; union { DWORD dwControlID; DWORD dwControlType; }; DWORD cControls;
+DWORD cbmxctrl; LPMIXERCONTROLA pamxctrl; } MIXERLINECONTROLSA, *LPMIXERLINECONTROLSA; typedef struct tagMIXERLINECONTROLSW { DWORD cbStruct; DWORD dwLineID; union { DWORD dwControlID; DWORD dwControlType; }; DWORD cControls;
+DWORD cbmxctrl; LPMIXERCONTROLW pamxctrl; } MIXERLINECONTROLSW, *LPMIXERLINECONTROLSW; typedef struct tMIXERCONTROLDETAILS { DWORD cbStruct; DWORD dwControlID; DWORD cChannels; union { HWND hwndOwner; DWORD cMultipleItems; };
+DWORD cbDetails; LPVOID paDetails; } MIXERCONTROLDETAILS, *LPMIXERCONTROLDETAILS; typedef struct tMIXERCONTROLDETAILS_UNSIGNED { DWORD dwValue; } MIXERCONTROLDETAILS_UNSIGNED; typedef struct tMIXERCONTROLDETAILS_BOOLEAN { LONG fValue;
+} MIXERCONTROLDETAILS_BOOLEAN; WINMMAPI UINT WINAPI mixerGetNumDevs(void); WINMMAPI MMRESULT WINAPI mixerGetDevCapsA(UINT_PTR id, LPMIXERCAPSA caps, UINT size);
+WINMMAPI MMRESULT WINAPI mixerGetDevCapsW(UINT_PTR id, LPMIXERCAPSW caps, UINT size); WINMMAPI MMRESULT WINAPI mixerOpen(LPHMIXER mixer, UINT id, DWORD_PTR callback, DWORD_PTR instance, DWORD flags);
+WINMMAPI MMRESULT WINAPI mixerClose(HMIXER mixer); WINMMAPI MMRESULT WINAPI mixerGetID(HMIXEROBJ object, UINT *id, DWORD flags); WINMMAPI MMRESULT WINAPI mixerGetLineInfoA(HMIXEROBJ object, LPMIXERLINEA line, DWORD flags);
+WINMMAPI MMRESULT WINAPI mixerGetLineInfoW(HMIXEROBJ object, LPMIXERLINEW line, DWORD flags); WINMMAPI MMRESULT WINAPI mixerGetLineControlsA(HMIXEROBJ object, LPMIXERLINECONTROLSA controls, DWORD flags);
+WINMMAPI MMRESULT WINAPI mixerGetLineControlsW(HMIXEROBJ object, LPMIXERLINECONTROLSW controls, DWORD flags); WINMMAPI MMRESULT WINAPI mixerGetControlDetailsA(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags);
+WINMMAPI MMRESULT WINAPI mixerGetControlDetailsW(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags); WINMMAPI MMRESULT WINAPI mixerSetControlDetails(HMIXEROBJ object, LPMIXERCONTROLDETAILS details, DWORD flags);
 WINMMAPI DWORD WINAPI mixerMessage(HMIXER mixer, UINT message, DWORD_PTR param1, DWORD_PTR param2);
-
 /* ------------------------------------------------------------------ auxiliary devices */
-
 WINMMAPI UINT WINAPI auxGetNumDevs(void);
-
 /* ------------------------------------------------------------------ installable drivers */
-
-DECLARE_HANDLE(HDRVR);
-typedef LRESULT(CALLBACK *DRIVERPROC)(DWORD_PTR id, HDRVR driver, UINT message, LPARAM param1, LPARAM param2);
-
+DECLARE_HANDLE(HDRVR); typedef LRESULT(CALLBACK *DRIVERPROC)(DWORD_PTR id, HDRVR driver, UINT message, LPARAM param1, LPARAM param2);
 #define DRV_LOAD 0x0001
 #define DRV_ENABLE 0x0002
 #define DRV_OPEN 0x0003
@@ -1293,16 +693,10 @@ typedef LRESULT(CALLBACK *DRIVERPROC)(DWORD_PTR id, HDRVR driver, UINT message, 
 #define DRVCNF_CANCEL 0x0000
 #define DRVCNF_OK 0x0001
 #define DRVCNF_RESTART 0x0002
-
-WINMMAPI HDRVR WINAPI OpenDriver(LPCWSTR name, LPCWSTR section, LPARAM param);
-WINMMAPI LRESULT WINAPI CloseDriver(HDRVR driver, LPARAM param1, LPARAM param2);
-WINMMAPI LRESULT WINAPI SendDriverMessage(HDRVR driver, UINT message, LPARAM param1, LPARAM param2);
-WINMMAPI LRESULT WINAPI DefDriverProc(DWORD_PTR id, HDRVR driver, UINT message, LPARAM param1, LPARAM param2);
-WINMMAPI HMODULE WINAPI DrvGetModuleHandle(HDRVR driver);
-WINMMAPI HMODULE WINAPI GetDriverModuleHandle(HDRVR driver);
-
+WINMMAPI HDRVR WINAPI OpenDriver(LPCWSTR name, LPCWSTR section, LPARAM param); WINMMAPI LRESULT WINAPI CloseDriver(HDRVR driver, LPARAM param1, LPARAM param2);
+WINMMAPI LRESULT WINAPI SendDriverMessage(HDRVR driver, UINT message, LPARAM param1, LPARAM param2); WINMMAPI LRESULT WINAPI DefDriverProc(DWORD_PTR id, HDRVR driver, UINT message, LPARAM param1, LPARAM param2);
+WINMMAPI HMODULE WINAPI DrvGetModuleHandle(HDRVR driver); WINMMAPI HMODULE WINAPI GetDriverModuleHandle(HDRVR driver);
 /* ------------------------------------------------------------------ joysticks */
-
 #define JOYERR_BASE 160
 #define JOYERR_NOERROR 0
 #define JOYERR_PARMS (JOYERR_BASE + 5)
@@ -1310,7 +704,6 @@ WINMMAPI HMODULE WINAPI GetDriverModuleHandle(HDRVR driver);
 #define JOYERR_UNPLUGGED (JOYERR_BASE + 7)
 #define JOYSTICKID1 0
 #define JOYSTICKID2 1
-
 #define JOY_BUTTON1 0x0001
 #define JOY_BUTTON2 0x0002
 #define JOY_BUTTON3 0x0004
@@ -1342,116 +735,26 @@ WINMMAPI HMODULE WINAPI GetDriverModuleHandle(HDRVR driver);
 #define MM_JOY1ZMOVE 0x3A2
 #define MM_JOY1BUTTONDOWN 0x3B5
 #define MM_JOY1BUTTONUP 0x3B7
-
-typedef struct tagJOYCAPSA {
-    WORD wMid;
-    WORD wPid;
-    CHAR szPname[MAXPNAMELEN];
-    UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax;
-    UINT wNumButtons;
-    UINT wPeriodMin, wPeriodMax;
-    UINT wRmin, wRmax, wUmin, wUmax, wVmin, wVmax;
-    UINT wCaps;
-    UINT wMaxAxes, wNumAxes, wMaxButtons;
-    CHAR szRegKey[MAXPNAMELEN];
-    CHAR szOEMVxD[MAX_JOYSTICKOEMVXDNAME];
-} JOYCAPSA, *LPJOYCAPSA;
-
-typedef struct tagJOYCAPSW {
-    WORD wMid;
-    WORD wPid;
-    WCHAR szPname[MAXPNAMELEN];
-    UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax;
-    UINT wNumButtons;
-    UINT wPeriodMin, wPeriodMax;
-    UINT wRmin, wRmax, wUmin, wUmax, wVmin, wVmax;
-    UINT wCaps;
-    UINT wMaxAxes, wNumAxes, wMaxButtons;
-    WCHAR szRegKey[MAXPNAMELEN];
-    WCHAR szOEMVxD[MAX_JOYSTICKOEMVXDNAME];
-} JOYCAPSW, *LPJOYCAPSW;
-
-typedef struct tagJOYCAPS2A {
-    JOYCAPSA caps;
-    GUID ManufacturerGuid, ProductGuid, NameGuid;
-} JOYCAPS2A;
-
-typedef struct tagJOYCAPS2W {
-    JOYCAPSW caps;
-    GUID ManufacturerGuid, ProductGuid, NameGuid;
-} JOYCAPS2W;
-
-typedef struct joyinfo_tag {
-    UINT wXpos, wYpos, wZpos;
-    UINT wButtons;
-} JOYINFO, *LPJOYINFO;
-
-typedef struct joyinfoex_tag {
-    DWORD dwSize;
-    DWORD dwFlags;
-    DWORD dwXpos, dwYpos, dwZpos, dwRpos, dwUpos, dwVpos;
-    DWORD dwButtons;
-    DWORD dwButtonNumber;
-    DWORD dwPOV;
-    DWORD dwReserved1, dwReserved2;
-} JOYINFOEX, *LPJOYINFOEX;
-
-WINMMAPI UINT WINAPI joyGetNumDevs(void);
-WINMMAPI MMRESULT WINAPI joyGetDevCapsW(UINT_PTR id, LPJOYCAPSW caps, UINT size);
-WINMMAPI MMRESULT WINAPI joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT size);
-WINMMAPI MMRESULT WINAPI joyGetPos(UINT id, LPJOYINFO info);
-WINMMAPI MMRESULT WINAPI joyGetPosEx(UINT id, LPJOYINFOEX info);
-WINMMAPI MMRESULT WINAPI joyGetThreshold(UINT id, LPUINT threshold);
-WINMMAPI MMRESULT WINAPI joySetThreshold(UINT id, UINT threshold);
-WINMMAPI MMRESULT WINAPI joySetCapture(HWND hwnd, UINT id, UINT period, BOOL changed);
-WINMMAPI MMRESULT WINAPI joyReleaseCapture(UINT id);
-WINMMAPI MMRESULT WINAPI joyConfigChanged(DWORD flags);
+typedef struct tagJOYCAPSA { WORD wMid; WORD wPid; CHAR szPname[MAXPNAMELEN]; UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax; UINT wNumButtons; UINT wPeriodMin, wPeriodMax; UINT wRmin, wRmax, wUmin, wUmax, wVmin, wVmax; UINT wCaps;
+UINT wMaxAxes, wNumAxes, wMaxButtons; CHAR szRegKey[MAXPNAMELEN]; CHAR szOEMVxD[MAX_JOYSTICKOEMVXDNAME]; } JOYCAPSA, *LPJOYCAPSA; typedef struct tagJOYCAPSW { WORD wMid; WORD wPid; WCHAR szPname[MAXPNAMELEN];
+UINT wXmin, wXmax, wYmin, wYmax, wZmin, wZmax; UINT wNumButtons; UINT wPeriodMin, wPeriodMax; UINT wRmin, wRmax, wUmin, wUmax, wVmin, wVmax; UINT wCaps; UINT wMaxAxes, wNumAxes, wMaxButtons; WCHAR szRegKey[MAXPNAMELEN];
+WCHAR szOEMVxD[MAX_JOYSTICKOEMVXDNAME]; } JOYCAPSW, *LPJOYCAPSW; typedef struct tagJOYCAPS2A { JOYCAPSA caps; GUID ManufacturerGuid, ProductGuid, NameGuid; } JOYCAPS2A; typedef struct tagJOYCAPS2W { JOYCAPSW caps;
+GUID ManufacturerGuid, ProductGuid, NameGuid; } JOYCAPS2W; typedef struct joyinfo_tag { UINT wXpos, wYpos, wZpos; UINT wButtons; } JOYINFO, *LPJOYINFO; typedef struct joyinfoex_tag { DWORD dwSize; DWORD dwFlags;
+DWORD dwXpos, dwYpos, dwZpos, dwRpos, dwUpos, dwVpos; DWORD dwButtons; DWORD dwButtonNumber; DWORD dwPOV; DWORD dwReserved1, dwReserved2; } JOYINFOEX, *LPJOYINFOEX; WINMMAPI UINT WINAPI joyGetNumDevs(void);
+WINMMAPI MMRESULT WINAPI joyGetDevCapsW(UINT_PTR id, LPJOYCAPSW caps, UINT size); WINMMAPI MMRESULT WINAPI joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT size); WINMMAPI MMRESULT WINAPI joyGetPos(UINT id, LPJOYINFO info);
+WINMMAPI MMRESULT WINAPI joyGetPosEx(UINT id, LPJOYINFOEX info); WINMMAPI MMRESULT WINAPI joyGetThreshold(UINT id, LPUINT threshold); WINMMAPI MMRESULT WINAPI joySetThreshold(UINT id, UINT threshold);
+WINMMAPI MMRESULT WINAPI joySetCapture(HWND hwnd, UINT id, UINT period, BOOL changed); WINMMAPI MMRESULT WINAPI joyReleaseCapture(UINT id); WINMMAPI MMRESULT WINAPI joyConfigChanged(DWORD flags);
 WINMMAPI UINT WINAPI mmsystemGetVersion(void);
-
-
 /* ------------------------------------------------------------------ buffered file i/o */
-
-typedef DWORD FOURCC;
-typedef char *HPSTR;
-DECLARE_HANDLE(HMMIO);
-typedef LRESULT(CALLBACK MMIOPROC)(LPSTR info, UINT message, LPARAM param1, LPARAM param2);
-typedef MMIOPROC *LPMMIOPROC;
-
-typedef struct _MMIOINFO {
-    DWORD dwFlags;
-    FOURCC fccIOProc;
-    LPMMIOPROC pIOProc;
-    UINT wErrorRet;
-    HANDLE htask;
-    LONG cchBuffer;
-    HPSTR pchBuffer;
-    HPSTR pchNext;
-    HPSTR pchEndRead;
-    HPSTR pchEndWrite;
-    LONG lBufOffset;
-    LONG lDiskOffset;
-    DWORD adwInfo[3];
-    DWORD dwReserved1;
-    DWORD dwReserved2;
-    HMMIO hmmio;
-} MMIOINFO, *PMMIOINFO, *LPMMIOINFO;
-typedef const MMIOINFO *LPCMMIOINFO;
-
-typedef struct _MMCKINFO {
-    FOURCC ckid;
-    DWORD cksize;
-    FOURCC fccType;
-    DWORD dwDataOffset;
-    DWORD dwFlags;
-} MMCKINFO, *PMMCKINFO, *LPMMCKINFO;
-typedef const MMCKINFO *LPCMMCKINFO;
-
+typedef DWORD FOURCC; typedef char *HPSTR; DECLARE_HANDLE(HMMIO); typedef LRESULT(CALLBACK MMIOPROC)(LPSTR info, UINT message, LPARAM param1, LPARAM param2); typedef MMIOPROC *LPMMIOPROC; typedef struct _MMIOINFO { DWORD dwFlags;
+FOURCC fccIOProc; LPMMIOPROC pIOProc; UINT wErrorRet; HANDLE htask; LONG cchBuffer; HPSTR pchBuffer; HPSTR pchNext; HPSTR pchEndRead; HPSTR pchEndWrite; LONG lBufOffset; LONG lDiskOffset; DWORD adwInfo[3]; DWORD dwReserved1;
+DWORD dwReserved2; HMMIO hmmio; } MMIOINFO, *PMMIOINFO, *LPMMIOINFO; typedef const MMIOINFO *LPCMMIOINFO; typedef struct _MMCKINFO { FOURCC ckid; DWORD cksize; FOURCC fccType; DWORD dwDataOffset; DWORD dwFlags;
+} MMCKINFO, *PMMCKINFO, *LPMMCKINFO; typedef const MMCKINFO *LPCMMCKINFO;
 #define mmioFOURCC(a, b, c, d) ((DWORD)(BYTE)(a) | ((DWORD)(BYTE)(b) << 8) | ((DWORD)(BYTE)(c) << 16) | ((DWORD)(BYTE)(d) << 24))
 #define FOURCC_RIFF mmioFOURCC('R', 'I', 'F', 'F')
 #define FOURCC_LIST mmioFOURCC('L', 'I', 'S', 'T')
 #define FOURCC_DOS mmioFOURCC('D', 'O', 'S', ' ')
 #define FOURCC_MEM mmioFOURCC('M', 'E', 'M', ' ')
-
 #define MMIOERR_BASE 256
 #define MMIOERR_FILENOTFOUND (MMIOERR_BASE + 1)
 #define MMIOERR_OUTOFMEMORY (MMIOERR_BASE + 2)
@@ -1469,7 +772,6 @@ typedef const MMCKINFO *LPCMMCKINFO;
 #define MMIOERR_NETWORKERROR (MMIOERR_BASE + 14)
 #define MMIOERR_TOOMANYOPENFILES (MMIOERR_BASE + 15)
 #define MMIOERR_INVALIDFILE (MMIOERR_BASE + 16)
-
 #define MMIO_RWMODE 0x00000003
 #define MMIO_SHAREMODE 0x00000070
 #define MMIO_CREATE 0x00001000
@@ -1509,27 +811,12 @@ typedef const MMCKINFO *LPCMMCKINFO;
 #define MMIOM_RENAME 6
 #define MMIOM_USER 0x8000
 #define MMIO_DEFAULTBUFFER 8192
-
-WINMMAPI HMMIO WINAPI mmioOpenA(LPSTR file, LPMMIOINFO info, DWORD flags);
-WINMMAPI HMMIO WINAPI mmioOpenW(LPWSTR file, LPMMIOINFO info, DWORD flags);
-WINMMAPI MMRESULT WINAPI mmioClose(HMMIO h, UINT flags);
-WINMMAPI LONG WINAPI mmioRead(HMMIO h, HPSTR buffer, LONG count);
-WINMMAPI LONG WINAPI mmioWrite(HMMIO h, const char *buffer, LONG count);
-WINMMAPI LONG WINAPI mmioSeek(HMMIO h, LONG offset, int origin);
-WINMMAPI MMRESULT WINAPI mmioGetInfo(HMMIO h, LPMMIOINFO info, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioSetInfo(HMMIO h, LPCMMIOINFO info, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioSetBuffer(HMMIO h, LPSTR buffer, LONG count, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioFlush(HMMIO h, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioAdvance(HMMIO h, LPMMIOINFO info, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioDescend(HMMIO h, LPMMCKINFO ck, const MMCKINFO *parent, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioAscend(HMMIO h, LPMMCKINFO ck, UINT flags);
-WINMMAPI MMRESULT WINAPI mmioCreateChunk(HMMIO h, LPMMCKINFO ck, UINT flags);
-WINMMAPI FOURCC WINAPI mmioStringToFOURCCA(LPCSTR text, UINT flags);
-WINMMAPI FOURCC WINAPI mmioStringToFOURCCW(LPCWSTR text, UINT flags);
-WINMMAPI LPMMIOPROC WINAPI mmioInstallIOProcA(FOURCC fcc, LPMMIOPROC proc, DWORD flags);
-WINMMAPI LPMMIOPROC WINAPI mmioInstallIOProcW(FOURCC fcc, LPMMIOPROC proc, DWORD flags);
-WINMMAPI LRESULT WINAPI mmioSendMessage(HMMIO h, UINT message, LPARAM param1, LPARAM param2);
-WINMMAPI MMRESULT WINAPI mmioRenameA(LPCSTR from, LPCSTR to, LPCMMIOINFO info, DWORD flags);
-WINMMAPI MMRESULT WINAPI mmioRenameW(LPCWSTR from, LPCWSTR to, LPCMMIOINFO info, DWORD flags);
-
+WINMMAPI HMMIO WINAPI mmioOpenA(LPSTR file, LPMMIOINFO info, DWORD flags); WINMMAPI HMMIO WINAPI mmioOpenW(LPWSTR file, LPMMIOINFO info, DWORD flags); WINMMAPI MMRESULT WINAPI mmioClose(HMMIO h, UINT flags);
+WINMMAPI LONG WINAPI mmioRead(HMMIO h, HPSTR buffer, LONG count); WINMMAPI LONG WINAPI mmioWrite(HMMIO h, const char *buffer, LONG count); WINMMAPI LONG WINAPI mmioSeek(HMMIO h, LONG offset, int origin);
+WINMMAPI MMRESULT WINAPI mmioGetInfo(HMMIO h, LPMMIOINFO info, UINT flags); WINMMAPI MMRESULT WINAPI mmioSetInfo(HMMIO h, LPCMMIOINFO info, UINT flags); WINMMAPI MMRESULT WINAPI mmioSetBuffer(HMMIO h, LPSTR buffer, LONG count, UINT flags);
+WINMMAPI MMRESULT WINAPI mmioFlush(HMMIO h, UINT flags); WINMMAPI MMRESULT WINAPI mmioAdvance(HMMIO h, LPMMIOINFO info, UINT flags); WINMMAPI MMRESULT WINAPI mmioDescend(HMMIO h, LPMMCKINFO ck, const MMCKINFO *parent, UINT flags);
+WINMMAPI MMRESULT WINAPI mmioAscend(HMMIO h, LPMMCKINFO ck, UINT flags); WINMMAPI MMRESULT WINAPI mmioCreateChunk(HMMIO h, LPMMCKINFO ck, UINT flags); WINMMAPI FOURCC WINAPI mmioStringToFOURCCA(LPCSTR text, UINT flags);
+WINMMAPI FOURCC WINAPI mmioStringToFOURCCW(LPCWSTR text, UINT flags); WINMMAPI LPMMIOPROC WINAPI mmioInstallIOProcA(FOURCC fcc, LPMMIOPROC proc, DWORD flags);
+WINMMAPI LPMMIOPROC WINAPI mmioInstallIOProcW(FOURCC fcc, LPMMIOPROC proc, DWORD flags); WINMMAPI LRESULT WINAPI mmioSendMessage(HMMIO h, UINT message, LPARAM param1, LPARAM param2);
+WINMMAPI MMRESULT WINAPI mmioRenameA(LPCSTR from, LPCSTR to, LPCMMIOINFO info, DWORD flags); WINMMAPI MMRESULT WINAPI mmioRenameW(LPCWSTR from, LPCWSTR to, LPCMMIOINFO info, DWORD flags);
 #endif

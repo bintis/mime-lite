@@ -4,28 +4,20 @@
 ;
 ; the WebView2 runtime is not declared: its updater writes its own keys with the version it installed, and an
 ; installer a program brings must find the machine without a runtime to put one there. see guest/ntos/ex/feature.c.
-
 ; the .NET Framework 4.8.1. the loader of the runtime reads the install roots and the policy, installers read release,
 ; version and install of the v4 keys. release 533509 is the version 4.8.1 of Windows 11 version 24H2 and later.
 [HKLM\SOFTWARE\Microsoft\.NETFramework]
 "Enable64Bit"=dword:00000001
 "InstallRoot"="C:\\Windows\\Microsoft.NET\\Framework64\\"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework]
 "InstallRoot"="C:\\Windows\\Microsoft.NET\\Framework\\"
-
 ; the .NET Framework 3.5 is advertised to 32-bit programs as in the image: mscoreei.dll finds version 2.0.50727 there
 ; and offers the feature through fondue.exe to a program that asks for it, instead of telling it the runtime is missing.
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\BTSNTSvc.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\BTSNTSvc.exe\{CA109828-7CE7-40F4-AD73-C7575455A7D5}]
 "Company"="Microsoft Corporation"
 "Internal Name"="BTSNTSvc"
@@ -33,9 +25,7 @@
 "Minimum File Version"="3.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server 2004"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\compeif.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\compeif.exe\{6AA1435F-1473-4A6D-B82A-1DD4E3A20E34}]
 "Company"="Microsoft Corporation"
 "Internal Name"="compeif.exe"
@@ -43,9 +33,7 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ConfigFramework.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ConfigFramework.exe\{CF59770F-C96E-472D-B532-2F9AE8D895DC}]
 "Company"="Microsoft Corporation"
 "Internal Name"="ConfigFramework"
@@ -53,15 +41,11 @@
 "Minimum File Version"="3.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server 2004"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\DW15.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\DW15.exe\{18B0BD4E-298B-4CB1-98E4-F49CFCE6CFB4}]
 "File Size"=dword:0002da48
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehmsas.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehmsas.exe\{04A93A93-ABBA-44AF-948F-50B7182C631A}]
 "Company"="Microsoft Corporation"
 "Internal Name"="eHMSAS"
@@ -69,9 +53,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehrec.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehrec.exe\{44D9F380-9050-4365-AA06-DA121F6F2B7D}]
 "Company"="Microsoft Corporation"
 "Internal Name"="eHRec"
@@ -79,9 +61,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehSched.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehSched.exe\{EE19C1D5-4D4B-4D19-874A-FD6633C9293E}]
 "Company"="Microsoft Corporation"
 "Internal Name"="ehSched"
@@ -89,9 +69,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehShell.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehShell.exe\{95736FC3-FC2F-4ED5-9632-0216DF1B8019}]
 "Company"="Microsoft Corporation"
 "Internal Name"="ehshell.exe"
@@ -99,9 +77,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehtray.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\ehtray.exe\{FECCD425-B48B-4062-A580-642302E20A30}]
 "Company"="Microsoft Corporation"
 "Internal Name"="ehtray"
@@ -109,9 +85,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\esp_srv.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\esp_srv.exe\{D044DE85-EC81-4A04-BA4B-DF316E80DF61}]
 "Company"="Microsoft Corporation"
 "Internal Name"="esp_srv.exe"
@@ -119,22 +93,16 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\excel.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\excel.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}]
 "Maximum File Version Number"="11.0.9999.9999"
 "Minimum File Version Number"="11.0.0.0"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\excel.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}\Registry Keys]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\excel.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}\Registry Keys\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}]
 "Key Name"="HKEY_CLASSES_ROOT\\Interface\\{000C0601-0000-0000-C000-000000000046}"
 "Key Presence"=dword:00000000
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\medctrro.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\medctrro.exe\{DA93B8AF-F88E-438D-A5A3-CB78BB4E6BF9}]
 "Company"="Microsoft Corporation"
 "Internal Name"="MedCtrRO.exe"
@@ -142,17 +110,13 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\msi.dll]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\msi.dll\{462EF42B-ABA4-4eac-9843-9EED260F54D0}]
 "Company"="Microsoft Corporation"
 "Maximum File Version"="5.0.9999.99999"
 "Minimum File Version"="2.0.0000.00000"
 "Target Version"="v4.0.30319"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\Setup.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\Setup.exe\{83E0F69E-84FA-4961-9FD4-3025FCEE92EA}]
 "Company"="Microsoft Corporation"
 "Internal Name"="Setup"
@@ -160,9 +124,7 @@
 "Minimum File Version"="3.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server 2004"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\snchk.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\snchk.exe\{1CF3A71C-18F9-41EF-8BAD-EA355F4DB250}]
 "Company"="Microsoft Corporation"
 "Internal Name"="SnChk.exe"
@@ -170,9 +132,7 @@
 "Minimum File Version"="5.1.2600.0000"
 "Product Name"="Microsoft(R) Windows(R) Operating System"
 "Target Version"="v1.0.3705"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\testmess.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\testmess.exe\{11856902-6A4D-4AFB-AF94-E1FCA58C8BAF}]
 "Company"="Microsoft Corporation"
 "Internal Name"="testmess.exe"
@@ -180,9 +140,7 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\TrackingDbHelper.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\TrackingDbHelper.exe\{162E7914-3267-46E2-82C8-8E72484BD554}]
 "Company"="Microsoft Corporation"
 "Internal Name"="TrackingDbHelper"
@@ -190,9 +148,7 @@
 "Minimum File Version"="3.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server 2004"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\Trigcon.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\Trigcon.exe\{3C010CA2-7989-4C96-91C3-1564E33F9A42}]
 "Company"="Microsoft Corporation"
 "Internal Name"="trigcon.exe"
@@ -200,9 +156,7 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\validins.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\validins.exe\{00BBFD35-5011-4117-9DA1-2D3BFAAF9561}]
 "Company"="Microsoft Corporation"
 "Internal Name"="validins.exe"
@@ -210,22 +164,16 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\winword.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\winword.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}]
 "Maximum File Version Number"="11.0.9999.9999"
 "Minimum File Version Number"="11.0.0.0"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\winword.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}\Registry Keys]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\winword.exe\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}\Registry Keys\{2CCAA9FE-6884-4AF2-99DD-5217B94115DF}]
 "Key Name"="HKEY_CLASSES_ROOT\\Interface\\{000C0601-0000-0000-C000-000000000046}"
 "Key Presence"=dword:00000000
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\xsd2edi.exe]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\xsd2edi.exe\{B469F89A-19A5-44B2-A12F-E93394003755}]
 "Company"="Microsoft Corporation"
 "Internal Name"="XSD2EDI.EXE"
@@ -233,9 +181,7 @@
 "Minimum File Version"="4.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\XSharpP.EXE]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\AppPatch\v2.0.50727.00000\XSharpP.EXE\{BDC69590-00EE-408A-B21F-58D9EF182CF6}]
 "Company"="Microsoft Corporation"
 "Internal Name"="XSharpP"
@@ -243,35 +189,25 @@
 "Minimum File Version"="3.0.0.0"
 "Product Name"="Microsoft(R) BizTalk(R) Server 2004"
 "Target Version"="v1.1.4322"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\Standards]
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\Standards\Standard CLI 2002]
 "v2.0.50727"=dword:00000fff
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\Standards\Standard CLI 2005]
 "v2.0.50727"=dword:00000fff
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\Standards\v1.0.0]
 "v2.0.50727"=dword:0000c627
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\Upgrades]
 "2.0.50727"="1.0.0-2.0.50727"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\Policy\v2.0]
 "50727"="50727-50727"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\.NETFramework\Advertised\v2.0.50727]
-
 [HKLM\SOFTWARE\Microsoft\.NETFramework\Policy\v4.0]
 "30319"="30319-30319"
-
 [HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\{Client,Full}]
 "Install"=dword:00000001
 "InstallPath"="C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\"
 "Release"=dword:00082405
 "TargetVersion"="4.0.0"
 "Version"="4.8.09221"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\NET Framework Setup\NDP\v4\{Client,Full}]
 "InstallPath"="C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\"

@@ -1,16 +1,11 @@
 /* cng key storage router, ncrypt.h. */
 #ifndef MIME_WIN32_NCRYPT_H
 #define MIME_WIN32_NCRYPT_H
-
 #include <mime/win32/wincrypt.h>
-
 #ifndef NCRYPTAPI
 #define NCRYPTAPI DECLSPEC_IMPORT
 #endif
-
-typedef LONG SECURITY_STATUS;
-typedef ULONG_PTR NCRYPT_HANDLE, NCRYPT_PROV_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_SECRET_HANDLE;
-
+typedef LONG SECURITY_STATUS; typedef ULONG_PTR NCRYPT_HANDLE, NCRYPT_PROV_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_SECRET_HANDLE;
 #ifndef NTE_BAD_FLAGS
 #define NTE_BAD_FLAGS ((SECURITY_STATUS)0x80090009L)
 #endif
@@ -47,15 +42,12 @@ typedef ULONG_PTR NCRYPT_HANDLE, NCRYPT_PROV_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_S
 #ifndef NTE_NO_MORE_ITEMS
 #define NTE_NO_MORE_ITEMS ((SECURITY_STATUS)0x8009002AL)
 #endif
-
 #define MS_KEY_STORAGE_PROVIDER L"Microsoft Software Key Storage Provider"
 #define MS_SMART_CARD_KEY_STORAGE_PROVIDER L"Microsoft Smart Card Key Storage Provider"
 #define MS_PLATFORM_CRYPTO_PROVIDER L"Microsoft Platform Crypto Provider"
-
 #define NCRYPT_RSA_ALGORITHM L"RSA"
 #define NCRYPT_ECDSA_P256_ALGORITHM L"ECDSA_P256"
 #define NCRYPT_ECDSA_P384_ALGORITHM L"ECDSA_P384"
-
 #define NCRYPT_NAME_PROPERTY L"Name"
 #define NCRYPT_UNIQUE_NAME_PROPERTY L"Unique Name"
 #define NCRYPT_ALGORITHM_PROPERTY L"Algorithm Name"
@@ -66,41 +58,18 @@ typedef ULONG_PTR NCRYPT_HANDLE, NCRYPT_PROV_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_S
 #define NCRYPT_KEY_TYPE_PROPERTY L"Key Type"
 #define NCRYPT_IMPL_TYPE_PROPERTY L"Impl Type"
 #define NCRYPT_PROVIDER_HANDLE_PROPERTY L"Provider Handle"
-
 #define NCRYPT_ALLOW_EXPORT_FLAG 0x00000001
 #define NCRYPT_ALLOW_PLAINTEXT_EXPORT_FLAG 0x00000002
 #define NCRYPT_IMPL_SOFTWARE_FLAG 0x00000002
 #define NCRYPT_MACHINE_KEY_FLAG 0x00000020
 #define NCRYPT_SILENT_FLAG 0x00000040
 #define NCRYPT_OVERWRITE_KEY_FLAG 0x00000080
-
-typedef struct NCryptProviderName {
-    LPWSTR pszName;
-    LPWSTR pszComment;
-} NCryptProviderName;
-
-typedef struct NCryptKeyName {
-    LPWSTR pszName;
-    LPWSTR pszAlgid;
-    DWORD dwLegacyKeySpec;
-    DWORD dwFlags;
-} NCryptKeyName;
-
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptOpenStorageProvider(NCRYPT_PROV_HANDLE *provider, LPCWSTR name, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptFreeObject(NCRYPT_HANDLE object);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptFreeBuffer(PVOID buffer);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptIsAlgSupported(NCRYPT_PROV_HANDLE provider, LPCWSTR algorithm, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *key,
-                                                          LPCWSTR algorithm, LPCWSTR name, DWORD spec, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptOpenKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *key, LPCWSTR name,
-                                               DWORD spec, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptFinalizeKey(NCRYPT_KEY_HANDLE key, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptDeleteKey(NCRYPT_KEY_HANDLE key, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptGetProperty(NCRYPT_HANDLE object, LPCWSTR property, PBYTE output, DWORD size,
-                                                   DWORD *result, DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptSetProperty(NCRYPT_HANDLE object, LPCWSTR property, PBYTE input, DWORD size,
-                                                   DWORD flags);
-NCRYPTAPI SECURITY_STATUS WINAPI NCryptEnumStorageProviders(DWORD *count, NCryptProviderName **list, DWORD flags);
-NCRYPTAPI BOOL WINAPI NCryptIsKeyHandle(NCRYPT_KEY_HANDLE key);
-
+typedef struct NCryptProviderName { LPWSTR pszName; LPWSTR pszComment; } NCryptProviderName; typedef struct NCryptKeyName { LPWSTR pszName; LPWSTR pszAlgid; DWORD dwLegacyKeySpec; DWORD dwFlags; } NCryptKeyName;
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptOpenStorageProvider(NCRYPT_PROV_HANDLE *provider, LPCWSTR name, DWORD flags); NCRYPTAPI SECURITY_STATUS WINAPI NCryptFreeObject(NCRYPT_HANDLE object);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptFreeBuffer(PVOID buffer); NCRYPTAPI SECURITY_STATUS WINAPI NCryptIsAlgSupported(NCRYPT_PROV_HANDLE provider, LPCWSTR algorithm, DWORD flags);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *key, LPCWSTR algorithm, LPCWSTR name, DWORD spec, DWORD flags);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptOpenKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_HANDLE *key, LPCWSTR name, DWORD spec, DWORD flags); NCRYPTAPI SECURITY_STATUS WINAPI NCryptFinalizeKey(NCRYPT_KEY_HANDLE key, DWORD flags);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptDeleteKey(NCRYPT_KEY_HANDLE key, DWORD flags); NCRYPTAPI SECURITY_STATUS WINAPI NCryptGetProperty(NCRYPT_HANDLE object, LPCWSTR property, PBYTE output, DWORD size, DWORD *result, DWORD flags);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptSetProperty(NCRYPT_HANDLE object, LPCWSTR property, PBYTE input, DWORD size, DWORD flags);
+NCRYPTAPI SECURITY_STATUS WINAPI NCryptEnumStorageProviders(DWORD *count, NCryptProviderName **list, DWORD flags); NCRYPTAPI BOOL WINAPI NCryptIsKeyHandle(NCRYPT_KEY_HANDLE key);
 #endif

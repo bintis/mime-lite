@@ -3,15 +3,9 @@
  */
 #ifndef MIME_WIN32_WINNLS_H
 #define MIME_WIN32_WINNLS_H
-
 #include <mime/win32/winbase.h>
-
-typedef const WCHAR *PCNZWCH;
-typedef WCHAR *PZZWSTR;
-typedef const WCHAR *PCZZWSTR;
-
+typedef const WCHAR *PCNZWCH; typedef WCHAR *PZZWSTR; typedef const WCHAR *PCZZWSTR;
 /* ------------------------------------------------------------------ code pages */
-
 #define CP_ACP 0
 #define CP_OEMCP 1
 #define CP_MACCP 2
@@ -19,69 +13,29 @@ typedef const WCHAR *PCZZWSTR;
 #define CP_SYMBOL 42
 #define CP_UTF7 65000
 #define CP_UTF8 65001
-
 #define MB_PRECOMPOSED 0x00000001
 #define MB_COMPOSITE 0x00000002
 #define MB_USEGLYPHCHARS 0x00000004
 #define MB_ERR_INVALID_CHARS 0x00000008
-
 #define WC_DISCARDNS 0x00000010
 #define WC_SEPCHARS 0x00000020
 #define WC_DEFAULTCHAR 0x00000040
 #define WC_ERR_INVALID_CHARS 0x00000080
 #define WC_COMPOSITECHECK 0x00000200
 #define WC_NO_BEST_FIT_CHARS 0x00000400
-
 #define MAX_LEADBYTES 12
 #define MAX_DEFAULTCHAR 2
-
 #define CP_INSTALLED 0x00000001
 #define CP_SUPPORTED 0x00000002
-
-typedef struct _cpinfo {
-    UINT MaxCharSize;
-    BYTE DefaultChar[MAX_DEFAULTCHAR];
-    BYTE LeadByte[MAX_LEADBYTES];
-} CPINFO, *LPCPINFO;
-
-typedef struct _cpinfoexW {
-    UINT MaxCharSize;
-    BYTE DefaultChar[MAX_DEFAULTCHAR];
-    BYTE LeadByte[MAX_LEADBYTES];
-    WCHAR UnicodeDefaultChar;
-    UINT CodePage;
-    WCHAR CodePageName[MAX_PATH];
-} CPINFOEXW, *LPCPINFOEXW;
-
-typedef struct _cpinfoexA {
-    UINT MaxCharSize;
-    BYTE DefaultChar[MAX_DEFAULTCHAR];
-    BYTE LeadByte[MAX_LEADBYTES];
-    WCHAR UnicodeDefaultChar;
-    UINT CodePage;
-    CHAR CodePageName[MAX_PATH];
-} CPINFOEXA, *LPCPINFOEXA;
-
-typedef BOOL(CALLBACK *CODEPAGE_ENUMPROCW)(LPWSTR code_page);
-typedef BOOL(CALLBACK *CODEPAGE_ENUMPROCA)(LPSTR code_page);
-
-WINBASEAPI UINT WINAPI GetACP(void);
-WINBASEAPI UINT WINAPI GetOEMCP(void);
-WINBASEAPI BOOL WINAPI GetCPInfo(UINT code_page, LPCPINFO info);
-WINBASEAPI BOOL WINAPI GetCPInfoExW(UINT code_page, DWORD flags, LPCPINFOEXW info);
-WINBASEAPI BOOL WINAPI GetCPInfoExA(UINT code_page, DWORD flags, LPCPINFOEXA info);
-WINBASEAPI BOOL WINAPI IsValidCodePage(UINT code_page);
-WINBASEAPI BOOL WINAPI EnumSystemCodePagesW(CODEPAGE_ENUMPROCW proc, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumSystemCodePagesA(CODEPAGE_ENUMPROCA proc, DWORD flags);
-WINBASEAPI int WINAPI MultiByteToWideChar(UINT code_page, DWORD flags, LPCCH src, int src_len, LPWSTR dst,
-                                          int dst_len);
-WINBASEAPI int WINAPI WideCharToMultiByte(UINT code_page, DWORD flags, LPCWCH src, int src_len, LPSTR dst,
-                                          int dst_len, LPCCH default_char, LPBOOL used_default);
-WINBASEAPI BOOL WINAPI IsDBCSLeadByte(BYTE c);
+typedef struct _cpinfo { UINT MaxCharSize; BYTE DefaultChar[MAX_DEFAULTCHAR]; BYTE LeadByte[MAX_LEADBYTES]; } CPINFO, *LPCPINFO; typedef struct _cpinfoexW { UINT MaxCharSize; BYTE DefaultChar[MAX_DEFAULTCHAR]; BYTE LeadByte[MAX_LEADBYTES];
+WCHAR UnicodeDefaultChar; UINT CodePage; WCHAR CodePageName[MAX_PATH]; } CPINFOEXW, *LPCPINFOEXW; typedef struct _cpinfoexA { UINT MaxCharSize; BYTE DefaultChar[MAX_DEFAULTCHAR]; BYTE LeadByte[MAX_LEADBYTES]; WCHAR UnicodeDefaultChar;
+UINT CodePage; CHAR CodePageName[MAX_PATH]; } CPINFOEXA, *LPCPINFOEXA; typedef BOOL(CALLBACK *CODEPAGE_ENUMPROCW)(LPWSTR code_page); typedef BOOL(CALLBACK *CODEPAGE_ENUMPROCA)(LPSTR code_page); WINBASEAPI UINT WINAPI GetACP(void);
+WINBASEAPI UINT WINAPI GetOEMCP(void); WINBASEAPI BOOL WINAPI GetCPInfo(UINT code_page, LPCPINFO info); WINBASEAPI BOOL WINAPI GetCPInfoExW(UINT code_page, DWORD flags, LPCPINFOEXW info);
+WINBASEAPI BOOL WINAPI GetCPInfoExA(UINT code_page, DWORD flags, LPCPINFOEXA info); WINBASEAPI BOOL WINAPI IsValidCodePage(UINT code_page); WINBASEAPI BOOL WINAPI EnumSystemCodePagesW(CODEPAGE_ENUMPROCW proc, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumSystemCodePagesA(CODEPAGE_ENUMPROCA proc, DWORD flags); WINBASEAPI int WINAPI MultiByteToWideChar(UINT code_page, DWORD flags, LPCCH src, int src_len, LPWSTR dst, int dst_len);
+WINBASEAPI int WINAPI WideCharToMultiByte(UINT code_page, DWORD flags, LPCWCH src, int src_len, LPSTR dst, int dst_len, LPCCH default_char, LPBOOL used_default); WINBASEAPI BOOL WINAPI IsDBCSLeadByte(BYTE c);
 WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
-
 /* ------------------------------------------------------------------ locale identifiers */
-
 #define LANG_NEUTRAL 0x00
 #define LANG_INVARIANT 0x7F
 #define LANG_ARABIC 0x01
@@ -106,7 +60,6 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LANG_RUSSIAN 0x19
 #define LANG_SWEDISH 0x1D
 #define LANG_TURKISH 0x1F
-
 #define SUBLANG_NEUTRAL 0x00
 #define SUBLANG_DEFAULT 0x01
 #define SUBLANG_SYS_DEFAULT 0x02
@@ -115,9 +68,7 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define SUBLANG_UI_CUSTOM_DEFAULT 0x05
 #define SUBLANG_ENGLISH_US 0x01
 #define SUBLANG_ENGLISH_UK 0x02
-
 #define SORT_DEFAULT 0x0
-
 #define MAKELANGID(p, s) ((((WORD)(s)) << 10) | (WORD)(p))
 #define PRIMARYLANGID(lgid) ((WORD)(lgid) & 0x3FF)
 #define SUBLANGID(lgid) ((WORD)(lgid) >> 10)
@@ -126,7 +77,6 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LANGIDFROMLCID(lcid) ((WORD)(lcid))
 #define SORTIDFROMLCID(lcid) ((WORD)((((DWORD)(lcid)) >> 16) & 0xF))
 #define SORTVERSIONFROMLCID(lcid) ((WORD)((((DWORD)(lcid)) >> 20) & 0xF))
-
 #define LANG_SYSTEM_DEFAULT MAKELANGID(LANG_NEUTRAL, SUBLANG_SYS_DEFAULT)
 #define LANG_USER_DEFAULT MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
 #define LOCALE_SYSTEM_DEFAULT MAKELCID(LANG_SYSTEM_DEFAULT, SORT_DEFAULT)
@@ -136,16 +86,13 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LOCALE_CUSTOM_UI_DEFAULT MAKELCID(MAKELANGID(LANG_NEUTRAL, SUBLANG_UI_CUSTOM_DEFAULT), SORT_DEFAULT)
 #define LOCALE_NEUTRAL MAKELCID(MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), SORT_DEFAULT)
 #define LOCALE_INVARIANT MAKELCID(MAKELANGID(LANG_INVARIANT, SUBLANG_NEUTRAL), SORT_DEFAULT)
-
 #define LOCALE_NAME_MAX_LENGTH 85
 #define LOCALE_NAME_USER_DEFAULT NULL
 #define LOCALE_NAME_INVARIANT L""
 #define LOCALE_NAME_SYSTEM_DEFAULT L"!x-sys-default-locale"
-
 #define LCID_INSTALLED 0x00000001
 #define LCID_SUPPORTED 0x00000002
 #define LCID_ALTERNATE_SORTS 0x00000004
-
 #define LOCALE_ALL 0x00000000
 #define LOCALE_WINDOWS 0x00000001
 #define LOCALE_SUPPLEMENTAL 0x00000002
@@ -153,25 +100,20 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LOCALE_REPLACEMENT 0x00000008
 #define LOCALE_NEUTRALDATA 0x00000010
 #define LOCALE_SPECIFICDATA 0x00000020
-
 #define MUI_LANGUAGE_ID 0x00000004
 #define MUI_LANGUAGE_NAME 0x00000008
 #define MUI_MERGE_SYSTEM_FALLBACK 0x00000010
 #define MUI_MERGE_USER_FALLBACK 0x00000020
 #define MUI_UI_FALLBACK (MUI_MERGE_SYSTEM_FALLBACK | MUI_MERGE_USER_FALLBACK)
-
 #define GEOCLASS_NATION 16
 #define GEOCLASS_REGION 14
 #define GEOCLASS_ALL 0
-
 /* ------------------------------------------------------------------ locale information */
-
 #define LOCALE_NOUSEROVERRIDE 0x80000000
 #define LOCALE_USE_CP_ACP 0x40000000
 #define LOCALE_RETURN_NUMBER 0x20000000
 #define LOCALE_RETURN_GENITIVE_NAMES 0x10000000
 #define LOCALE_ALLOW_NEUTRAL_NAMES 0x08000000
-
 #define LOCALE_ILANGUAGE 0x00000001
 #define LOCALE_SLANGUAGE 0x00000002
 #define LOCALE_SLOCALIZEDDISPLAYNAME 0x00000002
@@ -326,7 +268,6 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LOCALE_IDEFAULTEBCDICCODEPAGE 0x00001012
 #define LOCALE_SSORTNAME 0x00001013
 #define LOCALE_IDIGITSUBSTITUTION 0x00001014
-
 #define ENUM_ALL_CALENDARS 0xFFFFFFFF
 #define CAL_GREGORIAN 1
 #define CAL_GREGORIAN_US 2
@@ -363,9 +304,7 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define CAL_RETURN_NUMBER LOCALE_RETURN_NUMBER
 #define CAL_NOUSEROVERRIDE LOCALE_NOUSEROVERRIDE
 #define CAL_USE_CP_ACP LOCALE_USE_CP_ACP
-
 /* ------------------------------------------------------------------ comparison and mapping */
-
 #define NORM_IGNORECASE 0x00000001
 #define NORM_IGNORENONSPACE 0x00000002
 #define NORM_IGNORESYMBOLS 0x00000004
@@ -376,11 +315,9 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define NORM_IGNOREKANATYPE 0x00010000
 #define NORM_IGNOREWIDTH 0x00020000
 #define NORM_LINGUISTIC_CASING 0x08000000
-
 #define CSTR_LESS_THAN 1
 #define CSTR_EQUAL 2
 #define CSTR_GREATER_THAN 3
-
 #define LCMAP_LOWERCASE 0x00000100
 #define LCMAP_UPPERCASE 0x00000200
 #define LCMAP_TITLECASE 0x00000300
@@ -395,22 +332,18 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define LCMAP_SIMPLIFIED_CHINESE 0x02000000
 #define LCMAP_TRADITIONAL_CHINESE 0x04000000
 #define LCMAP_SORTHANDLE 0x20000000
-
 #define MAP_FOLDCZONE 0x00000010
 #define MAP_PRECOMPOSED 0x00000020
 #define MAP_COMPOSITE 0x00000040
 #define MAP_FOLDDIGITS 0x00000080
 #define MAP_EXPAND_LIGATURES 0x00002000
-
 #define FIND_STARTSWITH 0x00100000
 #define FIND_ENDSWITH 0x00200000
 #define FIND_FROMSTART 0x00400000
 #define FIND_FROMEND 0x00800000
-
 #define CT_CTYPE1 0x00000001
 #define CT_CTYPE2 0x00000002
 #define CT_CTYPE3 0x00000004
-
 #define C1_UPPER 0x0001
 #define C1_LOWER 0x0002
 #define C1_DIGIT 0x0004
@@ -421,7 +354,6 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define C1_XDIGIT 0x0080
 #define C1_ALPHA 0x0100
 #define C1_DEFINED 0x0200
-
 #define C2_NOTAPPLICABLE 0x0000
 #define C2_LEFTTORIGHT 0x0001
 #define C2_RIGHTTOLEFT 0x0002
@@ -434,7 +366,6 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define C2_SEGMENTSEPARATOR 0x0009
 #define C2_WHITESPACE 0x000A
 #define C2_OTHERNEUTRAL 0x000B
-
 #define C3_NOTAPPLICABLE 0x0000
 #define C3_NONSPACING 0x0001
 #define C3_DIACRITIC 0x0002
@@ -450,37 +381,11 @@ WINBASEAPI BOOL WINAPI IsDBCSLeadByteEx(UINT code_page, BYTE c);
 #define C3_HIGHSURROGATE 0x0800
 #define C3_LOWSURROGATE 0x1000
 #define C3_ALPHA 0x8000
-
-typedef enum _NORM_FORM {
-    NormalizationOther = 0,
-    NormalizationC = 0x1,
-    NormalizationD = 0x2,
-    NormalizationKC = 0x5,
-    NormalizationKD = 0x6
-} NORM_FORM;
-
-typedef struct _nlsversioninfo {
-    DWORD dwNLSVersionInfoSize;
-    DWORD dwNLSVersion;
-    DWORD dwDefinedVersion;
-    DWORD dwEffectiveId;
-    GUID guidCustomVersion;
-} NLSVERSIONINFO, *LPNLSVERSIONINFO;
-
-typedef struct _nlsversioninfoex {
-    DWORD dwNLSVersionInfoSize;
-    DWORD dwNLSVersion;
-    DWORD dwDefinedVersion;
-    DWORD dwEffectiveId;
-    GUID guidCustomVersion;
-} NLSVERSIONINFOEX, *LPNLSVERSIONINFOEX;
-
-typedef enum SYSNLS_FUNCTION {
-    COMPARE_STRING = 0x0001
+typedef enum _NORM_FORM { NormalizationOther = 0, NormalizationC = 0x1, NormalizationD = 0x2, NormalizationKC = 0x5, NormalizationKD = 0x6
+} NORM_FORM; typedef struct _nlsversioninfo { DWORD dwNLSVersionInfoSize; DWORD dwNLSVersion; DWORD dwDefinedVersion; DWORD dwEffectiveId; GUID guidCustomVersion; } NLSVERSIONINFO, *LPNLSVERSIONINFO; typedef struct _nlsversioninfoex {
+DWORD dwNLSVersionInfoSize; DWORD dwNLSVersion; DWORD dwDefinedVersion; DWORD dwEffectiveId; GUID guidCustomVersion; } NLSVERSIONINFOEX, *LPNLSVERSIONINFOEX; typedef enum SYSNLS_FUNCTION { COMPARE_STRING = 0x0001
 } NLS_FUNCTION;
-
 /* ------------------------------------------------------------------ formatting */
-
 #define DATE_SHORTDATE 0x00000001
 #define DATE_LONGDATE 0x00000002
 #define DATE_USE_ALT_CALENDAR 0x00000004
@@ -489,75 +394,21 @@ typedef enum SYSNLS_FUNCTION {
 #define DATE_RTLREADING 0x00000020
 #define DATE_AUTOLAYOUT 0x00000040
 #define DATE_MONTHDAY 0x00000080
-
 #define TIME_NOMINUTESORSECONDS 0x00000001
 #define TIME_NOSECONDS 0x00000002
 #define TIME_NOTIMEMARKER 0x00000004
 #define TIME_FORCE24HOURFORMAT 0x00000008
-
-typedef struct _numberfmtW {
-    UINT NumDigits;
-    UINT LeadingZero;
-    UINT Grouping;
-    LPWSTR lpDecimalSep;
-    LPWSTR lpThousandSep;
-    UINT NegativeOrder;
-} NUMBERFMTW, *LPNUMBERFMTW;
-
-typedef struct _numberfmtA {
-    UINT NumDigits;
-    UINT LeadingZero;
-    UINT Grouping;
-    LPSTR lpDecimalSep;
-    LPSTR lpThousandSep;
-    UINT NegativeOrder;
-} NUMBERFMTA, *LPNUMBERFMTA;
-
-typedef struct _currencyfmtA {
-    UINT NumDigits;
-    UINT LeadingZero;
-    UINT Grouping;
-    LPSTR lpDecimalSep;
-    LPSTR lpThousandSep;
-    UINT NegativeOrder;
-    UINT PositiveOrder;
-    LPSTR lpCurrencySymbol;
-} CURRENCYFMTA, *LPCURRENCYFMTA;
-
-typedef struct _currencyfmtW {
-    UINT NumDigits;
-    UINT LeadingZero;
-    UINT Grouping;
-    LPWSTR lpDecimalSep;
-    LPWSTR lpThousandSep;
-    UINT NegativeOrder;
-    UINT PositiveOrder;
-    LPWSTR lpCurrencySymbol;
-} CURRENCYFMTW, *LPCURRENCYFMTW;
-
-typedef BOOL(CALLBACK *LOCALE_ENUMPROCW)(LPWSTR locale);
-typedef BOOL(CALLBACK *LOCALE_ENUMPROCA)(LPSTR locale);
-typedef BOOL(CALLBACK *LOCALE_ENUMPROCEX)(LPWSTR name, DWORD flags, LPARAM param);
-typedef BOOL(CALLBACK *UILANGUAGE_ENUMPROCW)(LPWSTR language, LONG_PTR param);
-typedef BOOL(CALLBACK *DATEFMT_ENUMPROCW)(LPWSTR format);
-typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCW)(LPWSTR format);
-typedef BOOL(CALLBACK *CALINFO_ENUMPROCW)(LPWSTR info);
-typedef BOOL(CALLBACK *CALINFO_ENUMPROCA)(LPSTR info);
-typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXW)(LPWSTR info, CALID calendar);
-typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXA)(LPSTR info, CALID calendar);
-typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXEX)(LPWSTR info, CALID calendar, LPWSTR reserved, LPARAM param);
-typedef BOOL(CALLBACK *DATEFMT_ENUMPROCA)(LPSTR format);
-typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXW)(LPWSTR format, CALID calendar);
-typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXA)(LPSTR format, CALID calendar);
-typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXEX)(LPWSTR format, CALID calendar, LPARAM param);
-typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCA)(LPSTR format);
-typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCEX)(LPWSTR format, LPARAM param);
-typedef BOOL(CALLBACK *GEO_ENUMPROC)(GEOID id);
-typedef DWORD LGRPID;
-typedef BOOL(CALLBACK *LANGUAGEGROUP_ENUMPROCW)(LGRPID group, LPWSTR id_string, LPWSTR name, DWORD flags,
-                                                LONG_PTR param);
-typedef BOOL(CALLBACK *LANGGROUPLOCALE_ENUMPROCW)(LGRPID group, LCID locale, LPWSTR locale_string, LONG_PTR param);
-
+typedef struct _numberfmtW { UINT NumDigits; UINT LeadingZero; UINT Grouping; LPWSTR lpDecimalSep; LPWSTR lpThousandSep; UINT NegativeOrder; } NUMBERFMTW, *LPNUMBERFMTW; typedef struct _numberfmtA { UINT NumDigits; UINT LeadingZero;
+UINT Grouping; LPSTR lpDecimalSep; LPSTR lpThousandSep; UINT NegativeOrder; } NUMBERFMTA, *LPNUMBERFMTA; typedef struct _currencyfmtA { UINT NumDigits; UINT LeadingZero; UINT Grouping; LPSTR lpDecimalSep; LPSTR lpThousandSep;
+UINT NegativeOrder; UINT PositiveOrder; LPSTR lpCurrencySymbol; } CURRENCYFMTA, *LPCURRENCYFMTA; typedef struct _currencyfmtW { UINT NumDigits; UINT LeadingZero; UINT Grouping; LPWSTR lpDecimalSep; LPWSTR lpThousandSep; UINT NegativeOrder;
+UINT PositiveOrder; LPWSTR lpCurrencySymbol; } CURRENCYFMTW, *LPCURRENCYFMTW; typedef BOOL(CALLBACK *LOCALE_ENUMPROCW)(LPWSTR locale); typedef BOOL(CALLBACK *LOCALE_ENUMPROCA)(LPSTR locale);
+typedef BOOL(CALLBACK *LOCALE_ENUMPROCEX)(LPWSTR name, DWORD flags, LPARAM param); typedef BOOL(CALLBACK *UILANGUAGE_ENUMPROCW)(LPWSTR language, LONG_PTR param); typedef BOOL(CALLBACK *DATEFMT_ENUMPROCW)(LPWSTR format);
+typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCW)(LPWSTR format); typedef BOOL(CALLBACK *CALINFO_ENUMPROCW)(LPWSTR info); typedef BOOL(CALLBACK *CALINFO_ENUMPROCA)(LPSTR info);
+typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXW)(LPWSTR info, CALID calendar); typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXA)(LPSTR info, CALID calendar);
+typedef BOOL(CALLBACK *CALINFO_ENUMPROCEXEX)(LPWSTR info, CALID calendar, LPWSTR reserved, LPARAM param); typedef BOOL(CALLBACK *DATEFMT_ENUMPROCA)(LPSTR format); typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXW)(LPWSTR format, CALID calendar);
+typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXA)(LPSTR format, CALID calendar); typedef BOOL(CALLBACK *DATEFMT_ENUMPROCEXEX)(LPWSTR format, CALID calendar, LPARAM param); typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCA)(LPSTR format);
+typedef BOOL(CALLBACK *TIMEFMT_ENUMPROCEX)(LPWSTR format, LPARAM param); typedef BOOL(CALLBACK *GEO_ENUMPROC)(GEOID id); typedef DWORD LGRPID;
+typedef BOOL(CALLBACK *LANGUAGEGROUP_ENUMPROCW)(LGRPID group, LPWSTR id_string, LPWSTR name, DWORD flags, LONG_PTR param); typedef BOOL(CALLBACK *LANGGROUPLOCALE_ENUMPROCW)(LGRPID group, LCID locale, LPWSTR locale_string, LONG_PTR param);
 #define LGRPID_INSTALLED 0x00000001
 #define LGRPID_SUPPORTED 0x00000002
 #define LGRPID_WESTERN_EUROPE 0x0001
@@ -577,140 +428,62 @@ typedef BOOL(CALLBACK *LANGGROUPLOCALE_ENUMPROCW)(LGRPID group, LCID locale, LPW
 #define LGRPID_INDIC 0x000F
 #define LGRPID_GEORGIAN 0x0010
 #define LGRPID_ARMENIAN 0x0011
-
 /* ------------------------------------------------------------------ functions */
-
-WINBASEAPI LCID WINAPI GetUserDefaultLCID(void);
-WINBASEAPI LANGID WINAPI GetUserDefaultLangID(void);
-WINBASEAPI LANGID WINAPI GetUserDefaultUILanguage(void);
-WINBASEAPI LCID WINAPI GetSystemDefaultLCID(void);
-WINBASEAPI LANGID WINAPI GetSystemDefaultLangID(void);
-WINBASEAPI LANGID WINAPI GetSystemDefaultUILanguage(void);
-WINBASEAPI LCID WINAPI GetThreadLocale(void);
-WINBASEAPI BOOL WINAPI SetThreadLocale(LCID locale);
-WINBASEAPI LANGID WINAPI GetThreadUILanguage(void);
-WINBASEAPI LANGID WINAPI SetThreadUILanguage(LANGID language);
-WINBASEAPI int WINAPI GetUserDefaultLocaleName(LPWSTR name, int size);
-WINBASEAPI int WINAPI GetSystemDefaultLocaleName(LPWSTR name, int size);
-WINBASEAPI int WINAPI LCIDToLocaleName(LCID locale, LPWSTR name, int size, DWORD flags);
-WINBASEAPI LCID WINAPI LocaleNameToLCID(LPCWSTR name, DWORD flags);
-WINBASEAPI int WINAPI ResolveLocaleName(LPCWSTR name, LPWSTR resolved, int size);
-WINBASEAPI LCID WINAPI ConvertDefaultLocale(LCID locale);
-WINBASEAPI BOOL WINAPI IsValidLocale(LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI IsValidLocaleName(LPCWSTR name);
-WINBASEAPI GEOID WINAPI GetUserGeoID(GEOTYPE geo_class);
-WINBASEAPI int WINAPI GetUserDefaultGeoName(LPWSTR name, int size);
-WINBASEAPI BOOL WINAPI SetUserGeoID(GEOID id);
-WINBASEAPI BOOL WINAPI EnumSystemGeoID(DWORD geo_class, GEOID parent, GEO_ENUMPROC proc);
-WINBASEAPI BOOL WINAPI IsValidLanguageGroup(LGRPID group, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumSystemLanguageGroupsW(LANGUAGEGROUP_ENUMPROCW proc, DWORD flags, LONG_PTR param);
-WINBASEAPI BOOL WINAPI EnumLanguageGroupLocalesW(LANGGROUPLOCALE_ENUMPROCW proc, LGRPID group, DWORD flags,
-                                                 LONG_PTR param);
-WINBASEAPI BOOL WINAPI VerifyScripts(DWORD flags, LPCWSTR locale_scripts, int locale_length, LPCWSTR test_scripts,
-                                     int test_length);
-WINBASEAPI DWORD WINAPI NlsGetCacheUpdateCount(void);
-WINBASEAPI int WINAPI GetLocaleInfoW(LCID locale, LCTYPE type, LPWSTR data, int size);
-WINBASEAPI int WINAPI GetLocaleInfoA(LCID locale, LCTYPE type, LPSTR data, int size);
-WINBASEAPI int WINAPI GetLocaleInfoEx(LPCWSTR name, LCTYPE type, LPWSTR data, int size);
-WINBASEAPI BOOL WINAPI SetLocaleInfoW(LCID locale, LCTYPE type, LPCWSTR data);
-WINBASEAPI BOOL WINAPI SetLocaleInfoA(LCID locale, LCTYPE type, LPCSTR data);
-WINBASEAPI int WINAPI GetCalendarInfoW(LCID locale, CALID calendar, CALTYPE type, LPWSTR data, int size,
-                                       LPDWORD value);
-WINBASEAPI int WINAPI GetCalendarInfoA(LCID locale, CALID calendar, CALTYPE type, LPSTR data, int size,
-                                       LPDWORD value);
-WINBASEAPI BOOL WINAPI SetCalendarInfoW(LCID locale, CALID calendar, CALTYPE type, LPCWSTR data);
-WINBASEAPI BOOL WINAPI SetCalendarInfoA(LCID locale, CALID calendar, CALTYPE type, LPCSTR data);
-WINBASEAPI int WINAPI GetCalendarInfoEx(LPCWSTR name, CALID calendar, LPCWSTR reserved, CALTYPE type, LPWSTR data,
-                                        int size, LPDWORD value);
-WINBASEAPI int WINAPI GetDateFormatW(LCID locale, DWORD flags, const SYSTEMTIME *date, LPCWSTR format, LPWSTR buffer,
-                                     int size);
-WINBASEAPI int WINAPI GetDateFormatA(LCID locale, DWORD flags, const SYSTEMTIME *date, LPCSTR format, LPSTR buffer,
-                                     int size);
-WINBASEAPI int WINAPI GetDateFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *date, LPCWSTR format,
-                                      LPWSTR buffer, int size, LPCWSTR calendar);
-WINBASEAPI int WINAPI GetTimeFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time, LPCWSTR format, LPWSTR buffer,
-                                     int size);
-WINBASEAPI int WINAPI GetTimeFormatA(LCID locale, DWORD flags, const SYSTEMTIME *time, LPCSTR format, LPSTR buffer,
-                                     int size);
-WINBASEAPI int WINAPI GetTimeFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *time, LPCWSTR format,
-                                      LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetNumberFormatW(LCID locale, DWORD flags, LPCWSTR value, const NUMBERFMTW *format,
-                                       LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetNumberFormatA(LCID locale, DWORD flags, LPCSTR value, const NUMBERFMTA *format, LPSTR buffer,
-                                       int size);
-WINBASEAPI int WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value, const NUMBERFMTW *format,
-                                        LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetCurrencyFormatW(LCID locale, DWORD flags, LPCWSTR value, const CURRENCYFMTW *format,
-                                         LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetCurrencyFormatA(LCID locale, DWORD flags, LPCSTR value, const CURRENCYFMTA *format,
-                                         LPSTR buffer, int size);
-WINBASEAPI int WINAPI GetDurationFormat(LCID locale, DWORD flags, const SYSTEMTIME *duration, ULONGLONG ticks,
-                                        LPCWSTR format, LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetDurationFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *duration, ULONGLONG ticks,
-                                          LPCWSTR format, LPWSTR buffer, int size);
-WINBASEAPI int WINAPI GetCurrencyFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value, const CURRENCYFMTW *format,
-                                          LPWSTR buffer, int size);
-WINBASEAPI int WINAPI CompareStringW(LCID locale, DWORD flags, PCNZWCH a, int alen, PCNZWCH b, int blen);
-WINBASEAPI int WINAPI CompareStringA(LCID locale, DWORD flags, LPCSTR a, int alen, LPCSTR b, int blen);
-WINBASEAPI int WINAPI CompareStringEx(LPCWSTR name, DWORD flags, LPCWCH a, int alen, LPCWCH b, int blen,
-                                      LPNLSVERSIONINFO version, LPVOID reserved, LPARAM param);
-WINBASEAPI int WINAPI CompareStringOrdinal(LPCWCH a, int alen, LPCWCH b, int blen, BOOL ignore_case);
-WINBASEAPI int WINAPI FindNLSString(LCID locale, DWORD flags, LPCWSTR source, int source_len, LPCWSTR value,
-                                    int value_len, LPINT found_len);
-WINBASEAPI int WINAPI FindNLSStringEx(LPCWSTR name, DWORD flags, LPCWSTR source, int source_len, LPCWSTR value,
-                                      int value_len, LPINT found_len, LPNLSVERSIONINFO version, LPVOID reserved,
-                                      LPARAM param);
-WINBASEAPI int WINAPI FindStringOrdinal(DWORD flags, LPCWSTR source, int source_len, LPCWSTR value, int value_len,
-                                        BOOL ignore_case);
-WINBASEAPI int WINAPI LCMapStringW(LCID locale, DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
-WINBASEAPI int WINAPI LCMapStringA(LCID locale, DWORD flags, LPCSTR src, int src_len, LPSTR dst, int dst_len);
-WINBASEAPI int WINAPI LCMapStringEx(LPCWSTR name, DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len,
-                                    LPNLSVERSIONINFO version, LPVOID reserved, LPARAM param);
-WINBASEAPI int WINAPI FoldStringW(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
-WINBASEAPI int WINAPI FoldStringA(DWORD flags, LPCSTR src, int src_len, LPSTR dst, int dst_len);
-WINBASEAPI BOOL WINAPI GetStringTypeW(DWORD type, LPCWCH src, int count, LPWORD types);
-WINBASEAPI BOOL WINAPI GetStringTypeExW(LCID locale, DWORD type, LPCWCH src, int count, LPWORD types);
-WINBASEAPI BOOL WINAPI GetStringTypeA(LCID locale, DWORD type, LPCSTR src, int count, LPWORD types);
-WINBASEAPI BOOL WINAPI GetStringTypeExA(LCID locale, DWORD type, LPCSTR src, int count, LPWORD types);
-WINBASEAPI int WINAPI GetStringScripts(DWORD flags, LPCWSTR string, int length, LPWSTR scripts, int size);
-WINBASEAPI BOOL WINAPI IsNormalizedString(NORM_FORM form, LPCWSTR src, int src_len);
+WINBASEAPI LCID WINAPI GetUserDefaultLCID(void); WINBASEAPI LANGID WINAPI GetUserDefaultLangID(void); WINBASEAPI LANGID WINAPI GetUserDefaultUILanguage(void); WINBASEAPI LCID WINAPI GetSystemDefaultLCID(void);
+WINBASEAPI LANGID WINAPI GetSystemDefaultLangID(void); WINBASEAPI LANGID WINAPI GetSystemDefaultUILanguage(void); WINBASEAPI LCID WINAPI GetThreadLocale(void); WINBASEAPI BOOL WINAPI SetThreadLocale(LCID locale);
+WINBASEAPI LANGID WINAPI GetThreadUILanguage(void); WINBASEAPI LANGID WINAPI SetThreadUILanguage(LANGID language); WINBASEAPI int WINAPI GetUserDefaultLocaleName(LPWSTR name, int size);
+WINBASEAPI int WINAPI GetSystemDefaultLocaleName(LPWSTR name, int size); WINBASEAPI int WINAPI LCIDToLocaleName(LCID locale, LPWSTR name, int size, DWORD flags); WINBASEAPI LCID WINAPI LocaleNameToLCID(LPCWSTR name, DWORD flags);
+WINBASEAPI int WINAPI ResolveLocaleName(LPCWSTR name, LPWSTR resolved, int size); WINBASEAPI LCID WINAPI ConvertDefaultLocale(LCID locale); WINBASEAPI BOOL WINAPI IsValidLocale(LCID locale, DWORD flags);
+WINBASEAPI BOOL WINAPI IsValidLocaleName(LPCWSTR name); WINBASEAPI GEOID WINAPI GetUserGeoID(GEOTYPE geo_class); WINBASEAPI int WINAPI GetUserDefaultGeoName(LPWSTR name, int size); WINBASEAPI BOOL WINAPI SetUserGeoID(GEOID id);
+WINBASEAPI BOOL WINAPI EnumSystemGeoID(DWORD geo_class, GEOID parent, GEO_ENUMPROC proc); WINBASEAPI BOOL WINAPI IsValidLanguageGroup(LGRPID group, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumSystemLanguageGroupsW(LANGUAGEGROUP_ENUMPROCW proc, DWORD flags, LONG_PTR param); WINBASEAPI BOOL WINAPI EnumLanguageGroupLocalesW(LANGGROUPLOCALE_ENUMPROCW proc, LGRPID group, DWORD flags, LONG_PTR param);
+WINBASEAPI BOOL WINAPI VerifyScripts(DWORD flags, LPCWSTR locale_scripts, int locale_length, LPCWSTR test_scripts, int test_length); WINBASEAPI DWORD WINAPI NlsGetCacheUpdateCount(void);
+WINBASEAPI int WINAPI GetLocaleInfoW(LCID locale, LCTYPE type, LPWSTR data, int size); WINBASEAPI int WINAPI GetLocaleInfoA(LCID locale, LCTYPE type, LPSTR data, int size);
+WINBASEAPI int WINAPI GetLocaleInfoEx(LPCWSTR name, LCTYPE type, LPWSTR data, int size); WINBASEAPI BOOL WINAPI SetLocaleInfoW(LCID locale, LCTYPE type, LPCWSTR data);
+WINBASEAPI BOOL WINAPI SetLocaleInfoA(LCID locale, LCTYPE type, LPCSTR data); WINBASEAPI int WINAPI GetCalendarInfoW(LCID locale, CALID calendar, CALTYPE type, LPWSTR data, int size, LPDWORD value);
+WINBASEAPI int WINAPI GetCalendarInfoA(LCID locale, CALID calendar, CALTYPE type, LPSTR data, int size, LPDWORD value); WINBASEAPI BOOL WINAPI SetCalendarInfoW(LCID locale, CALID calendar, CALTYPE type, LPCWSTR data);
+WINBASEAPI BOOL WINAPI SetCalendarInfoA(LCID locale, CALID calendar, CALTYPE type, LPCSTR data); WINBASEAPI int WINAPI GetCalendarInfoEx(LPCWSTR name, CALID calendar, LPCWSTR reserved, CALTYPE type, LPWSTR data, int size, LPDWORD value);
+WINBASEAPI int WINAPI GetDateFormatW(LCID locale, DWORD flags, const SYSTEMTIME *date, LPCWSTR format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetDateFormatA(LCID locale, DWORD flags, const SYSTEMTIME *date, LPCSTR format, LPSTR buffer, int size); WINBASEAPI int WINAPI GetDateFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *date, LPCWSTR format,
+LPWSTR buffer, int size, LPCWSTR calendar); WINBASEAPI int WINAPI GetTimeFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time, LPCWSTR format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetTimeFormatA(LCID locale, DWORD flags, const SYSTEMTIME *time, LPCSTR format, LPSTR buffer, int size); WINBASEAPI int WINAPI GetTimeFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *time, LPCWSTR format,
+LPWSTR buffer, int size); WINBASEAPI int WINAPI GetNumberFormatW(LCID locale, DWORD flags, LPCWSTR value, const NUMBERFMTW *format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetNumberFormatA(LCID locale, DWORD flags, LPCSTR value, const NUMBERFMTA *format, LPSTR buffer, int size); WINBASEAPI int WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value, const NUMBERFMTW *format,
+LPWSTR buffer, int size); WINBASEAPI int WINAPI GetCurrencyFormatW(LCID locale, DWORD flags, LPCWSTR value, const CURRENCYFMTW *format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetCurrencyFormatA(LCID locale, DWORD flags, LPCSTR value, const CURRENCYFMTA *format, LPSTR buffer, int size);
+WINBASEAPI int WINAPI GetDurationFormat(LCID locale, DWORD flags, const SYSTEMTIME *duration, ULONGLONG ticks, LPCWSTR format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetDurationFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *duration, ULONGLONG ticks, LPCWSTR format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI GetCurrencyFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value, const CURRENCYFMTW *format, LPWSTR buffer, int size);
+WINBASEAPI int WINAPI CompareStringW(LCID locale, DWORD flags, PCNZWCH a, int alen, PCNZWCH b, int blen); WINBASEAPI int WINAPI CompareStringA(LCID locale, DWORD flags, LPCSTR a, int alen, LPCSTR b, int blen);
+WINBASEAPI int WINAPI CompareStringEx(LPCWSTR name, DWORD flags, LPCWCH a, int alen, LPCWCH b, int blen, LPNLSVERSIONINFO version, LPVOID reserved, LPARAM param);
+WINBASEAPI int WINAPI CompareStringOrdinal(LPCWCH a, int alen, LPCWCH b, int blen, BOOL ignore_case); WINBASEAPI int WINAPI FindNLSString(LCID locale, DWORD flags, LPCWSTR source, int source_len, LPCWSTR value,
+int value_len, LPINT found_len); WINBASEAPI int WINAPI FindNLSStringEx(LPCWSTR name, DWORD flags, LPCWSTR source, int source_len, LPCWSTR value, int value_len, LPINT found_len, LPNLSVERSIONINFO version, LPVOID reserved, LPARAM param);
+WINBASEAPI int WINAPI FindStringOrdinal(DWORD flags, LPCWSTR source, int source_len, LPCWSTR value, int value_len, BOOL ignore_case);
+WINBASEAPI int WINAPI LCMapStringW(LCID locale, DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len); WINBASEAPI int WINAPI LCMapStringA(LCID locale, DWORD flags, LPCSTR src, int src_len, LPSTR dst, int dst_len);
+WINBASEAPI int WINAPI LCMapStringEx(LPCWSTR name, DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len, LPNLSVERSIONINFO version, LPVOID reserved, LPARAM param);
+WINBASEAPI int WINAPI FoldStringW(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len); WINBASEAPI int WINAPI FoldStringA(DWORD flags, LPCSTR src, int src_len, LPSTR dst, int dst_len);
+WINBASEAPI BOOL WINAPI GetStringTypeW(DWORD type, LPCWCH src, int count, LPWORD types); WINBASEAPI BOOL WINAPI GetStringTypeExW(LCID locale, DWORD type, LPCWCH src, int count, LPWORD types);
+WINBASEAPI BOOL WINAPI GetStringTypeA(LCID locale, DWORD type, LPCSTR src, int count, LPWORD types); WINBASEAPI BOOL WINAPI GetStringTypeExA(LCID locale, DWORD type, LPCSTR src, int count, LPWORD types);
+WINBASEAPI int WINAPI GetStringScripts(DWORD flags, LPCWSTR string, int length, LPWSTR scripts, int size); WINBASEAPI BOOL WINAPI IsNormalizedString(NORM_FORM form, LPCWSTR src, int src_len);
 WINBASEAPI int WINAPI NormalizeString(NORM_FORM form, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
 #define IDN_ALLOW_UNASSIGNED 0x01
 #define IDN_USE_STD3_ASCII_RULES 0x02
 #define IDN_EMAIL_ADDRESS 0x04
 #define IDN_RAW_PUNYCODE 0x08
-WINBASEAPI int WINAPI IdnToAscii(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
-WINBASEAPI int WINAPI IdnToUnicode(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
-WINBASEAPI int WINAPI IdnToNameprepUnicode(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
-WINBASEAPI BOOL WINAPI GetNLSVersion(NLS_FUNCTION function, LCID locale, LPNLSVERSIONINFO info);
-WINBASEAPI BOOL WINAPI GetNLSVersionEx(NLS_FUNCTION function, LPCWSTR name, LPNLSVERSIONINFOEX info);
-WINBASEAPI BOOL WINAPI IsNLSDefinedString(NLS_FUNCTION function, DWORD flags, LPNLSVERSIONINFO info, LPCWSTR string,
-                                          INT length);
-WINBASEAPI BOOL WINAPI EnumSystemLocalesW(LOCALE_ENUMPROCW proc, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumSystemLocalesA(LOCALE_ENUMPROCA proc, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumSystemLocalesEx(LOCALE_ENUMPROCEX proc, DWORD flags, LPARAM param, LPVOID reserved);
-WINBASEAPI BOOL WINAPI EnumUILanguagesW(UILANGUAGE_ENUMPROCW proc, DWORD flags, LONG_PTR param);
-WINBASEAPI BOOL WINAPI EnumDateFormatsW(DATEFMT_ENUMPROCW proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumTimeFormatsW(TIMEFMT_ENUMPROCW proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumCalendarInfoW(CALINFO_ENUMPROCW proc, LCID locale, CALID calendar, CALTYPE type);
-WINBASEAPI BOOL WINAPI EnumCalendarInfoA(CALINFO_ENUMPROCA proc, LCID locale, CALID calendar, CALTYPE type);
-WINBASEAPI BOOL WINAPI EnumCalendarInfoExW(CALINFO_ENUMPROCEXW proc, LCID locale, CALID calendar, CALTYPE type);
-WINBASEAPI BOOL WINAPI EnumCalendarInfoExA(CALINFO_ENUMPROCEXA proc, LCID locale, CALID calendar, CALTYPE type);
-WINBASEAPI BOOL WINAPI EnumCalendarInfoExEx(CALINFO_ENUMPROCEXEX proc, LPCWSTR name, CALID calendar, LPCWSTR reserved,
-                                            CALTYPE type, LPARAM param);
-WINBASEAPI BOOL WINAPI EnumDateFormatsA(DATEFMT_ENUMPROCA proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumDateFormatsExW(DATEFMT_ENUMPROCEXW proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumDateFormatsExA(DATEFMT_ENUMPROCEXA proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumDateFormatsExEx(DATEFMT_ENUMPROCEXEX proc, LPCWSTR name, DWORD flags, LPARAM param);
-WINBASEAPI BOOL WINAPI EnumTimeFormatsA(TIMEFMT_ENUMPROCA proc, LCID locale, DWORD flags);
-WINBASEAPI BOOL WINAPI EnumTimeFormatsEx(TIMEFMT_ENUMPROCEX proc, LPCWSTR name, DWORD flags, LPARAM param);
-WINBASEAPI BOOL WINAPI GetUserPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
-WINBASEAPI BOOL WINAPI GetSystemPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
-WINBASEAPI BOOL WINAPI GetThreadPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
-WINBASEAPI BOOL WINAPI SetThreadPreferredUILanguages(DWORD flags, PCZZWSTR languages, PULONG count);
-WINBASEAPI BOOL WINAPI GetProcessPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
-WINBASEAPI BOOL WINAPI SetProcessPreferredUILanguages(DWORD flags, PCZZWSTR languages, PULONG count);
-WINBASEAPI BOOL WINAPI GetFileMUIPath(DWORD flags, PCWSTR file, PWSTR language, PULONG language_size, PWSTR path,
-                                      PULONG path_size, PULONGLONG enumerator);
-
+WINBASEAPI int WINAPI IdnToAscii(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len); WINBASEAPI int WINAPI IdnToUnicode(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len);
+WINBASEAPI int WINAPI IdnToNameprepUnicode(DWORD flags, LPCWSTR src, int src_len, LPWSTR dst, int dst_len); WINBASEAPI BOOL WINAPI GetNLSVersion(NLS_FUNCTION function, LCID locale, LPNLSVERSIONINFO info);
+WINBASEAPI BOOL WINAPI GetNLSVersionEx(NLS_FUNCTION function, LPCWSTR name, LPNLSVERSIONINFOEX info); WINBASEAPI BOOL WINAPI IsNLSDefinedString(NLS_FUNCTION function, DWORD flags, LPNLSVERSIONINFO info, LPCWSTR string, INT length);
+WINBASEAPI BOOL WINAPI EnumSystemLocalesW(LOCALE_ENUMPROCW proc, DWORD flags); WINBASEAPI BOOL WINAPI EnumSystemLocalesA(LOCALE_ENUMPROCA proc, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumSystemLocalesEx(LOCALE_ENUMPROCEX proc, DWORD flags, LPARAM param, LPVOID reserved); WINBASEAPI BOOL WINAPI EnumUILanguagesW(UILANGUAGE_ENUMPROCW proc, DWORD flags, LONG_PTR param);
+WINBASEAPI BOOL WINAPI EnumDateFormatsW(DATEFMT_ENUMPROCW proc, LCID locale, DWORD flags); WINBASEAPI BOOL WINAPI EnumTimeFormatsW(TIMEFMT_ENUMPROCW proc, LCID locale, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumCalendarInfoW(CALINFO_ENUMPROCW proc, LCID locale, CALID calendar, CALTYPE type); WINBASEAPI BOOL WINAPI EnumCalendarInfoA(CALINFO_ENUMPROCA proc, LCID locale, CALID calendar, CALTYPE type);
+WINBASEAPI BOOL WINAPI EnumCalendarInfoExW(CALINFO_ENUMPROCEXW proc, LCID locale, CALID calendar, CALTYPE type); WINBASEAPI BOOL WINAPI EnumCalendarInfoExA(CALINFO_ENUMPROCEXA proc, LCID locale, CALID calendar, CALTYPE type);
+WINBASEAPI BOOL WINAPI EnumCalendarInfoExEx(CALINFO_ENUMPROCEXEX proc, LPCWSTR name, CALID calendar, LPCWSTR reserved, CALTYPE type, LPARAM param); WINBASEAPI BOOL WINAPI EnumDateFormatsA(DATEFMT_ENUMPROCA proc, LCID locale, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumDateFormatsExW(DATEFMT_ENUMPROCEXW proc, LCID locale, DWORD flags); WINBASEAPI BOOL WINAPI EnumDateFormatsExA(DATEFMT_ENUMPROCEXA proc, LCID locale, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumDateFormatsExEx(DATEFMT_ENUMPROCEXEX proc, LPCWSTR name, DWORD flags, LPARAM param); WINBASEAPI BOOL WINAPI EnumTimeFormatsA(TIMEFMT_ENUMPROCA proc, LCID locale, DWORD flags);
+WINBASEAPI BOOL WINAPI EnumTimeFormatsEx(TIMEFMT_ENUMPROCEX proc, LPCWSTR name, DWORD flags, LPARAM param); WINBASEAPI BOOL WINAPI GetUserPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
+WINBASEAPI BOOL WINAPI GetSystemPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size); WINBASEAPI BOOL WINAPI GetThreadPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
+WINBASEAPI BOOL WINAPI SetThreadPreferredUILanguages(DWORD flags, PCZZWSTR languages, PULONG count); WINBASEAPI BOOL WINAPI GetProcessPreferredUILanguages(DWORD flags, PULONG count, PZZWSTR buffer, PULONG size);
+WINBASEAPI BOOL WINAPI SetProcessPreferredUILanguages(DWORD flags, PCZZWSTR languages, PULONG count); WINBASEAPI BOOL WINAPI GetFileMUIPath(DWORD flags, PCWSTR file, PWSTR language, PULONG language_size, PWSTR path,
+PULONG path_size, PULONGLONG enumerator);
 #endif

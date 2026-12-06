@@ -7,14 +7,12 @@
 "msacm.msg711"="msg711.acm"
 "msacm.msgsm610"="msgsm32.acm"
 "msacm.l3acm"="l3codeca.acm"
-
 [HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\MCI32]
 "AVIVideo"="mciavi32.dll"
 "CDAudio"="mcicda.dll"
 "MPEGVideo"="mciqtz32.dll"
 "Sequencer"="mciseq.dll"
 "waveaudio"="mciwave.dll"
-
 [HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\MCI Extensions]
 "3g2"="MPEGVideo"
 "3gp"="MPEGVideo"

@@ -85,7 +85,7 @@ static WCHAR fold(WCHAR c)
 }
 
 /* rom files by case folded name hash, for the lookup every system drive open makes. */
-#define ROM_HASH_SLOTS 4096 /* a power of two, more than twice the files */
+#define ROM_HASH_SLOTS 16384 /* a power of two, more than twice the files */
 static USHORT g_rom_hash[ROM_HASH_SLOTS]; /* entry index plus one */
 static BOOLEAN g_rom_hashed;
 

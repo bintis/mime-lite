@@ -1,9 +1,7 @@
 /* win32 error codes and hresult helpers. */
 #ifndef MIME_WIN32_WINERROR_H
 #define MIME_WIN32_WINERROR_H
-
 #include <mime/nt.h>
-
 #define NO_ERROR 0L
 #define ERROR_SUCCESS 0L
 #define ERROR_INVALID_FUNCTION 1L
@@ -272,10 +270,8 @@
 #define APPMODEL_ERROR_NO_PACKAGE 15700L
 #define APPMODEL_ERROR_NO_APPLICATION 15703L
 #define ERROR_NO_NLS_TABLE ERROR_INVALID_PARAMETER
-
 /* hresults. */
 typedef LONG HRESULT;
-
 #define SEVERITY_SUCCESS 0
 #define SEVERITY_ERROR 1
 #define FACILITY_NULL 0
@@ -286,7 +282,6 @@ typedef LONG HRESULT;
 #define FACILITY_WIN32 7
 #define FACILITY_WINDOWS 8
 #define FACILITY_NT_BIT 0x10000000
-
 #define SUCCEEDED(hr) (((HRESULT)(hr)) >= 0)
 #define FAILED(hr) (((HRESULT)(hr)) < 0)
 #define IS_ERROR(status) (((ULONG)(status)) >> 31 == SEVERITY_ERROR)
@@ -299,12 +294,7 @@ typedef LONG HRESULT;
 #define MAKE_HRESULT(sev, fac, code) ((HRESULT)(((ULONG)(sev) << 31) | ((ULONG)(fac) << 16) | ((ULONG)(code))))
 #define MAKE_SCODE(sev, fac, code) ((LONG)(((ULONG)(sev) << 31) | ((ULONG)(fac) << 16) | ((ULONG)(code))))
 #define HRESULT_FROM_NT(x) ((HRESULT)((x) | FACILITY_NT_BIT))
-
-static inline HRESULT HRESULT_FROM_WIN32(ULONG x)
-{
-    return (HRESULT)x <= 0 ? (HRESULT)x : (HRESULT)((x & 0x0000FFFF) | (FACILITY_WIN32 << 16) | 0x80000000);
-}
-
+static inline HRESULT HRESULT_FROM_WIN32(ULONG x) { return (HRESULT)x <= 0 ? (HRESULT)x : (HRESULT)((x & 0x0000FFFF) | (FACILITY_WIN32 << 16) | 0x80000000); }
 #define S_OK ((HRESULT)0L)
 #define S_FALSE ((HRESULT)1L)
 #define E_UNEXPECTED ((HRESULT)0x8000FFFFL)
@@ -335,5 +325,4 @@ static inline HRESULT HRESULT_FROM_WIN32(ULONG x)
 #define STG_E_ACCESSDENIED ((HRESULT)0x80030005L)
 #define STG_E_SHAREVIOLATION ((HRESULT)0x80030020L)
 #define RPC_E_CHANGED_MODE ((HRESULT)0x80010106L)
-
 #endif

@@ -4,7 +4,6 @@
  */
 #pragma once
 #include <mime/win32/winbase.h>
-
 #define MIME_STUB_ARGS_0 void
 #define MIME_STUB_ARGS_1 ULONG_PTR a1
 #define MIME_STUB_ARGS_2 MIME_STUB_ARGS_1, ULONG_PTR a2
@@ -22,20 +21,17 @@
 #define MIME_STUB_ARGS_14 MIME_STUB_ARGS_13, ULONG_PTR a14
 #define MIME_STUB_ARGS_15 MIME_STUB_ARGS_14, ULONG_PTR a15
 #define MIME_STUB_ARGS_16 MIME_STUB_ARGS_15, ULONG_PTR a16
-
 /* args is the number of pointer sized arguments. */
 #define MIME_STUB_RETURN(dll, type, name, args, value)                                                                 \
     DECLSPEC_EXPORT type WINAPI name(MIME_STUB_ARGS_##args)                                                            \
     {                                                                                                                  \
         return value;                                                                                                  \
     }
-
 #define MIME_STUB_ERROR(dll, type, name, args, error, value)                                                           \
     DECLSPEC_EXPORT type WINAPI name(MIME_STUB_ARGS_##args)                                                            \
     {                                                                                                                  \
         SetLastError(error);                                                                                           \
         return value;                                                                                                  \
     }
-
 #define MIME_STUB_VOID(dll, name, args)                                                                                \
     DECLSPEC_EXPORT void WINAPI name(MIME_STUB_ARGS_##args) {}

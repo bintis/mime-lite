@@ -4,20 +4,15 @@
  */
 #ifndef MIME_WIN32_RICHEDIT_H
 #define MIME_WIN32_RICHEDIT_H
-
 #include <mime/win32/winuser.h>
 #include <mime/win32/wingdi.h>
-
 #pragma pack(push, 4)
-
 #define RICHEDIT_CLASS10A "RICHEDIT"
 #define RICHEDIT_CLASSA "RichEdit20A"
 #define RICHEDIT_CLASSW L"RichEdit20W"
 #define MSFTEDIT_CLASS L"RICHEDIT50W"
 #define RICHEDIT60_CLASS L"RICHEDIT60W"
-
 #define cchTextLimitDefault 32767
-
 /* messages beyond the edit control's. */
 #define EM_CANPASTE (WM_USER + 50)
 #define EM_DISPLAYBAND (WM_USER + 51)
@@ -112,7 +107,6 @@
 #define EM_GETIMEPROPERTY (WM_USER + 244)
 #define EM_GETQUERYRTFOBJ (WM_USER + 269)
 #define EM_SETQUERYRTFOBJ (WM_USER + 270)
-
 /* notifications. */
 #define EN_MSGFILTER 0x0700
 #define EN_REQUESTRESIZE 0x0701
@@ -132,7 +126,6 @@
 #define EN_LOWFIRTF 0x070F
 #define EN_ALIGNLTR 0x0710
 #define EN_ALIGNRTL 0x0711
-
 /* the event mask. */
 #define ENM_NONE 0x00000000
 #define ENM_CHANGE 0x00000001
@@ -154,7 +147,6 @@
 #define ENM_OBJECTPOSITIONS 0x02000000
 #define ENM_LINK 0x04000000
 #define ENM_LOWFIRTF 0x08000000
-
 /* rich edit specific styles. */
 #define ES_SAVESEL 0x00008000
 #define ES_SUNKEN 0x00004000
@@ -165,7 +157,6 @@
 #define ES_VERTICAL 0x00400000
 #define ES_NOIME 0x00080000
 #define ES_SELFIME 0x00040000
-
 /* EM_SETOPTIONS. */
 #define ECO_AUTOWORDSELECTION 0x00000001
 #define ECO_AUTOVSCROLL 0x00000040
@@ -180,7 +171,6 @@
 #define ECOOP_OR 0x0002
 #define ECOOP_AND 0x0003
 #define ECOOP_XOR 0x0004
-
 /* EM_SETEDITSTYLE. */
 #define SES_EMULATESYSEDIT 1
 #define SES_BEEPONMAXTEXT 2
@@ -199,7 +189,6 @@
 #define SES_SCROLLONKILLFOCUS 8192
 #define SES_XLTCRCRLFTOCR 16384
 #define SES_DRAFTMODE 32768
-
 /* EM_SETCHARFORMAT and EM_GETCHARFORMAT. */
 #define SCF_DEFAULT 0x0000
 #define SCF_SELECTION 0x0001
@@ -209,7 +198,6 @@
 #define SCF_ASSOCIATEFONT 0x0010
 #define SCF_NOKBUPDATE 0x0020
 #define SCF_ASSOCIATEFONT2 0x0040
-
 #define CFM_BOLD 0x00000001
 #define CFM_ITALIC 0x00000002
 #define CFM_UNDERLINE 0x00000004
@@ -249,7 +237,6 @@
                       CFM_BACKCOLOR)
 #define CFM_ALL2 (CFM_ALL | CFM_EFFECTS2 | CFM_BACKCOLOR | CFM_LCID | CFM_UNDERLINETYPE | CFM_WEIGHT | \
                   CFM_REVAUTHOR | CFM_SPACING | CFM_KERNING | CFM_STYLE | CFM_ANIMATION)
-
 #define CFE_BOLD 0x00000001
 #define CFE_ITALIC 0x00000002
 #define CFE_UNDERLINE 0x00000004
@@ -269,7 +256,6 @@
 #define CFE_SUPERSCRIPT 0x00020000
 #define CFE_AUTOBACKCOLOR CFM_BACKCOLOR
 #define CFE_AUTOCOLOR 0x40000000
-
 #define CFU_UNDERLINENONE 0
 #define CFU_UNDERLINE 1
 #define CFU_UNDERLINEWORD 2
@@ -281,83 +267,16 @@
 #define CFU_UNDERLINEWAVE 8
 #define CFU_UNDERLINETHICK 9
 #define CFU_UNDERLINEHAIRLINE 10
-
 #define yHeightCharPtsMost 1638
-
-typedef struct _charformat {
-    UINT cbSize;
-    DWORD dwMask;
-    DWORD dwEffects;
-    LONG yHeight;
-    LONG yOffset;
-    COLORREF crTextColor;
-    BYTE bCharSet;
-    BYTE bPitchAndFamily;
-    char szFaceName[LF_FACESIZE];
-} CHARFORMATA;
-
-typedef struct _charformatw {
-    UINT cbSize;
-    DWORD dwMask;
-    DWORD dwEffects;
-    LONG yHeight;
-    LONG yOffset;
-    COLORREF crTextColor;
-    BYTE bCharSet;
-    BYTE bPitchAndFamily;
-    WCHAR szFaceName[LF_FACESIZE];
-} CHARFORMATW;
-
-typedef struct _charformat2a {
-    UINT cbSize;
-    DWORD dwMask;
-    DWORD dwEffects;
-    LONG yHeight;
-    LONG yOffset;
-    COLORREF crTextColor;
-    BYTE bCharSet;
-    BYTE bPitchAndFamily;
-    char szFaceName[LF_FACESIZE];
-    WORD wWeight;
-    SHORT sSpacing;
-    COLORREF crBackColor;
-    LCID lcid;
-    DWORD dwReserved;
-    SHORT sStyle;
-    WORD wKerning;
-    BYTE bUnderlineType;
-    BYTE bAnimation;
-    BYTE bRevAuthor;
-    BYTE bUnderlineColor;
-} CHARFORMAT2A;
-
-typedef struct _charformat2w {
-    UINT cbSize;
-    DWORD dwMask;
-    DWORD dwEffects;
-    LONG yHeight;
-    LONG yOffset;
-    COLORREF crTextColor;
-    BYTE bCharSet;
-    BYTE bPitchAndFamily;
-    WCHAR szFaceName[LF_FACESIZE];
-    WORD wWeight;
-    SHORT sSpacing;
-    COLORREF crBackColor;
-    LCID lcid;
-    DWORD dwReserved;
-    SHORT sStyle;
-    WORD wKerning;
-    BYTE bUnderlineType;
-    BYTE bAnimation;
-    BYTE bRevAuthor;
-    BYTE bUnderlineColor;
-} CHARFORMAT2W;
-
+typedef struct _charformat { UINT cbSize; DWORD dwMask; DWORD dwEffects; LONG yHeight; LONG yOffset; COLORREF crTextColor; BYTE bCharSet; BYTE bPitchAndFamily; char szFaceName[LF_FACESIZE]; } CHARFORMATA; typedef struct _charformatw {
+UINT cbSize; DWORD dwMask; DWORD dwEffects; LONG yHeight; LONG yOffset; COLORREF crTextColor; BYTE bCharSet; BYTE bPitchAndFamily; WCHAR szFaceName[LF_FACESIZE]; } CHARFORMATW; typedef struct _charformat2a { UINT cbSize; DWORD dwMask;
+DWORD dwEffects; LONG yHeight; LONG yOffset; COLORREF crTextColor; BYTE bCharSet; BYTE bPitchAndFamily; char szFaceName[LF_FACESIZE]; WORD wWeight; SHORT sSpacing; COLORREF crBackColor; LCID lcid; DWORD dwReserved; SHORT sStyle;
+WORD wKerning; BYTE bUnderlineType; BYTE bAnimation; BYTE bRevAuthor; BYTE bUnderlineColor; } CHARFORMAT2A; typedef struct _charformat2w { UINT cbSize; DWORD dwMask; DWORD dwEffects; LONG yHeight; LONG yOffset; COLORREF crTextColor;
+BYTE bCharSet; BYTE bPitchAndFamily; WCHAR szFaceName[LF_FACESIZE]; WORD wWeight; SHORT sSpacing; COLORREF crBackColor; LCID lcid; DWORD dwReserved; SHORT sStyle; WORD wKerning; BYTE bUnderlineType; BYTE bAnimation; BYTE bRevAuthor;
+BYTE bUnderlineColor; } CHARFORMAT2W;
 /* EM_SETPARAFORMAT and EM_GETPARAFORMAT. */
 #define MAX_TAB_STOPS 32
 #define lDefaultTab 720
-
 #define PFM_STARTINDENT 0x00000001
 #define PFM_RIGHTINDENT 0x00000002
 #define PFM_OFFSET 0x00000004
@@ -395,7 +314,6 @@ typedef struct _charformat2w {
                      PFM_NOWIDOWCONTROL | PFM_DONOTHYPHEN | PFM_SIDEBYSIDE | PFM_TABLEROWDELIMITER)
 #define PFM_ALL2 (PFM_ALL | PFM_EFFECTS | PFM_SPACEBEFORE | PFM_SPACEAFTER | PFM_LINESPACING | PFM_STYLE | \
                   PFM_SHADING | PFM_BORDER | PFM_NUMBERINGTAB | PFM_NUMBERINGSTART | PFM_NUMBERINGSTYLE)
-
 #define PFE_RTLPARA (PFM_RTLPARA >> 16)
 #define PFE_KEEP (PFM_KEEP >> 16)
 #define PFE_KEEPNEXT (PFM_KEEPNEXT >> 16)
@@ -409,93 +327,30 @@ typedef struct _charformat2w {
 #define PFE_BOX (PFM_BOX >> 16)
 #define PFE_TABLE (PFM_TABLE >> 16)
 #define PFE_TABLEROWDELIMITER (PFM_TABLEROWDELIMITER >> 16)
-
 #define PFN_BULLET 1
 #define PFN_ARABIC 2
 #define PFN_LCLETTER 3
 #define PFN_UCLETTER 4
 #define PFN_LCROMAN 5
 #define PFN_UCROMAN 6
-
 #define PFNS_PAREN 0x0000
 #define PFNS_PARENS 0x0100
 #define PFNS_PERIOD 0x0200
 #define PFNS_PLAIN 0x0300
 #define PFNS_NONUMBER 0x0400
 #define PFNS_NEWNUMBER 0x8000
-
 #define PFA_LEFT 1
 #define PFA_RIGHT 2
 #define PFA_CENTER 3
 #define PFA_JUSTIFY 4
 #define PFA_FULL_INTERWORD 4
-
 #define SPF_DONTSETDEFAULT 0x0002
 #define SPF_SETDEFAULT 0x0004
-
-typedef struct _paraformat {
-    UINT cbSize;
-    DWORD dwMask;
-    WORD wNumbering;
-    WORD wEffects;
-    LONG dxStartIndent;
-    LONG dxRightIndent;
-    LONG dxOffset;
-    WORD wAlignment;
-    SHORT cTabCount;
-    LONG rgxTabs[MAX_TAB_STOPS];
-} PARAFORMAT;
-
-typedef struct _paraformat2 {
-    UINT cbSize;
-    DWORD dwMask;
-    WORD wNumbering;
-    WORD wEffects;
-    LONG dxStartIndent;
-    LONG dxRightIndent;
-    LONG dxOffset;
-    WORD wAlignment;
-    SHORT cTabCount;
-    LONG rgxTabs[MAX_TAB_STOPS];
-    LONG dySpaceBefore;
-    LONG dySpaceAfter;
-    LONG dyLineSpacing;
-    SHORT sStyle;
-    BYTE bLineSpacingRule;
-    BYTE bOutlineLevel;
-    WORD wShadingWeight;
-    WORD wShadingStyle;
-    WORD wNumberingStart;
-    WORD wNumberingStyle;
-    WORD wNumberingTab;
-    WORD wBorderSpace;
-    WORD wBorderWidth;
-    WORD wBorders;
-} PARAFORMAT2;
-
-typedef struct _charrange {
-    LONG cpMin;
-    LONG cpMax;
-} CHARRANGE;
-
-typedef struct _textrange {
-    CHARRANGE chrg;
-    LPSTR lpstrText;
-} TEXTRANGEA;
-
-typedef struct _textrangew {
-    CHARRANGE chrg;
-    LPWSTR lpstrText;
-} TEXTRANGEW;
-
-typedef DWORD(CALLBACK *EDITSTREAMCALLBACK)(DWORD_PTR cookie, LPBYTE buffer, LONG cb, LONG *pcb);
-
-typedef struct _editstream {
-    DWORD_PTR dwCookie;
-    DWORD dwError;
-    EDITSTREAMCALLBACK pfnCallback;
-} EDITSTREAM;
-
+typedef struct _paraformat { UINT cbSize; DWORD dwMask; WORD wNumbering; WORD wEffects; LONG dxStartIndent; LONG dxRightIndent; LONG dxOffset; WORD wAlignment; SHORT cTabCount; LONG rgxTabs[MAX_TAB_STOPS]; } PARAFORMAT;
+typedef struct _paraformat2 { UINT cbSize; DWORD dwMask; WORD wNumbering; WORD wEffects; LONG dxStartIndent; LONG dxRightIndent; LONG dxOffset; WORD wAlignment; SHORT cTabCount; LONG rgxTabs[MAX_TAB_STOPS]; LONG dySpaceBefore;
+LONG dySpaceAfter; LONG dyLineSpacing; SHORT sStyle; BYTE bLineSpacingRule; BYTE bOutlineLevel; WORD wShadingWeight; WORD wShadingStyle; WORD wNumberingStart; WORD wNumberingStyle; WORD wNumberingTab; WORD wBorderSpace; WORD wBorderWidth;
+WORD wBorders; } PARAFORMAT2; typedef struct _charrange { LONG cpMin; LONG cpMax; } CHARRANGE; typedef struct _textrange { CHARRANGE chrg; LPSTR lpstrText; } TEXTRANGEA; typedef struct _textrangew { CHARRANGE chrg; LPWSTR lpstrText;
+} TEXTRANGEW; typedef DWORD(CALLBACK *EDITSTREAMCALLBACK)(DWORD_PTR cookie, LPBYTE buffer, LONG cb, LONG *pcb); typedef struct _editstream { DWORD_PTR dwCookie; DWORD dwError; EDITSTREAMCALLBACK pfnCallback; } EDITSTREAM;
 #define SF_TEXT 0x0001
 #define SF_RTF 0x0002
 #define SF_RTFNOOBJS 0x0003
@@ -510,29 +365,8 @@ typedef struct _editstream {
 #define SFF_KEEPDOCINFO 0x1000
 #define SFF_PWD 0x0800
 #define SF_RTFVAL 0x0700
-
-typedef struct _findtext {
-    CHARRANGE chrg;
-    LPCSTR lpstrText;
-} FINDTEXTA;
-
-typedef struct _findtextw {
-    CHARRANGE chrg;
-    LPCWSTR lpstrText;
-} FINDTEXTW;
-
-typedef struct _findtextexa {
-    CHARRANGE chrg;
-    LPCSTR lpstrText;
-    CHARRANGE chrgText;
-} FINDTEXTEXA;
-
-typedef struct _findtextexw {
-    CHARRANGE chrg;
-    LPCWSTR lpstrText;
-    CHARRANGE chrgText;
-} FINDTEXTEXW;
-
+typedef struct _findtext { CHARRANGE chrg; LPCSTR lpstrText; } FINDTEXTA; typedef struct _findtextw { CHARRANGE chrg; LPCWSTR lpstrText; } FINDTEXTW; typedef struct _findtextexa { CHARRANGE chrg; LPCSTR lpstrText; CHARRANGE chrgText;
+} FINDTEXTEXA; typedef struct _findtextexw { CHARRANGE chrg; LPCWSTR lpstrText; CHARRANGE chrgText; } FINDTEXTEXW;
 #ifndef FR_DOWN
 #define FR_DOWN 0x00000001
 #define FR_WHOLEWORD 0x00000002
@@ -541,15 +375,7 @@ typedef struct _findtextexw {
 #define FR_MATCHDIAC 0x20000000
 #define FR_MATCHKASHIDA 0x40000000
 #define FR_MATCHALEFHAMZA 0x80000000
-
-typedef struct _formatrange {
-    HDC hdc;
-    HDC hdcTarget;
-    RECT rc;
-    RECT rcPage;
-    CHARRANGE chrg;
-} FORMATRANGE;
-
+typedef struct _formatrange { HDC hdc; HDC hdcTarget; RECT rc; RECT rcPage; CHARRANGE chrg; } FORMATRANGE;
 /* EM_FINDWORDBREAK. */
 #define WB_CLASSIFY 3
 #define WB_MOVEWORDLEFT 4
@@ -560,7 +386,6 @@ typedef struct _formatrange {
 #define WB_MOVEWORDNEXT 5
 #define WB_PREVBREAK 6
 #define WB_NEXTBREAK 7
-
 #define WBF_WORDWRAP 0x010
 #define WBF_WORDBREAK 0x020
 #define WBF_OVERFLOW 0x040
@@ -571,16 +396,13 @@ typedef struct _formatrange {
 #define WBF_ISWHITE ((BYTE)0x10)
 #define WBF_BREAKLINE ((BYTE)0x20)
 #define WBF_BREAKAFTER ((BYTE)0x40)
-
 typedef LONG(CALLBACK *EDITWORDBREAKPROCEX)(char *text, LONG cch, BYTE charset, INT code);
-
 /* EM_SELECTIONTYPE and EN_SELCHANGE. */
 #define SEL_EMPTY 0x0000
 #define SEL_TEXT 0x0001
 #define SEL_OBJECT 0x0002
 #define SEL_MULTICHAR 0x0004
 #define SEL_MULTIOBJECT 0x0008
-
 /* EM_SETTEXTMODE. */
 #define TM_PLAINTEXT 1
 #define TM_RICHTEXT 2
@@ -588,45 +410,26 @@ typedef LONG(CALLBACK *EDITWORDBREAKPROCEX)(char *text, LONG cch, BYTE charset, 
 #define TM_MULTILEVELUNDO 8
 #define TM_SINGLECODEPAGE 16
 #define TM_MULTICODEPAGE 32
-
 /* EM_GETTEXTEX, EM_GETTEXTLENGTHEX and EM_SETTEXTEX. */
 #define GT_DEFAULT 0
 #define GT_USECRLF 1
 #define GT_SELECTION 2
 #define GT_RAWTEXT 4
 #define GT_NOHIDDENTEXT 8
-
-typedef struct _gettextex {
-    DWORD cb;
-    DWORD flags;
-    UINT codepage;
-    LPCSTR lpDefaultChar;
-    LPBOOL lpUsedDefChar;
-} GETTEXTEX;
-
+typedef struct _gettextex { DWORD cb; DWORD flags; UINT codepage; LPCSTR lpDefaultChar; LPBOOL lpUsedDefChar; } GETTEXTEX;
 #define GTL_DEFAULT 0
 #define GTL_USECRLF 1
 #define GTL_PRECISE 2
 #define GTL_CLOSE 4
 #define GTL_NUMCHARS 8
 #define GTL_NUMBYTES 16
-
-typedef struct _gettextlengthex {
-    DWORD flags;
-    UINT codepage;
-} GETTEXTLENGTHEX;
-
+typedef struct _gettextlengthex { DWORD flags; UINT codepage; } GETTEXTLENGTHEX;
 #define ST_DEFAULT 0
 #define ST_KEEPUNDO 1
 #define ST_SELECTION 2
 #define ST_NEWCHARS 4
 #define ST_UNICODE 8
-
-typedef struct _settextex {
-    DWORD flags;
-    UINT codepage;
-} SETTEXTEX;
-
+typedef struct _settextex { DWORD flags; UINT codepage; } SETTEXTEX;
 /* EM_SETLANGOPTIONS. */
 #define IMF_AUTOKEYBOARD 0x0001
 #define IMF_AUTOFONT 0x0002
@@ -635,100 +438,19 @@ typedef struct _settextex {
 #define IMF_AUTOFONTSIZEADJUST 0x0010
 #define IMF_UIFONTS 0x0020
 #define IMF_DUALFONT 0x0080
-
 /* EM_SETTYPOGRAPHYOPTIONS. */
 #define TO_ADVANCEDTYPOGRAPHY 1
 #define TO_SIMPLELINEBREAK 2
-
 /* notification structures. */
-typedef struct _msgfilter {
-    NMHDR nmhdr;
-    UINT msg;
-    WPARAM wParam;
-    LPARAM lParam;
-} MSGFILTER;
-
-typedef struct _reqresize {
-    NMHDR nmhdr;
-    RECT rc;
-} REQRESIZE;
-
-typedef struct _selchange {
-    NMHDR nmhdr;
-    CHARRANGE chrg;
-    WORD seltyp;
-} SELCHANGE;
-
-typedef struct _endropfiles {
-    NMHDR nmhdr;
-    HANDLE hDrop;
-    LONG cp;
-    BOOL fProtected;
-} ENDROPFILES;
-
-typedef struct _enprotected {
-    NMHDR nmhdr;
-    UINT msg;
-    WPARAM wParam;
-    LPARAM lParam;
-    CHARRANGE chrg;
-} ENPROTECTED;
-
-typedef struct _ensaveclipboard {
-    NMHDR nmhdr;
-    LONG cObjectCount;
-    LONG cch;
-} ENSAVECLIPBOARD;
-
-typedef struct _enoleopfailed {
-    NMHDR nmhdr;
-    LONG iob;
-    LONG lOper;
-    HRESULT hr;
-} ENOLEOPFAILED;
-
-typedef struct _objectpositions {
-    NMHDR nmhdr;
-    LONG cObjectCount;
-    LONG *pcpPositions;
-} OBJECTPOSITIONS;
-
-typedef struct _enlink {
-    NMHDR nmhdr;
-    UINT msg;
-    WPARAM wParam;
-    LPARAM lParam;
-    CHARRANGE chrg;
-} ENLINK;
-
-typedef struct _encorrecttext {
-    NMHDR nmhdr;
-    CHARRANGE chrg;
-    WORD seltyp;
-} ENCORRECTTEXT;
-
-typedef struct _punctuation {
-    UINT iSize;
-    LPSTR szPunctuation;
-} PUNCTUATION;
-
-typedef struct _compcolor {
-    COLORREF crText;
-    COLORREF crBackground;
-    DWORD dwEffects;
-} COMPCOLOR;
-
-typedef struct _repastespecial {
-    DWORD dwAspect;
-    DWORD_PTR dwParam;
-} REPASTESPECIAL;
-
+typedef struct _msgfilter { NMHDR nmhdr; UINT msg; WPARAM wParam; LPARAM lParam; } MSGFILTER; typedef struct _reqresize { NMHDR nmhdr; RECT rc; } REQRESIZE; typedef struct _selchange { NMHDR nmhdr; CHARRANGE chrg; WORD seltyp; } SELCHANGE;
+typedef struct _endropfiles { NMHDR nmhdr; HANDLE hDrop; LONG cp; BOOL fProtected; } ENDROPFILES; typedef struct _enprotected { NMHDR nmhdr; UINT msg; WPARAM wParam; LPARAM lParam; CHARRANGE chrg; } ENPROTECTED;
+typedef struct _ensaveclipboard { NMHDR nmhdr; LONG cObjectCount; LONG cch; } ENSAVECLIPBOARD; typedef struct _enoleopfailed { NMHDR nmhdr; LONG iob; LONG lOper; HRESULT hr; } ENOLEOPFAILED; typedef struct _objectpositions { NMHDR nmhdr;
+LONG cObjectCount; LONG *pcpPositions; } OBJECTPOSITIONS; typedef struct _enlink { NMHDR nmhdr; UINT msg; WPARAM wParam; LPARAM lParam; CHARRANGE chrg; } ENLINK; typedef struct _encorrecttext { NMHDR nmhdr; CHARRANGE chrg; WORD seltyp;
+} ENCORRECTTEXT; typedef struct _punctuation { UINT iSize; LPSTR szPunctuation; } PUNCTUATION; typedef struct _compcolor { COLORREF crText; COLORREF crBackground; DWORD dwEffects; } COMPCOLOR; typedef struct _repastespecial {
+DWORD dwAspect; DWORD_PTR dwParam; } REPASTESPECIAL;
 #define CF_RTF TEXT("Rich Text Format")
 #define CF_RTFNOOBJS TEXT("Rich Text Format Without Objects")
 #define CF_RETEXTOBJ TEXT("RichEdit Text and Objects")
-
 #define WCH_EMBEDDING ((WCHAR)0xFFFC)
-
 #pragma pack(pop)
-
 #endif

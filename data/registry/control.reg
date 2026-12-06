@@ -1,12 +1,10 @@
 ; the system hive: the control set the kernel links as CurrentControlSet, and the keys of Control that the service control
 ; manager, the environment, the code pages and the device classes read.
-
 [HKLM\SYSTEM\Select]
 "Current"=dword:00000001
 "Default"=dword:00000001
 "Failed"=dword:00000000
 "LastKnownGood"=dword:00000001
-
 ; the state of setup, as a windows 11 machine holds it once it is installed. OOBEComplete of kernel32 reads
 ; SetupSupported before it tells whether the first run experience is over, and installers read the others.
 [HKLM\SYSTEM\Setup]
@@ -17,11 +15,9 @@
 "SetupSupported"=dword:00000001
 "SetupType"=dword:00000000
 "SystemSetupInProgress"=dword:00000000
-
 ; a machine with a screen, which OOBEComplete of kernel32 reads to pick the state it answers from.
 [HKLM\SYSTEM\CurrentControlSet\Control\WinInit]
 "Headless"=dword:00000000
-
 ; the services that start first with what they need, and the ones that want to be told before a shutdown, none of Mime's do.
 [HKLM\SYSTEM\CurrentControlSet\Control]
 ; with this much memory or more each service of svchost gets a process of its own, 3.5 GB as on windows 11.
@@ -30,28 +26,22 @@
 "PreshutdownOrder"=multi:
 ; the options the boot loader started the system with, as read on windows 11.
 "SystemStartOptions"=" NOEXECUTE=OPTIN  FVEBOOT=2666496  NOVGA"
-
 ; the groups services start in, as the install image has them. services.exe starts the automatic services by this order.
 [HKLM\SYSTEM\CurrentControlSet\Control\ServiceGroupOrder]
 "List"=multi:"System Reserved","EMS","WdfLoadGroup","Boot Bus Extender","System Bus Extender","SCSI miniport","Port","Primary Disk","SCSI Class","SCSI CDROM Class","FSFilter Infrastructure","FSFilter System","FSFilter Bottom","FSFilter Copy Protection","FSFilter Security Enhancer","FSFilter Open File","FSFilter Physical Quota Management","FSFilter Virtualization","FSFilter Encryption","FSFilter Compression","FSFilter Imaging","FSFilter HSM","FSFilter Cluster File System","FSFilter System Recovery","FSFilter Quota Management","FSFilter Content Screener","FSFilter Continuous Backup","FSFilter Replication","FSFilter Anti-Virus","FSFilter Undelete","FSFilter Activity Monitor","FSFilter Top","Filter","Boot File System","Base","Pointer Port","Keyboard Port","Pointer Class","Keyboard Class","Video Init","Video","Video Save","File System","Streams Drivers","NDIS Wrapper","COM Infrastructure","Event Log","PerceptionGroup","ProfSvc_Group","AudioGroup","UIGroup","MS_WindowsLocalValidation","PlugPlay","Cryptography","PNP_TDI","NDIS","TDI","iSCSI","NetBIOSGroup","ShellSvcGroup","SchedulerGroup","SpoolerGroup","SmartCardGroup","NetworkProvider","MS_WindowsRemoteValidation","NetDDEGroup","Parallel arbitrator","Extended Base","PCI Configuration","MS Transactions (type 7)"
-
 ; the configuration of code integrity, as windows 11 has it: the block list of vulnerable drivers is on.
 [HKLM\SYSTEM\CurrentControlSet\Control\CI\Config]
 "RevocationListLcuKirValue"=dword:00000000
 "VulnerableDriverBlocklistEnable"=dword:00000001
-
 ; advapi32 loads ntmarta through this key for the acl calls it does not make itself, GetEffectiveRightsFromAcl and its kin;
 ; without it they fail with ERROR_FILE_NOT_FOUND.
 [HKLM\SYSTEM\CurrentControlSet\Control\Lsa\AccessProviders]
 "MartaExtension"="ntmarta.dll"
 "ProviderOrder"=multi:"Windows NT Access Provider"
-
 [HKLM\SYSTEM\CurrentControlSet\Control\Lsa\AccessProviders\Windows NT Access Provider]
 "ProviderPath"=expand:"%SystemRoot%\\system32\\ntmarta.dll"
-
 ; the service control manager reads this key and takes its defaults for the values it does not find.
 [HKLM\SYSTEM\CurrentControlSet\Control\SCMConfig]
-
 ; the environment every process starts from, with the processor variables the kernel adds at each boot.
 [HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment]
 "ComSpec"=expand:"%SystemRoot%\\system32\\cmd.exe"
@@ -63,12 +53,10 @@
 "TMP"=expand:"%SystemRoot%\\TEMP"
 "USERNAME"="SYSTEM"
 "windir"=expand:"%SystemRoot%"
-
 ; the code pages of a machine in the United States, written again at each boot from the host's locale.
 [HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage]
 "ACP"="1252"
 "OEMCP"="437"
-
 ; the language of the installation and the languages of its interface, as an English windows 11 26300 has them. the
 ; loader and NtGetMUIRegistryInfo read the languages to find the resources of a program.
 [HKLM\SYSTEM\CurrentControlSet\Control\Nls\Language]
@@ -85,7 +73,6 @@
 "es-ES"="es;es-ES;es-GQ;es-PH"
 [HKLM\SYSTEM\CurrentControlSet\Control\MUI\StringCacheSettings]
 "StringCacheGeneration"=dword:0000000a
-
 ; the classes of symbolic links that the system follows, as a fresh install has them: a link on a local volume to a local or a
 ; network path, and none on a network share. fsutil behavior sets them.
 [HKLM\SYSTEM\CurrentControlSet\Control\FileSystem]
@@ -93,13 +80,10 @@
 "SymlinkLocalToRemoteEvaluation"=dword:00000001
 "SymlinkRemoteToLocalEvaluation"=dword:00000000
 "SymlinkRemoteToRemoteEvaluation"=dword:00000000
-
 ; chrome asks whether the machine is a convertible in slate mode, 1 is the laptop.
 [HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl]
 "ConvertibleSlateMode"=dword:00000001
-
 [HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses]
-
 ; the setup classes Windows defines for the devices Mime presents. setupapi and cfgmgr32 enumerate them and read the name.
 [HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e965-e325-11ce-bfc1-08002be10318}]
 "Class"="CDROM"
@@ -187,7 +171,6 @@
 "Class"="PnpPrinters"
 [HKLM\SYSTEM\CurrentControlSet\Control\Class\{1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc}]
 "Class"="PrintQueue"
-
 ; the sort orders of the locales and the dll of each sorting version, as the SYSTEM hive of the image 26300 has them.
 ; kernelbase takes the dll of the default version, kernel32.dll, which maps Globalization\Sorting\SortDefault.nls.
 ; without them every comparison falls back to the minimal sort of kernelbase.
@@ -322,7 +305,6 @@
 "FF0000xx"="SortServer2003Compat.dll"
 "FF0406xx"="SortWindows6Compat.dll"
 "FF0502xx"="SortWindows6Compat.dll"
-
 [HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State]
 "UEFISecureBootEnabled"=dword:00000001
 "PolicyPublisher"="{77fa9abd-0359-4d32-bd60-28f4e78f784b}"

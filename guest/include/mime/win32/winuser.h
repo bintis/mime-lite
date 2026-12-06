@@ -1,29 +1,18 @@
 /* user definitions shared by user32, win32k and applications. */
 #ifndef MIME_WIN32_WINUSER_H
 #define MIME_WIN32_WINUSER_H
-
 #include <mime/win32/wingdi.h>
-
 #ifdef MIME_BUILD_USER32
 #undef WINUSERAPI
 #define WINUSERAPI DECLSPEC_EXPORT
 #endif
-
 #ifndef WINAPIV
 #define WINAPIV
 #endif
-
-struct tagHELPINFO;
-typedef LRESULT(CALLBACK *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
-typedef INT_PTR(CALLBACK *DLGPROC)(HWND, UINT, WPARAM, LPARAM);
-typedef void(CALLBACK *TIMERPROC)(HWND, UINT, UINT_PTR, DWORD);
-typedef BOOL(CALLBACK *WNDENUMPROC)(HWND, LPARAM);
-typedef LRESULT(CALLBACK *HOOKPROC)(int code, WPARAM wparam, LPARAM lparam);
-typedef void(CALLBACK *SENDASYNCPROC)(HWND, UINT, ULONG_PTR, LRESULT);
+struct tagHELPINFO; typedef LRESULT(CALLBACK *WNDPROC)(HWND, UINT, WPARAM, LPARAM); typedef INT_PTR(CALLBACK *DLGPROC)(HWND, UINT, WPARAM, LPARAM); typedef void(CALLBACK *TIMERPROC)(HWND, UINT, UINT_PTR, DWORD);
+typedef BOOL(CALLBACK *WNDENUMPROC)(HWND, LPARAM); typedef LRESULT(CALLBACK *HOOKPROC)(int code, WPARAM wparam, LPARAM lparam); typedef void(CALLBACK *SENDASYNCPROC)(HWND, UINT, ULONG_PTR, LRESULT);
 typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
-
 /* ------------------------------------------------------------------ window messages */
-
 #define WM_NULL 0x0000
 #define WM_CREATE 0x0001
 #define WM_DESTROY 0x0002
@@ -179,7 +168,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WM_EXITMENULOOP 0x0212
 #define WM_NEXTMENU 0x0213
 #define WM_SIZING 0x0214
-
 #define WMSZ_LEFT 1
 #define WMSZ_RIGHT 2
 #define WMSZ_TOP 3
@@ -188,7 +176,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WMSZ_BOTTOM 6
 #define WMSZ_BOTTOMLEFT 7
 #define WMSZ_BOTTOMRIGHT 8
-
 #define WM_CAPTURECHANGED 0x0215
 #define WM_MOVING 0x0216
 #define WM_POWERBROADCAST 0x0218
@@ -234,14 +221,11 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WM_DWMCOMPOSITIONCHANGED 0x031E
 #define WM_USER 0x0400
 #define WM_APP 0x8000
-
 #define DM_GETDEFID (WM_USER + 0)
 #define DM_SETDEFID (WM_USER + 1)
 #define DM_REPOSITION (WM_USER + 2)
 #define DC_HASDEFID 0x534B
-
 /* ------------------------------------------------------------------ styles */
-
 #define WS_OVERLAPPED 0x00000000L
 #define WS_POPUP 0x80000000L
 #define WS_CHILD 0x40000000L
@@ -269,7 +253,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WS_POPUPWINDOW (WS_POPUP | WS_BORDER | WS_SYSMENU)
 #define WS_CHILDWINDOW WS_CHILD
 #define WS_TILEDWINDOW WS_OVERLAPPEDWINDOW
-
 #define WS_EX_DLGMODALFRAME 0x00000001L
 #define WS_EX_NOPARENTNOTIFY 0x00000004L
 #define WS_EX_TOPMOST 0x00000008L
@@ -297,7 +280,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WS_EX_LAYOUTRTL 0x00400000L
 #define WS_EX_COMPOSITED 0x02000000L
 #define WS_EX_NOACTIVATE 0x08000000L
-
 #define CS_VREDRAW 0x0001
 #define CS_HREDRAW 0x0002
 #define CS_DBLCLKS 0x0008
@@ -311,7 +293,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define CS_GLOBALCLASS 0x4000
 #define CS_IME 0x00010000
 #define CS_DROPSHADOW 0x00020000
-
 #define CW_USEDEFAULT ((int)0x80000000)
 #define HWND_DESKTOP ((HWND)0)
 #define HWND_MESSAGE ((HWND)-3)
@@ -320,9 +301,7 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define HWND_BOTTOM ((HWND)1)
 #define HWND_TOPMOST ((HWND)-1)
 #define HWND_NOTOPMOST ((HWND)-2)
-
 /* ------------------------------------------------------------------ show and positioning */
-
 #define SW_HIDE 0
 #define SW_SHOWNORMAL 1
 #define SW_NORMAL 1
@@ -341,7 +320,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define SW_OTHERZOOM 2
 #define SW_PARENTOPENING 3
 #define SW_OTHERUNZOOM 4
-
 #define SWP_NOSIZE 0x0001
 #define SWP_NOMOVE 0x0002
 #define SWP_NOZORDER 0x0004
@@ -362,7 +340,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define SWP_NOCLIENTSIZE 0x0800
 #define SWP_NOCLIENTMOVE 0x1000
 #endif
-
 #define SIZE_RESTORED 0
 #define SIZE_MINIMIZED 1
 #define SIZE_MAXIMIZED 2
@@ -373,7 +350,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define MA_ACTIVATEANDEAT 2
 #define MA_NOACTIVATE 3
 #define MA_NOACTIVATEANDEAT 4
-
 #define GW_HWNDFIRST 0
 #define GW_HWNDLAST 1
 #define GW_HWNDNEXT 2
@@ -384,7 +360,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define GA_PARENT 1
 #define GA_ROOT 2
 #define GA_ROOTOWNER 3
-
 #define GWL_WNDPROC (-4)
 #define GWLP_WNDPROC (-4)
 #define GWLP_HINSTANCE (-6)
@@ -403,7 +378,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define DWL_DLGPROC 4
 #define DWL_USER 8
 #endif
-
 #define GCL_MENUNAME (-8)
 #define GCLP_HBRBACKGROUND (-10)
 #define GCLP_HCURSOR (-12)
@@ -415,9 +389,7 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define GCL_STYLE (-26)
 #define GCW_ATOM (-32)
 #define GCLP_HICONSM (-34)
-
 /* ------------------------------------------------------------------ hit testing and system commands */
-
 #define HTERROR (-2)
 #define HTTRANSPARENT (-1)
 #define HTNOWHERE 0
@@ -445,7 +417,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define HTOBJECT 19
 #define HTCLOSE 20
 #define HTHELP 21
-
 #define SC_SIZE 0xF000
 #define SC_MOVE 0xF010
 #define SC_MINIMIZE 0xF020
@@ -463,12 +434,9 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define SC_HOTKEY 0xF150
 #define SC_DEFAULT 0xF160
 #define SC_CONTEXTHELP 0xF180
-
 #define WVR_ALIGNTOP 0x0010
 #define WVR_REDRAW 0x0300
-
 /* ------------------------------------------------------------------ input */
-
 #define MK_LBUTTON 0x0001
 #define MK_RBUTTON 0x0002
 #define MK_SHIFT 0x0004
@@ -479,7 +447,6 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define WHEEL_DELTA 120
 #define XBUTTON1 0x0001
 #define XBUTTON2 0x0002
-
 #define VK_LBUTTON 0x01
 #define VK_RBUTTON 0x02
 #define VK_CANCEL 0x03
@@ -534,14 +501,11 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define VK_RCONTROL 0xA3
 #define VK_LMENU 0xA4
 #define VK_RMENU 0xA5
-
 #define KF_EXTENDED 0x0100
 #define KF_ALTDOWN 0x2000
 #define KF_REPEAT 0x4000
 #define KF_UP 0x8000
-
 /* ------------------------------------------------------------------ messages and queues */
-
 #define PM_NOREMOVE 0x0000
 #define PM_REMOVE 0x0001
 #define PM_NOYIELD 0x0002
@@ -576,342 +540,53 @@ typedef void(CALLBACK *MSGBOXCALLBACK)(struct tagHELPINFO *info);
 #define SMTO_ABORTIFHUNG 0x0002
 #define SMTO_NOTIMEOUTIFNOTHUNG 0x0008
 #define SMTO_ERRORONEXIT 0x0020
-
-typedef struct tagMSG {
-    HWND hwnd;
-    UINT message;
-    WPARAM wParam;
-    LPARAM lParam;
-    DWORD time;
-    POINT pt;
-    DWORD lPrivate;
-} MSG, *PMSG, *LPMSG;
-
+typedef struct tagMSG { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; DWORD lPrivate; } MSG, *PMSG, *LPMSG;
 /* ------------------------------------------------------------------ structures */
-
-typedef struct tagWNDCLASSEXW {
-    UINT cbSize;
-    UINT style;
-    WNDPROC lpfnWndProc;
-    int cbClsExtra;
-    int cbWndExtra;
-    HINSTANCE hInstance;
-    HICON hIcon;
-    HCURSOR hCursor;
-    HBRUSH hbrBackground;
-    LPCWSTR lpszMenuName;
-    LPCWSTR lpszClassName;
-    HICON hIconSm;
-} WNDCLASSEXW, *PWNDCLASSEXW, *LPWNDCLASSEXW;
-
-typedef struct tagWNDCLASSEXA {
-    UINT cbSize;
-    UINT style;
-    WNDPROC lpfnWndProc;
-    int cbClsExtra;
-    int cbWndExtra;
-    HINSTANCE hInstance;
-    HICON hIcon;
-    HCURSOR hCursor;
-    HBRUSH hbrBackground;
-    LPCSTR lpszMenuName;
-    LPCSTR lpszClassName;
-    HICON hIconSm;
-} WNDCLASSEXA, *PWNDCLASSEXA, *LPWNDCLASSEXA;
-
-typedef struct tagWNDCLASSW {
-    UINT style;
-    WNDPROC lpfnWndProc;
-    int cbClsExtra;
-    int cbWndExtra;
-    HINSTANCE hInstance;
-    HICON hIcon;
-    HCURSOR hCursor;
-    HBRUSH hbrBackground;
-    LPCWSTR lpszMenuName;
-    LPCWSTR lpszClassName;
-} WNDCLASSW, *PWNDCLASSW, *LPWNDCLASSW;
-
-typedef struct tagWNDCLASSA {
-    UINT style;
-    WNDPROC lpfnWndProc;
-    int cbClsExtra;
-    int cbWndExtra;
-    HINSTANCE hInstance;
-    HICON hIcon;
-    HCURSOR hCursor;
-    HBRUSH hbrBackground;
-    LPCSTR lpszMenuName;
-    LPCSTR lpszClassName;
-} WNDCLASSA, *PWNDCLASSA, *LPWNDCLASSA;
-
-typedef struct tagCREATESTRUCTW {
-    LPVOID lpCreateParams;
-    HINSTANCE hInstance;
-    HMENU hMenu;
-    HWND hwndParent;
-    int cy;
-    int cx;
-    int y;
-    int x;
-    LONG style;
-    LPCWSTR lpszName;
-    LPCWSTR lpszClass;
-    DWORD dwExStyle;
-} CREATESTRUCTW, *LPCREATESTRUCTW;
-
-typedef struct tagCREATESTRUCTA {
-    LPVOID lpCreateParams;
-    HINSTANCE hInstance;
-    HMENU hMenu;
-    HWND hwndParent;
-    int cy;
-    int cx;
-    int y;
-    int x;
-    LONG style;
-    LPCSTR lpszName;
-    LPCSTR lpszClass;
-    DWORD dwExStyle;
-} CREATESTRUCTA, *LPCREATESTRUCTA;
-
-typedef struct tagWINDOWPOS {
-    HWND hwnd;
-    HWND hwndInsertAfter;
-    int x;
-    int y;
-    int cx;
-    int cy;
-    UINT flags;
-} WINDOWPOS, *LPWINDOWPOS, *PWINDOWPOS;
-
-typedef struct tagNCCALCSIZE_PARAMS {
-    RECT rgrc[3];
-    PWINDOWPOS lppos;
-} NCCALCSIZE_PARAMS, *LPNCCALCSIZE_PARAMS;
-
-typedef struct tagMINMAXINFO {
-    POINT ptReserved;
-    POINT ptMaxSize;
-    POINT ptMaxPosition;
-    POINT ptMinTrackSize;
-    POINT ptMaxTrackSize;
-} MINMAXINFO, *PMINMAXINFO, *LPMINMAXINFO;
-
-typedef struct tagSTYLESTRUCT {
-    DWORD styleOld;
-    DWORD styleNew;
-} STYLESTRUCT, *LPSTYLESTRUCT;
-
-typedef struct tagPAINTSTRUCT {
-    HDC hdc;
-    BOOL fErase;
-    RECT rcPaint;
-    BOOL fRestore;
-    BOOL fIncUpdate;
-    BYTE rgbReserved[32];
-} PAINTSTRUCT, *PPAINTSTRUCT, *LPPAINTSTRUCT;
-
-typedef struct tagWINDOWPLACEMENT {
-    UINT length;
-    UINT flags;
-    UINT showCmd;
-    POINT ptMinPosition;
-    POINT ptMaxPosition;
-    RECT rcNormalPosition;
-} WINDOWPLACEMENT, *PWINDOWPLACEMENT, *LPWINDOWPLACEMENT;
-
+typedef struct tagWNDCLASSEXW { UINT cbSize; UINT style; WNDPROC lpfnWndProc; int cbClsExtra; int cbWndExtra; HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground; LPCWSTR lpszMenuName; LPCWSTR lpszClassName;
+HICON hIconSm; } WNDCLASSEXW, *PWNDCLASSEXW, *LPWNDCLASSEXW; typedef struct tagWNDCLASSEXA { UINT cbSize; UINT style; WNDPROC lpfnWndProc; int cbClsExtra; int cbWndExtra; HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor;
+HBRUSH hbrBackground; LPCSTR lpszMenuName; LPCSTR lpszClassName; HICON hIconSm; } WNDCLASSEXA, *PWNDCLASSEXA, *LPWNDCLASSEXA; typedef struct tagWNDCLASSW { UINT style; WNDPROC lpfnWndProc; int cbClsExtra; int cbWndExtra;
+HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground; LPCWSTR lpszMenuName; LPCWSTR lpszClassName; } WNDCLASSW, *PWNDCLASSW, *LPWNDCLASSW; typedef struct tagWNDCLASSA { UINT style; WNDPROC lpfnWndProc; int cbClsExtra;
+int cbWndExtra; HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground; LPCSTR lpszMenuName; LPCSTR lpszClassName; } WNDCLASSA, *PWNDCLASSA, *LPWNDCLASSA; typedef struct tagCREATESTRUCTW { LPVOID lpCreateParams;
+HINSTANCE hInstance; HMENU hMenu; HWND hwndParent; int cy; int cx; int y; int x; LONG style; LPCWSTR lpszName; LPCWSTR lpszClass; DWORD dwExStyle; } CREATESTRUCTW, *LPCREATESTRUCTW; typedef struct tagCREATESTRUCTA { LPVOID lpCreateParams;
+HINSTANCE hInstance; HMENU hMenu; HWND hwndParent; int cy; int cx; int y; int x; LONG style; LPCSTR lpszName; LPCSTR lpszClass; DWORD dwExStyle; } CREATESTRUCTA, *LPCREATESTRUCTA; typedef struct tagWINDOWPOS { HWND hwnd;
+HWND hwndInsertAfter; int x; int y; int cx; int cy; UINT flags; } WINDOWPOS, *LPWINDOWPOS, *PWINDOWPOS; typedef struct tagNCCALCSIZE_PARAMS { RECT rgrc[3]; PWINDOWPOS lppos; } NCCALCSIZE_PARAMS, *LPNCCALCSIZE_PARAMS;
+typedef struct tagMINMAXINFO { POINT ptReserved; POINT ptMaxSize; POINT ptMaxPosition; POINT ptMinTrackSize; POINT ptMaxTrackSize; } MINMAXINFO, *PMINMAXINFO, *LPMINMAXINFO; typedef struct tagSTYLESTRUCT { DWORD styleOld; DWORD styleNew;
+} STYLESTRUCT, *LPSTYLESTRUCT; typedef struct tagPAINTSTRUCT { HDC hdc; BOOL fErase; RECT rcPaint; BOOL fRestore; BOOL fIncUpdate; BYTE rgbReserved[32]; } PAINTSTRUCT, *PPAINTSTRUCT, *LPPAINTSTRUCT; typedef struct tagWINDOWPLACEMENT {
+UINT length; UINT flags; UINT showCmd; POINT ptMinPosition; POINT ptMaxPosition; RECT rcNormalPosition; } WINDOWPLACEMENT, *PWINDOWPLACEMENT, *LPWINDOWPLACEMENT;
 #define WPF_SETMINPOSITION 0x0001
 #define WPF_RESTORETOMAXIMIZED 0x0002
 #define WPF_ASYNCWINDOWPLACEMENT 0x0004
-
-typedef struct tagWINDOWINFO {
-    DWORD cbSize;
-    RECT rcWindow;
-    RECT rcClient;
-    DWORD dwStyle;
-    DWORD dwExStyle;
-    DWORD dwWindowStatus;
-    UINT cxWindowBorders;
-    UINT cyWindowBorders;
-    ATOM atomWindowType;
-    WORD wCreatorVersion;
-} WINDOWINFO, *PWINDOWINFO, *LPWINDOWINFO;
-
-typedef struct tagICONINFO {
-    BOOL fIcon;
-    DWORD xHotspot;
-    DWORD yHotspot;
-    HBITMAP hbmMask;
-    HBITMAP hbmColor;
-} ICONINFO, *PICONINFO;
-
-typedef struct _ICONINFOEXA {
-    DWORD cbSize;
-    BOOL fIcon;
-    DWORD xHotspot;
-    DWORD yHotspot;
-    HBITMAP hbmMask;
-    HBITMAP hbmColor;
-    WORD wResID;
-    CHAR szModName[MAX_PATH];
-    CHAR szResName[MAX_PATH];
-} ICONINFOEXA, *PICONINFOEXA;
-
-typedef struct _ICONINFOEXW {
-    DWORD cbSize;
-    BOOL fIcon;
-    DWORD xHotspot;
-    DWORD yHotspot;
-    HBITMAP hbmMask;
-    HBITMAP hbmColor;
-    WORD wResID;
-    WCHAR szModName[MAX_PATH];
-    WCHAR szResName[MAX_PATH];
-} ICONINFOEXW, *PICONINFOEXW;
-
-typedef struct tagNONCLIENTMETRICSW {
-    UINT cbSize;
-    int iBorderWidth;
-    int iScrollWidth;
-    int iScrollHeight;
-    int iCaptionWidth;
-    int iCaptionHeight;
-    LOGFONTW lfCaptionFont;
-    int iSmCaptionWidth;
-    int iSmCaptionHeight;
-    LOGFONTW lfSmCaptionFont;
-    int iMenuWidth;
-    int iMenuHeight;
-    LOGFONTW lfMenuFont;
-    LOGFONTW lfStatusFont;
-    LOGFONTW lfMessageFont;
-    int iPaddedBorderWidth;
-} NONCLIENTMETRICSW, *PNONCLIENTMETRICSW, *LPNONCLIENTMETRICSW;
-
-typedef struct tagICONMETRICSW {
-    UINT cbSize;
-    int iHorzSpacing;
-    int iVertSpacing;
-    int iTitleWrap;
-    LOGFONTW lfFont;
-} ICONMETRICSW, *PICONMETRICSW, *LPICONMETRICSW;
-
-typedef struct tagHELPINFO {
-    UINT cbSize;
-    int iContextType;
-    int iCtrlId;
-    HANDLE hItemHandle;
-    DWORD_PTR dwContextId;
-    POINT MousePos;
-} HELPINFO, *LPHELPINFO;
-
+typedef struct tagWINDOWINFO { DWORD cbSize; RECT rcWindow; RECT rcClient; DWORD dwStyle; DWORD dwExStyle; DWORD dwWindowStatus; UINT cxWindowBorders; UINT cyWindowBorders; ATOM atomWindowType; WORD wCreatorVersion;
+} WINDOWINFO, *PWINDOWINFO, *LPWINDOWINFO; typedef struct tagICONINFO { BOOL fIcon; DWORD xHotspot; DWORD yHotspot; HBITMAP hbmMask; HBITMAP hbmColor; } ICONINFO, *PICONINFO; typedef struct _ICONINFOEXA { DWORD cbSize; BOOL fIcon;
+DWORD xHotspot; DWORD yHotspot; HBITMAP hbmMask; HBITMAP hbmColor; WORD wResID; CHAR szModName[MAX_PATH]; CHAR szResName[MAX_PATH]; } ICONINFOEXA, *PICONINFOEXA; typedef struct _ICONINFOEXW { DWORD cbSize; BOOL fIcon; DWORD xHotspot;
+DWORD yHotspot; HBITMAP hbmMask; HBITMAP hbmColor; WORD wResID; WCHAR szModName[MAX_PATH]; WCHAR szResName[MAX_PATH]; } ICONINFOEXW, *PICONINFOEXW; typedef struct tagNONCLIENTMETRICSW { UINT cbSize; int iBorderWidth; int iScrollWidth;
+int iScrollHeight; int iCaptionWidth; int iCaptionHeight; LOGFONTW lfCaptionFont; int iSmCaptionWidth; int iSmCaptionHeight; LOGFONTW lfSmCaptionFont; int iMenuWidth; int iMenuHeight; LOGFONTW lfMenuFont; LOGFONTW lfStatusFont;
+LOGFONTW lfMessageFont; int iPaddedBorderWidth; } NONCLIENTMETRICSW, *PNONCLIENTMETRICSW, *LPNONCLIENTMETRICSW; typedef struct tagICONMETRICSW { UINT cbSize; int iHorzSpacing; int iVertSpacing; int iTitleWrap; LOGFONTW lfFont;
+} ICONMETRICSW, *PICONMETRICSW, *LPICONMETRICSW; typedef struct tagHELPINFO { UINT cbSize; int iContextType; int iCtrlId; HANDLE hItemHandle; DWORD_PTR dwContextId; POINT MousePos; } HELPINFO, *LPHELPINFO;
 #define HELPINFO_WINDOW 0x0001
 #define HELPINFO_MENUITEM 0x0002
-
-typedef struct tagMSGBOXPARAMSW {
-    UINT cbSize;
-    HWND hwndOwner;
-    HINSTANCE hInstance;
-    LPCWSTR lpszText;
-    LPCWSTR lpszCaption;
-    DWORD dwStyle;
-    LPCWSTR lpszIcon;
-    DWORD_PTR dwContextHelpId;
-    MSGBOXCALLBACK lpfnMsgBoxCallback;
-    DWORD dwLanguageId;
-} MSGBOXPARAMSW, *PMSGBOXPARAMSW, *LPMSGBOXPARAMSW;
-
-typedef struct tagMSGBOXPARAMSA {
-    UINT cbSize;
-    HWND hwndOwner;
-    HINSTANCE hInstance;
-    LPCSTR lpszText;
-    LPCSTR lpszCaption;
-    DWORD dwStyle;
-    LPCSTR lpszIcon;
-    DWORD_PTR dwContextHelpId;
-    MSGBOXCALLBACK lpfnMsgBoxCallback;
-    DWORD dwLanguageId;
-} MSGBOXPARAMSA, *PMSGBOXPARAMSA, *LPMSGBOXPARAMSA;
-
-typedef struct tagDRAWTEXTPARAMS {
-    UINT cbSize;
-    int iTabLength;
-    int iLeftMargin;
-    int iRightMargin;
-    UINT uiLengthDrawn;
-} DRAWTEXTPARAMS, *LPDRAWTEXTPARAMS;
-
-typedef struct tagDRAWITEMSTRUCT {
-    UINT CtlType;
-    UINT CtlID;
-    UINT itemID;
-    UINT itemAction;
-    UINT itemState;
-    HWND hwndItem;
-    HDC hDC;
-    RECT rcItem;
-    ULONG_PTR itemData;
-} DRAWITEMSTRUCT, *LPDRAWITEMSTRUCT;
-
-typedef struct tagNMHDR {
-    HWND hwndFrom;
-    UINT_PTR idFrom;
-    UINT code;
-} NMHDR, *LPNMHDR;
-
-typedef struct tagTRACKMOUSEEVENT {
-    DWORD cbSize;
-    DWORD dwFlags;
-    HWND hwndTrack;
-    DWORD dwHoverTime;
-} TRACKMOUSEEVENT, *LPTRACKMOUSEEVENT;
+typedef struct tagMSGBOXPARAMSW { UINT cbSize; HWND hwndOwner; HINSTANCE hInstance; LPCWSTR lpszText; LPCWSTR lpszCaption; DWORD dwStyle; LPCWSTR lpszIcon; DWORD_PTR dwContextHelpId; MSGBOXCALLBACK lpfnMsgBoxCallback; DWORD dwLanguageId;
+} MSGBOXPARAMSW, *PMSGBOXPARAMSW, *LPMSGBOXPARAMSW; typedef struct tagMSGBOXPARAMSA { UINT cbSize; HWND hwndOwner; HINSTANCE hInstance; LPCSTR lpszText; LPCSTR lpszCaption; DWORD dwStyle; LPCSTR lpszIcon; DWORD_PTR dwContextHelpId;
+MSGBOXCALLBACK lpfnMsgBoxCallback; DWORD dwLanguageId; } MSGBOXPARAMSA, *PMSGBOXPARAMSA, *LPMSGBOXPARAMSA; typedef struct tagDRAWTEXTPARAMS { UINT cbSize; int iTabLength; int iLeftMargin; int iRightMargin; UINT uiLengthDrawn;
+} DRAWTEXTPARAMS, *LPDRAWTEXTPARAMS; typedef struct tagDRAWITEMSTRUCT { UINT CtlType; UINT CtlID; UINT itemID; UINT itemAction; UINT itemState; HWND hwndItem; HDC hDC; RECT rcItem; ULONG_PTR itemData; } DRAWITEMSTRUCT, *LPDRAWITEMSTRUCT;
+typedef struct tagNMHDR { HWND hwndFrom; UINT_PTR idFrom; UINT code; } NMHDR, *LPNMHDR; typedef struct tagTRACKMOUSEEVENT { DWORD cbSize; DWORD dwFlags; HWND hwndTrack; DWORD dwHoverTime; } TRACKMOUSEEVENT, *LPTRACKMOUSEEVENT;
 #define TME_HOVER 0x00000001
 #define TME_LEAVE 0x00000002
 #define TME_NONCLIENT 0x00000010
 #define TME_QUERY 0x40000000
 #define TME_CANCEL 0x80000000
 #define HOVER_DEFAULT 0xFFFFFFFF
-
-typedef struct tagMONITORINFO {
-    DWORD cbSize;
-    RECT rcMonitor;
-    RECT rcWork;
-    DWORD dwFlags;
-} MONITORINFO, *LPMONITORINFO;
+typedef struct tagMONITORINFO { DWORD cbSize; RECT rcMonitor; RECT rcWork; DWORD dwFlags; } MONITORINFO, *LPMONITORINFO;
 #define MONITORINFOF_PRIMARY 0x00000001
 #define MONITOR_DEFAULTTONULL 0x00000000
 #define MONITOR_DEFAULTTOPRIMARY 0x00000001
 #define MONITOR_DEFAULTTONEAREST 0x00000002
-
 /* dialog templates are packed to 2 bytes in resources. */
 #pragma pack(push, 2)
-typedef struct {
-    DWORD style;
-    DWORD dwExtendedStyle;
-    WORD cdit;
-    short x;
-    short y;
-    short cx;
-    short cy;
-} DLGTEMPLATE, *LPDLGTEMPLATEW;
-typedef const DLGTEMPLATE *LPCDLGTEMPLATEW;
-typedef const DLGTEMPLATE *LPCDLGTEMPLATEA;
-
-typedef struct {
-    DWORD style;
-    DWORD dwExtendedStyle;
-    short x;
-    short y;
-    short cx;
-    short cy;
-    WORD id;
-} DLGITEMTEMPLATE, *PDLGITEMTEMPLATEW;
+typedef struct { DWORD style; DWORD dwExtendedStyle; WORD cdit; short x; short y; short cx; short cy; } DLGTEMPLATE, *LPDLGTEMPLATEW; typedef const DLGTEMPLATE *LPCDLGTEMPLATEW; typedef const DLGTEMPLATE *LPCDLGTEMPLATEA; typedef struct {
+DWORD style; DWORD dwExtendedStyle; short x; short y; short cx; short cy; WORD id; } DLGITEMTEMPLATE, *PDLGITEMTEMPLATEW;
 #pragma pack(pop)
-
 /* ------------------------------------------------------------------ dialogs and controls */
-
 #define DS_ABSALIGN 0x01L
 #define DS_SYSMODAL 0x02L
 #define DS_LOCALEDIT 0x20L
@@ -927,7 +602,6 @@ typedef struct {
 #define DS_CENTERMOUSE 0x1000L
 #define DS_CONTEXTHELP 0x2000L
 #define DS_SHELLFONT (DS_SETFONT | DS_FIXEDSYS)
-
 #define DLGC_WANTARROWS 0x0001
 #define DLGC_WANTTAB 0x0002
 #define DLGC_WANTALLKEYS 0x0004
@@ -939,7 +613,6 @@ typedef struct {
 #define DLGC_WANTCHARS 0x0080
 #define DLGC_STATIC 0x0100
 #define DLGC_BUTTON 0x2000
-
 #define IDOK 1
 #define IDCANCEL 2
 #define IDABORT 3
@@ -952,7 +625,6 @@ typedef struct {
 #define IDTRYAGAIN 10
 #define IDCONTINUE 11
 #define IDTIMEOUT 32000
-
 #define BS_PUSHBUTTON 0x00000000L
 #define BS_DEFPUSHBUTTON 0x00000001L
 #define BS_CHECKBOX 0x00000002L
@@ -1001,7 +673,6 @@ typedef struct {
 #define BST_PUSHED 0x0004
 #define BST_FOCUS 0x0008
 #define BST_HOT 0x0200
-
 #define SS_LEFT 0x00000000L
 #define SS_CENTER 0x00000001L
 #define SS_RIGHT 0x00000002L
@@ -1038,12 +709,10 @@ typedef struct {
 #define STM_GETICON 0x0171
 #define STM_SETIMAGE 0x0172
 #define STM_GETIMAGE 0x0173
-
 #define ES_LEFT 0x0000L
 #define ES_MULTILINE 0x0004L
 #define ES_AUTOHSCROLL 0x0080L
 #define ES_READONLY 0x0800L
-
 #define IMAGE_BITMAP 0
 #define IMAGE_ICON 1
 #define IMAGE_CURSOR 2
@@ -1066,9 +735,7 @@ typedef struct {
 #define DI_COMPAT 0x0004
 #define DI_DEFAULTSIZE 0x0008
 #define DI_NOMIRROR 0x0010
-
 /* ------------------------------------------------------------------ message boxes */
-
 #define MB_OK 0x00000000L
 #define MB_OKCANCEL 0x00000001L
 #define MB_ABORTRETRYIGNORE 0x00000002L
@@ -1105,7 +772,6 @@ typedef struct {
 #define MB_DEFMASK 0x00000F00L
 #define MB_MODEMASK 0x00003000L
 #define MB_MISCMASK 0x0000C000L
-
 #define IDI_APPLICATION MAKEINTRESOURCEW(32512)
 #define IDI_HAND MAKEINTRESOURCEW(32513)
 #define IDI_QUESTION MAKEINTRESOURCEW(32514)
@@ -1116,7 +782,6 @@ typedef struct {
 #define IDI_WARNING IDI_EXCLAMATION
 #define IDI_ERROR IDI_HAND
 #define IDI_INFORMATION IDI_ASTERISK
-
 #define IDC_ARROW MAKEINTRESOURCEW(32512)
 #define IDC_IBEAM MAKEINTRESOURCEW(32513)
 #define IDC_WAIT MAKEINTRESOURCEW(32514)
@@ -1131,9 +796,7 @@ typedef struct {
 #define IDC_HAND MAKEINTRESOURCEW(32649)
 #define IDC_APPSTARTING MAKEINTRESOURCEW(32650)
 #define IDC_HELP MAKEINTRESOURCEW(32651)
-
 /* ------------------------------------------------------------------ drawing */
-
 #define DT_TOP 0x00000000
 #define DT_LEFT 0x00000000
 #define DT_CENTER 0x00000001
@@ -1158,7 +821,6 @@ typedef struct {
 #define DT_NOFULLWIDTHCHARBREAK 0x00080000
 #define DT_HIDEPREFIX 0x00100000
 #define DT_PREFIXONLY 0x00200000
-
 #define COLOR_SCROLLBAR 0
 #define COLOR_BACKGROUND 1
 #define COLOR_ACTIVECAPTION 2
@@ -1195,7 +857,6 @@ typedef struct {
 #define COLOR_3DHIGHLIGHT COLOR_BTNHIGHLIGHT
 #define COLOR_3DHILIGHT COLOR_BTNHIGHLIGHT
 #define COLOR_BTNHILIGHT COLOR_BTNHIGHLIGHT
-
 #define BDR_RAISEDOUTER 0x0001
 #define BDR_SUNKENOUTER 0x0002
 #define BDR_RAISEDINNER 0x0004
@@ -1214,7 +875,6 @@ typedef struct {
 #define BF_ADJUST 0x2000
 #define BF_FLAT 0x4000
 #define BF_MONO 0x8000
-
 #define RDW_INVALIDATE 0x0001
 #define RDW_INTERNALPAINT 0x0002
 #define RDW_ERASE 0x0004
@@ -1227,16 +887,13 @@ typedef struct {
 #define RDW_ERASENOW 0x0200
 #define RDW_FRAME 0x0400
 #define RDW_NOFRAME 0x0800
-
 #define UIS_SET 1
 #define UIS_CLEAR 2
 #define UIS_INITIALIZE 3
 #define UISF_HIDEFOCUS 0x1
 #define UISF_HIDEACCEL 0x2
 #define UISF_ACTIVE 0x4
-
 /* ------------------------------------------------------------------ metrics and parameters */
-
 #define SM_CXSCREEN 0
 #define SM_CYSCREEN 1
 #define SM_CXVSCROLL 2
@@ -1322,7 +979,6 @@ typedef struct {
 #define SM_DIGITIZER 94
 #define SM_MAXIMUMTOUCHES 95
 #define SM_CMETRICS 97
-
 #define SPI_GETBEEP 0x0001
 #define SPI_GETMOUSE 0x0003
 #define SPI_GETBORDER 0x0005
@@ -1386,75 +1042,29 @@ typedef struct {
 #define SPI_GETFONTSMOOTHINGORIENTATION 0x2012
 #define SPIF_UPDATEINIFILE 0x0001
 #define SPIF_SENDCHANGE 0x0002
-
 /* ------------------------------------------------------------------ dpi */
-
 #define DPI_AWARENESS_CONTEXT_UNAWARE ((DPI_AWARENESS_CONTEXT)-1)
 #define DPI_AWARENESS_CONTEXT_SYSTEM_AWARE ((DPI_AWARENESS_CONTEXT)-2)
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE ((DPI_AWARENESS_CONTEXT)-3)
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
 #define DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED ((DPI_AWARENESS_CONTEXT)-5)
 #define USER_DEFAULT_SCREEN_DPI 96
-
-typedef enum DPI_AWARENESS {
-    DPI_AWARENESS_INVALID = -1,
-    DPI_AWARENESS_UNAWARE = 0,
-    DPI_AWARENESS_SYSTEM_AWARE = 1,
-    DPI_AWARENESS_PER_MONITOR_AWARE = 2
-} DPI_AWARENESS;
-
-WINUSERAPI BOOL WINAPI IsValidDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
-WINUSERAPI BOOL WINAPI AreDpiAwarenessContextsEqual(DPI_AWARENESS_CONTEXT a, DPI_AWARENESS_CONTEXT b);
-WINUSERAPI DPI_AWARENESS WINAPI GetAwarenessFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
-WINUSERAPI UINT WINAPI GetDpiFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
-WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process);
-WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetWindowDpiAwarenessContext(HWND hwnd);
-WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void);
-WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
-WINUSERAPI BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd);
-
-typedef enum DPI_HOSTING_BEHAVIOR {
-    DPI_HOSTING_BEHAVIOR_INVALID = -1,
-    DPI_HOSTING_BEHAVIOR_DEFAULT = 0,
-    DPI_HOSTING_BEHAVIOR_MIXED = 1,
-} DPI_HOSTING_BEHAVIOR;
-
-WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI SetThreadDpiHostingBehavior(DPI_HOSTING_BEHAVIOR behavior);
-WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior(void);
-WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI GetWindowDpiHostingBehavior(HWND hwnd);
-
-typedef enum DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS {
-    DCDC_DEFAULT = 0x0000,
-    DCDC_DISABLE_FONT_UPDATE = 0x0001,
-    DCDC_DISABLE_RELAYOUT = 0x0002,
-} DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS;
-
-typedef enum DIALOG_DPI_CHANGE_BEHAVIORS {
-    DDC_DEFAULT = 0x0000,
-    DDC_DISABLE_ALL = 0x0001,
-    DDC_DISABLE_RESIZE = 0x0002,
-    DDC_DISABLE_CONTROL_RELAYOUT = 0x0004,
-} DIALOG_DPI_CHANGE_BEHAVIORS;
-
-WINUSERAPI BOOL WINAPI SetDialogControlDpiChangeBehavior(HWND hwnd, DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS mask,
-                                                         DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS values);
-WINUSERAPI DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS WINAPI GetDialogControlDpiChangeBehavior(HWND hwnd);
-WINUSERAPI BOOL WINAPI SetDialogDpiChangeBehavior(HWND dialog, DIALOG_DPI_CHANGE_BEHAVIORS mask,
-                                                  DIALOG_DPI_CHANGE_BEHAVIORS values);
-WINUSERAPI DIALOG_DPI_CHANGE_BEHAVIORS WINAPI GetDialogDpiChangeBehavior(HWND dialog);
-WINUSERAPI BOOL WINAPI LogicalToPhysicalPointForPerMonitorDPI(HWND hwnd, LPPOINT point);
+typedef enum DPI_AWARENESS { DPI_AWARENESS_INVALID = -1, DPI_AWARENESS_UNAWARE = 0, DPI_AWARENESS_SYSTEM_AWARE = 1, DPI_AWARENESS_PER_MONITOR_AWARE = 2
+} DPI_AWARENESS; WINUSERAPI BOOL WINAPI IsValidDpiAwarenessContext(DPI_AWARENESS_CONTEXT context); WINUSERAPI BOOL WINAPI AreDpiAwarenessContextsEqual(DPI_AWARENESS_CONTEXT a, DPI_AWARENESS_CONTEXT b);
+WINUSERAPI DPI_AWARENESS WINAPI GetAwarenessFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT context); WINUSERAPI UINT WINAPI GetDpiFromDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetDpiAwarenessContextForProcess(HANDLE process); WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetWindowDpiAwarenessContext(HWND hwnd);
+WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void); WINUSERAPI DPI_AWARENESS_CONTEXT WINAPI SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT context); WINUSERAPI BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd);
+typedef enum DPI_HOSTING_BEHAVIOR { DPI_HOSTING_BEHAVIOR_INVALID = -1, DPI_HOSTING_BEHAVIOR_DEFAULT = 0, DPI_HOSTING_BEHAVIOR_MIXED = 1, } DPI_HOSTING_BEHAVIOR;
+WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI SetThreadDpiHostingBehavior(DPI_HOSTING_BEHAVIOR behavior); WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI GetThreadDpiHostingBehavior(void);
+WINUSERAPI DPI_HOSTING_BEHAVIOR WINAPI GetWindowDpiHostingBehavior(HWND hwnd); typedef enum DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS { DCDC_DEFAULT = 0x0000, DCDC_DISABLE_FONT_UPDATE = 0x0001, DCDC_DISABLE_RELAYOUT = 0x0002,
+} DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS; typedef enum DIALOG_DPI_CHANGE_BEHAVIORS { DDC_DEFAULT = 0x0000, DDC_DISABLE_ALL = 0x0001, DDC_DISABLE_RESIZE = 0x0002, DDC_DISABLE_CONTROL_RELAYOUT = 0x0004, } DIALOG_DPI_CHANGE_BEHAVIORS;
+WINUSERAPI BOOL WINAPI SetDialogControlDpiChangeBehavior(HWND hwnd, DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS mask, DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS values);
+WINUSERAPI DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS WINAPI GetDialogControlDpiChangeBehavior(HWND hwnd); WINUSERAPI BOOL WINAPI SetDialogDpiChangeBehavior(HWND dialog, DIALOG_DPI_CHANGE_BEHAVIORS mask, DIALOG_DPI_CHANGE_BEHAVIORS values);
+WINUSERAPI DIALOG_DPI_CHANGE_BEHAVIORS WINAPI GetDialogDpiChangeBehavior(HWND dialog); WINUSERAPI BOOL WINAPI LogicalToPhysicalPointForPerMonitorDPI(HWND hwnd, LPPOINT point);
 WINUSERAPI BOOL WINAPI PhysicalToLogicalPointForPerMonitorDPI(HWND hwnd, LPPOINT point);
-
 /* ------------------------------------------------------------------ pointer input */
-
-typedef enum tagPOINTER_INPUT_TYPE {
-    PT_POINTER = 1,
-    PT_TOUCH = 2,
-    PT_PEN = 3,
-    PT_MOUSE = 4,
-    PT_TOUCHPAD = 5
+typedef enum tagPOINTER_INPUT_TYPE { PT_POINTER = 1, PT_TOUCH = 2, PT_PEN = 3, PT_MOUSE = 4, PT_TOUCHPAD = 5
 } POINTER_INPUT_TYPE;
-
 #define POINTER_FLAG_NEW 0x00000001
 #define POINTER_FLAG_INRANGE 0x00000002
 #define POINTER_FLAG_INCONTACT 0x00000004
@@ -1463,68 +1073,20 @@ typedef enum tagPOINTER_INPUT_TYPE {
 #define POINTER_FLAG_THIRDBUTTON 0x00000040
 #define POINTER_FLAG_PRIMARY 0x00002000
 #define POINTER_FLAG_CONFIDENCE 0x00004000
-
-typedef struct tagPOINTER_INFO {
-    POINTER_INPUT_TYPE pointerType;
-    UINT pointerId;
-    UINT frameId;
-    UINT pointerFlags;
-    HANDLE sourceDevice;
-    HWND hwndTarget;
-    POINT ptPixelLocation;
-    POINT ptHimetricLocation;
-    POINT ptPixelLocationRaw;
-    POINT ptHimetricLocationRaw;
-    DWORD dwTime;
-    UINT historyCount;
-    INT InputData;
-    DWORD dwKeyStates;
-    UINT64 PerformanceCount;
-    UINT ButtonChangeType;
-} POINTER_INFO;
-
-typedef struct tagINPUT_TRANSFORM {
-    float m[4][4];
-} INPUT_TRANSFORM;
-
-typedef enum tagINPUT_MESSAGE_DEVICE_TYPE {
-    IMDT_UNAVAILABLE = 0,
-    IMDT_KEYBOARD = 1,
-    IMDT_MOUSE = 2,
-    IMDT_TOUCH = 4,
-    IMDT_PEN = 8,
-    IMDT_TOUCHPAD = 16
-} INPUT_MESSAGE_DEVICE_TYPE;
-
-typedef enum tagINPUT_MESSAGE_ORIGIN_ID {
-    IMO_UNAVAILABLE = 0,
-    IMO_HARDWARE = 1,
-    IMO_INJECTED = 2,
-    IMO_SYSTEM = 4
-} INPUT_MESSAGE_ORIGIN_ID;
-
-typedef struct tagINPUT_MESSAGE_SOURCE {
-    INPUT_MESSAGE_DEVICE_TYPE deviceType;
-    INPUT_MESSAGE_ORIGIN_ID originId;
-} INPUT_MESSAGE_SOURCE;
-
-WINUSERAPI BOOL WINAPI EnableMouseInPointer(BOOL enable);
-WINUSERAPI BOOL WINAPI IsMouseInPointerEnabled(void);
-WINUSERAPI BOOL WINAPI GetPointerInfo(UINT id, POINTER_INFO *info);
-WINUSERAPI BOOL WINAPI GetPointerFrameInfo(UINT id, UINT *count, POINTER_INFO *info);
-WINUSERAPI BOOL WINAPI GetPointerInputTransform(UINT id, UINT count, INPUT_TRANSFORM *transform);
-WINUSERAPI BOOL WINAPI SkipPointerFrameMessages(UINT id);
-WINUSERAPI BOOL WINAPI GetCurrentInputMessageSource(INPUT_MESSAGE_SOURCE *source);
+typedef struct tagPOINTER_INFO { POINTER_INPUT_TYPE pointerType; UINT pointerId; UINT frameId; UINT pointerFlags; HANDLE sourceDevice; HWND hwndTarget; POINT ptPixelLocation; POINT ptHimetricLocation; POINT ptPixelLocationRaw;
+POINT ptHimetricLocationRaw; DWORD dwTime; UINT historyCount; INT InputData; DWORD dwKeyStates; UINT64 PerformanceCount; UINT ButtonChangeType; } POINTER_INFO; typedef struct tagINPUT_TRANSFORM { float m[4][4]; } INPUT_TRANSFORM;
+typedef enum tagINPUT_MESSAGE_DEVICE_TYPE { IMDT_UNAVAILABLE = 0, IMDT_KEYBOARD = 1, IMDT_MOUSE = 2, IMDT_TOUCH = 4, IMDT_PEN = 8, IMDT_TOUCHPAD = 16
+} INPUT_MESSAGE_DEVICE_TYPE; typedef enum tagINPUT_MESSAGE_ORIGIN_ID { IMO_UNAVAILABLE = 0, IMO_HARDWARE = 1, IMO_INJECTED = 2, IMO_SYSTEM = 4
+} INPUT_MESSAGE_ORIGIN_ID; typedef struct tagINPUT_MESSAGE_SOURCE { INPUT_MESSAGE_DEVICE_TYPE deviceType; INPUT_MESSAGE_ORIGIN_ID originId; } INPUT_MESSAGE_SOURCE; WINUSERAPI BOOL WINAPI EnableMouseInPointer(BOOL enable);
+WINUSERAPI BOOL WINAPI IsMouseInPointerEnabled(void); WINUSERAPI BOOL WINAPI GetPointerInfo(UINT id, POINTER_INFO *info); WINUSERAPI BOOL WINAPI GetPointerFrameInfo(UINT id, UINT *count, POINTER_INFO *info);
+WINUSERAPI BOOL WINAPI GetPointerInputTransform(UINT id, UINT count, INPUT_TRANSFORM *transform); WINUSERAPI BOOL WINAPI SkipPointerFrameMessages(UINT id); WINUSERAPI BOOL WINAPI GetCurrentInputMessageSource(INPUT_MESSAGE_SOURCE *source);
 WINUSERAPI DWORD WINAPI GetUnpredictedMessagePos(void);
-
 /* ------------------------------------------------------------------ desktop helpers */
-
 #define ISMEX_NOSEND 0x00000000
 #define ISMEX_SEND 0x00000001
 #define ISMEX_NOTIFY 0x00000002
 #define ISMEX_CALLBACK 0x00000004
 #define ISMEX_REPLIED 0x00000008
-
 #define AW_HOR_POSITIVE 0x00000001
 #define AW_HOR_NEGATIVE 0x00000002
 #define AW_VER_POSITIVE 0x00000004
@@ -1534,18 +1096,10 @@ WINUSERAPI DWORD WINAPI GetUnpredictedMessagePos(void);
 #define AW_ACTIVATE 0x00020000
 #define AW_SLIDE 0x00040000
 #define AW_BLEND 0x00080000
-
-WINUSERAPI BOOL WINAPI DragDetect(HWND hwnd, POINT point);
-WINUSERAPI BOOL WINAPI InSendMessage(void);
-WINUSERAPI DWORD WINAPI InSendMessageEx(LPVOID reserved);
-WINUSERAPI BOOL WINAPI ReplyMessage(LRESULT result);
-WINUSERAPI void WINAPI SwitchToThisWindow(HWND hwnd, BOOL alt_tab);
-WINUSERAPI BOOL WINAPI AnimateWindow(HWND hwnd, DWORD time, DWORD flags);
-WINUSERAPI BOOL WINAPI BlockInput(BOOL block);
+WINUSERAPI BOOL WINAPI DragDetect(HWND hwnd, POINT point); WINUSERAPI BOOL WINAPI InSendMessage(void); WINUSERAPI DWORD WINAPI InSendMessageEx(LPVOID reserved); WINUSERAPI BOOL WINAPI ReplyMessage(LRESULT result);
+WINUSERAPI void WINAPI SwitchToThisWindow(HWND hwnd, BOOL alt_tab); WINUSERAPI BOOL WINAPI AnimateWindow(HWND hwnd, DWORD time, DWORD flags); WINUSERAPI BOOL WINAPI BlockInput(BOOL block);
 WINUSERAPI BOOL WINAPI GetUpdatedClipboardFormats(PUINT formats, UINT count, PUINT out);
-
 /* ------------------------------------------------------------------ hooks */
-
 #define WH_MSGFILTER (-1)
 #define WH_JOURNALRECORD 0
 #define WH_KEYBOARD 2
@@ -1565,20 +1119,7 @@ WINUSERAPI BOOL WINAPI GetUpdatedClipboardFormats(PUINT formats, UINT count, PUI
 #define WH_MIN (-1)
 #define WH_MAX 14
 #define HC_ACTION 0
-
-typedef struct tagCWPSTRUCT {
-    LPARAM lParam;
-    WPARAM wParam;
-    UINT message;
-    HWND hwnd;
-} CWPSTRUCT, *PCWPSTRUCT, *LPCWPSTRUCT;
-
-typedef struct tagCWPRETSTRUCT {
-    LRESULT lResult;
-    LPARAM lParam;
-    WPARAM wParam;
-    UINT message;
-    HWND hwnd;
+typedef struct tagCWPSTRUCT { LPARAM lParam; WPARAM wParam; UINT message; HWND hwnd; } CWPSTRUCT, *PCWPSTRUCT, *LPCWPSTRUCT; typedef struct tagCWPRETSTRUCT { LRESULT lResult; LPARAM lParam; WPARAM wParam; UINT message; HWND hwnd;
 } CWPRETSTRUCT, *PCWPRETSTRUCT, *LPCWPRETSTRUCT;
 #define HC_GETNEXT 1
 #define HC_SKIP 2
@@ -1593,42 +1134,14 @@ typedef struct tagCWPRETSTRUCT {
 #define LLKHF_UP 0x80
 #define LLMHF_INJECTED 0x01
 #define LLMHF_LOWER_IL_INJECTED 0x02
-
-typedef struct tagKBDLLHOOKSTRUCT {
-    DWORD vkCode;
-    DWORD scanCode;
-    DWORD flags;
-    DWORD time;
-    ULONG_PTR dwExtraInfo;
-} KBDLLHOOKSTRUCT, *LPKBDLLHOOKSTRUCT, *PKBDLLHOOKSTRUCT;
-
-typedef struct tagMSLLHOOKSTRUCT {
-    POINT pt;
-    DWORD mouseData;
-    DWORD flags;
-    DWORD time;
-    ULONG_PTR dwExtraInfo;
-} MSLLHOOKSTRUCT, *LPMSLLHOOKSTRUCT, *PMSLLHOOKSTRUCT;
-
-typedef struct tagMOUSEHOOKSTRUCT {
-    POINT pt;
-    HWND hwnd;
-    UINT wHitTestCode;
-    ULONG_PTR dwExtraInfo;
+typedef struct tagKBDLLHOOKSTRUCT { DWORD vkCode; DWORD scanCode; DWORD flags; DWORD time; ULONG_PTR dwExtraInfo; } KBDLLHOOKSTRUCT, *LPKBDLLHOOKSTRUCT, *PKBDLLHOOKSTRUCT; typedef struct tagMSLLHOOKSTRUCT { POINT pt; DWORD mouseData;
+DWORD flags; DWORD time; ULONG_PTR dwExtraInfo; } MSLLHOOKSTRUCT, *LPMSLLHOOKSTRUCT, *PMSLLHOOKSTRUCT; typedef struct tagMOUSEHOOKSTRUCT { POINT pt; HWND hwnd; UINT wHitTestCode; ULONG_PTR dwExtraInfo;
 } MOUSEHOOKSTRUCT, *LPMOUSEHOOKSTRUCT, *PMOUSEHOOKSTRUCT;
-
 /* the MOUSEHOOKSTRUCT fields, spelled out instead of an anonymous member. */
-typedef struct tagMOUSEHOOKSTRUCTEX {
-    POINT pt;
-    HWND hwnd;
-    UINT wHitTestCode;
-    ULONG_PTR dwExtraInfo;
-    DWORD mouseData;
-} MOUSEHOOKSTRUCTEX, *LPMOUSEHOOKSTRUCTEX, *PMOUSEHOOKSTRUCTEX;
+typedef struct tagMOUSEHOOKSTRUCTEX { POINT pt; HWND hwnd; UINT wHitTestCode; ULONG_PTR dwExtraInfo; DWORD mouseData; } MOUSEHOOKSTRUCTEX, *LPMOUSEHOOKSTRUCTEX, *PMOUSEHOOKSTRUCTEX;
 #define MSGF_DIALOGBOX 0
 #define MSGF_MESSAGEBOX 1
 #define MSGF_MENU 2
-
 #define HCBT_MOVESIZE 0
 #define HCBT_MINMAX 1
 #define HCBT_QS 2
@@ -1639,216 +1152,63 @@ typedef struct tagMOUSEHOOKSTRUCTEX {
 #define HCBT_KEYSKIPPED 7
 #define HCBT_SYSCOMMAND 8
 #define HCBT_SETFOCUS 9
-
-typedef struct tagCBT_CREATEWNDA {
-    struct tagCREATESTRUCTA *lpcs;
-    HWND hwndInsertAfter;
-} CBT_CREATEWNDA, *LPCBT_CREATEWNDA;
-
-typedef struct tagCBT_CREATEWNDW {
-    struct tagCREATESTRUCTW *lpcs;
-    HWND hwndInsertAfter;
-} CBT_CREATEWNDW, *LPCBT_CREATEWNDW;
-
-typedef struct tagCBTACTIVATESTRUCT {
-    BOOL fMouse;
-    HWND hWndActive;
-} CBTACTIVATESTRUCT, *LPCBTACTIVATESTRUCT;
-
+typedef struct tagCBT_CREATEWNDA { struct tagCREATESTRUCTA *lpcs; HWND hwndInsertAfter; } CBT_CREATEWNDA, *LPCBT_CREATEWNDA; typedef struct tagCBT_CREATEWNDW { struct tagCREATESTRUCTW *lpcs; HWND hwndInsertAfter;
+} CBT_CREATEWNDW, *LPCBT_CREATEWNDW; typedef struct tagCBTACTIVATESTRUCT { BOOL fMouse; HWND hWndActive; } CBTACTIVATESTRUCT, *LPCBTACTIVATESTRUCT;
 /* ------------------------------------------------------------------ user32 exports */
-
-WINUSERAPI HHOOK WINAPI SetWindowsHookExW(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread);
-WINUSERAPI HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread);
-WINUSERAPI BOOL WINAPI UnhookWindowsHookEx(HHOOK hook);
-WINUSERAPI LRESULT WINAPI CallNextHookEx(HHOOK hook, int code, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI CallMsgFilterA(LPMSG msg, int code);
-WINUSERAPI BOOL WINAPI CallMsgFilterW(LPMSG msg, int code);
-
-WINUSERAPI ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc);
-WINUSERAPI ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc);
-WINUSERAPI ATOM WINAPI RegisterClassW(const WNDCLASSW *wc);
-WINUSERAPI ATOM WINAPI RegisterClassA(const WNDCLASSA *wc);
-WINUSERAPI BOOL WINAPI UnregisterClassW(LPCWSTR name, HINSTANCE instance);
-WINUSERAPI BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE instance);
-WINUSERAPI BOOL WINAPI GetClassInfoExW(HINSTANCE instance, LPCWSTR name, LPWNDCLASSEXW wc);
-WINUSERAPI BOOL WINAPI GetClassInfoW(HINSTANCE instance, LPCWSTR name, LPWNDCLASSW wc);
-WINUSERAPI HWND WINAPI CreateWindowExW(DWORD ex_style, LPCWSTR class_name, LPCWSTR window_name, DWORD style, int x,
-                                       int y, int width, int height, HWND parent, HMENU menu, HINSTANCE instance,
-                                       LPVOID param);
-WINUSERAPI HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR window_name, DWORD style, int x,
-                                       int y, int width, int height, HWND parent, HMENU menu, HINSTANCE instance,
-                                       LPVOID param);
-WINUSERAPI BOOL WINAPI DestroyWindow(HWND hwnd);
-WINUSERAPI BOOL WINAPI ShowWindow(HWND hwnd, int cmd);
-WINUSERAPI BOOL WINAPI ShowWindowAsync(HWND hwnd, int cmd);
-WINUSERAPI BOOL WINAPI GetWindowPlacement(HWND hwnd, WINDOWPLACEMENT *placement);
-WINUSERAPI BOOL WINAPI SetWindowPlacement(HWND hwnd, const WINDOWPLACEMENT *placement);
-WINUSERAPI BOOL WINAPI UpdateWindow(HWND hwnd);
-WINUSERAPI BOOL WINAPI SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
-WINUSERAPI BOOL WINAPI MoveWindow(HWND hwnd, int x, int y, int width, int height, BOOL repaint);
-WINUSERAPI BOOL WINAPI GetWindowRect(HWND hwnd, LPRECT rect);
-WINUSERAPI BOOL WINAPI GetClientRect(HWND hwnd, LPRECT rect);
-WINUSERAPI BOOL WINAPI AdjustWindowRectEx(LPRECT rect, DWORD style, BOOL menu, DWORD ex_style);
-WINUSERAPI BOOL WINAPI AdjustWindowRectExForDpi(LPRECT rect, DWORD style, BOOL menu, DWORD ex_style, UINT dpi);
-WINUSERAPI BOOL WINAPI ClientToScreen(HWND hwnd, LPPOINT point);
-WINUSERAPI BOOL WINAPI ScreenToClient(HWND hwnd, LPPOINT point);
-WINUSERAPI int WINAPI MapWindowPoints(HWND from, HWND to, LPPOINT points, UINT count);
-WINUSERAPI HWND WINAPI GetParent(HWND hwnd);
-WINUSERAPI HWND WINAPI GetAncestor(HWND hwnd, UINT flags);
-WINUSERAPI HWND WINAPI GetWindow(HWND hwnd, UINT cmd);
-WINUSERAPI HWND WINAPI GetDesktopWindow(void);
-WINUSERAPI BOOL WINAPI IsWindow(HWND hwnd);
-WINUSERAPI BOOL WINAPI IsWindowVisible(HWND hwnd);
-WINUSERAPI BOOL WINAPI IsWindowUnicode(HWND hwnd);
-WINUSERAPI BOOL WINAPI IsWindowEnabled(HWND hwnd);
-WINUSERAPI BOOL WINAPI EnableWindow(HWND hwnd, BOOL enable);
-WINUSERAPI BOOL WINAPI IsChild(HWND parent, HWND hwnd);
-WINUSERAPI HWND WINAPI GetDlgItem(HWND dialog, int id);
-WINUSERAPI BOOL WINAPI SetDlgItemInt(HWND dialog, int id, UINT value, BOOL is_signed);
-WINUSERAPI UINT WINAPI GetDlgItemInt(HWND dialog, int id, BOOL *ok, BOOL is_signed);
-WINUSERAPI BOOL WINAPI CheckRadioButton(HWND dialog, int first, int last, int check);
-WINUSERAPI BOOL WINAPI AdjustWindowRect(LPRECT rect, DWORD style, BOOL menu);
-WINUSERAPI int WINAPI GetDlgCtrlID(HWND hwnd);
-WINUSERAPI LONG WINAPI GetWindowLongW(HWND hwnd, int index);
-WINUSERAPI LONG WINAPI SetWindowLongW(HWND hwnd, int index, LONG value);
+WINUSERAPI HHOOK WINAPI SetWindowsHookExW(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread); WINUSERAPI HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE instance, DWORD thread);
+WINUSERAPI BOOL WINAPI UnhookWindowsHookEx(HHOOK hook); WINUSERAPI LRESULT WINAPI CallNextHookEx(HHOOK hook, int code, WPARAM wparam, LPARAM lparam); WINUSERAPI BOOL WINAPI CallMsgFilterA(LPMSG msg, int code);
+WINUSERAPI BOOL WINAPI CallMsgFilterW(LPMSG msg, int code); WINUSERAPI ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc); WINUSERAPI ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc);
+WINUSERAPI ATOM WINAPI RegisterClassW(const WNDCLASSW *wc); WINUSERAPI ATOM WINAPI RegisterClassA(const WNDCLASSA *wc); WINUSERAPI BOOL WINAPI UnregisterClassW(LPCWSTR name, HINSTANCE instance);
+WINUSERAPI BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE instance); WINUSERAPI BOOL WINAPI GetClassInfoExW(HINSTANCE instance, LPCWSTR name, LPWNDCLASSEXW wc);
+WINUSERAPI BOOL WINAPI GetClassInfoW(HINSTANCE instance, LPCWSTR name, LPWNDCLASSW wc); WINUSERAPI HWND WINAPI CreateWindowExW(DWORD ex_style, LPCWSTR class_name, LPCWSTR window_name, DWORD style, int x,
+int y, int width, int height, HWND parent, HMENU menu, HINSTANCE instance, LPVOID param); WINUSERAPI HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR window_name, DWORD style, int x,
+int y, int width, int height, HWND parent, HMENU menu, HINSTANCE instance, LPVOID param); WINUSERAPI BOOL WINAPI DestroyWindow(HWND hwnd); WINUSERAPI BOOL WINAPI ShowWindow(HWND hwnd, int cmd);
+WINUSERAPI BOOL WINAPI ShowWindowAsync(HWND hwnd, int cmd); WINUSERAPI BOOL WINAPI GetWindowPlacement(HWND hwnd, WINDOWPLACEMENT *placement); WINUSERAPI BOOL WINAPI SetWindowPlacement(HWND hwnd, const WINDOWPLACEMENT *placement);
+WINUSERAPI BOOL WINAPI UpdateWindow(HWND hwnd); WINUSERAPI BOOL WINAPI SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
+WINUSERAPI BOOL WINAPI MoveWindow(HWND hwnd, int x, int y, int width, int height, BOOL repaint); WINUSERAPI BOOL WINAPI GetWindowRect(HWND hwnd, LPRECT rect); WINUSERAPI BOOL WINAPI GetClientRect(HWND hwnd, LPRECT rect);
+WINUSERAPI BOOL WINAPI AdjustWindowRectEx(LPRECT rect, DWORD style, BOOL menu, DWORD ex_style); WINUSERAPI BOOL WINAPI AdjustWindowRectExForDpi(LPRECT rect, DWORD style, BOOL menu, DWORD ex_style, UINT dpi);
+WINUSERAPI BOOL WINAPI ClientToScreen(HWND hwnd, LPPOINT point); WINUSERAPI BOOL WINAPI ScreenToClient(HWND hwnd, LPPOINT point); WINUSERAPI int WINAPI MapWindowPoints(HWND from, HWND to, LPPOINT points, UINT count);
+WINUSERAPI HWND WINAPI GetParent(HWND hwnd); WINUSERAPI HWND WINAPI GetAncestor(HWND hwnd, UINT flags); WINUSERAPI HWND WINAPI GetWindow(HWND hwnd, UINT cmd); WINUSERAPI HWND WINAPI GetDesktopWindow(void);
+WINUSERAPI BOOL WINAPI IsWindow(HWND hwnd); WINUSERAPI BOOL WINAPI IsWindowVisible(HWND hwnd); WINUSERAPI BOOL WINAPI IsWindowUnicode(HWND hwnd); WINUSERAPI BOOL WINAPI IsWindowEnabled(HWND hwnd);
+WINUSERAPI BOOL WINAPI EnableWindow(HWND hwnd, BOOL enable); WINUSERAPI BOOL WINAPI IsChild(HWND parent, HWND hwnd); WINUSERAPI HWND WINAPI GetDlgItem(HWND dialog, int id);
+WINUSERAPI BOOL WINAPI SetDlgItemInt(HWND dialog, int id, UINT value, BOOL is_signed); WINUSERAPI UINT WINAPI GetDlgItemInt(HWND dialog, int id, BOOL *ok, BOOL is_signed);
+WINUSERAPI BOOL WINAPI CheckRadioButton(HWND dialog, int first, int last, int check); WINUSERAPI BOOL WINAPI AdjustWindowRect(LPRECT rect, DWORD style, BOOL menu); WINUSERAPI int WINAPI GetDlgCtrlID(HWND hwnd);
+WINUSERAPI LONG WINAPI GetWindowLongW(HWND hwnd, int index); WINUSERAPI LONG WINAPI SetWindowLongW(HWND hwnd, int index, LONG value);
 /* the user32 of 32-bit windows exports no pointer-sized variant: there the names are the 32-bit calls. */
 #ifdef __i386__
 #define GetWindowLongPtrW GetWindowLongW
 #define SetWindowLongPtrW SetWindowLongW
 #define GetClassLongPtrW GetClassLongW
 #else
-WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd, int index);
-WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd, int index, LONG_PTR value);
-WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd, int index);
+WINUSERAPI LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd, int index); WINUSERAPI LONG_PTR WINAPI SetWindowLongPtrW(HWND hwnd, int index, LONG_PTR value); WINUSERAPI ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd, int index);
 #endif
-WINUSERAPI int WINAPI GetClassNameW(HWND hwnd, LPWSTR buffer, int count);
-WINUSERAPI BOOL WINAPI SetWindowTextW(HWND hwnd, LPCWSTR text);
-WINUSERAPI int WINAPI GetWindowTextW(HWND hwnd, LPWSTR buffer, int count);
-WINUSERAPI int WINAPI GetWindowTextLengthW(HWND hwnd);
-WINUSERAPI LRESULT WINAPI DefWindowProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI DefWindowProcA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI CallWindowProcW(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI SendMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI SendMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI SendMessageTimeoutA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT flags,
-                                              UINT timeout, ULONG_PTR *result);
-WINUSERAPI BOOL WINAPI SendNotifyMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI SendNotifyMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI SendMessageCallbackW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, SENDASYNCPROC proc,
-                                            ULONG_PTR data);
-WINUSERAPI BOOL WINAPI SendMessageCallbackA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, SENDASYNCPROC proc,
-                                            ULONG_PTR data);
-WINUSERAPI BOOL WINAPI PostMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI PostThreadMessageA(DWORD thread, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI CallWindowProcA(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-
-typedef struct tagCOPYDATASTRUCT {
-    ULONG_PTR dwData;
-    DWORD cbData;
-    PVOID lpData;
-} COPYDATASTRUCT, *PCOPYDATASTRUCT;
-
-typedef struct tagMDICREATESTRUCTW {
-    LPCWSTR szClass;
-    LPCWSTR szTitle;
-    HANDLE hOwner;
-    int x;
-    int y;
-    int cx;
-    int cy;
-    DWORD style;
-    LPARAM lParam;
-} MDICREATESTRUCTW, *LPMDICREATESTRUCTW;
-
-typedef struct tagMDICREATESTRUCTA {
-    LPCSTR szClass;
-    LPCSTR szTitle;
-    HANDLE hOwner;
-    int x;
-    int y;
-    int cx;
-    int cy;
-    DWORD style;
-    LPARAM lParam;
-} MDICREATESTRUCTA, *LPMDICREATESTRUCTA;
-
-typedef struct tagSCROLLBARINFO {
-    DWORD cbSize;
-    RECT rcScrollBar;
-    int dxyLineButton;
-    int xyThumbTop;
-    int xyThumbBottom;
-    int reserved;
-    DWORD rgstate[6];
-} SCROLLBARINFO, *PSCROLLBARINFO, *LPSCROLLBARINFO;
-
-typedef struct tagTITLEBARINFO {
-    DWORD cbSize;
-    RECT rcTitleBar;
-    DWORD rgstate[6];
-} TITLEBARINFO, *PTITLEBARINFO, *LPTITLEBARINFO;
-
-typedef struct tagTITLEBARINFOEX {
-    DWORD cbSize;
-    RECT rcTitleBar;
-    DWORD rgstate[6];
-    RECT rgrect[6];
-} TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX;
-
-typedef struct tagMDINEXTMENU {
-    HMENU hmenuIn;
-    HMENU hmenuNext;
-    HWND hwndNext;
-} MDINEXTMENU, *PMDINEXTMENU, *LPMDINEXTMENU;
-
-typedef struct tagMENUGETOBJECTINFO {
-    DWORD dwFlags;
-    UINT uPos;
-    HMENU hmenu;
-    PVOID riid;
-    PVOID pvObj;
-} MENUGETOBJECTINFO, *PMENUGETOBJECTINFO;
-
-typedef struct tagDROPSTRUCT {
-    HWND hwndSource;
-    HWND hwndSink;
-    DWORD wFmt;
-    ULONG_PTR dwData;
-    POINT ptDrop;
-    DWORD dwControlData;
+WINUSERAPI int WINAPI GetClassNameW(HWND hwnd, LPWSTR buffer, int count); WINUSERAPI BOOL WINAPI SetWindowTextW(HWND hwnd, LPCWSTR text); WINUSERAPI int WINAPI GetWindowTextW(HWND hwnd, LPWSTR buffer, int count);
+WINUSERAPI int WINAPI GetWindowTextLengthW(HWND hwnd); WINUSERAPI LRESULT WINAPI DefWindowProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI LRESULT WINAPI DefWindowProcA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI LRESULT WINAPI CallWindowProcW(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI LRESULT WINAPI SendMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI LRESULT WINAPI SendMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI LRESULT WINAPI SendMessageTimeoutA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT flags, UINT timeout, ULONG_PTR *result);
+WINUSERAPI BOOL WINAPI SendNotifyMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI BOOL WINAPI SendNotifyMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI BOOL WINAPI SendMessageCallbackW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, SENDASYNCPROC proc, ULONG_PTR data);
+WINUSERAPI BOOL WINAPI SendMessageCallbackA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, SENDASYNCPROC proc, ULONG_PTR data); WINUSERAPI BOOL WINAPI PostMessageA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI BOOL WINAPI PostThreadMessageA(DWORD thread, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI LRESULT WINAPI CallWindowProcA(WNDPROC proc, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); typedef struct tagCOPYDATASTRUCT {
+ULONG_PTR dwData; DWORD cbData; PVOID lpData; } COPYDATASTRUCT, *PCOPYDATASTRUCT; typedef struct tagMDICREATESTRUCTW { LPCWSTR szClass; LPCWSTR szTitle; HANDLE hOwner; int x; int y; int cx; int cy; DWORD style; LPARAM lParam;
+} MDICREATESTRUCTW, *LPMDICREATESTRUCTW; typedef struct tagMDICREATESTRUCTA { LPCSTR szClass; LPCSTR szTitle; HANDLE hOwner; int x; int y; int cx; int cy; DWORD style; LPARAM lParam; } MDICREATESTRUCTA, *LPMDICREATESTRUCTA;
+typedef struct tagSCROLLBARINFO { DWORD cbSize; RECT rcScrollBar; int dxyLineButton; int xyThumbTop; int xyThumbBottom; int reserved; DWORD rgstate[6]; } SCROLLBARINFO, *PSCROLLBARINFO, *LPSCROLLBARINFO; typedef struct tagTITLEBARINFO {
+DWORD cbSize; RECT rcTitleBar; DWORD rgstate[6]; } TITLEBARINFO, *PTITLEBARINFO, *LPTITLEBARINFO; typedef struct tagTITLEBARINFOEX { DWORD cbSize; RECT rcTitleBar; DWORD rgstate[6]; RECT rgrect[6];
+} TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX; typedef struct tagMDINEXTMENU { HMENU hmenuIn; HMENU hmenuNext; HWND hwndNext; } MDINEXTMENU, *PMDINEXTMENU, *LPMDINEXTMENU; typedef struct tagMENUGETOBJECTINFO { DWORD dwFlags;
+UINT uPos; HMENU hmenu; PVOID riid; PVOID pvObj; } MENUGETOBJECTINFO, *PMENUGETOBJECTINFO; typedef struct tagDROPSTRUCT { HWND hwndSource; HWND hwndSink; DWORD wFmt; ULONG_PTR dwData; POINT ptDrop; DWORD dwControlData;
 } DROPSTRUCT, *PDROPSTRUCT, *LPDROPSTRUCT;
-
 #define WM_MENUGETOBJECT 0x0124
 #define WM_UNINITMENUPOPUP 0x0125
 #define WM_MENUCOMMAND 0x0126
 #define WM_MDIGETACTIVE 0x0229
 #define WM_DROPOBJECT 0x022A
-
 #define DBT_DEVICEARRIVAL 0x8000
 #define DBT_DEVICEREMOVECOMPLETE 0x8004
 #define DBT_DEVTYP_DEVICEINTERFACE 0x00000005
 #define PBT_POWERSETTINGCHANGE 0x8013
-
-typedef struct _DEV_BROADCAST_HDR {
-    DWORD dbch_size;
-    DWORD dbch_devicetype;
-    DWORD dbch_reserved;
-} DEV_BROADCAST_HDR, *PDEV_BROADCAST_HDR;
-
-typedef struct _DEV_BROADCAST_DEVICEINTERFACE_W {
-    DWORD dbcc_size;
-    DWORD dbcc_devicetype;
-    DWORD dbcc_reserved;
-    GUID dbcc_classguid;
-    WCHAR dbcc_name[1];
-} DEV_BROADCAST_DEVICEINTERFACE_W, *PDEV_BROADCAST_DEVICEINTERFACE_W;
-
-typedef struct {
-    GUID PowerSetting;
-    DWORD DataLength;
-    UCHAR Data[1];
+typedef struct _DEV_BROADCAST_HDR { DWORD dbch_size; DWORD dbch_devicetype; DWORD dbch_reserved; } DEV_BROADCAST_HDR, *PDEV_BROADCAST_HDR; typedef struct _DEV_BROADCAST_DEVICEINTERFACE_W { DWORD dbcc_size; DWORD dbcc_devicetype;
+DWORD dbcc_reserved; GUID dbcc_classguid; WCHAR dbcc_name[1]; } DEV_BROADCAST_DEVICEINTERFACE_W, *PDEV_BROADCAST_DEVICEINTERFACE_W; typedef struct { GUID PowerSetting; DWORD DataLength; UCHAR Data[1];
 } POWERBROADCAST_SETTING, *PPOWERBROADCAST_SETTING;
-
 #define BSM_ALLCOMPONENTS 0x00000000
 #define BSM_VXDS 0x00000001
 #define BSM_NETDRIVER 0x00000002
@@ -1867,177 +1227,62 @@ typedef struct {
 #define BSF_RETURNHDESK 0x00000200
 #define BSF_LUID 0x00000400
 #define BROADCAST_QUERY_DENY 0x424D5144
-
-typedef struct {
-    UINT cbSize;
-    HDESK hdesk;
-    HWND hwnd;
-    LUID luid;
-} BSMINFO, *PBSMINFO;
-
-WINUSERAPI long WINAPI BroadcastSystemMessageW(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam,
-                                               LPARAM lparam);
-WINUSERAPI long WINAPI BroadcastSystemMessageA(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam,
-                                               LPARAM lparam);
-WINUSERAPI long WINAPI BroadcastSystemMessageExW(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam,
-                                                 LPARAM lparam, PBSMINFO info);
-WINUSERAPI long WINAPI BroadcastSystemMessageExA(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam,
-                                                 LPARAM lparam, PBSMINFO info);
-WINUSERAPI UINT WINAPI RegisterWindowMessageW(LPCWSTR name);
-WINUSERAPI UINT WINAPI RegisterWindowMessageA(LPCSTR name);
-WINUSERAPI BOOL WINAPI PostMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI PostThreadMessageW(DWORD thread, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI void WINAPI PostQuitMessage(int code);
-WINUSERAPI BOOL WINAPI GetMessageW(LPMSG msg, HWND hwnd, UINT min, UINT max);
-WINUSERAPI BOOL WINAPI PeekMessageW(LPMSG msg, HWND hwnd, UINT min, UINT max, UINT remove);
-WINUSERAPI BOOL WINAPI TranslateMessage(const MSG *msg);
-WINUSERAPI LRESULT WINAPI DispatchMessageW(const MSG *msg);
-WINUSERAPI BOOL WINAPI WaitMessage(void);
-WINUSERAPI DWORD WINAPI GetQueueStatus(UINT flags);
-WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL wait_all, DWORD timeout,
-                                                  DWORD mask);
-WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask,
-                                                    DWORD flags);
-WINUSERAPI HDC WINAPI BeginPaint(HWND hwnd, LPPAINTSTRUCT ps);
-WINUSERAPI BOOL WINAPI EndPaint(HWND hwnd, const PAINTSTRUCT *ps);
-WINUSERAPI HDC WINAPI GetDC(HWND hwnd);
-WINUSERAPI HDC WINAPI GetWindowDC(HWND hwnd);
-WINUSERAPI HDC WINAPI GetDCEx(HWND hwnd, HRGN clip, DWORD flags);
-WINUSERAPI int WINAPI ReleaseDC(HWND hwnd, HDC dc);
-WINUSERAPI BOOL WINAPI InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase);
-WINUSERAPI BOOL WINAPI ValidateRect(HWND hwnd, const RECT *rect);
-WINUSERAPI BOOL WINAPI RedrawWindow(HWND hwnd, const RECT *rect, HRGN region, UINT flags);
-WINUSERAPI BOOL WINAPI PrintWindow(HWND hwnd, HDC dc, UINT flags);
-WINUSERAPI int WINAPI FillRect(HDC dc, const RECT *rect, HBRUSH brush);
-WINUSERAPI int WINAPI FrameRect(HDC dc, const RECT *rect, HBRUSH brush);
-WINUSERAPI BOOL WINAPI DrawFocusRect(HDC dc, const RECT *rect);
-WINUSERAPI BOOL WINAPI DrawEdge(HDC dc, LPRECT rect, UINT edge, UINT flags);
-WINUSERAPI int WINAPI DrawTextW(HDC dc, LPCWSTR text, int count, LPRECT rect, UINT format);
-WINUSERAPI int WINAPI DrawTextExW(HDC dc, LPWSTR text, int count, LPRECT rect, UINT format, LPDRAWTEXTPARAMS params);
-WINUSERAPI BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON icon, int width, int height, UINT step,
-                                  HBRUSH brush, UINT flags);
-WINUSERAPI BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON icon);
-WINUSERAPI HICON WINAPI LoadIconW(HINSTANCE instance, LPCWSTR name);
-WINUSERAPI HCURSOR WINAPI LoadCursorW(HINSTANCE instance, LPCWSTR name);
-WINUSERAPI HANDLE WINAPI LoadImageW(HINSTANCE instance, LPCWSTR name, UINT type, int cx, int cy, UINT flags);
-WINUSERAPI BOOL WINAPI DestroyIcon(HICON icon);
-WINUSERAPI BOOL WINAPI DestroyCursor(HCURSOR cursor);
-WINUSERAPI BOOL WINAPI SetCursorPos(int x, int y);
-WINUSERAPI int WINAPI ShowCursor(BOOL show);
-WINUSERAPI BOOL WINAPI ClipCursor(const RECT *rect);
-WINUSERAPI BOOL WINAPI GetClipCursor(LPRECT rect);
-WINUSERAPI HCURSOR WINAPI SetCursor(HCURSOR cursor);
-WINUSERAPI HCURSOR WINAPI GetCursor(void);
-WINUSERAPI int WINAPI LoadStringW(HINSTANCE instance, UINT id, LPWSTR buffer, int count);
-WINUSERAPI int WINAPI GetSystemMetrics(int index);
-WINUSERAPI int WINAPI GetSystemMetricsForDpi(int index, UINT dpi);
-WINUSERAPI BOOL WINAPI SystemParametersInfoW(UINT action, UINT param, PVOID data, UINT ini);
-WINUSERAPI BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT param, PVOID data, UINT ini, UINT dpi);
-WINUSERAPI DWORD WINAPI GetSysColor(int index);
-WINUSERAPI UINT WINAPI GetCaretBlinkTime(void);
-WINUSERAPI UINT WINAPI GetDoubleClickTime(void);
-WINUSERAPI HBRUSH WINAPI GetSysColorBrush(int index);
-WINUSERAPI UINT WINAPI GetDpiForWindow(HWND hwnd);
-WINUSERAPI UINT WINAPI GetDpiForSystem(void);
-WINUSERAPI BOOL WINAPI SetProcessDPIAware(void);
-WINUSERAPI BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context);
-WINUSERAPI BOOL WINAPI IsProcessDPIAware(void);
-WINUSERAPI HWND WINAPI SetFocus(HWND hwnd);
+typedef struct { UINT cbSize; HDESK hdesk; HWND hwnd; LUID luid; } BSMINFO, *PBSMINFO; WINUSERAPI long WINAPI BroadcastSystemMessageW(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI long WINAPI BroadcastSystemMessageA(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI long WINAPI BroadcastSystemMessageExW(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam,
+LPARAM lparam, PBSMINFO info); WINUSERAPI long WINAPI BroadcastSystemMessageExA(DWORD flags, LPDWORD recipients, UINT msg, WPARAM wparam, LPARAM lparam, PBSMINFO info); WINUSERAPI UINT WINAPI RegisterWindowMessageW(LPCWSTR name);
+WINUSERAPI UINT WINAPI RegisterWindowMessageA(LPCSTR name); WINUSERAPI BOOL WINAPI PostMessageW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI BOOL WINAPI PostThreadMessageW(DWORD thread, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI void WINAPI PostQuitMessage(int code); WINUSERAPI BOOL WINAPI GetMessageW(LPMSG msg, HWND hwnd, UINT min, UINT max);
+WINUSERAPI BOOL WINAPI PeekMessageW(LPMSG msg, HWND hwnd, UINT min, UINT max, UINT remove); WINUSERAPI BOOL WINAPI TranslateMessage(const MSG *msg); WINUSERAPI LRESULT WINAPI DispatchMessageW(const MSG *msg);
+WINUSERAPI BOOL WINAPI WaitMessage(void); WINUSERAPI DWORD WINAPI GetQueueStatus(UINT flags); WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL wait_all, DWORD timeout, DWORD mask);
+WINUSERAPI DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags); WINUSERAPI HDC WINAPI BeginPaint(HWND hwnd, LPPAINTSTRUCT ps);
+WINUSERAPI BOOL WINAPI EndPaint(HWND hwnd, const PAINTSTRUCT *ps); WINUSERAPI HDC WINAPI GetDC(HWND hwnd); WINUSERAPI HDC WINAPI GetWindowDC(HWND hwnd); WINUSERAPI HDC WINAPI GetDCEx(HWND hwnd, HRGN clip, DWORD flags);
+WINUSERAPI int WINAPI ReleaseDC(HWND hwnd, HDC dc); WINUSERAPI BOOL WINAPI InvalidateRect(HWND hwnd, const RECT *rect, BOOL erase); WINUSERAPI BOOL WINAPI ValidateRect(HWND hwnd, const RECT *rect);
+WINUSERAPI BOOL WINAPI RedrawWindow(HWND hwnd, const RECT *rect, HRGN region, UINT flags); WINUSERAPI BOOL WINAPI PrintWindow(HWND hwnd, HDC dc, UINT flags); WINUSERAPI int WINAPI FillRect(HDC dc, const RECT *rect, HBRUSH brush);
+WINUSERAPI int WINAPI FrameRect(HDC dc, const RECT *rect, HBRUSH brush); WINUSERAPI BOOL WINAPI DrawFocusRect(HDC dc, const RECT *rect); WINUSERAPI BOOL WINAPI DrawEdge(HDC dc, LPRECT rect, UINT edge, UINT flags);
+WINUSERAPI int WINAPI DrawTextW(HDC dc, LPCWSTR text, int count, LPRECT rect, UINT format); WINUSERAPI int WINAPI DrawTextExW(HDC dc, LPWSTR text, int count, LPRECT rect, UINT format, LPDRAWTEXTPARAMS params);
+WINUSERAPI BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON icon, int width, int height, UINT step, HBRUSH brush, UINT flags); WINUSERAPI BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON icon);
+WINUSERAPI HICON WINAPI LoadIconW(HINSTANCE instance, LPCWSTR name); WINUSERAPI HCURSOR WINAPI LoadCursorW(HINSTANCE instance, LPCWSTR name);
+WINUSERAPI HANDLE WINAPI LoadImageW(HINSTANCE instance, LPCWSTR name, UINT type, int cx, int cy, UINT flags); WINUSERAPI BOOL WINAPI DestroyIcon(HICON icon); WINUSERAPI BOOL WINAPI DestroyCursor(HCURSOR cursor);
+WINUSERAPI BOOL WINAPI SetCursorPos(int x, int y); WINUSERAPI int WINAPI ShowCursor(BOOL show); WINUSERAPI BOOL WINAPI ClipCursor(const RECT *rect); WINUSERAPI BOOL WINAPI GetClipCursor(LPRECT rect);
+WINUSERAPI HCURSOR WINAPI SetCursor(HCURSOR cursor); WINUSERAPI HCURSOR WINAPI GetCursor(void); WINUSERAPI int WINAPI LoadStringW(HINSTANCE instance, UINT id, LPWSTR buffer, int count); WINUSERAPI int WINAPI GetSystemMetrics(int index);
+WINUSERAPI int WINAPI GetSystemMetricsForDpi(int index, UINT dpi); WINUSERAPI BOOL WINAPI SystemParametersInfoW(UINT action, UINT param, PVOID data, UINT ini);
+WINUSERAPI BOOL WINAPI SystemParametersInfoForDpi(UINT action, UINT param, PVOID data, UINT ini, UINT dpi); WINUSERAPI DWORD WINAPI GetSysColor(int index); WINUSERAPI UINT WINAPI GetCaretBlinkTime(void);
+WINUSERAPI UINT WINAPI GetDoubleClickTime(void); WINUSERAPI HBRUSH WINAPI GetSysColorBrush(int index); WINUSERAPI UINT WINAPI GetDpiForWindow(HWND hwnd); WINUSERAPI UINT WINAPI GetDpiForSystem(void);
+WINUSERAPI BOOL WINAPI SetProcessDPIAware(void); WINUSERAPI BOOL WINAPI SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT context); WINUSERAPI BOOL WINAPI IsProcessDPIAware(void); WINUSERAPI HWND WINAPI SetFocus(HWND hwnd);
 WINUSERAPI HWND WINAPI GetFocus(void);
-
 #define GUI_CARETBLINKING 0x00000001
 #define GUI_INMOVESIZE 0x00000002
 #define GUI_INMENUMODE 0x00000004
 #define GUI_SYSTEMMENUMODE 0x00000008
 #define GUI_POPUPMENUMODE 0x00000010
-
-typedef struct tagGUITHREADINFO {
-    DWORD cbSize;
-    DWORD flags;
-    HWND hwndActive;
-    HWND hwndFocus;
-    HWND hwndCapture;
-    HWND hwndMenuOwner;
-    HWND hwndMoveSize;
-    HWND hwndCaret;
-    RECT rcCaret;
-} GUITHREADINFO, *PGUITHREADINFO, *LPGUITHREADINFO;
-
-WINUSERAPI BOOL WINAPI GetGUIThreadInfo(DWORD thread, PGUITHREADINFO info);
-WINUSERAPI BOOL WINAPI CreateCaret(HWND hwnd, HBITMAP bitmap, int width, int height);
-WINUSERAPI BOOL WINAPI DestroyCaret(void);
-WINUSERAPI BOOL WINAPI ShowCaret(HWND hwnd);
-WINUSERAPI BOOL WINAPI HideCaret(HWND hwnd);
-WINUSERAPI BOOL WINAPI SetCaretPos(int x, int y);
-WINUSERAPI BOOL WINAPI GetCaretPos(LPPOINT point);
-WINUSERAPI UINT WINAPI GetCaretBlinkTime(void);
-WINUSERAPI BOOL WINAPI SetCaretBlinkTime(UINT milliseconds);
-WINUSERAPI HWND WINAPI SetActiveWindow(HWND hwnd);
-WINUSERAPI HWND WINAPI GetActiveWindow(void);
-WINUSERAPI HWND WINAPI GetForegroundWindow(void);
-WINUSERAPI BOOL WINAPI SetForegroundWindow(HWND hwnd);
-WINUSERAPI HWND WINAPI SetCapture(HWND hwnd);
-WINUSERAPI HWND WINAPI GetCapture(void);
-WINUSERAPI BOOL WINAPI ReleaseCapture(void);
-WINUSERAPI SHORT WINAPI GetKeyState(int key);
-WINUSERAPI SHORT WINAPI GetAsyncKeyState(int key);
-WINUSERAPI BOOL WINAPI GetCursorPos(LPPOINT point);
-WINUSERAPI UINT_PTR WINAPI SetTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc);
-WINUSERAPI BOOL WINAPI KillTimer(HWND hwnd, UINT_PTR id);
-WINUSERAPI BOOL WINAPI RegisterHotKey(HWND hwnd, int id, UINT modifiers, UINT vk);
-WINUSERAPI BOOL WINAPI UnregisterHotKey(HWND hwnd, int id);
-WINUSERAPI BOOL WINAPI MessageBeep(UINT type);
-WINUSERAPI int WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type);
-WINUSERAPI int WINAPI MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type);
-WINUSERAPI int WINAPI MessageBoxExW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type, WORD language);
-WINUSERAPI int WINAPI MessageBoxIndirectW(const MSGBOXPARAMSW *params);
-WINUSERAPI HWND WINAPI CreateDialogIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent,
-                                                  DLGPROC proc, LPARAM param);
-WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent,
-                                                  DLGPROC proc, LPARAM param);
-WINUSERAPI INT_PTR WINAPI DialogBoxParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM param);
-WINUSERAPI HWND WINAPI CreateDialogParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM param);
-WINUSERAPI BOOL WINAPI EndDialog(HWND dialog, INT_PTR result);
-WINUSERAPI LRESULT WINAPI DefDlgProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI IsDialogMessageW(HWND dialog, LPMSG msg);
-WINUSERAPI BOOL WINAPI MapDialogRect(HWND dialog, LPRECT rect);
-WINUSERAPI LONG WINAPI GetDialogBaseUnits(void);
-WINUSERAPI BOOL WINAPI SetDlgItemTextW(HWND dialog, int id, LPCWSTR text);
-WINUSERAPI UINT WINAPI GetDlgItemTextW(HWND dialog, int id, LPWSTR text, int count);
-WINUSERAPI LRESULT WINAPI SendDlgItemMessageW(HWND dialog, int id, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI HWND WINAPI GetNextDlgTabItem(HWND dialog, HWND control, BOOL previous);
-WINUSERAPI HWND WINAPI GetNextDlgGroupItem(HWND dialog, HWND control, BOOL previous);
-WINUSERAPI BOOL WINAPI CheckDlgButton(HWND dialog, int id, UINT check);
-WINUSERAPI UINT WINAPI IsDlgButtonChecked(HWND dialog, int id);
-WINUSERAPI BOOL WINAPI SetRect(LPRECT rect, int left, int top, int right, int bottom);
-WINUSERAPI BOOL WINAPI SetRectEmpty(LPRECT rect);
-WINUSERAPI BOOL WINAPI CopyRect(LPRECT dst, const RECT *src);
-WINUSERAPI BOOL WINAPI InflateRect(LPRECT rect, int dx, int dy);
-WINUSERAPI BOOL WINAPI OffsetRect(LPRECT rect, int dx, int dy);
-WINUSERAPI BOOL WINAPI IntersectRect(LPRECT dst, const RECT *a, const RECT *b);
-WINUSERAPI BOOL WINAPI UnionRect(LPRECT dst, const RECT *a, const RECT *b);
-WINUSERAPI BOOL WINAPI SubtractRect(LPRECT dst, const RECT *a, const RECT *b);
-WINUSERAPI BOOL WINAPI IsRectEmpty(const RECT *rect);
-WINUSERAPI BOOL WINAPI EqualRect(const RECT *a, const RECT *b);
-WINUSERAPI BOOL WINAPI PtInRect(const RECT *rect, POINT point);
-WINUSERAPI int WINAPIV wsprintfW(LPWSTR buffer, LPCWSTR format, ...);
-WINUSERAPI int WINAPIV wsprintfA(LPSTR buffer, LPCSTR format, ...);
-WINUSERAPI int WINAPI wvsprintfW(LPWSTR buffer, LPCWSTR format, va_list args);
-WINUSERAPI int WINAPI wvsprintfA(LPSTR buffer, LPCSTR format, va_list args);
-WINUSERAPI LPWSTR WINAPI CharUpperW(LPWSTR s);
-WINUSERAPI LPWSTR WINAPI CharLowerW(LPWSTR s);
-WINUSERAPI LPWSTR WINAPI CharNextW(LPCWSTR s);
-WINUSERAPI LPSTR WINAPI CharNextA(LPCSTR s);
-WINUSERAPI LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR current);
-WINUSERAPI HMONITOR WINAPI MonitorFromWindow(HWND hwnd, DWORD flags);
-WINUSERAPI HMONITOR WINAPI MonitorFromPoint(POINT point, DWORD flags);
+typedef struct tagGUITHREADINFO { DWORD cbSize; DWORD flags; HWND hwndActive; HWND hwndFocus; HWND hwndCapture; HWND hwndMenuOwner; HWND hwndMoveSize; HWND hwndCaret; RECT rcCaret; } GUITHREADINFO, *PGUITHREADINFO, *LPGUITHREADINFO;
+WINUSERAPI BOOL WINAPI GetGUIThreadInfo(DWORD thread, PGUITHREADINFO info); WINUSERAPI BOOL WINAPI CreateCaret(HWND hwnd, HBITMAP bitmap, int width, int height); WINUSERAPI BOOL WINAPI DestroyCaret(void);
+WINUSERAPI BOOL WINAPI ShowCaret(HWND hwnd); WINUSERAPI BOOL WINAPI HideCaret(HWND hwnd); WINUSERAPI BOOL WINAPI SetCaretPos(int x, int y); WINUSERAPI BOOL WINAPI GetCaretPos(LPPOINT point); WINUSERAPI UINT WINAPI GetCaretBlinkTime(void);
+WINUSERAPI BOOL WINAPI SetCaretBlinkTime(UINT milliseconds); WINUSERAPI HWND WINAPI SetActiveWindow(HWND hwnd); WINUSERAPI HWND WINAPI GetActiveWindow(void); WINUSERAPI HWND WINAPI GetForegroundWindow(void);
+WINUSERAPI BOOL WINAPI SetForegroundWindow(HWND hwnd); WINUSERAPI HWND WINAPI SetCapture(HWND hwnd); WINUSERAPI HWND WINAPI GetCapture(void); WINUSERAPI BOOL WINAPI ReleaseCapture(void); WINUSERAPI SHORT WINAPI GetKeyState(int key);
+WINUSERAPI SHORT WINAPI GetAsyncKeyState(int key); WINUSERAPI BOOL WINAPI GetCursorPos(LPPOINT point); WINUSERAPI UINT_PTR WINAPI SetTimer(HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc);
+WINUSERAPI BOOL WINAPI KillTimer(HWND hwnd, UINT_PTR id); WINUSERAPI BOOL WINAPI RegisterHotKey(HWND hwnd, int id, UINT modifiers, UINT vk); WINUSERAPI BOOL WINAPI UnregisterHotKey(HWND hwnd, int id);
+WINUSERAPI BOOL WINAPI MessageBeep(UINT type); WINUSERAPI int WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type); WINUSERAPI int WINAPI MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type);
+WINUSERAPI int WINAPI MessageBoxExW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type, WORD language); WINUSERAPI int WINAPI MessageBoxIndirectW(const MSGBOXPARAMSW *params);
+WINUSERAPI HWND WINAPI CreateDialogIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent, DLGPROC proc, LPARAM param); WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamW(HINSTANCE instance, LPCDLGTEMPLATEW tmpl, HWND parent,
+DLGPROC proc, LPARAM param); WINUSERAPI INT_PTR WINAPI DialogBoxParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM param);
+WINUSERAPI HWND WINAPI CreateDialogParamW(HINSTANCE instance, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM param); WINUSERAPI BOOL WINAPI EndDialog(HWND dialog, INT_PTR result);
+WINUSERAPI LRESULT WINAPI DefDlgProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI BOOL WINAPI IsDialogMessageW(HWND dialog, LPMSG msg); WINUSERAPI BOOL WINAPI MapDialogRect(HWND dialog, LPRECT rect);
+WINUSERAPI LONG WINAPI GetDialogBaseUnits(void); WINUSERAPI BOOL WINAPI SetDlgItemTextW(HWND dialog, int id, LPCWSTR text); WINUSERAPI UINT WINAPI GetDlgItemTextW(HWND dialog, int id, LPWSTR text, int count);
+WINUSERAPI LRESULT WINAPI SendDlgItemMessageW(HWND dialog, int id, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI HWND WINAPI GetNextDlgTabItem(HWND dialog, HWND control, BOOL previous);
+WINUSERAPI HWND WINAPI GetNextDlgGroupItem(HWND dialog, HWND control, BOOL previous); WINUSERAPI BOOL WINAPI CheckDlgButton(HWND dialog, int id, UINT check); WINUSERAPI UINT WINAPI IsDlgButtonChecked(HWND dialog, int id);
+WINUSERAPI BOOL WINAPI SetRect(LPRECT rect, int left, int top, int right, int bottom); WINUSERAPI BOOL WINAPI SetRectEmpty(LPRECT rect); WINUSERAPI BOOL WINAPI CopyRect(LPRECT dst, const RECT *src);
+WINUSERAPI BOOL WINAPI InflateRect(LPRECT rect, int dx, int dy); WINUSERAPI BOOL WINAPI OffsetRect(LPRECT rect, int dx, int dy); WINUSERAPI BOOL WINAPI IntersectRect(LPRECT dst, const RECT *a, const RECT *b);
+WINUSERAPI BOOL WINAPI UnionRect(LPRECT dst, const RECT *a, const RECT *b); WINUSERAPI BOOL WINAPI SubtractRect(LPRECT dst, const RECT *a, const RECT *b); WINUSERAPI BOOL WINAPI IsRectEmpty(const RECT *rect);
+WINUSERAPI BOOL WINAPI EqualRect(const RECT *a, const RECT *b); WINUSERAPI BOOL WINAPI PtInRect(const RECT *rect, POINT point); WINUSERAPI int WINAPIV wsprintfW(LPWSTR buffer, LPCWSTR format, ...);
+WINUSERAPI int WINAPIV wsprintfA(LPSTR buffer, LPCSTR format, ...); WINUSERAPI int WINAPI wvsprintfW(LPWSTR buffer, LPCWSTR format, va_list args); WINUSERAPI int WINAPI wvsprintfA(LPSTR buffer, LPCSTR format, va_list args);
+WINUSERAPI LPWSTR WINAPI CharUpperW(LPWSTR s); WINUSERAPI LPWSTR WINAPI CharLowerW(LPWSTR s); WINUSERAPI LPWSTR WINAPI CharNextW(LPCWSTR s); WINUSERAPI LPSTR WINAPI CharNextA(LPCSTR s);
+WINUSERAPI LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR current); WINUSERAPI HMONITOR WINAPI MonitorFromWindow(HWND hwnd, DWORD flags); WINUSERAPI HMONITOR WINAPI MonitorFromPoint(POINT point, DWORD flags);
 WINUSERAPI HMONITOR WINAPI MonitorFromRect(LPCRECT rect, DWORD flags);
-
 #define ENUM_CURRENT_SETTINGS ((DWORD)-1)
 #define ENUM_REGISTRY_SETTINGS ((DWORD)-2)
 #define EDS_RAWMODE 0x00000002
 #define EDS_ROTATEDMODE 0x00000004
-
 /* ChangeDisplaySettings flags and results. */
 #define CDS_UPDATEREGISTRY 0x00000001
 #define CDS_TEST 0x00000002
@@ -2058,23 +1303,12 @@ WINUSERAPI HMONITOR WINAPI MonitorFromRect(LPCRECT rect, DWORD flags);
 #define DISP_CHANGE_BADFLAGS -4
 #define DISP_CHANGE_BADPARAM -5
 #define DISP_CHANGE_BADDUALVIEW -6
-
-struct _devicemodeW;
-struct _devicemodeA;
-WINUSERAPI BOOL WINAPI EnumDisplaySettingsW(LPCWSTR device, DWORD index, struct _devicemodeW *mode);
-WINUSERAPI BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD index, struct _devicemodeA *mode);
-WINUSERAPI BOOL WINAPI EnumDisplaySettingsExW(LPCWSTR device, DWORD index, struct _devicemodeW *mode, DWORD flags);
-WINUSERAPI BOOL WINAPI EnumDisplaySettingsExA(LPCSTR device, DWORD index, struct _devicemodeA *mode, DWORD flags);
-WINUSERAPI LONG WINAPI ChangeDisplaySettingsW(struct _devicemodeW *mode, DWORD flags);
-WINUSERAPI LONG WINAPI ChangeDisplaySettingsA(struct _devicemodeA *mode, DWORD flags);
-WINUSERAPI LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR device, struct _devicemodeW *mode, HWND window, DWORD flags,
-                                                LPVOID param);
-WINUSERAPI LONG WINAPI ChangeDisplaySettingsExA(LPCSTR device, struct _devicemodeA *mode, HWND window, DWORD flags,
-                                                LPVOID param);
-WINUSERAPI BOOL WINAPI GetMonitorInfoW(HMONITOR monitor, LPMONITORINFO info);
-typedef BOOL(CALLBACK *MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM);
-WINUSERAPI BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC proc, LPARAM param);
-
+struct _devicemodeW; struct _devicemodeA; WINUSERAPI BOOL WINAPI EnumDisplaySettingsW(LPCWSTR device, DWORD index, struct _devicemodeW *mode);
+WINUSERAPI BOOL WINAPI EnumDisplaySettingsA(LPCSTR device, DWORD index, struct _devicemodeA *mode); WINUSERAPI BOOL WINAPI EnumDisplaySettingsExW(LPCWSTR device, DWORD index, struct _devicemodeW *mode, DWORD flags);
+WINUSERAPI BOOL WINAPI EnumDisplaySettingsExA(LPCSTR device, DWORD index, struct _devicemodeA *mode, DWORD flags); WINUSERAPI LONG WINAPI ChangeDisplaySettingsW(struct _devicemodeW *mode, DWORD flags);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsA(struct _devicemodeA *mode, DWORD flags); WINUSERAPI LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR device, struct _devicemodeW *mode, HWND window, DWORD flags, LPVOID param);
+WINUSERAPI LONG WINAPI ChangeDisplaySettingsExA(LPCSTR device, struct _devicemodeA *mode, HWND window, DWORD flags, LPVOID param); WINUSERAPI BOOL WINAPI GetMonitorInfoW(HMONITOR monitor, LPMONITORINFO info);
+typedef BOOL(CALLBACK *MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM); WINUSERAPI BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC proc, LPARAM param);
 /* GetDCEx flags. */
 #define DCX_WINDOW 0x00000001
 #define DCX_CACHE 0x00000002
@@ -2089,43 +1323,29 @@ WINUSERAPI BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC
 #define DCX_LOCKWINDOWUPDATE 0x00000400
 #define DCX_USESTYLE 0x00010000
 #define DCX_VALIDATE 0x00200000
-
 #ifndef ICON_SMALL
 #define ICON_SMALL 0
 #define ICON_BIG 1
 #endif
 #define ICON_SMALL2 2
-
 #define WVR_ALIGNLEFT 0x0020
 #define WVR_ALIGNBOTTOM 0x0040
 #define WVR_ALIGNRIGHT 0x0080
 #define WVR_HREDRAW 0x0100
 #define WVR_VREDRAW 0x0200
 #define WVR_VALIDRECTS 0x0400
-
 #define DLGWINDOWEXTRA 30
-
 #define USER_TIMER_MINIMUM 0x0000000A
 #define USER_TIMER_MAXIMUM 0x7FFFFFFF
-
 #ifndef CCHDEVICENAME
 #define CCHDEVICENAME 32
 #endif
-typedef struct tagMONITORINFOEXW {
-    DWORD cbSize;
-    RECT rcMonitor;
-    RECT rcWork;
-    DWORD dwFlags;
-    WCHAR szDevice[CCHDEVICENAME];
-} MONITORINFOEXW, *LPMONITORINFOEXW;
-
+typedef struct tagMONITORINFOEXW { DWORD cbSize; RECT rcMonitor; RECT rcWork; DWORD dwFlags; WCHAR szDevice[CCHDEVICENAME]; } MONITORINFOEXW, *LPMONITORINFOEXW;
 /* ------------------------------------------------------------------ control constants */
-
 #define BS_SPLITBUTTON 0x0000000CL
 #define BS_DEFSPLITBUTTON 0x0000000DL
 #define BS_COMMANDLINK 0x0000000EL
 #define BS_DEFCOMMANDLINK 0x0000000FL
-
 #define ODT_MENU 1
 #define ODT_LISTBOX 2
 #define ODT_COMBOBOX 3
@@ -2143,16 +1363,13 @@ typedef struct tagMONITORINFOEXW {
 #define ODS_HOTLIGHT 0x0040
 #define ODS_NOACCEL 0x0100
 #define ODS_NOFOCUSRECT 0x0200
-
 #define STN_CLICKED 0
 #define STN_DBLCLK 1
 #define STN_ENABLE 2
 #define STN_DISABLE 3
-
 #define WM_SYSTIMER 0x0118
 /* drag and drop with the host and between processes, posted to a window or thread and handled by user32. */
 #define WM_MIME_HOSTDND 0x03F7
-
 #define ES_LEFT 0x0000L
 #define ES_CENTER 0x0001L
 #define ES_RIGHT 0x0002L
@@ -2166,18 +1383,15 @@ typedef struct tagMONITORINFOEXW {
 #define ES_READONLY 0x0800L
 #define ES_WANTRETURN 0x1000L
 #define ES_NUMBER 0x2000L
-
 #define EN_SETFOCUS 0x0100
 #define EN_KILLFOCUS 0x0200
 #define EN_CHANGE 0x0300
 #define EN_UPDATE 0x0400
-
 #define EM_GETSEL 0x00B0
 #define EM_SETSEL 0x00B1
 #define EM_LIMITTEXT 0x00C5
 #define EM_SETLIMITTEXT EM_LIMITTEXT
 #define EM_SETREADONLY 0x00CF
-
 #define LB_ADDSTRING 0x0180
 #define LB_MSGMAX 0x01B3
 #define LB_ERR (-1)
@@ -2240,7 +1454,6 @@ typedef struct tagMONITORINFOEXW {
 #define CBS_DISABLENOSCROLL 0x0800L
 #define CBS_UPPERCASE 0x2000L
 #define CBS_LOWERCASE 0x4000L
-
 #define LB_OKAY 0
 #define LB_ERRSPACE (-2)
 #define LB_INSERTSTRING 0x0181
@@ -2368,9 +1581,7 @@ typedef struct tagMONITORINFOEXW {
 #define WB_LEFT 0
 #define WB_RIGHT 1
 #define WB_ISDELIMITER 2
-typedef int(CALLBACK *EDITWORDBREAKPROCW)(LPWSTR text, int current, int length, int code);
-typedef int(CALLBACK *EDITWORDBREAKPROCA)(LPSTR text, int current, int length, int code);
-
+typedef int(CALLBACK *EDITWORDBREAKPROCW)(LPWSTR text, int current, int length, int code); typedef int(CALLBACK *EDITWORDBREAKPROCA)(LPSTR text, int current, int length, int code);
 #ifndef EVENT_OBJECT_CREATE
 #define EVENT_OBJECT_CREATE 0x8000
 #define EVENT_OBJECT_DESTROY 0x8001
@@ -2387,86 +1598,31 @@ typedef int(CALLBACK *EDITWORDBREAKPROCA)(LPSTR text, int current, int length, i
 #define EVENT_OBJECT_NAMECHANGE 0x800C
 #define EVENT_OBJECT_VALUECHANGE 0x800E
 #endif
-
-WINUSERAPI DWORD WINAPI GetListBoxInfo(HWND hwnd);
-WINUSERAPI int WINAPI DlgDirListW(HWND dialog, LPWSTR path, int list, int label, UINT type);
-WINUSERAPI int WINAPI DlgDirListA(HWND dialog, LPSTR path, int list, int label, UINT type);
-WINUSERAPI BOOL WINAPI DlgDirSelectExW(HWND dialog, LPWSTR path, int count, int list);
-WINUSERAPI BOOL WINAPI DlgDirSelectExA(HWND dialog, LPSTR path, int count, int list);
-WINUSERAPI int WINAPI DlgDirListComboBoxW(HWND dialog, LPWSTR path, int combo, int label, UINT type);
-WINUSERAPI int WINAPI DlgDirListComboBoxA(HWND dialog, LPSTR path, int combo, int label, UINT type);
-WINUSERAPI BOOL WINAPI DlgDirSelectComboBoxExW(HWND dialog, LPWSTR path, int count, int combo);
-WINUSERAPI BOOL WINAPI DlgDirSelectComboBoxExA(HWND dialog, LPSTR path, int count, int combo);
-
+WINUSERAPI DWORD WINAPI GetListBoxInfo(HWND hwnd); WINUSERAPI int WINAPI DlgDirListW(HWND dialog, LPWSTR path, int list, int label, UINT type); WINUSERAPI int WINAPI DlgDirListA(HWND dialog, LPSTR path, int list, int label, UINT type);
+WINUSERAPI BOOL WINAPI DlgDirSelectExW(HWND dialog, LPWSTR path, int count, int list); WINUSERAPI BOOL WINAPI DlgDirSelectExA(HWND dialog, LPSTR path, int count, int list);
+WINUSERAPI int WINAPI DlgDirListComboBoxW(HWND dialog, LPWSTR path, int combo, int label, UINT type); WINUSERAPI int WINAPI DlgDirListComboBoxA(HWND dialog, LPSTR path, int combo, int label, UINT type);
+WINUSERAPI BOOL WINAPI DlgDirSelectComboBoxExW(HWND dialog, LPWSTR path, int count, int combo); WINUSERAPI BOOL WINAPI DlgDirSelectComboBoxExA(HWND dialog, LPSTR path, int count, int combo);
 #define FLASHW_STOP 0
 #define FLASHW_CAPTION 1
 #define FLASHW_TRAY 2
 #define FLASHW_ALL 3
 #define FLASHW_TIMER 4
 #define FLASHW_TIMERNOFG 0xC
-typedef struct {
-    UINT cbSize;
-    HWND hwnd;
-    DWORD dwFlags;
-    UINT uCount;
-    DWORD dwTimeout;
-} FLASHWINFO, *PFLASHWINFO;
-WINUSERAPI BOOL WINAPI FlashWindow(HWND hwnd, BOOL invert);
-WINUSERAPI BOOL WINAPI FlashWindowEx(PFLASHWINFO info);
-
-typedef struct tagNONCLIENTMETRICSA {
-    UINT cbSize;
-    int iBorderWidth;
-    int iScrollWidth;
-    int iScrollHeight;
-    int iCaptionWidth;
-    int iCaptionHeight;
-    LOGFONTA lfCaptionFont;
-    int iSmCaptionWidth;
-    int iSmCaptionHeight;
-    LOGFONTA lfSmCaptionFont;
-    int iMenuWidth;
-    int iMenuHeight;
-    LOGFONTA lfMenuFont;
-    LOGFONTA lfStatusFont;
-    LOGFONTA lfMessageFont;
-    int iPaddedBorderWidth;
-} NONCLIENTMETRICSA, *LPNONCLIENTMETRICSA;
-
-WINUSERAPI BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT track);
-WINUSERAPI BOOL WINAPI GetIconInfo(HICON icon, PICONINFO info);
-WINUSERAPI BOOL WINAPI GetIconInfoExA(HICON icon, PICONINFOEXA info);
-WINUSERAPI BOOL WINAPI GetIconInfoExW(HICON icon, PICONINFOEXW info);
-WINUSERAPI BOOL WINAPI IsIconic(HWND hwnd);
-WINUSERAPI BOOL WINAPI CloseWindow(HWND hwnd);
-WINUSERAPI BOOL WINAPI IsZoomed(HWND hwnd);
-WINUSERAPI HANDLE WINAPI LoadImageA(HINSTANCE instance, LPCSTR name, UINT type, int cx, int cy, UINT flags);
-WINUSERAPI HICON WINAPI CreateIconIndirect(PICONINFO info);
-WINUSERAPI LRESULT WINAPI SendMessageTimeoutW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT flags,
-                                              UINT timeout, ULONG_PTR *result);
-WINUSERAPI int WINAPI GetClassNameW(HWND hwnd, LPWSTR buffer, int count);
-WINUSERAPI BOOL WINAPI GetWindowInfo(HWND hwnd, PWINDOWINFO info);
-WINUSERAPI BOOL WINAPI GetTitleBarInfo(HWND hwnd, PTITLEBARINFO info);
-WINUSERAPI HWND WINAPI WindowFromDC(HDC dc);
-WINUSERAPI int WINAPI LoadStringA(HINSTANCE instance, UINT id, LPSTR buffer, int max);
-WINUSERAPI BOOL WINAPI SetWindowTextA(HWND hwnd, LPCSTR text);
-WINUSERAPI int WINAPI GetWindowTextA(HWND hwnd, LPSTR buffer, int count);
-WINUSERAPI int WINAPI GetWindowTextLengthA(HWND hwnd);
-WINUSERAPI HWND WINAPI FindWindowW(LPCWSTR class_name, LPCWSTR name);
-WINUSERAPI BOOL WINAPI EnumWindows(WNDENUMPROC proc, LPARAM param);
-WINUSERAPI BOOL WINAPI EnumChildWindows(HWND parent, WNDENUMPROC proc, LPARAM param);
-WINUSERAPI int WINAPI DrawTextA(HDC dc, LPCSTR text, int count, LPRECT rect, UINT format);
-WINUSERAPI BOOL WINAPI GetUpdateRect(HWND hwnd, LPRECT rect, BOOL erase);
-WINUSERAPI int WINAPI GetUpdateRgn(HWND hwnd, HRGN region, BOOL erase);
-WINUSERAPI BOOL WINAPI InvalidateRgn(HWND hwnd, HRGN region, BOOL erase);
-WINUSERAPI BOOL WINAPI ValidateRgn(HWND hwnd, HRGN region);
-WINUSERAPI BOOL WINAPI InvertRect(HDC dc, const RECT *r);
-WINUSERAPI int WINAPI MessageBoxIndirectA(const void *params);
-
+typedef struct { UINT cbSize; HWND hwnd; DWORD dwFlags; UINT uCount; DWORD dwTimeout; } FLASHWINFO, *PFLASHWINFO; WINUSERAPI BOOL WINAPI FlashWindow(HWND hwnd, BOOL invert); WINUSERAPI BOOL WINAPI FlashWindowEx(PFLASHWINFO info);
+typedef struct tagNONCLIENTMETRICSA { UINT cbSize; int iBorderWidth; int iScrollWidth; int iScrollHeight; int iCaptionWidth; int iCaptionHeight; LOGFONTA lfCaptionFont; int iSmCaptionWidth; int iSmCaptionHeight; LOGFONTA lfSmCaptionFont;
+int iMenuWidth; int iMenuHeight; LOGFONTA lfMenuFont; LOGFONTA lfStatusFont; LOGFONTA lfMessageFont; int iPaddedBorderWidth; } NONCLIENTMETRICSA, *LPNONCLIENTMETRICSA; WINUSERAPI BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT track);
+WINUSERAPI BOOL WINAPI GetIconInfo(HICON icon, PICONINFO info); WINUSERAPI BOOL WINAPI GetIconInfoExA(HICON icon, PICONINFOEXA info); WINUSERAPI BOOL WINAPI GetIconInfoExW(HICON icon, PICONINFOEXW info);
+WINUSERAPI BOOL WINAPI IsIconic(HWND hwnd); WINUSERAPI BOOL WINAPI CloseWindow(HWND hwnd); WINUSERAPI BOOL WINAPI IsZoomed(HWND hwnd);
+WINUSERAPI HANDLE WINAPI LoadImageA(HINSTANCE instance, LPCSTR name, UINT type, int cx, int cy, UINT flags); WINUSERAPI HICON WINAPI CreateIconIndirect(PICONINFO info);
+WINUSERAPI LRESULT WINAPI SendMessageTimeoutW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT flags, UINT timeout, ULONG_PTR *result); WINUSERAPI int WINAPI GetClassNameW(HWND hwnd, LPWSTR buffer, int count);
+WINUSERAPI BOOL WINAPI GetWindowInfo(HWND hwnd, PWINDOWINFO info); WINUSERAPI BOOL WINAPI GetTitleBarInfo(HWND hwnd, PTITLEBARINFO info); WINUSERAPI HWND WINAPI WindowFromDC(HDC dc);
+WINUSERAPI int WINAPI LoadStringA(HINSTANCE instance, UINT id, LPSTR buffer, int max); WINUSERAPI BOOL WINAPI SetWindowTextA(HWND hwnd, LPCSTR text); WINUSERAPI int WINAPI GetWindowTextA(HWND hwnd, LPSTR buffer, int count);
+WINUSERAPI int WINAPI GetWindowTextLengthA(HWND hwnd); WINUSERAPI HWND WINAPI FindWindowW(LPCWSTR class_name, LPCWSTR name); WINUSERAPI BOOL WINAPI EnumWindows(WNDENUMPROC proc, LPARAM param);
+WINUSERAPI BOOL WINAPI EnumChildWindows(HWND parent, WNDENUMPROC proc, LPARAM param); WINUSERAPI int WINAPI DrawTextA(HDC dc, LPCSTR text, int count, LPRECT rect, UINT format);
+WINUSERAPI BOOL WINAPI GetUpdateRect(HWND hwnd, LPRECT rect, BOOL erase); WINUSERAPI int WINAPI GetUpdateRgn(HWND hwnd, HRGN region, BOOL erase); WINUSERAPI BOOL WINAPI InvalidateRgn(HWND hwnd, HRGN region, BOOL erase);
+WINUSERAPI BOOL WINAPI ValidateRgn(HWND hwnd, HRGN region); WINUSERAPI BOOL WINAPI InvertRect(HDC dc, const RECT *r); WINUSERAPI int WINAPI MessageBoxIndirectA(const void *params);
 WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
-
 /* ------------------------------------------------------------------ menus */
-
 #define MF_INSERT 0x00000000L
 #define MF_CHANGE 0x00000080L
 #define MF_APPEND 0x00000100L
@@ -2494,7 +1650,6 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define MF_HELP 0x00004000L
 #define MF_RIGHTJUSTIFY 0x00004000L
 #define MF_MOUSESELECT 0x00008000L
-
 #define MFT_STRING MF_STRING
 #define MFT_BITMAP MF_BITMAP
 #define MFT_MENUBARBREAK MF_MENUBARBREAK
@@ -2504,7 +1659,6 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define MFT_SEPARATOR MF_SEPARATOR
 #define MFT_RIGHTORDER 0x00002000L
 #define MFT_RIGHTJUSTIFY MF_RIGHTJUSTIFY
-
 #define MFS_GRAYED 0x00000003L
 #define MFS_DISABLED MFS_GRAYED
 #define MFS_CHECKED MF_CHECKED
@@ -2513,7 +1667,6 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define MFS_UNCHECKED MF_UNCHECKED
 #define MFS_UNHILITE MF_UNHILITE
 #define MFS_DEFAULT MF_DEFAULT
-
 #define MIIM_STATE 0x00000001
 #define MIIM_ID 0x00000002
 #define MIIM_SUBMENU 0x00000004
@@ -2523,14 +1676,12 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define MIIM_STRING 0x00000040
 #define MIIM_BITMAP 0x00000080
 #define MIIM_FTYPE 0x00000100
-
 #define MIM_MAXHEIGHT 0x00000001
 #define MIM_BACKGROUND 0x00000002
 #define MIM_HELPID 0x00000004
 #define MIM_MENUDATA 0x00000008
 #define MIM_STYLE 0x00000010
 #define MIM_APPLYTOSUBMENUS 0x80000000L
-
 #define HBMMENU_CALLBACK ((HBITMAP)-1)
 #define HBMMENU_SYSTEM ((HBITMAP)1)
 #define HBMMENU_MBAR_RESTORE ((HBITMAP)2)
@@ -2542,7 +1693,6 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define HBMMENU_POPUP_RESTORE ((HBITMAP)9)
 #define HBMMENU_POPUP_MAXIMIZE ((HBITMAP)10)
 #define HBMMENU_POPUP_MINIMIZE ((HBITMAP)11)
-
 #define MNS_NOCHECK 0x80000000
 #define MNS_MODELESS 0x40000000
 #define MNS_DRAGDROP 0x20000000
@@ -2553,7 +1703,6 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define MNC_CLOSE 1
 #define MNC_EXECUTE 2
 #define MNC_SELECT 3
-
 #define TPM_LEFTBUTTON 0x0000L
 #define TPM_RIGHTBUTTON 0x0002L
 #define TPM_LEFTALIGN 0x0000L
@@ -2574,147 +1723,38 @@ WINUSERAPI BOOL WINAPI SetWindowContextHelpId(HWND hwnd, DWORD id);
 #define TPM_NOANIMATION 0x4000L
 #define TPM_LAYOUTRTL 0x8000L
 #define TPM_WORKAREA 0x10000L
-
-
-typedef struct tagMENUITEMINFOW {
-    UINT cbSize;
-    UINT fMask;
-    UINT fType;
-    UINT fState;
-    UINT wID;
-    HMENU hSubMenu;
-    HBITMAP hbmpChecked;
-    HBITMAP hbmpUnchecked;
-    ULONG_PTR dwItemData;
-    LPWSTR dwTypeData;
-    UINT cch;
-    HBITMAP hbmpItem;
-} MENUITEMINFOW, *LPMENUITEMINFOW;
-typedef const MENUITEMINFOW *LPCMENUITEMINFOW;
-
-typedef struct tagMENUITEMINFOA {
-    UINT cbSize;
-    UINT fMask;
-    UINT fType;
-    UINT fState;
-    UINT wID;
-    HMENU hSubMenu;
-    HBITMAP hbmpChecked;
-    HBITMAP hbmpUnchecked;
-    ULONG_PTR dwItemData;
-    LPSTR dwTypeData;
-    UINT cch;
-    HBITMAP hbmpItem;
-} MENUITEMINFOA, *LPMENUITEMINFOA;
-typedef const MENUITEMINFOA *LPCMENUITEMINFOA;
-
-typedef struct tagMENUINFO {
-    DWORD cbSize;
-    DWORD fMask;
-    DWORD dwStyle;
-    UINT cyMax;
-    HBRUSH hbrBack;
-    DWORD dwContextHelpID;
-    ULONG_PTR dwMenuData;
-} MENUINFO, *LPMENUINFO;
-typedef const MENUINFO *LPCMENUINFO;
-
-typedef struct tagTPMPARAMS {
-    UINT cbSize;
-    RECT rcExclude;
-} TPMPARAMS, *LPTPMPARAMS;
-
-typedef struct tagMEASUREITEMSTRUCT {
-    UINT CtlType;
-    UINT CtlID;
-    UINT itemID;
-    UINT itemWidth;
-    UINT itemHeight;
-    ULONG_PTR itemData;
-} MEASUREITEMSTRUCT, *LPMEASUREITEMSTRUCT;
-
-typedef struct tagDELETEITEMSTRUCT {
-    UINT CtlType;
-    UINT CtlID;
-    UINT itemID;
-    HWND hwndItem;
-    ULONG_PTR itemData;
-} DELETEITEMSTRUCT, *PDELETEITEMSTRUCT, *LPDELETEITEMSTRUCT;
-
-typedef struct tagCOMPAREITEMSTRUCT {
-    UINT CtlType;
-    UINT CtlID;
-    HWND hwndItem;
-    UINT itemID1;
-    ULONG_PTR itemData1;
-    UINT itemID2;
-    ULONG_PTR itemData2;
-    DWORD dwLocaleId;
-} COMPAREITEMSTRUCT, *PCOMPAREITEMSTRUCT, *LPCOMPAREITEMSTRUCT;
-
-WINUSERAPI HWND WINAPI SetParent(HWND hwnd, HWND parent);
-WINUSERAPI LONG WINAPI TabbedTextOutW(HDC dc, int x, int y, LPCWSTR text, int count, int tabs, const INT *positions,
-                                      int origin);
-WINUSERAPI LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR text, int count, int tabs, const INT *positions,
-                                      int origin);
-WINUSERAPI DWORD WINAPI GetTabbedTextExtentW(HDC dc, LPCWSTR text, int count, int tabs, const INT *positions);
-WINUSERAPI BOOL WINAPI IsCharAlphaNumericW(WCHAR c);
-WINUSERAPI DWORD WINAPI CharUpperBuffW(LPWSTR s, DWORD n);
-WINUSERAPI DWORD WINAPI CharLowerBuffW(LPWSTR s, DWORD n);
+typedef struct tagMENUITEMINFOW { UINT cbSize; UINT fMask; UINT fType; UINT fState; UINT wID; HMENU hSubMenu; HBITMAP hbmpChecked; HBITMAP hbmpUnchecked; ULONG_PTR dwItemData; LPWSTR dwTypeData; UINT cch; HBITMAP hbmpItem;
+} MENUITEMINFOW, *LPMENUITEMINFOW; typedef const MENUITEMINFOW *LPCMENUITEMINFOW; typedef struct tagMENUITEMINFOA { UINT cbSize; UINT fMask; UINT fType; UINT fState; UINT wID; HMENU hSubMenu; HBITMAP hbmpChecked; HBITMAP hbmpUnchecked;
+ULONG_PTR dwItemData; LPSTR dwTypeData; UINT cch; HBITMAP hbmpItem; } MENUITEMINFOA, *LPMENUITEMINFOA; typedef const MENUITEMINFOA *LPCMENUITEMINFOA; typedef struct tagMENUINFO { DWORD cbSize; DWORD fMask; DWORD dwStyle; UINT cyMax;
+HBRUSH hbrBack; DWORD dwContextHelpID; ULONG_PTR dwMenuData; } MENUINFO, *LPMENUINFO; typedef const MENUINFO *LPCMENUINFO; typedef struct tagTPMPARAMS { UINT cbSize; RECT rcExclude; } TPMPARAMS, *LPTPMPARAMS;
+typedef struct tagMEASUREITEMSTRUCT { UINT CtlType; UINT CtlID; UINT itemID; UINT itemWidth; UINT itemHeight; ULONG_PTR itemData; } MEASUREITEMSTRUCT, *LPMEASUREITEMSTRUCT; typedef struct tagDELETEITEMSTRUCT { UINT CtlType; UINT CtlID;
+UINT itemID; HWND hwndItem; ULONG_PTR itemData; } DELETEITEMSTRUCT, *PDELETEITEMSTRUCT, *LPDELETEITEMSTRUCT; typedef struct tagCOMPAREITEMSTRUCT { UINT CtlType; UINT CtlID; HWND hwndItem; UINT itemID1; ULONG_PTR itemData1; UINT itemID2;
+ULONG_PTR itemData2; DWORD dwLocaleId; } COMPAREITEMSTRUCT, *PCOMPAREITEMSTRUCT, *LPCOMPAREITEMSTRUCT; WINUSERAPI HWND WINAPI SetParent(HWND hwnd, HWND parent);
+WINUSERAPI LONG WINAPI TabbedTextOutW(HDC dc, int x, int y, LPCWSTR text, int count, int tabs, const INT *positions, int origin);
+WINUSERAPI LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR text, int count, int tabs, const INT *positions, int origin); WINUSERAPI DWORD WINAPI GetTabbedTextExtentW(HDC dc, LPCWSTR text, int count, int tabs, const INT *positions);
+WINUSERAPI BOOL WINAPI IsCharAlphaNumericW(WCHAR c); WINUSERAPI DWORD WINAPI CharUpperBuffW(LPWSTR s, DWORD n); WINUSERAPI DWORD WINAPI CharLowerBuffW(LPWSTR s, DWORD n);
 #ifndef WHEEL_PAGESCROLL
 #define WHEEL_PAGESCROLL 0xFFFFFFFF
 #endif
-
-WINUSERAPI HMENU WINAPI CreateMenu(void);
-WINUSERAPI HMENU WINAPI CreatePopupMenu(void);
-WINUSERAPI BOOL WINAPI DestroyMenu(HMENU menu);
-WINUSERAPI BOOL WINAPI IsMenu(HMENU menu);
-WINUSERAPI HMENU WINAPI GetMenu(HWND hwnd);
-WINUSERAPI BOOL WINAPI SetMenu(HWND hwnd, HMENU menu);
-WINUSERAPI BOOL WINAPI DrawMenuBar(HWND hwnd);
-WINUSERAPI HMENU WINAPI GetSystemMenu(HWND hwnd, BOOL revert);
-WINUSERAPI HMENU WINAPI GetSubMenu(HMENU menu, int position);
-WINUSERAPI int WINAPI GetMenuItemCount(HMENU menu);
-WINUSERAPI UINT WINAPI GetMenuItemID(HMENU menu, int position);
-WINUSERAPI UINT WINAPI GetMenuState(HMENU menu, UINT id, UINT flags);
-WINUSERAPI int WINAPI GetMenuStringW(HMENU menu, UINT id, LPWSTR buffer, int max, UINT flags);
-WINUSERAPI BOOL WINAPI AppendMenuW(HMENU menu, UINT flags, UINT_PTR id, LPCWSTR item);
-WINUSERAPI BOOL WINAPI AppendMenuA(HMENU menu, UINT flags, UINT_PTR id, LPCSTR item);
-WINUSERAPI BOOL WINAPI InsertMenuW(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCWSTR item);
-WINUSERAPI BOOL WINAPI InsertMenuA(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCSTR item);
-WINUSERAPI BOOL WINAPI ModifyMenuW(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCWSTR item);
-WINUSERAPI BOOL WINAPI ModifyMenuA(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCSTR item);
-WINUSERAPI BOOL WINAPI DeleteMenu(HMENU menu, UINT position, UINT flags);
-WINUSERAPI BOOL WINAPI RemoveMenu(HMENU menu, UINT position, UINT flags);
-WINUSERAPI BOOL WINAPI EnableMenuItem(HMENU menu, UINT id, UINT flags);
-WINUSERAPI DWORD WINAPI CheckMenuItem(HMENU menu, UINT id, UINT flags);
-WINUSERAPI BOOL WINAPI CheckMenuRadioItem(HMENU menu, UINT first, UINT last, UINT check, UINT flags);
-WINUSERAPI BOOL WINAPI SetMenuDefaultItem(HMENU menu, UINT item, UINT by_position);
-WINUSERAPI UINT WINAPI GetMenuDefaultItem(HMENU menu, UINT by_position, UINT flags);
-WINUSERAPI BOOL WINAPI InsertMenuItemW(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOW info);
-WINUSERAPI BOOL WINAPI InsertMenuItemA(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOA info);
-WINUSERAPI BOOL WINAPI GetMenuItemInfoW(HMENU menu, UINT item, BOOL by_position, LPMENUITEMINFOW info);
-WINUSERAPI BOOL WINAPI GetMenuItemInfoA(HMENU menu, UINT item, BOOL by_position, LPMENUITEMINFOA info);
-WINUSERAPI BOOL WINAPI SetMenuItemInfoW(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOW info);
-WINUSERAPI BOOL WINAPI SetMenuItemInfoA(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOA info);
-WINUSERAPI BOOL WINAPI GetMenuInfo(HMENU menu, LPMENUINFO info);
-WINUSERAPI BOOL WINAPI SetMenuInfo(HMENU menu, LPCMENUINFO info);
-WINUSERAPI BOOL WINAPI TrackPopupMenu(HMENU menu, UINT flags, int x, int y, int reserved, HWND hwnd,
-                                      const RECT *rect);
-WINUSERAPI BOOL WINAPI TrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HWND hwnd, LPTPMPARAMS params);
-WINUSERAPI BOOL WINAPI EndMenu(void);
-WINUSERAPI HMENU WINAPI LoadMenuA(HINSTANCE instance, LPCSTR name);
-typedef void MENUTEMPLATEW, MENUTEMPLATEA;
-WINUSERAPI HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *template);
-WINUSERAPI HMENU WINAPI LoadMenuIndirectA(const MENUTEMPLATEA *template);
-WINUSERAPI DWORD WINAPI GetMenuContextHelpId(HMENU menu);
-WINUSERAPI BOOL WINAPI SetMenuContextHelpId(HMENU menu, DWORD id);
-WINUSERAPI BOOL WINAPI GetMenuItemRect(HWND window, HMENU menu, UINT item, LPRECT rect);
-WINUSERAPI int WINAPI MenuItemFromPoint(HWND window, HMENU menu, POINT screen);
+WINUSERAPI HMENU WINAPI CreateMenu(void); WINUSERAPI HMENU WINAPI CreatePopupMenu(void); WINUSERAPI BOOL WINAPI DestroyMenu(HMENU menu); WINUSERAPI BOOL WINAPI IsMenu(HMENU menu); WINUSERAPI HMENU WINAPI GetMenu(HWND hwnd);
+WINUSERAPI BOOL WINAPI SetMenu(HWND hwnd, HMENU menu); WINUSERAPI BOOL WINAPI DrawMenuBar(HWND hwnd); WINUSERAPI HMENU WINAPI GetSystemMenu(HWND hwnd, BOOL revert); WINUSERAPI HMENU WINAPI GetSubMenu(HMENU menu, int position);
+WINUSERAPI int WINAPI GetMenuItemCount(HMENU menu); WINUSERAPI UINT WINAPI GetMenuItemID(HMENU menu, int position); WINUSERAPI UINT WINAPI GetMenuState(HMENU menu, UINT id, UINT flags);
+WINUSERAPI int WINAPI GetMenuStringW(HMENU menu, UINT id, LPWSTR buffer, int max, UINT flags); WINUSERAPI BOOL WINAPI AppendMenuW(HMENU menu, UINT flags, UINT_PTR id, LPCWSTR item);
+WINUSERAPI BOOL WINAPI AppendMenuA(HMENU menu, UINT flags, UINT_PTR id, LPCSTR item); WINUSERAPI BOOL WINAPI InsertMenuW(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCWSTR item);
+WINUSERAPI BOOL WINAPI InsertMenuA(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCSTR item); WINUSERAPI BOOL WINAPI ModifyMenuW(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCWSTR item);
+WINUSERAPI BOOL WINAPI ModifyMenuA(HMENU menu, UINT position, UINT flags, UINT_PTR id, LPCSTR item); WINUSERAPI BOOL WINAPI DeleteMenu(HMENU menu, UINT position, UINT flags);
+WINUSERAPI BOOL WINAPI RemoveMenu(HMENU menu, UINT position, UINT flags); WINUSERAPI BOOL WINAPI EnableMenuItem(HMENU menu, UINT id, UINT flags); WINUSERAPI DWORD WINAPI CheckMenuItem(HMENU menu, UINT id, UINT flags);
+WINUSERAPI BOOL WINAPI CheckMenuRadioItem(HMENU menu, UINT first, UINT last, UINT check, UINT flags); WINUSERAPI BOOL WINAPI SetMenuDefaultItem(HMENU menu, UINT item, UINT by_position);
+WINUSERAPI UINT WINAPI GetMenuDefaultItem(HMENU menu, UINT by_position, UINT flags); WINUSERAPI BOOL WINAPI InsertMenuItemW(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOW info);
+WINUSERAPI BOOL WINAPI InsertMenuItemA(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOA info); WINUSERAPI BOOL WINAPI GetMenuItemInfoW(HMENU menu, UINT item, BOOL by_position, LPMENUITEMINFOW info);
+WINUSERAPI BOOL WINAPI GetMenuItemInfoA(HMENU menu, UINT item, BOOL by_position, LPMENUITEMINFOA info); WINUSERAPI BOOL WINAPI SetMenuItemInfoW(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOW info);
+WINUSERAPI BOOL WINAPI SetMenuItemInfoA(HMENU menu, UINT item, BOOL by_position, LPCMENUITEMINFOA info); WINUSERAPI BOOL WINAPI GetMenuInfo(HMENU menu, LPMENUINFO info); WINUSERAPI BOOL WINAPI SetMenuInfo(HMENU menu, LPCMENUINFO info);
+WINUSERAPI BOOL WINAPI TrackPopupMenu(HMENU menu, UINT flags, int x, int y, int reserved, HWND hwnd, const RECT *rect); WINUSERAPI BOOL WINAPI TrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HWND hwnd, LPTPMPARAMS params);
+WINUSERAPI BOOL WINAPI EndMenu(void); WINUSERAPI HMENU WINAPI LoadMenuA(HINSTANCE instance, LPCSTR name); typedef void MENUTEMPLATEW, MENUTEMPLATEA; WINUSERAPI HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *template);
+WINUSERAPI HMENU WINAPI LoadMenuIndirectA(const MENUTEMPLATEA *template); WINUSERAPI DWORD WINAPI GetMenuContextHelpId(HMENU menu); WINUSERAPI BOOL WINAPI SetMenuContextHelpId(HMENU menu, DWORD id);
+WINUSERAPI BOOL WINAPI GetMenuItemRect(HWND window, HMENU menu, UINT item, LPRECT rect); WINUSERAPI int WINAPI MenuItemFromPoint(HWND window, HMENU menu, POINT screen);
 WINUSERAPI BOOL WINAPI HiliteMenuItem(HWND window, HMENU menu, UINT item, UINT flags);
-
 /* ------------------------------------------------------------------ clipboard */
-
 #define CF_TEXT 1
 #define CF_BITMAP 2
 #define CF_METAFILEPICT 3
@@ -2742,7 +1782,6 @@ WINUSERAPI BOOL WINAPI HiliteMenuItem(HWND window, HMENU menu, UINT item, UINT f
 #define CF_PRIVATELAST 0x02FF
 #define CF_GDIOBJFIRST 0x0300
 #define CF_GDIOBJLAST 0x03FF
-
 #define WM_RENDERFORMAT 0x0305
 #define WM_RENDERALLFORMATS 0x0306
 #define WM_DESTROYCLIPBOARD 0x0307
@@ -2754,31 +1793,13 @@ WINUSERAPI BOOL WINAPI HiliteMenuItem(HWND window, HMENU menu, UINT item, UINT f
 #define WM_CHANGECBCHAIN 0x030D
 #define WM_HSCROLLCLIPBOARD 0x030E
 #define WM_CLIPBOARDUPDATE 0x031D
-
-WINUSERAPI BOOL WINAPI OpenClipboard(HWND owner);
-WINUSERAPI BOOL WINAPI CloseClipboard(void);
-WINUSERAPI BOOL WINAPI EmptyClipboard(void);
-WINUSERAPI HANDLE WINAPI SetClipboardData(UINT format, HANDLE data);
-WINUSERAPI HANDLE WINAPI GetClipboardData(UINT format);
-WINUSERAPI BOOL WINAPI IsClipboardFormatAvailable(UINT format);
-WINUSERAPI int WINAPI CountClipboardFormats(void);
-WINUSERAPI UINT WINAPI EnumClipboardFormats(UINT format);
-WINUSERAPI UINT WINAPI RegisterClipboardFormatW(LPCWSTR name);
-WINUSERAPI UINT WINAPI RegisterClipboardFormatA(LPCSTR name);
-WINUSERAPI int WINAPI GetClipboardFormatNameW(UINT format, LPWSTR name, int max);
-WINUSERAPI int WINAPI GetClipboardFormatNameA(UINT format, LPSTR name, int max);
-WINUSERAPI HWND WINAPI GetClipboardOwner(void);
-WINUSERAPI HWND WINAPI GetOpenClipboardWindow(void);
-WINUSERAPI HWND WINAPI GetClipboardViewer(void);
-WINUSERAPI HWND WINAPI SetClipboardViewer(HWND viewer);
-WINUSERAPI BOOL WINAPI ChangeClipboardChain(HWND remove, HWND next);
-WINUSERAPI DWORD WINAPI GetClipboardSequenceNumber(void);
-WINUSERAPI BOOL WINAPI AddClipboardFormatListener(HWND hwnd);
-WINUSERAPI BOOL WINAPI RemoveClipboardFormatListener(HWND hwnd);
-WINUSERAPI int WINAPI GetPriorityClipboardFormat(UINT *formats, int count);
-
+WINUSERAPI BOOL WINAPI OpenClipboard(HWND owner); WINUSERAPI BOOL WINAPI CloseClipboard(void); WINUSERAPI BOOL WINAPI EmptyClipboard(void); WINUSERAPI HANDLE WINAPI SetClipboardData(UINT format, HANDLE data);
+WINUSERAPI HANDLE WINAPI GetClipboardData(UINT format); WINUSERAPI BOOL WINAPI IsClipboardFormatAvailable(UINT format); WINUSERAPI int WINAPI CountClipboardFormats(void); WINUSERAPI UINT WINAPI EnumClipboardFormats(UINT format);
+WINUSERAPI UINT WINAPI RegisterClipboardFormatW(LPCWSTR name); WINUSERAPI UINT WINAPI RegisterClipboardFormatA(LPCSTR name); WINUSERAPI int WINAPI GetClipboardFormatNameW(UINT format, LPWSTR name, int max);
+WINUSERAPI int WINAPI GetClipboardFormatNameA(UINT format, LPSTR name, int max); WINUSERAPI HWND WINAPI GetClipboardOwner(void); WINUSERAPI HWND WINAPI GetOpenClipboardWindow(void); WINUSERAPI HWND WINAPI GetClipboardViewer(void);
+WINUSERAPI HWND WINAPI SetClipboardViewer(HWND viewer); WINUSERAPI BOOL WINAPI ChangeClipboardChain(HWND remove, HWND next); WINUSERAPI DWORD WINAPI GetClipboardSequenceNumber(void);
+WINUSERAPI BOOL WINAPI AddClipboardFormatListener(HWND hwnd); WINUSERAPI BOOL WINAPI RemoveClipboardFormatListener(HWND hwnd); WINUSERAPI int WINAPI GetPriorityClipboardFormat(UINT *formats, int count);
 /* ------------------------------------------------------------------ keyboard */
-
 #define VK_KANA 0x15
 #define VK_HANGUL 0x15
 #define VK_JUNJA 0x17
@@ -2836,22 +1857,17 @@ WINUSERAPI int WINAPI GetPriorityClipboardFormat(UINT *formats, int count);
 #define VK_NONAME 0xFC
 #define VK_PA1 0xFD
 #define VK_OEM_CLEAR 0xFE
-
 #define MAPVK_VK_TO_VSC 0
 #define MAPVK_VSC_TO_VK 1
 #define MAPVK_VK_TO_CHAR 2
 #define MAPVK_VSC_TO_VK_EX 3
 #define MAPVK_VK_TO_VSC_EX 4
-
 #define KL_NAMELENGTH 9
 #define KLF_ACTIVATE 0x00000001
 #define KLF_SETFORPROCESS 0x00000100
 #define HKL_PREV 0
 #define HKL_NEXT 1
-
-WINUSERAPI UINT WINAPI MapVirtualKeyW(UINT code, UINT type);
-WINUSERAPI BOOL WINAPI GetKeyboardState(PBYTE state);
-
+WINUSERAPI UINT WINAPI MapVirtualKeyW(UINT code, UINT type); WINUSERAPI BOOL WINAPI GetKeyboardState(PBYTE state);
 #define INPUT_MOUSE 0
 #define INPUT_KEYBOARD 1
 #define INPUT_HARDWARE 2
@@ -2873,156 +1889,52 @@ WINUSERAPI BOOL WINAPI GetKeyboardState(PBYTE state);
 #define MOUSEEVENTF_MOVE_NOCOALESCE 0x2000
 #define MOUSEEVENTF_VIRTUALDESK 0x4000
 #define MOUSEEVENTF_ABSOLUTE 0x8000
-
-typedef struct tagMOUSEINPUT {
-    LONG dx;
-    LONG dy;
-    DWORD mouseData;
-    DWORD dwFlags;
-    DWORD time;
-    ULONG_PTR dwExtraInfo;
-} MOUSEINPUT, *PMOUSEINPUT, *LPMOUSEINPUT;
-
-typedef struct tagKEYBDINPUT {
-    WORD wVk;
-    WORD wScan;
-    DWORD dwFlags;
-    DWORD time;
-    ULONG_PTR dwExtraInfo;
-} KEYBDINPUT, *PKEYBDINPUT, *LPKEYBDINPUT;
-
-typedef struct tagHARDWAREINPUT {
-    DWORD uMsg;
-    WORD wParamL;
-    WORD wParamH;
-} HARDWAREINPUT, *PHARDWAREINPUT, *LPHARDWAREINPUT;
-
-typedef struct tagINPUT {
-    DWORD type;
-    union {
-        MOUSEINPUT mi;
-        KEYBDINPUT ki;
-        HARDWAREINPUT hi;
-    };
-} INPUT, *PINPUT, *LPINPUT;
-
-WINUSERAPI UINT WINAPI SendInput(UINT count, LPINPUT inputs, int size);
-WINUSERAPI void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD flags, ULONG_PTR extra);
-WINUSERAPI void WINAPI mouse_event(DWORD flags, DWORD dx, DWORD dy, DWORD data, ULONG_PTR extra);
-WINUSERAPI UINT WINAPI MapVirtualKeyA(UINT code, UINT type);
-WINUSERAPI UINT WINAPI MapVirtualKeyExW(UINT code, UINT type, HKL layout);
-WINUSERAPI UINT WINAPI MapVirtualKeyExA(UINT code, UINT type, HKL layout);
-WINUSERAPI int WINAPI ToUnicode(UINT vk, UINT scan, const BYTE *state, LPWSTR buffer, int count, UINT flags);
-WINUSERAPI int WINAPI ToUnicodeEx(UINT vk, UINT scan, const BYTE *state, LPWSTR buffer, int count, UINT flags,
-                                  HKL layout);
-WINUSERAPI int WINAPI ToAscii(UINT vk, UINT scan, const BYTE *state, LPWORD chars, UINT flags);
-WINUSERAPI int WINAPI ToAsciiEx(UINT vk, UINT scan, const BYTE *state, LPWORD chars, UINT flags, HKL layout);
-WINUSERAPI int WINAPI GetKeyboardLayoutList(int count, HKL *list);
-WINUSERAPI HKL WINAPI GetKeyboardLayout(DWORD thread);
-WINUSERAPI int WINAPI GetKeyboardType(int which);
-WINUSERAPI BOOL WINAPI IsCharAlphaW(WCHAR ch);
-WINUSERAPI BOOL WINAPI IsCharUpperW(WCHAR ch);
-WINUSERAPI BOOL WINAPI IsCharLowerW(WCHAR ch);
-WINUSERAPI BOOL WINAPI IsCharAlphaA(CHAR ch);
-WINUSERAPI BOOL WINAPI IsCharAlphaNumericA(CHAR ch);
-WINUSERAPI BOOL WINAPI IsCharUpperA(CHAR ch);
-WINUSERAPI BOOL WINAPI IsCharLowerA(CHAR ch);
-WINUSERAPI LPSTR WINAPI CharUpperA(LPSTR s);
-WINUSERAPI LPSTR WINAPI CharLowerA(LPSTR s);
-WINUSERAPI DWORD WINAPI CharUpperBuffA(LPSTR text, DWORD length);
-WINUSERAPI DWORD WINAPI CharLowerBuffA(LPSTR text, DWORD length);
-WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR name);
-WINUSERAPI HKL WINAPI ActivateKeyboardLayout(HKL layout, UINT flags);
-WINUSERAPI HKL WINAPI LoadKeyboardLayoutW(LPCWSTR name, UINT flags);
-WINUSERAPI HKL WINAPI LoadKeyboardLayoutA(LPCSTR name, UINT flags);
-WINUSERAPI BOOL WINAPI UnloadKeyboardLayout(HKL layout);
-WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameA(LPSTR name);
-WINUSERAPI SHORT WINAPI VkKeyScanW(WCHAR ch);
-WINUSERAPI SHORT WINAPI VkKeyScanExW(WCHAR ch, HKL layout);
+typedef struct tagMOUSEINPUT { LONG dx; LONG dy; DWORD mouseData; DWORD dwFlags; DWORD time; ULONG_PTR dwExtraInfo; } MOUSEINPUT, *PMOUSEINPUT, *LPMOUSEINPUT; typedef struct tagKEYBDINPUT { WORD wVk; WORD wScan; DWORD dwFlags; DWORD time;
+ULONG_PTR dwExtraInfo; } KEYBDINPUT, *PKEYBDINPUT, *LPKEYBDINPUT; typedef struct tagHARDWAREINPUT { DWORD uMsg; WORD wParamL; WORD wParamH; } HARDWAREINPUT, *PHARDWAREINPUT, *LPHARDWAREINPUT; typedef struct tagINPUT { DWORD type; union {
+MOUSEINPUT mi; KEYBDINPUT ki; HARDWAREINPUT hi; }; } INPUT, *PINPUT, *LPINPUT; WINUSERAPI UINT WINAPI SendInput(UINT count, LPINPUT inputs, int size); WINUSERAPI void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD flags, ULONG_PTR extra);
+WINUSERAPI void WINAPI mouse_event(DWORD flags, DWORD dx, DWORD dy, DWORD data, ULONG_PTR extra); WINUSERAPI UINT WINAPI MapVirtualKeyA(UINT code, UINT type); WINUSERAPI UINT WINAPI MapVirtualKeyExW(UINT code, UINT type, HKL layout);
+WINUSERAPI UINT WINAPI MapVirtualKeyExA(UINT code, UINT type, HKL layout); WINUSERAPI int WINAPI ToUnicode(UINT vk, UINT scan, const BYTE *state, LPWSTR buffer, int count, UINT flags);
+WINUSERAPI int WINAPI ToUnicodeEx(UINT vk, UINT scan, const BYTE *state, LPWSTR buffer, int count, UINT flags, HKL layout); WINUSERAPI int WINAPI ToAscii(UINT vk, UINT scan, const BYTE *state, LPWORD chars, UINT flags);
+WINUSERAPI int WINAPI ToAsciiEx(UINT vk, UINT scan, const BYTE *state, LPWORD chars, UINT flags, HKL layout); WINUSERAPI int WINAPI GetKeyboardLayoutList(int count, HKL *list); WINUSERAPI HKL WINAPI GetKeyboardLayout(DWORD thread);
+WINUSERAPI int WINAPI GetKeyboardType(int which); WINUSERAPI BOOL WINAPI IsCharAlphaW(WCHAR ch); WINUSERAPI BOOL WINAPI IsCharUpperW(WCHAR ch); WINUSERAPI BOOL WINAPI IsCharLowerW(WCHAR ch); WINUSERAPI BOOL WINAPI IsCharAlphaA(CHAR ch);
+WINUSERAPI BOOL WINAPI IsCharAlphaNumericA(CHAR ch); WINUSERAPI BOOL WINAPI IsCharUpperA(CHAR ch); WINUSERAPI BOOL WINAPI IsCharLowerA(CHAR ch); WINUSERAPI LPSTR WINAPI CharUpperA(LPSTR s); WINUSERAPI LPSTR WINAPI CharLowerA(LPSTR s);
+WINUSERAPI DWORD WINAPI CharUpperBuffA(LPSTR text, DWORD length); WINUSERAPI DWORD WINAPI CharLowerBuffA(LPSTR text, DWORD length); WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameW(LPWSTR name);
+WINUSERAPI HKL WINAPI ActivateKeyboardLayout(HKL layout, UINT flags); WINUSERAPI HKL WINAPI LoadKeyboardLayoutW(LPCWSTR name, UINT flags); WINUSERAPI HKL WINAPI LoadKeyboardLayoutA(LPCSTR name, UINT flags);
+WINUSERAPI BOOL WINAPI UnloadKeyboardLayout(HKL layout); WINUSERAPI BOOL WINAPI GetKeyboardLayoutNameA(LPSTR name); WINUSERAPI SHORT WINAPI VkKeyScanW(WCHAR ch); WINUSERAPI SHORT WINAPI VkKeyScanExW(WCHAR ch, HKL layout);
 WINUSERAPI int WINAPI GetKeyNameTextW(LONG lparam, LPWSTR buffer, int size);
-
 /* ------------------------------------------------------------------ layered windows and regions */
-
 #define LWA_COLORKEY 0x00000001
 #define LWA_ALPHA 0x00000002
 #define ULW_COLORKEY 0x00000001
 #define ULW_ALPHA 0x00000002
 #define ULW_OPAQUE 0x00000004
 #define ULW_EX_NORESIZE 0x00000008
-
-typedef struct tagUPDATELAYEREDWINDOWINFO {
-    DWORD cbSize;
-    HDC hdcDst;
-    const POINT *pptDst;
-    const SIZE *psize;
-    HDC hdcSrc;
-    const POINT *pptSrc;
-    COLORREF crKey;
-    const BLENDFUNCTION *pblend;
-    DWORD dwFlags;
-    const RECT *prcDirty;
-} UPDATELAYEREDWINDOWINFO, *PUPDATELAYEREDWINDOWINFO;
-
-WINUSERAPI BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alpha, DWORD flags);
-WINUSERAPI BOOL WINAPI GetLayeredWindowAttributes(HWND hwnd, COLORREF *key, BYTE *alpha, DWORD *flags);
-WINUSERAPI BOOL WINAPI UpdateLayeredWindow(HWND hwnd, HDC dst, POINT *dst_pos, SIZE *size, HDC src, POINT *src_pos,
-                                           COLORREF key, BLENDFUNCTION *blend, DWORD flags);
-WINUSERAPI BOOL WINAPI UpdateLayeredWindowIndirect(HWND hwnd, const UPDATELAYEREDWINDOWINFO *info);
-WINUSERAPI int WINAPI SetWindowRgn(HWND hwnd, HRGN region, BOOL redraw);
-WINUSERAPI int WINAPI GetWindowRgn(HWND hwnd, HRGN region);
-WINUSERAPI int WINAPI GetWindowRgnBox(HWND hwnd, LPRECT rect);
-
+typedef struct tagUPDATELAYEREDWINDOWINFO { DWORD cbSize; HDC hdcDst; const POINT *pptDst; const SIZE *psize; HDC hdcSrc; const POINT *pptSrc; COLORREF crKey; const BLENDFUNCTION *pblend; DWORD dwFlags; const RECT *prcDirty;
+} UPDATELAYEREDWINDOWINFO, *PUPDATELAYEREDWINDOWINFO; WINUSERAPI BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alpha, DWORD flags);
+WINUSERAPI BOOL WINAPI GetLayeredWindowAttributes(HWND hwnd, COLORREF *key, BYTE *alpha, DWORD *flags); WINUSERAPI BOOL WINAPI UpdateLayeredWindow(HWND hwnd, HDC dst, POINT *dst_pos, SIZE *size, HDC src, POINT *src_pos,
+COLORREF key, BLENDFUNCTION *blend, DWORD flags); WINUSERAPI BOOL WINAPI UpdateLayeredWindowIndirect(HWND hwnd, const UPDATELAYEREDWINDOWINFO *info); WINUSERAPI int WINAPI SetWindowRgn(HWND hwnd, HRGN region, BOOL redraw);
+WINUSERAPI int WINAPI GetWindowRgn(HWND hwnd, HRGN region); WINUSERAPI int WINAPI GetWindowRgnBox(HWND hwnd, LPRECT rect);
 /* ------------------------------------------------------------------ touch */
-
 DECLARE_HANDLE(HTOUCHINPUT);
-
 #define TWF_FINETOUCH 0x00000001
 #define TWF_WANTPALM 0x00000002
 #define WM_TOUCH 0x0240
 #define TOUCHEVENTF_MOVE 0x0001
 #define TOUCHEVENTF_DOWN 0x0002
 #define TOUCHEVENTF_UP 0x0004
-
-typedef struct tagTOUCHINPUT {
-    LONG x;
-    LONG y;
-    HANDLE hSource;
-    DWORD dwID;
-    DWORD dwFlags;
-    DWORD dwMask;
-    DWORD dwTime;
-    ULONG_PTR dwExtraInfo;
-    DWORD cxContact;
-    DWORD cyContact;
-} TOUCHINPUT, *PTOUCHINPUT;
-typedef const TOUCHINPUT *PCTOUCHINPUT;
-
-WINUSERAPI BOOL WINAPI RegisterTouchWindow(HWND hwnd, ULONG flags);
-WINUSERAPI BOOL WINAPI UnregisterTouchWindow(HWND hwnd);
-WINUSERAPI BOOL WINAPI IsTouchWindow(HWND hwnd, PULONG flags);
-WINUSERAPI BOOL WINAPI GetTouchInputInfo(HTOUCHINPUT input, UINT count, PTOUCHINPUT inputs, int size);
-WINUSERAPI BOOL WINAPI CloseTouchInputHandle(HTOUCHINPUT input);
-
+typedef struct tagTOUCHINPUT { LONG x; LONG y; HANDLE hSource; DWORD dwID; DWORD dwFlags; DWORD dwMask; DWORD dwTime; ULONG_PTR dwExtraInfo; DWORD cxContact; DWORD cyContact; } TOUCHINPUT, *PTOUCHINPUT;
+typedef const TOUCHINPUT *PCTOUCHINPUT; WINUSERAPI BOOL WINAPI RegisterTouchWindow(HWND hwnd, ULONG flags); WINUSERAPI BOOL WINAPI UnregisterTouchWindow(HWND hwnd); WINUSERAPI BOOL WINAPI IsTouchWindow(HWND hwnd, PULONG flags);
+WINUSERAPI BOOL WINAPI GetTouchInputInfo(HTOUCHINPUT input, UINT count, PTOUCHINPUT inputs, int size); WINUSERAPI BOOL WINAPI CloseTouchInputHandle(HTOUCHINPUT input);
 /* ------------------------------------------------------------------ device and power notifications */
-
-typedef PVOID HDEVNOTIFY;
-typedef HDEVNOTIFY *PHDEVNOTIFY;
-typedef PVOID HPOWERNOTIFY;
-typedef HPOWERNOTIFY *PHPOWERNOTIFY;
-
+typedef PVOID HDEVNOTIFY; typedef HDEVNOTIFY *PHDEVNOTIFY; typedef PVOID HPOWERNOTIFY; typedef HPOWERNOTIFY *PHPOWERNOTIFY;
 #define DEVICE_NOTIFY_WINDOW_HANDLE 0x00000000
 #define DEVICE_NOTIFY_SERVICE_HANDLE 0x00000001
 #define DEVICE_NOTIFY_CALLBACK 0x00000002
 #define DEVICE_NOTIFY_ALL_INTERFACE_CLASSES 0x00000004
-
-WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationW(HANDLE recipient, LPVOID filter, DWORD flags);
-WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationA(HANDLE recipient, LPVOID filter, DWORD flags);
-WINUSERAPI BOOL WINAPI UnregisterDeviceNotification(HDEVNOTIFY handle);
-WINUSERAPI HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE recipient, const GUID *setting, DWORD flags);
+WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationW(HANDLE recipient, LPVOID filter, DWORD flags); WINUSERAPI HDEVNOTIFY WINAPI RegisterDeviceNotificationA(HANDLE recipient, LPVOID filter, DWORD flags);
+WINUSERAPI BOOL WINAPI UnregisterDeviceNotification(HDEVNOTIFY handle); WINUSERAPI HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE recipient, const GUID *setting, DWORD flags);
 WINUSERAPI BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY handle);
-
 /* ------------------------------------------------------------------ display devices, cursors, misc */
-
 #define DISPLAY_DEVICE_ATTACHED_TO_DESKTOP 0x00000001
 #define DISPLAY_DEVICE_MULTI_DRIVER 0x00000002
 #define DISPLAY_DEVICE_PRIMARY_DEVICE 0x00000004
@@ -3034,40 +1946,15 @@ WINUSERAPI BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY handle);
 #define DISPLAY_DEVICE_ACTIVE 0x00000001
 #define DISPLAY_DEVICE_ATTACHED 0x00000002
 #define EDD_GET_DEVICE_INTERFACE_NAME 0x00000001
-
-typedef struct _DISPLAY_DEVICEW {
-    DWORD cb;
-    WCHAR DeviceName[32];
-    WCHAR DeviceString[128];
-    DWORD StateFlags;
-    WCHAR DeviceID[128];
-    WCHAR DeviceKey[128];
-} DISPLAY_DEVICEW, *PDISPLAY_DEVICEW, *LPDISPLAY_DEVICEW;
-
-typedef struct _DISPLAY_DEVICEA {
-    DWORD cb;
-    CHAR DeviceName[32];
-    CHAR DeviceString[128];
-    DWORD StateFlags;
-    CHAR DeviceID[128];
-    CHAR DeviceKey[128];
-} DISPLAY_DEVICEA, *PDISPLAY_DEVICEA, *LPDISPLAY_DEVICEA;
-
+typedef struct _DISPLAY_DEVICEW { DWORD cb; WCHAR DeviceName[32]; WCHAR DeviceString[128]; DWORD StateFlags; WCHAR DeviceID[128]; WCHAR DeviceKey[128]; } DISPLAY_DEVICEW, *PDISPLAY_DEVICEW, *LPDISPLAY_DEVICEW;
+typedef struct _DISPLAY_DEVICEA { DWORD cb; CHAR DeviceName[32]; CHAR DeviceString[128]; DWORD StateFlags; CHAR DeviceID[128]; CHAR DeviceKey[128]; } DISPLAY_DEVICEA, *PDISPLAY_DEVICEA, *LPDISPLAY_DEVICEA;
 #define CURSOR_SHOWING 0x00000001
 #define CURSOR_SUPPRESSED 0x00000002
-
-typedef struct tagCURSORINFO {
-    DWORD cbSize;
-    DWORD flags;
-    HCURSOR hCursor;
-    POINT ptScreenPos;
-} CURSORINFO, *PCURSORINFO, *LPCURSORINFO;
-
+typedef struct tagCURSORINFO { DWORD cbSize; DWORD flags; HCURSOR hCursor; POINT ptScreenPos; } CURSORINFO, *PCURSORINFO, *LPCURSORINFO;
 #define CWP_ALL 0x0000
 #define CWP_SKIPINVISIBLE 0x0001
 #define CWP_SKIPDISABLED 0x0002
 #define CWP_SKIPTRANSPARENT 0x0004
-
 #define MSGFLT_RESET 0
 #define MSGFLT_ALLOW 1
 #define MSGFLT_DISALLOW 2
@@ -3075,46 +1962,21 @@ typedef struct tagCURSORINFO {
 #define MSGFLTINFO_ALREADYALLOWED_FORWND 1
 #define MSGFLTINFO_ALREADYDISALLOWED_FORWND 2
 #define MSGFLTINFO_ALLOWED_HIGHER 3
-
-typedef struct tagCHANGEFILTERSTRUCT {
-    DWORD cbSize;
-    DWORD ExtStatus;
-} CHANGEFILTERSTRUCT, *PCHANGEFILTERSTRUCT;
-
-WINUSERAPI BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD index, PDISPLAY_DEVICEW info, DWORD flags);
-WINUSERAPI BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD index, PDISPLAY_DEVICEA info, DWORD flags);
-WINUSERAPI BOOL WINAPI GetCursorInfo(PCURSORINFO info);
-WINUSERAPI HCURSOR WINAPI CreateCursor(HINSTANCE instance, int hot_x, int hot_y, int width, int height,
-                                       const void *and_plane, const void *xor_plane);
-WINUSERAPI BOOL WINAPI AttachThreadInput(DWORD attach, DWORD to, BOOL do_attach);
-WINUSERAPI BOOL WINAPI ChangeWindowMessageFilterEx(HWND hwnd, UINT msg, DWORD action, PCHANGEFILTERSTRUCT info);
-WINUSERAPI BOOL WINAPI ChangeWindowMessageFilter(UINT msg, DWORD flag);
-WINUSERAPI LPSTR WINAPI CharNextExA(WORD code_page, LPCSTR s, DWORD flags);
-WINUSERAPI LPSTR WINAPI CharPrevExA(WORD code_page, LPCSTR start, LPCSTR s, DWORD flags);
-WINUSERAPI HWND WINAPI ChildWindowFromPointEx(HWND parent, POINT pt, UINT flags);
-WINUSERAPI HWND WINAPI ChildWindowFromPoint(HWND parent, POINT pt);
-WINUSERAPI HWND WINAPI WindowFromPoint(POINT pt);
-WINUSERAPI UINT WINAPI RealGetWindowClassW(HWND hwnd, LPWSTR buffer, UINT count);
-WINUSERAPI UINT WINAPI RealGetWindowClassA(HWND hwnd, LPSTR buffer, UINT count);
-WINUSERAPI BOOL WINAPI SetPropW(HWND hwnd, LPCWSTR name, HANDLE data);
-WINUSERAPI HANDLE WINAPI GetPropW(HWND hwnd, LPCWSTR name);
-WINUSERAPI HANDLE WINAPI RemovePropW(HWND hwnd, LPCWSTR name);
-WINUSERAPI BOOL WINAPI SetPropA(HWND hwnd, LPCSTR name, HANDLE data);
-WINUSERAPI HANDLE WINAPI GetPropA(HWND hwnd, LPCSTR name);
-WINUSERAPI HANDLE WINAPI RemovePropA(HWND hwnd, LPCSTR name);
-WINUSERAPI HANDLE WINAPI CopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
-WINUSERAPI DWORD WINAPI GetWindowThreadProcessId(HWND hwnd, LPDWORD pid);
-
-WINUSERAPI DWORD WINAPI GetMessagePos(void);
-WINUSERAPI LONG WINAPI GetMessageTime(void);
-
+typedef struct tagCHANGEFILTERSTRUCT { DWORD cbSize; DWORD ExtStatus; } CHANGEFILTERSTRUCT, *PCHANGEFILTERSTRUCT; WINUSERAPI BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD index, PDISPLAY_DEVICEW info, DWORD flags);
+WINUSERAPI BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD index, PDISPLAY_DEVICEA info, DWORD flags); WINUSERAPI BOOL WINAPI GetCursorInfo(PCURSORINFO info);
+WINUSERAPI HCURSOR WINAPI CreateCursor(HINSTANCE instance, int hot_x, int hot_y, int width, int height, const void *and_plane, const void *xor_plane); WINUSERAPI BOOL WINAPI AttachThreadInput(DWORD attach, DWORD to, BOOL do_attach);
+WINUSERAPI BOOL WINAPI ChangeWindowMessageFilterEx(HWND hwnd, UINT msg, DWORD action, PCHANGEFILTERSTRUCT info); WINUSERAPI BOOL WINAPI ChangeWindowMessageFilter(UINT msg, DWORD flag);
+WINUSERAPI LPSTR WINAPI CharNextExA(WORD code_page, LPCSTR s, DWORD flags); WINUSERAPI LPSTR WINAPI CharPrevExA(WORD code_page, LPCSTR start, LPCSTR s, DWORD flags);
+WINUSERAPI HWND WINAPI ChildWindowFromPointEx(HWND parent, POINT pt, UINT flags); WINUSERAPI HWND WINAPI ChildWindowFromPoint(HWND parent, POINT pt); WINUSERAPI HWND WINAPI WindowFromPoint(POINT pt);
+WINUSERAPI UINT WINAPI RealGetWindowClassW(HWND hwnd, LPWSTR buffer, UINT count); WINUSERAPI UINT WINAPI RealGetWindowClassA(HWND hwnd, LPSTR buffer, UINT count); WINUSERAPI BOOL WINAPI SetPropW(HWND hwnd, LPCWSTR name, HANDLE data);
+WINUSERAPI HANDLE WINAPI GetPropW(HWND hwnd, LPCWSTR name); WINUSERAPI HANDLE WINAPI RemovePropW(HWND hwnd, LPCWSTR name); WINUSERAPI BOOL WINAPI SetPropA(HWND hwnd, LPCSTR name, HANDLE data);
+WINUSERAPI HANDLE WINAPI GetPropA(HWND hwnd, LPCSTR name); WINUSERAPI HANDLE WINAPI RemovePropA(HWND hwnd, LPCSTR name); WINUSERAPI HANDLE WINAPI CopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
+WINUSERAPI DWORD WINAPI GetWindowThreadProcessId(HWND hwnd, LPDWORD pid); WINUSERAPI DWORD WINAPI GetMessagePos(void); WINUSERAPI LONG WINAPI GetMessageTime(void);
 /* ------------------------------------------------------------------ scroll bars */
-
 #define SB_HORZ 0
 #define SB_VERT 1
 #define SB_CTL 2
 #define SB_BOTH 3
-
 #define SB_LINEUP 0
 #define SB_LINELEFT 0
 #define SB_LINEDOWN 1
@@ -3130,7 +1992,6 @@ WINUSERAPI LONG WINAPI GetMessageTime(void);
 #define SB_BOTTOM 7
 #define SB_RIGHT 7
 #define SB_ENDSCROLL 8
-
 #define SBS_HORZ 0x0000
 #define SBS_VERT 0x0001
 #define SBS_TOPALIGN 0x0002
@@ -3141,7 +2002,6 @@ WINUSERAPI LONG WINAPI GetMessageTime(void);
 #define SBS_SIZEBOXBOTTOMRIGHTALIGN 0x0004
 #define SBS_SIZEBOX 0x0008
 #define SBS_SIZEGRIP 0x0010
-
 #define SBM_SETPOS 0x00E0
 #define SBM_GETPOS 0x00E1
 #define SBM_SETRANGE 0x00E2
@@ -3151,14 +2011,12 @@ WINUSERAPI LONG WINAPI GetMessageTime(void);
 #define SBM_SETSCROLLINFO 0x00E9
 #define SBM_GETSCROLLINFO 0x00EA
 #define SBM_GETSCROLLBARINFO 0x00EB
-
 #define SIF_RANGE 0x0001
 #define SIF_PAGE 0x0002
 #define SIF_POS 0x0004
 #define SIF_DISABLENOSCROLL 0x0008
 #define SIF_TRACKPOS 0x0010
 #define SIF_ALL (SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS)
-
 #define ESB_ENABLE_BOTH 0x0000
 #define ESB_DISABLE_BOTH 0x0003
 #define ESB_DISABLE_LEFT 0x0001
@@ -3167,69 +2025,31 @@ WINUSERAPI LONG WINAPI GetMessageTime(void);
 #define ESB_DISABLE_DOWN 0x0002
 #define ESB_DISABLE_LTUP ESB_DISABLE_LEFT
 #define ESB_DISABLE_RTDN ESB_DISABLE_RIGHT
-
 #define SW_SCROLLCHILDREN 0x0001
 #define SW_INVALIDATE 0x0002
 #define SW_ERASE 0x0004
 #define SW_SMOOTHSCROLL 0x0010
-
-typedef struct tagSCROLLINFO {
-    UINT cbSize;
-    UINT fMask;
-    int nMin;
-    int nMax;
-    UINT nPage;
-    int nPos;
-    int nTrackPos;
-} SCROLLINFO, *LPSCROLLINFO;
-typedef const SCROLLINFO *LPCSCROLLINFO;
-
-WINUSERAPI int WINAPI SetScrollInfo(HWND hwnd, int bar, LPCSCROLLINFO info, BOOL redraw);
-WINUSERAPI BOOL WINAPI GetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info);
-WINUSERAPI int WINAPI SetScrollPos(HWND hwnd, int bar, int pos, BOOL redraw);
-WINUSERAPI int WINAPI GetScrollPos(HWND hwnd, int bar);
-WINUSERAPI BOOL WINAPI SetScrollRange(HWND hwnd, int bar, int min, int max, BOOL redraw);
-WINUSERAPI BOOL WINAPI GetScrollRange(HWND hwnd, int bar, LPINT min, LPINT max);
-WINUSERAPI BOOL WINAPI ShowScrollBar(HWND hwnd, int bar, BOOL show);
-WINUSERAPI BOOL WINAPI EnableScrollBar(HWND hwnd, UINT bar, UINT arrows);
-WINUSERAPI BOOL WINAPI ScrollWindow(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip);
-WINUSERAPI int WINAPI ScrollWindowEx(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip, HRGN update,
-                                     LPRECT update_rect, UINT flags);
-
+typedef struct tagSCROLLINFO { UINT cbSize; UINT fMask; int nMin; int nMax; UINT nPage; int nPos; int nTrackPos; } SCROLLINFO, *LPSCROLLINFO; typedef const SCROLLINFO *LPCSCROLLINFO;
+WINUSERAPI int WINAPI SetScrollInfo(HWND hwnd, int bar, LPCSCROLLINFO info, BOOL redraw); WINUSERAPI BOOL WINAPI GetScrollInfo(HWND hwnd, int bar, LPSCROLLINFO info);
+WINUSERAPI int WINAPI SetScrollPos(HWND hwnd, int bar, int pos, BOOL redraw); WINUSERAPI int WINAPI GetScrollPos(HWND hwnd, int bar); WINUSERAPI BOOL WINAPI SetScrollRange(HWND hwnd, int bar, int min, int max, BOOL redraw);
+WINUSERAPI BOOL WINAPI GetScrollRange(HWND hwnd, int bar, LPINT min, LPINT max); WINUSERAPI BOOL WINAPI ShowScrollBar(HWND hwnd, int bar, BOOL show); WINUSERAPI BOOL WINAPI EnableScrollBar(HWND hwnd, UINT bar, UINT arrows);
+WINUSERAPI BOOL WINAPI ScrollWindow(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip); WINUSERAPI int WINAPI ScrollWindowEx(HWND hwnd, int dx, int dy, const RECT *rect, const RECT *clip, HRGN update,
+LPRECT update_rect, UINT flags);
 /* ------------------------------------------------------------------ deferred window positions */
-
-typedef HANDLE HDWP;
-
-WINUSERAPI HDWP WINAPI BeginDeferWindowPos(int count);
-WINUSERAPI HDWP WINAPI DeferWindowPos(HDWP dwp, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
+typedef HANDLE HDWP; WINUSERAPI HDWP WINAPI BeginDeferWindowPos(int count); WINUSERAPI HDWP WINAPI DeferWindowPos(HDWP dwp, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
 WINUSERAPI BOOL WINAPI EndDeferWindowPos(HDWP dwp);
-
 /* ------------------------------------------------------------------ accelerators */
-
 #define FVIRTKEY 0x01
 #define FNOINVERT 0x02
 #define FSHIFT 0x04
 #define FCONTROL 0x08
 #define FALT 0x10
-
-typedef struct tagACCEL {
-    BYTE fVirt;
-    WORD key;
-    WORD cmd;
-} ACCEL, *LPACCEL;
-
-WINUSERAPI HACCEL WINAPI LoadAcceleratorsW(HINSTANCE instance, LPCWSTR name);
-WINUSERAPI HACCEL WINAPI CreateAcceleratorTableW(LPACCEL entries, int count);
-WINUSERAPI int WINAPI CopyAcceleratorTableW(HACCEL accel, LPACCEL entries, int count);
-WINUSERAPI BOOL WINAPI DestroyAcceleratorTable(HACCEL accel);
-WINUSERAPI int WINAPI TranslateAcceleratorW(HWND hwnd, HACCEL accel, LPMSG msg);
-
+typedef struct tagACCEL { BYTE fVirt; WORD key; WORD cmd; } ACCEL, *LPACCEL; WINUSERAPI HACCEL WINAPI LoadAcceleratorsW(HINSTANCE instance, LPCWSTR name); WINUSERAPI HACCEL WINAPI CreateAcceleratorTableW(LPACCEL entries, int count);
+WINUSERAPI int WINAPI CopyAcceleratorTableW(HACCEL accel, LPACCEL entries, int count); WINUSERAPI BOOL WINAPI DestroyAcceleratorTable(HACCEL accel); WINUSERAPI int WINAPI TranslateAcceleratorW(HWND hwnd, HACCEL accel, LPMSG msg);
 /* ------------------------------------------------------------------ menu and combo box information */
-
 #ifndef MF_END
 #define MF_END 0x00000080L
 #endif
-
 #ifndef OBJID_WINDOW
 #define OBJID_WINDOW ((LONG)0x00000000)
 #define OBJID_SYSMENU ((LONG)0xFFFFFFFF)
@@ -3243,7 +2063,6 @@ WINUSERAPI int WINAPI TranslateAcceleratorW(HWND hwnd, HACCEL accel, LPMSG msg);
 #ifndef STATE_SYSTEM_UNAVAILABLE
 #define STATE_SYSTEM_UNAVAILABLE 0x00000001
 #endif
-
 #ifndef STATE_SYSTEM_PRESSED
 #define STATE_SYSTEM_PRESSED 0x00000008
 #define STATE_SYSTEM_INVISIBLE 0x00008000
@@ -3257,41 +2076,16 @@ WINUSERAPI int WINAPI TranslateAcceleratorW(HWND hwnd, HACCEL accel, LPMSG msg);
 #ifndef WM_GETTITLEBARINFOEX
 #define WM_GETTITLEBARINFOEX 0x033F
 #endif
-
-typedef struct tagMENUBARINFO {
-    DWORD cbSize;
-    RECT rcBar;
-    HMENU hMenu;
-    HWND hwndMenu;
-    BOOL fBarFocused : 1;
-    BOOL fFocused : 1;
-    BOOL fUnused : 30;
-} MENUBARINFO, *PMENUBARINFO, *LPMENUBARINFO;
-
-typedef struct tagCOMBOBOXINFO {
-    DWORD cbSize;
-    RECT rcItem;
-    RECT rcButton;
-    DWORD stateButton;
-    HWND hwndCombo;
-    HWND hwndItem;
-    HWND hwndList;
-} COMBOBOXINFO, *PCOMBOBOXINFO, *LPCOMBOBOXINFO;
-
-WINUSERAPI HMENU WINAPI LoadMenuW(HINSTANCE instance, LPCWSTR name);
-WINUSERAPI LONG WINAPI GetMenuCheckMarkDimensions(void);
-WINUSERAPI BOOL WINAPI SetMenuItemBitmaps(HMENU menu, UINT item, UINT flags, HBITMAP unchecked, HBITMAP checked);
-WINUSERAPI BOOL WINAPI GetMenuBarInfo(HWND hwnd, LONG object, LONG item, PMENUBARINFO info);
-WINUSERAPI BOOL WINAPI GetComboBoxInfo(HWND hwnd, PCOMBOBOXINFO info);
-
+typedef struct tagMENUBARINFO { DWORD cbSize; RECT rcBar; HMENU hMenu; HWND hwndMenu; BOOL fBarFocused : 1; BOOL fFocused : 1; BOOL fUnused : 30; } MENUBARINFO, *PMENUBARINFO, *LPMENUBARINFO; typedef struct tagCOMBOBOXINFO { DWORD cbSize;
+RECT rcItem; RECT rcButton; DWORD stateButton; HWND hwndCombo; HWND hwndItem; HWND hwndList; } COMBOBOXINFO, *PCOMBOBOXINFO, *LPCOMBOBOXINFO; WINUSERAPI HMENU WINAPI LoadMenuW(HINSTANCE instance, LPCWSTR name);
+WINUSERAPI LONG WINAPI GetMenuCheckMarkDimensions(void); WINUSERAPI BOOL WINAPI SetMenuItemBitmaps(HMENU menu, UINT item, UINT flags, HBITMAP unchecked, HBITMAP checked);
+WINUSERAPI BOOL WINAPI GetMenuBarInfo(HWND hwnd, LONG object, LONG item, PMENUBARINFO info); WINUSERAPI BOOL WINAPI GetComboBoxInfo(HWND hwnd, PCOMBOBOXINFO info);
 /* ------------------------------------------------------------------ frame controls and state drawing */
-
 #define DFC_CAPTION 1
 #define DFC_MENU 2
 #define DFC_SCROLL 3
 #define DFC_BUTTON 4
 #define DFC_POPUPMENU 5
-
 #define DFCS_CAPTIONCLOSE 0x0000
 #define DFCS_CAPTIONMIN 0x0001
 #define DFCS_CAPTIONMAX 0x0002
@@ -3322,7 +2116,6 @@ WINUSERAPI BOOL WINAPI GetComboBoxInfo(HWND hwnd, PCOMBOBOXINFO info);
 #define DFCS_ADJUSTRECT 0x2000
 #define DFCS_FLAT 0x4000
 #define DFCS_MONO 0x8000
-
 #define DST_COMPLEX 0x0000
 #define DST_TEXT 0x0001
 #define DST_PREFIXTEXT 0x0002
@@ -3335,57 +2128,27 @@ WINUSERAPI BOOL WINAPI GetComboBoxInfo(HWND hwnd, PCOMBOBOXINFO info);
 #define DSS_HIDEPREFIX 0x0200
 #define DSS_PREFIXONLY 0x0400
 #define DSS_RIGHT 0x8000
-
-typedef BOOL(CALLBACK *DRAWSTATEPROC)(HDC dc, LPARAM ldata, WPARAM wdata, int cx, int cy);
-typedef BOOL(CALLBACK *GRAYSTRINGPROC)(HDC dc, LPARAM data, int count);
-
-WINUSERAPI BOOL WINAPI DrawFrameControl(HDC dc, LPRECT rect, UINT type, UINT state);
-WINUSERAPI BOOL WINAPI DrawStateW(HDC dc, HBRUSH brush, DRAWSTATEPROC proc, LPARAM ldata, WPARAM wdata, int x, int y,
-                                  int cx, int cy, UINT flags);
-WINUSERAPI BOOL WINAPI GrayStringW(HDC dc, HBRUSH brush, GRAYSTRINGPROC proc, LPARAM data, int count, int x, int y,
-                                   int cx, int cy);
-
+typedef BOOL(CALLBACK *DRAWSTATEPROC)(HDC dc, LPARAM ldata, WPARAM wdata, int cx, int cy); typedef BOOL(CALLBACK *GRAYSTRINGPROC)(HDC dc, LPARAM data, int count);
+WINUSERAPI BOOL WINAPI DrawFrameControl(HDC dc, LPRECT rect, UINT type, UINT state); WINUSERAPI BOOL WINAPI DrawStateW(HDC dc, HBRUSH brush, DRAWSTATEPROC proc, LPARAM ldata, WPARAM wdata, int x, int y, int cx, int cy, UINT flags);
+WINUSERAPI BOOL WINAPI GrayStringW(HDC dc, HBRUSH brush, GRAYSTRINGPROC proc, LPARAM data, int count, int x, int y, int cx, int cy);
 /* ------------------------------------------------------------------ more window, mdi and help services */
-
 #define CB_GETCOMBOBOXINFO 0x0164
 #ifndef CBS_SIMPLE
 #define CBS_SIMPLE 0x0001L
 #define CBS_DROPDOWN 0x0002L
 #define CBS_DROPDOWNLIST 0x0003L
 #endif
-
-WINUSERAPI HWND WINAPI FindWindowExW(HWND parent, HWND after, LPCWSTR class_name, LPCWSTR title);
-WINUSERAPI HWND WINAPI GetLastActivePopup(HWND hwnd);
-WINUSERAPI BOOL WINAPI ShowOwnedPopups(HWND owner, BOOL show);
-WINUSERAPI HWND WINAPI RealChildWindowFromPoint(HWND parent, POINT pt);
-WINUSERAPI DWORD WINAPI SetClassLongW(HWND hwnd, int index, LONG value);
-WINUSERAPI DWORD WINAPI SetClassLongA(HWND hwnd, int index, LONG value);
-WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrW(HWND hwnd, int index, LONG_PTR value);
-WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrA(HWND hwnd, int index, LONG_PTR value);
-WINUSERAPI WORD WINAPI SetClassWord(HWND hwnd, int index, WORD value);
-WINUSERAPI BOOL WINAPI GetClassInfoExA(HINSTANCE instance, LPCSTR name, LPWNDCLASSEXA wc);
-WINUSERAPI BOOL WINAPI GetClassInfoA(HINSTANCE instance, LPCSTR name, LPWNDCLASSA wc);
-WINUSERAPI DWORD WINAPI WaitForInputIdle(HANDLE process, DWORD milliseconds);
-WINUSERAPI BOOL WINAPI IsGUIThread(BOOL convert);
-WINUSERAPI LPARAM WINAPI SetMessageExtraInfo(LPARAM value);
-WINUSERAPI BOOL WINAPI GetProcessDefaultLayout(DWORD *layout);
-WINUSERAPI BOOL WINAPI SetProcessDefaultLayout(DWORD layout);
-WINUSERAPI BOOL WINAPI IsImmersiveProcess(HANDLE process);
-WINUSERAPI BOOL WINAPI IsThreadDesktopComposited(void);
-WINUSERAPI DWORD WINAPI GetAppCompatFlags(HTASK task);
-WINUSERAPI DWORD WINAPI GetAppCompatFlags2(HTASK task);
-WINUSERAPI UINT WINAPI UserRealizePalette(HDC dc);
-WINUSERAPI DWORD WINAPI GetClassLongW(HWND hwnd, int index);
-WINUSERAPI void WINAPI NotifyWinEvent(DWORD event, HWND hwnd, LONG object, LONG child);
-WINUSERAPI LRESULT WINAPI DefFrameProcW(HWND hwnd, HWND client, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI DefMDIChildProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI BOOL WINAPI TranslateMDISysAccel(HWND client, LPMSG msg);
-WINUSERAPI BOOL WINAPI UnpackDDElParam(UINT msg, LPARAM lparam, UINT_PTR *lo, UINT_PTR *hi);
-WINUSERAPI LPARAM WINAPI ReuseDDElParam(LPARAM lparam, UINT msg_in, UINT msg_out, UINT_PTR lo, UINT_PTR hi);
-WINUSERAPI BOOL WINAPI WinHelpW(HWND hwnd, LPCWSTR file, UINT command, ULONG_PTR data);
-WINUSERAPI int WINAPI GetKeyNameTextW(LONG lparam, LPWSTR buffer, int size);
-WINUSERAPI HBITMAP WINAPI LoadBitmapW(HINSTANCE instance, LPCWSTR name);
-
+WINUSERAPI HWND WINAPI FindWindowExW(HWND parent, HWND after, LPCWSTR class_name, LPCWSTR title); WINUSERAPI HWND WINAPI GetLastActivePopup(HWND hwnd); WINUSERAPI BOOL WINAPI ShowOwnedPopups(HWND owner, BOOL show);
+WINUSERAPI HWND WINAPI RealChildWindowFromPoint(HWND parent, POINT pt); WINUSERAPI DWORD WINAPI SetClassLongW(HWND hwnd, int index, LONG value); WINUSERAPI DWORD WINAPI SetClassLongA(HWND hwnd, int index, LONG value);
+WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrW(HWND hwnd, int index, LONG_PTR value); WINUSERAPI ULONG_PTR WINAPI SetClassLongPtrA(HWND hwnd, int index, LONG_PTR value); WINUSERAPI WORD WINAPI SetClassWord(HWND hwnd, int index, WORD value);
+WINUSERAPI BOOL WINAPI GetClassInfoExA(HINSTANCE instance, LPCSTR name, LPWNDCLASSEXA wc); WINUSERAPI BOOL WINAPI GetClassInfoA(HINSTANCE instance, LPCSTR name, LPWNDCLASSA wc);
+WINUSERAPI DWORD WINAPI WaitForInputIdle(HANDLE process, DWORD milliseconds); WINUSERAPI BOOL WINAPI IsGUIThread(BOOL convert); WINUSERAPI LPARAM WINAPI SetMessageExtraInfo(LPARAM value);
+WINUSERAPI BOOL WINAPI GetProcessDefaultLayout(DWORD *layout); WINUSERAPI BOOL WINAPI SetProcessDefaultLayout(DWORD layout); WINUSERAPI BOOL WINAPI IsImmersiveProcess(HANDLE process); WINUSERAPI BOOL WINAPI IsThreadDesktopComposited(void);
+WINUSERAPI DWORD WINAPI GetAppCompatFlags(HTASK task); WINUSERAPI DWORD WINAPI GetAppCompatFlags2(HTASK task); WINUSERAPI UINT WINAPI UserRealizePalette(HDC dc); WINUSERAPI DWORD WINAPI GetClassLongW(HWND hwnd, int index);
+WINUSERAPI void WINAPI NotifyWinEvent(DWORD event, HWND hwnd, LONG object, LONG child); WINUSERAPI LRESULT WINAPI DefFrameProcW(HWND hwnd, HWND client, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI LRESULT WINAPI DefMDIChildProcW(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI BOOL WINAPI TranslateMDISysAccel(HWND client, LPMSG msg);
+WINUSERAPI BOOL WINAPI UnpackDDElParam(UINT msg, LPARAM lparam, UINT_PTR *lo, UINT_PTR *hi); WINUSERAPI LPARAM WINAPI ReuseDDElParam(LPARAM lparam, UINT msg_in, UINT msg_out, UINT_PTR lo, UINT_PTR hi);
+WINUSERAPI BOOL WINAPI WinHelpW(HWND hwnd, LPCWSTR file, UINT command, ULONG_PTR data); WINUSERAPI int WINAPI GetKeyNameTextW(LONG lparam, LPWSTR buffer, int size); WINUSERAPI HBITMAP WINAPI LoadBitmapW(HINSTANCE instance, LPCWSTR name);
 #define HELP_CONTEXT 0x0001
 #define HELP_QUIT 0x0002
 #define HELP_INDEX 0x0003
@@ -3394,99 +2157,42 @@ WINUSERAPI HBITMAP WINAPI LoadBitmapW(HINSTANCE instance, LPCWSTR name);
 #define HELP_SETINDEX 0x0005
 #define HELP_FINDER 0x000B
 #define HELP_WM_HELP 0x000C
-
-WINUSERAPI BOOL WINAPI WinHelpA(HWND hwnd, LPCSTR file, UINT command, ULONG_PTR data);
-WINUSERAPI LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR text, int count, int tabs, const INT *positions,
-                                      int origin);
-WINUSERAPI DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR text, int count, int tabs, const INT *positions);
-WINUSERAPI BOOL WINAPI GrayStringA(HDC dc, HBRUSH brush, GRAYSTRINGPROC proc, LPARAM data, int count, int x, int y,
-                                   int cx, int cy);
-WINUSERAPI BOOL WINAPI DrawStateA(HDC dc, HBRUSH brush, DRAWSTATEPROC proc, LPARAM ldata, WPARAM wdata, int x, int y,
-                                  int cx, int cy, UINT flags);
-WINUSERAPI HACCEL WINAPI LoadAcceleratorsA(HINSTANCE instance, LPCSTR name);
-WINUSERAPI HACCEL WINAPI CreateAcceleratorTableA(LPACCEL entries, int count);
-WINUSERAPI int WINAPI CopyAcceleratorTableA(HACCEL accel, LPACCEL entries, int count);
-WINUSERAPI int WINAPI TranslateAcceleratorA(HWND hwnd, HACCEL accel, LPMSG msg);
-WINUSERAPI HBITMAP WINAPI LoadBitmapA(HINSTANCE instance, LPCSTR name);
-WINUSERAPI int WINAPI GetKeyNameTextA(LONG lparam, LPSTR buffer, int size);
-WINUSERAPI SHORT WINAPI VkKeyScanA(CHAR ch);
-WINUSERAPI SHORT WINAPI VkKeyScanExA(CHAR ch, HKL layout);
-WINUSERAPI LRESULT WINAPI DefFrameProcA(HWND hwnd, HWND client, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI LRESULT WINAPI DefMDIChildProcA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
-WINUSERAPI DWORD WINAPI GetWindowContextHelpId(HWND hwnd);
-WINUSERAPI void WINAPI DisableProcessWindowsGhosting(void);
-WINUSERAPI BOOL WINAPI GetScrollBarInfo(HWND hwnd, LONG object, PSCROLLBARINFO info);
-WINUSERAPI WORD WINAPI SetWindowWord(HWND hwnd, int index, WORD value);
-
-WINUSERAPI HICON WINAPI CreateIcon(HINSTANCE instance, int width, int height, BYTE planes, BYTE bits,
-                                   const BYTE *and_plane, const BYTE *xor_plane);
-WINUSERAPI int WINAPI LookupIconIdFromDirectory(PBYTE bits, BOOL icon);
-WINUSERAPI int WINAPI LookupIconIdFromDirectoryEx(PBYTE bits, BOOL icon, int cx, int cy, UINT flags);
-WINUSERAPI HCURSOR WINAPI LoadCursorFromFileW(LPCWSTR file);
-WINUSERAPI HCURSOR WINAPI LoadCursorFromFileA(LPCSTR file);
-
-WINUSERAPI BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN update,
-                                LPRECT update_rect);
-WINUSERAPI int WINAPI ExcludeUpdateRgn(HDC dc, HWND hwnd);
-WINUSERAPI BOOL WINAPI DrawCaption(HWND hwnd, HDC dc, const RECT *rect, UINT flags);
-WINUSERAPI BOOL WINAPI PaintDesktop(HDC dc);
-WINUSERAPI UINT WINAPI ArrangeIconicWindows(HWND parent);
-WINUSERAPI WORD WINAPI CascadeWindows(HWND parent, UINT how, const RECT *rect, UINT count, const HWND *kids);
-WINUSERAPI WORD WINAPI TileWindows(HWND parent, UINT how, const RECT *rect, UINT count, const HWND *kids);
-
+WINUSERAPI BOOL WINAPI WinHelpA(HWND hwnd, LPCSTR file, UINT command, ULONG_PTR data); WINUSERAPI LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR text, int count, int tabs, const INT *positions, int origin);
+WINUSERAPI DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR text, int count, int tabs, const INT *positions); WINUSERAPI BOOL WINAPI GrayStringA(HDC dc, HBRUSH brush, GRAYSTRINGPROC proc, LPARAM data, int count, int x, int y,
+int cx, int cy); WINUSERAPI BOOL WINAPI DrawStateA(HDC dc, HBRUSH brush, DRAWSTATEPROC proc, LPARAM ldata, WPARAM wdata, int x, int y, int cx, int cy, UINT flags); WINUSERAPI HACCEL WINAPI LoadAcceleratorsA(HINSTANCE instance, LPCSTR name);
+WINUSERAPI HACCEL WINAPI CreateAcceleratorTableA(LPACCEL entries, int count); WINUSERAPI int WINAPI CopyAcceleratorTableA(HACCEL accel, LPACCEL entries, int count);
+WINUSERAPI int WINAPI TranslateAcceleratorA(HWND hwnd, HACCEL accel, LPMSG msg); WINUSERAPI HBITMAP WINAPI LoadBitmapA(HINSTANCE instance, LPCSTR name); WINUSERAPI int WINAPI GetKeyNameTextA(LONG lparam, LPSTR buffer, int size);
+WINUSERAPI SHORT WINAPI VkKeyScanA(CHAR ch); WINUSERAPI SHORT WINAPI VkKeyScanExA(CHAR ch, HKL layout); WINUSERAPI LRESULT WINAPI DefFrameProcA(HWND hwnd, HWND client, UINT msg, WPARAM wparam, LPARAM lparam);
+WINUSERAPI LRESULT WINAPI DefMDIChildProcA(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam); WINUSERAPI DWORD WINAPI GetWindowContextHelpId(HWND hwnd); WINUSERAPI void WINAPI DisableProcessWindowsGhosting(void);
+WINUSERAPI BOOL WINAPI GetScrollBarInfo(HWND hwnd, LONG object, PSCROLLBARINFO info); WINUSERAPI WORD WINAPI SetWindowWord(HWND hwnd, int index, WORD value);
+WINUSERAPI HICON WINAPI CreateIcon(HINSTANCE instance, int width, int height, BYTE planes, BYTE bits, const BYTE *and_plane, const BYTE *xor_plane); WINUSERAPI int WINAPI LookupIconIdFromDirectory(PBYTE bits, BOOL icon);
+WINUSERAPI int WINAPI LookupIconIdFromDirectoryEx(PBYTE bits, BOOL icon, int cx, int cy, UINT flags); WINUSERAPI HCURSOR WINAPI LoadCursorFromFileW(LPCWSTR file); WINUSERAPI HCURSOR WINAPI LoadCursorFromFileA(LPCSTR file);
+WINUSERAPI BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN update, LPRECT update_rect); WINUSERAPI int WINAPI ExcludeUpdateRgn(HDC dc, HWND hwnd);
+WINUSERAPI BOOL WINAPI DrawCaption(HWND hwnd, HDC dc, const RECT *rect, UINT flags); WINUSERAPI BOOL WINAPI PaintDesktop(HDC dc); WINUSERAPI UINT WINAPI ArrangeIconicWindows(HWND parent);
+WINUSERAPI WORD WINAPI CascadeWindows(HWND parent, UINT how, const RECT *rect, UINT count, const HWND *kids); WINUSERAPI WORD WINAPI TileWindows(HWND parent, UINT how, const RECT *rect, UINT count, const HWND *kids);
 DECLARE_HANDLE(HGESTUREINFO);
 #ifndef _POINTS_DEFINED
 #define _POINTS_DEFINED
-typedef struct tagPOINTS {
-    SHORT x;
-    SHORT y;
-} POINTS, *PPOINTS;
+typedef struct tagPOINTS { SHORT x; SHORT y; } POINTS, *PPOINTS;
 #endif
-typedef struct tagGESTUREINFO {
-    UINT cbSize;
-    DWORD dwFlags;
-    DWORD dwID;
-    HWND hwndTarget;
-    POINTS ptsLocation;
-    DWORD dwInstanceID;
-    DWORD dwSequenceID;
-    ULONGLONG ullArguments;
-    UINT cbExtraArgs;
-} GESTUREINFO, *PGESTUREINFO;
-typedef struct tagGESTURECONFIG {
-    DWORD dwID;
-    DWORD dwWant;
-    DWORD dwBlock;
-} GESTURECONFIG, *PGESTURECONFIG;
-
-WINUSERAPI BOOL WINAPI GetPointerDeviceRects(HANDLE device, RECT *device_rect, RECT *display_rect);
-WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfo(UINT id, UINT *count, void *info);
-WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfoHistory(UINT id, UINT *entries, UINT *count, void *info);
-WINUSERAPI BOOL WINAPI GetPointerPenInfoHistory(UINT id, UINT *entries, void *info);
-WINUSERAPI BOOL WINAPI GetGestureInfo(HGESTUREINFO gesture, PGESTUREINFO info);
-WINUSERAPI BOOL WINAPI CloseGestureInfoHandle(HGESTUREINFO gesture);
-WINUSERAPI BOOL WINAPI SetGestureConfig(HWND hwnd, DWORD reserved, UINT count, PGESTURECONFIG config, UINT size);
-WINUSERAPI BOOL WINAPI SetDisplayAutoRotationPreferences(DWORD orientation);
-WINUSERAPI BOOL WINAPI GetDisplayAutoRotationPreferences(DWORD *orientation);
-WINUSERAPI BOOL WINAPI PhysicalToLogicalPoint(HWND hwnd, LPPOINT point);
-WINUSERAPI BOOL WINAPI LogicalToPhysicalPoint(HWND hwnd, LPPOINT point);
+typedef struct tagGESTUREINFO { UINT cbSize; DWORD dwFlags; DWORD dwID; HWND hwndTarget; POINTS ptsLocation; DWORD dwInstanceID; DWORD dwSequenceID; ULONGLONG ullArguments; UINT cbExtraArgs; } GESTUREINFO, *PGESTUREINFO;
+typedef struct tagGESTURECONFIG { DWORD dwID; DWORD dwWant; DWORD dwBlock; } GESTURECONFIG, *PGESTURECONFIG; WINUSERAPI BOOL WINAPI GetPointerDeviceRects(HANDLE device, RECT *device_rect, RECT *display_rect);
+WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfo(UINT id, UINT *count, void *info); WINUSERAPI BOOL WINAPI GetPointerFrameTouchInfoHistory(UINT id, UINT *entries, UINT *count, void *info);
+WINUSERAPI BOOL WINAPI GetPointerPenInfoHistory(UINT id, UINT *entries, void *info); WINUSERAPI BOOL WINAPI GetGestureInfo(HGESTUREINFO gesture, PGESTUREINFO info); WINUSERAPI BOOL WINAPI CloseGestureInfoHandle(HGESTUREINFO gesture);
+WINUSERAPI BOOL WINAPI SetGestureConfig(HWND hwnd, DWORD reserved, UINT count, PGESTURECONFIG config, UINT size); WINUSERAPI BOOL WINAPI SetDisplayAutoRotationPreferences(DWORD orientation);
+WINUSERAPI BOOL WINAPI GetDisplayAutoRotationPreferences(DWORD *orientation); WINUSERAPI BOOL WINAPI PhysicalToLogicalPoint(HWND hwnd, LPPOINT point); WINUSERAPI BOOL WINAPI LogicalToPhysicalPoint(HWND hwnd, LPPOINT point);
 WINUSERAPI BOOL WINAPI WINNLSEnableIME(HWND hwnd, BOOL enable);
-
 /* ------------------------------------------------------------------ raw input */
-
 #define WM_INPUT_DEVICE_CHANGE 0x00FE
 #define GIDC_ARRIVAL 1
 #define GIDC_REMOVAL 2
 #define RIM_INPUT 0
 #define RIM_INPUTSINK 1
 #define GET_RAWINPUT_CODE_WPARAM(wparam) ((wparam) & 0xFF)
-
 DECLARE_HANDLE(HRAWINPUT);
-
 #define RIM_TYPEMOUSE 0
 #define RIM_TYPEKEYBOARD 1
 #define RIM_TYPEHID 2
-
 #define RIDEV_REMOVE 0x00000001
 #define RIDEV_EXCLUDE 0x00000010
 #define RIDEV_PAGEONLY 0x00000020
@@ -3498,19 +2204,16 @@ DECLARE_HANDLE(HRAWINPUT);
 #define RIDEV_EXINPUTSINK 0x00001000
 #define RIDEV_DEVNOTIFY 0x00002000
 #define RIDEV_EXMODEMASK 0x000000F0
-
 #define RID_INPUT 0x10000003
 #define RID_HEADER 0x10000005
 #define RIDI_PREPARSEDDATA 0x20000005
 #define RIDI_DEVICENAME 0x20000007
 #define RIDI_DEVICEINFO 0x2000000B
-
 #define MOUSE_MOVE_RELATIVE 0x00
 #define MOUSE_MOVE_ABSOLUTE 0x01
 #define MOUSE_VIRTUAL_DESKTOP 0x02
 #define MOUSE_ATTRIBUTES_CHANGED 0x04
 #define MOUSE_MOVE_NOCOALESCE 0x08
-
 #define RI_MOUSE_LEFT_BUTTON_DOWN 0x0001
 #define RI_MOUSE_LEFT_BUTTON_UP 0x0002
 #define RI_MOUSE_RIGHT_BUTTON_DOWN 0x0004
@@ -3523,122 +2226,30 @@ DECLARE_HANDLE(HRAWINPUT);
 #define RI_MOUSE_BUTTON_5_UP 0x0200
 #define RI_MOUSE_WHEEL 0x0400
 #define RI_MOUSE_HWHEEL 0x0800
-
 #define RI_KEY_MAKE 0
 #define RI_KEY_BREAK 1
 #define RI_KEY_E0 2
 #define RI_KEY_E1 4
-
-typedef struct tagRAWINPUTDEVICE {
-    USHORT usUsagePage;
-    USHORT usUsage;
-    DWORD dwFlags;
-    HWND hwndTarget;
-} RAWINPUTDEVICE, *PRAWINPUTDEVICE, *LPRAWINPUTDEVICE;
-typedef const RAWINPUTDEVICE *PCRAWINPUTDEVICE;
-
-typedef struct tagRAWINPUTDEVICELIST {
-    HANDLE hDevice;
-    DWORD dwType;
-} RAWINPUTDEVICELIST, *PRAWINPUTDEVICELIST;
-
-typedef struct tagRAWINPUTHEADER {
-    DWORD dwType;
-    DWORD dwSize;
-    HANDLE hDevice;
-    WPARAM wParam;
-} RAWINPUTHEADER, *PRAWINPUTHEADER, *LPRAWINPUTHEADER;
-
-typedef struct tagRAWMOUSE {
-    USHORT usFlags;
-    union {
-        ULONG ulButtons;
-        struct {
-            USHORT usButtonFlags;
-            USHORT usButtonData;
-        };
-    };
-    ULONG ulRawButtons;
-    LONG lLastX;
-    LONG lLastY;
-    ULONG ulExtraInformation;
-} RAWMOUSE, *PRAWMOUSE, *LPRAWMOUSE;
-
-typedef struct tagRAWKEYBOARD {
-    USHORT MakeCode;
-    USHORT Flags;
-    USHORT Reserved;
-    USHORT VKey;
-    UINT Message;
-    ULONG ExtraInformation;
-} RAWKEYBOARD, *PRAWKEYBOARD, *LPRAWKEYBOARD;
-
-typedef struct tagRAWHID {
-    DWORD dwSizeHid;
-    DWORD dwCount;
-    BYTE bRawData[1];
-} RAWHID, *PRAWHID, *LPRAWHID;
-
-typedef struct tagRAWINPUT {
-    RAWINPUTHEADER header;
-    union {
-        RAWMOUSE mouse;
-        RAWKEYBOARD keyboard;
-        RAWHID hid;
-    } data;
+typedef struct tagRAWINPUTDEVICE { USHORT usUsagePage; USHORT usUsage; DWORD dwFlags; HWND hwndTarget; } RAWINPUTDEVICE, *PRAWINPUTDEVICE, *LPRAWINPUTDEVICE; typedef const RAWINPUTDEVICE *PCRAWINPUTDEVICE;
+typedef struct tagRAWINPUTDEVICELIST { HANDLE hDevice; DWORD dwType; } RAWINPUTDEVICELIST, *PRAWINPUTDEVICELIST; typedef struct tagRAWINPUTHEADER { DWORD dwType; DWORD dwSize; HANDLE hDevice; WPARAM wParam;
+} RAWINPUTHEADER, *PRAWINPUTHEADER, *LPRAWINPUTHEADER; typedef struct tagRAWMOUSE { USHORT usFlags; union { ULONG ulButtons; struct { USHORT usButtonFlags; USHORT usButtonData; }; }; ULONG ulRawButtons; LONG lLastX; LONG lLastY;
+ULONG ulExtraInformation; } RAWMOUSE, *PRAWMOUSE, *LPRAWMOUSE; typedef struct tagRAWKEYBOARD { USHORT MakeCode; USHORT Flags; USHORT Reserved; USHORT VKey; UINT Message; ULONG ExtraInformation; } RAWKEYBOARD, *PRAWKEYBOARD, *LPRAWKEYBOARD;
+typedef struct tagRAWHID { DWORD dwSizeHid; DWORD dwCount; BYTE bRawData[1]; } RAWHID, *PRAWHID, *LPRAWHID; typedef struct tagRAWINPUT { RAWINPUTHEADER header; union { RAWMOUSE mouse; RAWKEYBOARD keyboard; RAWHID hid; } data;
 } RAWINPUT, *PRAWINPUT, *LPRAWINPUT;
-
 #ifdef _WIN64
 #define RAWINPUT_ALIGN(x) (((ULONG_PTR)(x) + sizeof(ULONGLONG) - 1) & ~(sizeof(ULONGLONG) - 1))
 #else
 #define RAWINPUT_ALIGN(x) (((ULONG_PTR)(x) + sizeof(DWORD) - 1) & ~(sizeof(DWORD) - 1))
 #endif
 #define NEXTRAWINPUTBLOCK(ptr) ((PRAWINPUT)RAWINPUT_ALIGN((ULONG_PTR)((PBYTE)(ptr) + (ptr)->header.dwSize)))
-
-typedef struct tagRID_DEVICE_INFO_MOUSE {
-    DWORD dwId;
-    DWORD dwNumberOfButtons;
-    DWORD dwSampleRate;
-    BOOL fHasHorizontalWheel;
-} RID_DEVICE_INFO_MOUSE;
-
-typedef struct tagRID_DEVICE_INFO_KEYBOARD {
-    DWORD dwType;
-    DWORD dwSubType;
-    DWORD dwKeyboardMode;
-    DWORD dwNumberOfFunctionKeys;
-    DWORD dwNumberOfIndicators;
-    DWORD dwNumberOfKeysTotal;
-} RID_DEVICE_INFO_KEYBOARD;
-
-typedef struct tagRID_DEVICE_INFO_HID {
-    DWORD dwVendorId;
-    DWORD dwProductId;
-    DWORD dwVersionNumber;
-    USHORT usUsagePage;
-    USHORT usUsage;
-} RID_DEVICE_INFO_HID;
-
-typedef struct tagRID_DEVICE_INFO {
-    DWORD cbSize;
-    DWORD dwType;
-    union {
-        RID_DEVICE_INFO_MOUSE mouse;
-        RID_DEVICE_INFO_KEYBOARD keyboard;
-        RID_DEVICE_INFO_HID hid;
-    };
-} RID_DEVICE_INFO, *PRID_DEVICE_INFO, *LPRID_DEVICE_INFO;
-
-WINUSERAPI BOOL WINAPI RegisterRawInputDevices(PCRAWINPUTDEVICE devices, UINT count, UINT size);
-WINUSERAPI UINT WINAPI GetRegisteredRawInputDevices(PRAWINPUTDEVICE devices, PUINT count, UINT size);
-WINUSERAPI UINT WINAPI GetRawInputData(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT header_size);
-WINUSERAPI UINT WINAPI GetRawInputBuffer(PRAWINPUT data, PUINT size, UINT header_size);
-WINUSERAPI UINT WINAPI GetRawInputDeviceList(PRAWINPUTDEVICELIST list, PUINT count, UINT size);
-WINUSERAPI UINT WINAPI GetRawInputDeviceInfoW(HANDLE device, UINT command, LPVOID data, PUINT size);
-WINUSERAPI UINT WINAPI GetRawInputDeviceInfoA(HANDLE device, UINT command, LPVOID data, PUINT size);
+typedef struct tagRID_DEVICE_INFO_MOUSE { DWORD dwId; DWORD dwNumberOfButtons; DWORD dwSampleRate; BOOL fHasHorizontalWheel; } RID_DEVICE_INFO_MOUSE; typedef struct tagRID_DEVICE_INFO_KEYBOARD { DWORD dwType; DWORD dwSubType;
+DWORD dwKeyboardMode; DWORD dwNumberOfFunctionKeys; DWORD dwNumberOfIndicators; DWORD dwNumberOfKeysTotal; } RID_DEVICE_INFO_KEYBOARD; typedef struct tagRID_DEVICE_INFO_HID { DWORD dwVendorId; DWORD dwProductId; DWORD dwVersionNumber;
+USHORT usUsagePage; USHORT usUsage; } RID_DEVICE_INFO_HID; typedef struct tagRID_DEVICE_INFO { DWORD cbSize; DWORD dwType; union { RID_DEVICE_INFO_MOUSE mouse; RID_DEVICE_INFO_KEYBOARD keyboard; RID_DEVICE_INFO_HID hid; };
+} RID_DEVICE_INFO, *PRID_DEVICE_INFO, *LPRID_DEVICE_INFO; WINUSERAPI BOOL WINAPI RegisterRawInputDevices(PCRAWINPUTDEVICE devices, UINT count, UINT size);
+WINUSERAPI UINT WINAPI GetRegisteredRawInputDevices(PRAWINPUTDEVICE devices, PUINT count, UINT size); WINUSERAPI UINT WINAPI GetRawInputData(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT header_size);
+WINUSERAPI UINT WINAPI GetRawInputBuffer(PRAWINPUT data, PUINT size, UINT header_size); WINUSERAPI UINT WINAPI GetRawInputDeviceList(PRAWINPUTDEVICELIST list, PUINT count, UINT size);
+WINUSERAPI UINT WINAPI GetRawInputDeviceInfoW(HANDLE device, UINT command, LPVOID data, PUINT size); WINUSERAPI UINT WINAPI GetRawInputDeviceInfoA(HANDLE device, UINT command, LPVOID data, PUINT size);
 WINUSERAPI LRESULT WINAPI DefRawInputProc(PRAWINPUT *input, INT count, UINT header_size);
-
-
 /* window stations and desktops. */
 struct _SECURITY_ATTRIBUTES;
 #define UOI_FLAGS 1
@@ -3670,47 +2281,16 @@ struct _SECURITY_ATTRIBUTES;
 #define DESKTOP_ENUMERATE 0x0040
 #define DESKTOP_WRITEOBJECTS 0x0080
 #define DESKTOP_SWITCHDESKTOP 0x0100
-
-typedef struct tagUSEROBJECTFLAGS {
-    BOOL fInherit;
-    BOOL fReserved;
-    DWORD dwFlags;
-} USEROBJECTFLAGS, *PUSEROBJECTFLAGS;
-
-typedef BOOL(CALLBACK *WINSTAENUMPROCW)(LPWSTR name, LPARAM param);
-typedef BOOL(CALLBACK *DESKTOPENUMPROCW)(LPWSTR name, LPARAM param);
-
-WINUSERAPI HWINSTA WINAPI CreateWindowStationW(LPCWSTR name, DWORD flags, ACCESS_MASK access,
-                                               struct _SECURITY_ATTRIBUTES *sa);
-WINUSERAPI HWINSTA WINAPI OpenWindowStationW(LPCWSTR name, BOOL inherit, ACCESS_MASK access);
-WINUSERAPI BOOL WINAPI CloseWindowStation(HWINSTA handle);
-WINUSERAPI HWINSTA WINAPI GetProcessWindowStation(void);
-WINUSERAPI BOOL WINAPI SetProcessWindowStation(HWINSTA handle);
-WINUSERAPI HDESK WINAPI CreateDesktopW(LPCWSTR name, LPCWSTR device, PVOID devmode, DWORD flags, ACCESS_MASK access,
-                                       struct _SECURITY_ATTRIBUTES *sa);
-WINUSERAPI HDESK WINAPI OpenDesktopW(LPCWSTR name, DWORD flags, BOOL inherit, ACCESS_MASK access);
-WINUSERAPI HDESK WINAPI OpenInputDesktop(DWORD flags, BOOL inherit, ACCESS_MASK access);
-WINUSERAPI BOOL WINAPI CloseDesktop(HDESK handle);
-WINUSERAPI HDESK WINAPI GetThreadDesktop(DWORD thread);
-WINUSERAPI BOOL WINAPI SetThreadDesktop(HDESK handle);
-WINUSERAPI BOOL WINAPI SwitchDesktop(HDESK handle);
-WINUSERAPI BOOL WINAPI GetUserObjectInformationW(HANDLE object, int index, PVOID info, DWORD length,
-                                                 LPDWORD needed);
-WINUSERAPI BOOL WINAPI SetUserObjectInformationW(HANDLE object, int index, PVOID info, DWORD length);
-WINUSERAPI BOOL WINAPI SetUserObjectSecurity(HANDLE object, PVOID information, PVOID descriptor);
-WINUSERAPI BOOL WINAPI GetUserObjectSecurity(HANDLE object, PVOID information, PVOID descriptor, DWORD length, LPDWORD needed);
-WINUSERAPI BOOL WINAPI EnumWindowStationsW(WINSTAENUMPROCW proc, LPARAM param);
-WINUSERAPI BOOL WINAPI EnumDesktopsW(HWINSTA winsta, DESKTOPENUMPROCW proc, LPARAM param);
-
-typedef struct tagLASTINPUTINFO {
-    UINT cbSize;
-    DWORD dwTime;
-} LASTINPUTINFO, *PLASTINPUTINFO;
-
-WINUSERAPI BOOL WINAPI GetLastInputInfo(PLASTINPUTINFO info);
-WINUSERAPI DWORD WINAPI GetGuiResources(HANDLE process, DWORD flags);
-WINUSERAPI BOOL WINAPI SetKeyboardState(PBYTE state);
-
+typedef struct tagUSEROBJECTFLAGS { BOOL fInherit; BOOL fReserved; DWORD dwFlags; } USEROBJECTFLAGS, *PUSEROBJECTFLAGS; typedef BOOL(CALLBACK *WINSTAENUMPROCW)(LPWSTR name, LPARAM param);
+typedef BOOL(CALLBACK *DESKTOPENUMPROCW)(LPWSTR name, LPARAM param); WINUSERAPI HWINSTA WINAPI CreateWindowStationW(LPCWSTR name, DWORD flags, ACCESS_MASK access, struct _SECURITY_ATTRIBUTES *sa);
+WINUSERAPI HWINSTA WINAPI OpenWindowStationW(LPCWSTR name, BOOL inherit, ACCESS_MASK access); WINUSERAPI BOOL WINAPI CloseWindowStation(HWINSTA handle); WINUSERAPI HWINSTA WINAPI GetProcessWindowStation(void);
+WINUSERAPI BOOL WINAPI SetProcessWindowStation(HWINSTA handle); WINUSERAPI HDESK WINAPI CreateDesktopW(LPCWSTR name, LPCWSTR device, PVOID devmode, DWORD flags, ACCESS_MASK access, struct _SECURITY_ATTRIBUTES *sa);
+WINUSERAPI HDESK WINAPI OpenDesktopW(LPCWSTR name, DWORD flags, BOOL inherit, ACCESS_MASK access); WINUSERAPI HDESK WINAPI OpenInputDesktop(DWORD flags, BOOL inherit, ACCESS_MASK access); WINUSERAPI BOOL WINAPI CloseDesktop(HDESK handle);
+WINUSERAPI HDESK WINAPI GetThreadDesktop(DWORD thread); WINUSERAPI BOOL WINAPI SetThreadDesktop(HDESK handle); WINUSERAPI BOOL WINAPI SwitchDesktop(HDESK handle);
+WINUSERAPI BOOL WINAPI GetUserObjectInformationW(HANDLE object, int index, PVOID info, DWORD length, LPDWORD needed); WINUSERAPI BOOL WINAPI SetUserObjectInformationW(HANDLE object, int index, PVOID info, DWORD length);
+WINUSERAPI BOOL WINAPI SetUserObjectSecurity(HANDLE object, PVOID information, PVOID descriptor); WINUSERAPI BOOL WINAPI GetUserObjectSecurity(HANDLE object, PVOID information, PVOID descriptor, DWORD length, LPDWORD needed);
+WINUSERAPI BOOL WINAPI EnumWindowStationsW(WINSTAENUMPROCW proc, LPARAM param); WINUSERAPI BOOL WINAPI EnumDesktopsW(HWINSTA winsta, DESKTOPENUMPROCW proc, LPARAM param); typedef struct tagLASTINPUTINFO { UINT cbSize; DWORD dwTime;
+} LASTINPUTINFO, *PLASTINPUTINFO; WINUSERAPI BOOL WINAPI GetLastInputInfo(PLASTINPUTINFO info); WINUSERAPI DWORD WINAPI GetGuiResources(HANDLE process, DWORD flags); WINUSERAPI BOOL WINAPI SetKeyboardState(PBYTE state);
 #ifndef EWX_LOGOFF
 #define EWX_LOGOFF 0x00000000
 #define EWX_SHUTDOWN 0x00000001
@@ -3726,10 +2306,6 @@ WINUSERAPI BOOL WINAPI SetKeyboardState(PBYTE state);
 #define ENDSESSION_CLOSEAPP 0x00000001
 #define ENDSESSION_CRITICAL 0x40000000
 #define ENDSESSION_LOGOFF 0x80000000
-
-WINUSERAPI BOOL WINAPI ExitWindowsEx(UINT flags, DWORD reason);
-WINUSERAPI BOOL WINAPI ShutdownBlockReasonCreate(HWND hwnd, LPCWSTR reason);
-WINUSERAPI BOOL WINAPI ShutdownBlockReasonDestroy(HWND hwnd);
+WINUSERAPI BOOL WINAPI ExitWindowsEx(UINT flags, DWORD reason); WINUSERAPI BOOL WINAPI ShutdownBlockReasonCreate(HWND hwnd, LPCWSTR reason); WINUSERAPI BOOL WINAPI ShutdownBlockReasonDestroy(HWND hwnd);
 WINUSERAPI BOOL WINAPI ShutdownBlockReasonQuery(HWND hwnd, LPWSTR buffer, DWORD *count);
-
 #endif

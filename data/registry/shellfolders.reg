@@ -1,6 +1,5 @@
 ; the known folders of windows 11, both views, and the places of the shell folders of a new user, as the hives of the
 ; pinned image have them. the offline image writes X: for the system drive, an installed system has C:.
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions]
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{008CA0B1-55B4-4C56-B8A8-4DE4B299D3BE}]
 "Attributes"=dword:00000001
@@ -972,7 +971,6 @@
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{FDD39AD0-238F-46AF-ADB4-6C85480369C7}\PropertyBag]
 "PreferredFolder"="{7b0db17d-9cd2-4a93-9733-46cc89022e7c}"
 "ThisPCPolicy"="Hide"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions]
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{008CA0B1-55B4-4C56-B8A8-4DE4B299D3BE}]
 "Attributes"=dword:00000001
@@ -1933,7 +1931,6 @@
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\{FDD39AD0-238F-46AF-ADB4-6C85480369C7}\PropertyBag]
 "PreferredFolder"="{7b0db17d-9cd2-4a93-9733-46cc89022e7c}"
 "ThisPCPolicy"="Hide"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Backup]
 "AppData"=expand:"%USERPROFILE%\\AppData\\Roaming"
 "Cache"=expand:"%USERPROFILE%\\AppData\\Local\\Microsoft\\Windows\\INetCache"
@@ -1974,6 +1971,5 @@
 "Startup"=expand:"%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
 "Templates"=expand:"%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Templates"
 "{374DE290-123F-4565-9164-39C4925E467B}"=expand:"%USERPROFILE%\\Downloads"
-
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders]
 "!Do not use this registry key"="Use the SHGetFolderPath or SHGetKnownFolderPath function instead"

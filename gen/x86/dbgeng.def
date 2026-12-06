@@ -1,3 +1,0 @@
-LIBRARY dbgeng.dll
-EXPORTS
-    DebugCreate=_DebugCreate@8 @330

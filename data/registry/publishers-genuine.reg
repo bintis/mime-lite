@@ -1,6 +1,5 @@
 ; the event publishers of the image 26300 that genuine files of the manifest carry, made from the SOFTWARE hive of the
 ; image. tdh reads the templates of their events from the file a publisher names.
-
 ; bcrypt.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{c7e089ac-ba2a-11e0-9af7-68384824019b}]
 @="Microsoft-Windows-Crypto-BCrypt"
@@ -12,7 +11,6 @@
 @="Microsoft-Windows-Crypto-BCRYPT/Analytic"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; ci.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{4ee76bd8-3cf4-44a0-a0ac-3937643e37a3}]
 @="Microsoft-Windows-CodeIntegrity"
@@ -28,7 +26,6 @@
 @="Microsoft-Windows-CodeIntegrity/Verbose"
 "Id"=dword:00000011
 "Flags"=dword:00000000
-
 ; combase.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{19a4c69a-28eb-4d4b-8d94-5f19055a1b5c}]
 @="Microsoft-Windows-AsynchronousCausality"
@@ -126,7 +123,6 @@
 @="Microsoft-Windows-COMRuntime/MessageProcessing"
 "Id"=dword:00000012
 "Flags"=dword:00000000
-
 ; crypt32.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{5bbca4a8-b209-48dc-a8c7-b23d3e5216fb}]
 @="Microsoft-Windows-CAPI2"
@@ -146,7 +142,6 @@
 @="Microsoft-Windows-CAPI2/Catalog Database Debug"
 "Id"=dword:00000011
 "Flags"=dword:00000000
-
 ; dssenh.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{43dad447-735f-4829-a6ff-9829a87419ff}]
 @="Microsoft-Windows-Crypto-DSSEnh"
@@ -158,7 +153,6 @@
 @="Microsoft-Windows-Crypto-DSSEnh/Analytic"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; ncrypt.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{e8ed09dc-100c-45e2-9fc8-b53399ec1f70}]
 @="Microsoft-Windows-Crypto-NCrypt"
@@ -178,7 +172,6 @@
 @="Microsoft-Windows-Crypto-NCrypt/KeyMgmt"
 "Id"=dword:00000012
 "Flags"=dword:00000000
-
 ; ntasn1.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{d92ef8ac-99dd-4ab8-b91d-c6eba85f3755}]
 @="Microsoft-Windows-ASN1"
@@ -190,7 +183,6 @@
 @="Microsoft-Windows-ASN1/Operational"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; ole32.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{84958368-7da7-49a0-b33d-07fabb879626}]
 @="Microsoft-Windows-OLE-Perf"
@@ -202,7 +194,6 @@
 @="Microsoft-Windows-OLE/Clipboard-Performance"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; pshed.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{7b563579-53c8-44e7-8236-0f87b9fe6594}]
 @="Microsoft-Windows-Kernel-WHEA"
@@ -222,7 +213,6 @@
 @="Microsoft-Windows-Kernel-WHEA/Operational"
 "Id"=dword:00000011
 "Flags"=dword:00000000
-
 ; rpcrt4.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{3c578d57-f85a-5fc9-dea0-8c663ccff942}]
 @="Microsoft-Windows-RPC-Audit"
@@ -252,7 +242,6 @@
 @="Application"
 "Id"=dword:00000009
 "Flags"=dword:00000001
-
 ; rsaenh.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{152fdb2b-6e9d-4b60-b317-815d5f174c4a}]
 @="Microsoft-Windows-Crypto-RSAEnh"
@@ -264,7 +253,6 @@
 @="Microsoft-Windows-Crypto-RSAEnh/Analytic"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; user32.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{b0aa8734-56f7-41cc-b2f4-de228e98b946}]
 @="User32"
@@ -286,7 +274,6 @@
 @="Application"
 "Id"=dword:00000009
 "Flags"=dword:00000001
-
 ; wer.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{0ead09bd-2157-539a-8d6d-c87f95b64d70}]
 @="Windows Error Reporting"
@@ -318,7 +305,6 @@
 @="Application"
 "Id"=dword:00000009
 "Flags"=dword:00000001
-
 ; win32kbase.sys
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{8c416c79-d49b-4f01-a467-e56d3aa8234c}]
 @="Microsoft-Windows-Win32k"
@@ -368,7 +354,6 @@
 @="Microsoft-Windows-Kernel-Clipboard/Operational"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; windows.storage.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{8939299f-2315-4c5c-9b91-abb86aa0627d}]
 @="Microsoft-Windows-KnownFolders"
@@ -380,7 +365,6 @@
 @="Microsoft-Windows-Known Folders API Service"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; wininet.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{43d1a55c-76d6-4f7e-995c-64c711e5cafe}]
 @="Microsoft-Windows-WinINet"
@@ -434,7 +418,6 @@
 @="Microsoft-Windows-WinINet/Operational"
 "Id"=dword:00000011
 "Flags"=dword:00000000
-
 ; winscard.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{09ac07b9-6ac9-43bc-a50f-58419a797c69}]
 @="Microsoft-Windows-SmartCard-Audit"
@@ -446,7 +429,6 @@
 @="Microsoft-Windows-SmartCard-Audit/Authentication"
 "Id"=dword:00000010
 "Flags"=dword:00000000
-
 ; ws2_32.dll
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{55404e71-4db9-4deb-a5f5-8f86e46dde56}]
 @="Microsoft-Windows-Winsock-NameResolution"

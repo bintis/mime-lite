@@ -1,3 +1,0 @@
-LIBRARY dwrite.dll
-EXPORTS
-    DWriteCreateFactory=_DWriteCreateFactory@12

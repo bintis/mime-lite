@@ -3,9 +3,7 @@
 ; 2 trusted sites, 3 the internet and 4 restricted sites. a policy is 0 to allow, 1 to prompt and 3 to disallow. the
 ; lockdown zones are the same zones for programs under the local machine lockdown, and a template is the set of
 ; policies a security level resets a zone to.
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones]
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\0]
 "1001"=dword:00000000
 "1004"=dword:00000001
@@ -101,7 +99,6 @@
 "Icon"="shell32.dll#0016"
 "LowIcon"="inetcpl.cpl#005422"
 "PMDisplayName"="Computer [Protected Mode]"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\1]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -199,7 +196,6 @@
 "MinLevel"=dword:00010000
 "PMDisplayName"="Local intranet [Protected Mode]"
 "RecommendedLevel"=dword:00010500
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\2]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -297,7 +293,6 @@
 "MinLevel"=dword:00010000
 "PMDisplayName"="Trusted sites [Protected Mode]"
 "RecommendedLevel"=dword:00011000
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\3]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -394,7 +389,6 @@
 "MinLevel"=dword:00011000
 "PMDisplayName"="Internet [Protected Mode]"
 "RecommendedLevel"=dword:00011500
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\4]
 "1001"=dword:00000003
 "1004"=dword:00000003
@@ -492,9 +486,7 @@
 "MinLevel"=dword:00012000
 "PMDisplayName"="Restricted sites [Protected Mode]"
 "RecommendedLevel"=dword:00012000
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones]
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\0]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -585,7 +577,6 @@
 "Icon"="shell32.dll#0016"
 "LowIcon"="inetcpl.cpl#005422"
 "PMDisplayName"="Computer [Protected Mode]"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\1]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -676,7 +667,6 @@
 "Icon"="shell32.dll#0018"
 "LowIcon"="inetcpl.cpl#005423"
 "PMDisplayName"="Local intranet [Protected Mode]"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\2]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -767,7 +757,6 @@
 "Icon"="inetcpl.cpl#00004480"
 "LowIcon"="inetcpl.cpl#005424"
 "PMDisplayName"="Trusted sites [Protected Mode]"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\3]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -858,7 +847,6 @@
 "Icon"="inetcpl.cpl#001313"
 "LowIcon"="inetcpl.cpl#005425"
 "PMDisplayName"="Internet [Protected Mode]"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\4]
 "1001"=dword:00000003
 "1004"=dword:00000003
@@ -948,9 +936,7 @@
 "DisplayName"="Restricted sites"
 "Flags"=dword:00000021
 "Icon"="inetcpl.cpl#00004481"
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies]
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies\High]
 "1001"=dword:00000003
 "1004"=dword:00000003
@@ -1032,7 +1018,6 @@
 "DisplayName"="High safety (very secure)"
 "Icon"="wininet.dll#00001205"
 "TemplateIndex"=dword:00012000
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies\Low]
 "1001"=dword:00000000
 "1004"=dword:00000001
@@ -1114,7 +1099,6 @@
 "DisplayName"="Low safety (very insecure)"
 "Icon"="wininet.dll#00001207"
 "TemplateIndex"=dword:00010000
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies\MedHigh]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -1195,7 +1179,6 @@
 "DisplayName"="Internet recommended safety (medium high security)"
 "Icon"="wininet.dll#00001206"
 "TemplateIndex"=dword:00011500
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies\Medium]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -1277,7 +1260,6 @@
 "DisplayName"="Medium safety (medium security)"
 "Icon"="wininet.dll#00001206"
 "TemplateIndex"=dword:00011000
-
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\TemplatePolicies\MedLow]
 "1001"=dword:00000001
 "1004"=dword:00000003
@@ -1359,10 +1341,8 @@
 "DisplayName"="Intranet recommended safety (less secure)"
 "Icon"="wininet.dll#00001206"
 "TemplateIndex"=dword:00010500
-
 ; the dialogs InternetErrorDlg shows come from the library this names, for every error.
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\LUI]
 "0"=expand:"%SystemRoot%\\system32\\wininetlui.dll!InternetErrorDlgEx"
-
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Internet Settings\LUI]
 "0"=expand:"%SystemRoot%\\system32\\wininetlui.dll!InternetErrorDlgEx"
