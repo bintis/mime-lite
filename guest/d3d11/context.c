@@ -119,11 +119,40 @@ static void update_vb_high(D3dContext *c)
     c->vb_high = high;
 }
 
+static UINT list_seen_hash(const D3dResource *r, UINT mask)
+{
+    return (UINT)(((UINT64)(UINT_PTR)r * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+}
+
 /* the command list's execution tells when the gpu is done with the resource. */
 void D3dContextUseList(D3dContext *c, D3dResource *r)
 {
-    if (r->list_mark == c->list_id)
-        return;
+    if (c->list_seen_capacity) {
+        UINT mask = c->list_seen_capacity - 1;
+        for (UINT i = list_seen_hash(r, mask);; i = (i + 1) & mask) {
+            D3dResource *e = c->list_seen[i];
+            if (!e)
+                break;
+            if (e == r)
+                return;
+        }
+    }
+    if ((c->list_resource_count + 1) * 2 > c->list_seen_capacity) {
+        UINT capacity = c->list_seen_capacity ? c->list_seen_capacity * 2 : 128;
+        D3dResource **table = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, capacity * sizeof(*table));
+        if (table) {
+            UINT mask = capacity - 1;
+            for (UINT i = 0; i < c->list_resource_count; i++) {
+                UINT j = list_seen_hash(c->list_resources[i], mask);
+                while (table[j])
+                    j = (j + 1) & mask;
+                table[j] = c->list_resources[i];
+            }
+            HeapFree(GetProcessHeap(), 0, c->list_seen);
+            c->list_seen = table;
+            c->list_seen_capacity = capacity;
+        }
+    }
     if (c->list_resource_count == c->list_resource_capacity) {
         UINT capacity = c->list_resource_capacity ? c->list_resource_capacity * 2 : 64;
         D3dResource **list = c->list_resources
@@ -134,7 +163,13 @@ void D3dContextUseList(D3dContext *c, D3dResource *r)
         c->list_resources = list;
         c->list_resource_capacity = capacity;
     }
-    r->list_mark = c->list_id;
+    if (c->list_seen_capacity && (c->list_resource_count + 1) * 2 <= c->list_seen_capacity) {
+        UINT mask = c->list_seen_capacity - 1;
+        UINT i = list_seen_hash(r, mask);
+        while (c->list_seen[i])
+            i = (i + 1) & mask;
+        c->list_seen[i] = r;
+    }
     D3dResourceAddRef(r);
     c->list_resources[c->list_resource_count++] = r;
 }
@@ -165,7 +200,7 @@ BOOL D3dContextRingAlloc(D3dContext *c, VkDeviceSize size, VkDeviceSize align, D
 
 const D3dRingSlice *D3dContextListRange(const D3dContext *c, const D3dResource *r)
 {
-    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE || r->usage != D3D11_USAGE_DYNAMIC)
+    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE)
         return nullptr;
     for (UINT i = 0; i < c->list_range_count; i++)
         if (c->list_ranges[i].resource == r)
@@ -296,6 +331,10 @@ fresh:
     c->tables_bound[0] = c->tables_bound[1] = FALSE;
     c->compute_bound = FALSE;
     c->table_chunk = nullptr;
+    c->cmd_ops = 0;
+    c->flush_requested = FALSE;
+    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+        c->cmd_start_tick = GetTickCount64();
     for (UINT i = 0; i < D3D_STAGES; i++)
         c->stages[i].table_valid = FALSE;
 }
@@ -424,8 +463,10 @@ VkCommandBuffer D3dContextCommands(D3dContext *c, BOOL transfer)
     begin_commands(c);
     if (!c->cmd)
         return VK_NULL_HANDLE;
-    if (transfer)
+    if (transfer) {
         end_rendering(c);
+        c->cmd_ops++;
+    }
     if (c->pending_barrier && !c->rendering)
         emit_pending_barrier(c, c->cmd->buffer, 0, 0);
     return c->cmd->buffer;
@@ -448,6 +489,8 @@ static VkCommandBuffer finish_commands(D3dContext *c)
     c->pending_barrier = FALSE;
     c->barrier_src_stages = 0;
     c->barrier_src_access = 0;
+    c->cmd_ops = 0;
+    c->flush_requested = FALSE;
     device->vk.vkEndCommandBuffer(c->cmd->buffer);
     return c->cmd->buffer;
 }
@@ -1542,6 +1585,46 @@ static void emit_buffers(D3dContext *c, VkCommandBuffer cmd)
 
 /* ------------------------------------------------------------------ binding tables */
 
+/* texel descriptor for a dynamic buffer SRV discarded into this deferred command list's ring slice. */
+static UINT list_buffer_srv_index(D3dContext *c, D3dView *v, const D3dRingSlice *slice)
+{
+    for (UINT i = 0; i < c->list_view_count; i++)
+        if (c->list_views[i].view == v && c->list_views[i].buffer == slice->buffer &&
+            c->list_views[i].slice_offset == slice->offset)
+            return c->list_views[i].heap_index;
+    D3dDevice *device = c->child.device;
+    D3dResource *r = v->resource;
+    if (!v->buffer_size || v->buffer_offset + v->buffer_size > r->buf.size)
+        return 0;
+    if (c->list_view_count == c->list_view_capacity) {
+        UINT capacity = c->list_view_capacity ? c->list_view_capacity * 2 : 16;
+        struct D3dListBufferView *list =
+            c->list_views ? HeapReAlloc(GetProcessHeap(), 0, c->list_views, capacity * sizeof(*list))
+                          : HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*list));
+        if (!list)
+            return 0;
+        c->list_views = list;
+        c->list_view_capacity = capacity;
+    }
+    VkBufferViewCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
+    info.buffer = slice->buffer;
+    info.format = v->format;
+    info.offset = slice->offset + v->buffer_offset;
+    info.range = v->buffer_size;
+    VkBufferView vk_view = VK_NULL_HANDLE;
+    if (device->vk.vkCreateBufferView(device->vk.device, &info, nullptr, &vk_view) != VK_SUCCESS)
+        return 0;
+    UINT slot = D3dHeapAlloc(device, v->heap_kind);
+    if (!slot) {
+        device->vk.vkDestroyBufferView(device->vk.device, vk_view, nullptr);
+        return 0;
+    }
+    D3dHeapWriteTexel(device, v->heap_kind, slot, vk_view);
+    c->list_views[c->list_view_count++] =
+        (struct D3dListBufferView){v, slice->buffer, slice->offset, vk_view, v->heap_kind, slot};
+    return slot;
+}
+
 /* also returns the resource behind the entry. */
 static UINT table_value(D3dContext *c, D3dStage stage, UINT entry, D3dResource **resource)
 {
@@ -1573,10 +1656,15 @@ static UINT table_value(D3dContext *c, D3dStage stage, UINT entry, D3dResource *
         D3dView *v = s->srv[i];
         if (!v)
             return 0;
-        D3dViewRefresh(v);
         *resource = v->resource;
         /* a view of the wrong kind for the shader's declaration reads as null. */
         UINT kind = info->srv_kind[i] == DXBC_SLOT_BUFFER ? D3D_HEAP_UNIFORM_TEXEL : D3D_HEAP_SAMPLED_IMAGE;
+        if (v->resource->dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
+            const D3dRingSlice *slice = D3dContextListRange(c, v->resource);
+            if (slice)
+                return v->heap_kind == kind ? list_buffer_srv_index(c, v, slice) : 0;
+        }
+        D3dViewRefresh(v);
         /* a texture that got no image reads as none. */
         if (kind == D3D_HEAP_SAMPLED_IMAGE && !v->image_view)
             return 0;
@@ -1961,6 +2049,7 @@ static BOOL prepare_draw(D3dContext *c)
     for (UINT i = 0; i < c->vb_high; i++)
         D3dContextUse(c, c->vb[i]);
     D3dContextUse(c, c->ib);
+    c->cmd_ops++;
     return TRUE;
 }
 
@@ -2075,6 +2164,7 @@ static BOOL prepare_dispatch(D3dContext *c)
         D3dQueriesOpen(c, cmd, FALSE);
     VkShaderStageFlagBits stage = VK_SHADER_STAGE_COMPUTE_BIT;
     device->vk.vkCmdBindShadersEXT(cmd, 1, &stage, &c->stages[D3D_CS].shader->shader);
+    c->cmd_ops++;
     return TRUE;
 }
 
@@ -2278,6 +2368,8 @@ typedef struct D3dCommandList {
     UINT chunk_count;
     D3dResource **resources;
     UINT resource_count;
+    struct D3dListBufferView *views;
+    UINT view_count;
     IUnknown **held;
     UINT held_count;
     UINT64 last_serial;
@@ -2313,12 +2405,18 @@ static ULONG STDMETHODCALLTYPE list_release(void *iface)
         D3dRingChunkRelease(device, list->chunks[i], list->last_serial);
     for (UINT i = 0; i < list->resource_count; i++)
         D3dResourceRelease(list->resources[i]);
+    for (UINT i = 0; i < list->view_count; i++) {
+        D3dDefer(device, list->last_serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)list->views[i].vk_view);
+        D3dDefer(device, list->last_serial, D3D_GARBAGE_HEAP,
+                 ((UINT64)list->views[i].heap_kind << 32) | list->views[i].heap_index);
+    }
     for (UINT i = 0; i < list->held_count; i++)
         list->held[i]->lpVtbl->Release(list->held[i]);
     D3dDefer(device, list->last_serial, D3D_GARBAGE_COMMAND_POOL, (UINT64)list->pool);
     HeapFree(GetProcessHeap(), 0, list->held);
     HeapFree(GetProcessHeap(), 0, list->chunks);
     HeapFree(GetProcessHeap(), 0, list->resources);
+    HeapFree(GetProcessHeap(), 0, list->views);
     D3dChildRelease(&list->child);
     HeapFree(GetProcessHeap(), 0, list);
     return 0;
@@ -2437,25 +2535,45 @@ static void STDMETHODCALLTYPE context_clear_state(ID3D11DeviceContext4 *iface) {
     clear_state(impl(iface));
 }
 
-static BOOL lazy_flush_enabled(void)
+static BOOL eager_flush_enabled(void)
 {
     static LONG state = 0;
     LONG s = InterlockedCompareExchange(&state, 0, 0);
     if (!s) {
-        s = GetEnvironmentVariableW(L"MIME_LAZY_FLUSH", nullptr, 0) > 0 ? 1 : -1;
+        s = GetEnvironmentVariableW(L"MIME_EAGER_FLUSH", nullptr, 0) > 0 ? 1 : -1;
         InterlockedExchange(&state, s);
     }
     return s > 0;
 }
 
+/*
+ * coalesce tiny micro-Flush() calls that carry no query end or shared-resource sync so open render passes stay
+ * intact, while flushing immediately whenever a query (including D3D11_QUERY_EVENT), fence, shared resource,
+ * >=48 recorded commands, or >=2 ms batch age is present.
+ */
 static void STDMETHODCALLTYPE flush(ID3D11DeviceContext4 *iface)
 {
     D3D_SYNC(impl(iface));
     D3dContext *c = impl(iface);
-    if (c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE && lazy_flush_enabled() &&
-        !c->child.device->has_shared_resources && !c->query_copy_count)
+    if (c->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
         return;
-    D3dContextFlush(c);
+    D3dDevice *device = c->child.device;
+    if (eager_flush_enabled()) {
+        D3dContextFlush(c);
+        return;
+    }
+    if (!c->cmd && !c->rtv_clear_mask && !c->dsv_clear_aspects) {
+        if (device->has_shared_resources && (device->init_recording || device->fence_wait_count))
+            D3dSubmit(device, VK_NULL_HANDLE, nullptr, nullptr);
+        return;
+    }
+    if (device->has_shared_resources || device->fence_wait_count || c->query_copy_count ||
+        device->last_query_end_serial >= device->next_serial || c->cmd_ops >= 48 ||
+        GetTickCount64() - c->cmd_start_tick >= 2) {
+        D3dContextFlush(c);
+        return;
+    }
+    c->flush_requested = TRUE;
 }
 
 static D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE get_type(ID3D11DeviceContext4 *iface) { return impl(iface)->type; }
@@ -2494,6 +2612,8 @@ static HRESULT STDMETHODCALLTYPE finish_command_list(ID3D11DeviceContext4 *iface
     list->chunk_count = c->list_chunk_count;
     list->resources = c->list_resources;
     list->resource_count = c->list_resource_count;
+    list->views = c->list_views;
+    list->view_count = c->list_view_count;
     c->list_pool = VK_NULL_HANDLE;
     c->cmd = nullptr;
     /* the list also owns what stays bound: it holds a reference, or clearing the state hands one over. */
@@ -2531,6 +2651,10 @@ static HRESULT STDMETHODCALLTYPE finish_command_list(ID3D11DeviceContext4 *iface
     c->list_chunk_count = c->list_chunk_capacity = 0;
     c->list_resources = nullptr;
     c->list_resource_count = c->list_resource_capacity = 0;
+    if (c->list_seen)
+        memset(c->list_seen, 0, c->list_seen_capacity * sizeof(*c->list_seen));
+    c->list_views = nullptr;
+    c->list_view_count = c->list_view_capacity = 0;
     c->list_map_count = 0;
     c->list_range_count = 0;
     c->pending_barrier = FALSE;
@@ -2974,8 +3098,10 @@ HRESULT D3dCreateContext(D3dDevice *device, D3D11_DEVICE_CONTEXT_TYPE type, D3dC
     /* the immediate context holds no reference on its device; deferred ones do. */
     c->child.device = device;
     c->child.refs = 1;
-    if (type == D3D11_DEVICE_CONTEXT_DEFERRED)
+    if (type == D3D11_DEVICE_CONTEXT_DEFERRED) {
         device->iface.lpVtbl->AddRef(&device->iface);
+        InterlockedExchange(&device->has_deferred_contexts, 1);
+    }
     InitializeCriticalSection(&c->lock);
     VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -3000,11 +3126,17 @@ void D3dContextDestroy(D3dContext *c)
         D3dRingChunkRelease(device, c->list_chunks[i], 0);
     for (UINT i = 0; i < c->list_resource_count; i++)
         D3dResourceRelease(c->list_resources[i]);
+    for (UINT i = 0; i < c->list_view_count; i++) {
+        D3dDefer(device, 0, D3D_GARBAGE_BUFFER_VIEW, (UINT64)c->list_views[i].vk_view);
+        D3dDefer(device, 0, D3D_GARBAGE_HEAP, ((UINT64)c->list_views[i].heap_kind << 32) | c->list_views[i].heap_index);
+    }
     if (c->list_pool)
         device->vk.vkDestroyCommandPool(device->vk.device, c->list_pool, nullptr);
     HeapFree(GetProcessHeap(), 0, c->list_chunks);
     HeapFree(GetProcessHeap(), 0, c->list_resources);
+    HeapFree(GetProcessHeap(), 0, c->list_seen);
     HeapFree(GetProcessHeap(), 0, c->list_ranges);
+    HeapFree(GetProcessHeap(), 0, c->list_views);
     for (UINT i = 0; i < c->list_held_count; i++)
         c->list_held[i]->lpVtbl->Release(c->list_held[i]);
     HeapFree(GetProcessHeap(), 0, c->list_held);

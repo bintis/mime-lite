@@ -1227,6 +1227,8 @@ typedef struct WND {
     ULONG PropCapacity;
     PWSTR ShutdownReason; /* ShutdownBlockReasonCreate. */
     UCHAR TsfState;       /* MIME_TSF_*, ITfThreadMgr::AssociateFocus state, ime.c. */
+    ULONG CloseCount;     /* host close requests received on this window, for hung/stuck close escalation. */
+    DWORD FirstCloseTick;
 } WND;
 
 #define MIME_LAYER_UPDATE 0x80000000u /* contents come from UpdateLayeredWindow, premultiplied. */

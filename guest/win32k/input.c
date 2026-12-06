@@ -550,6 +550,23 @@ BOOLEAN InputCursorByProgram;
 /* the thread whose BlockInput keeps the input of the devices from the programs, gptiBlockInput. */
 static W32THREAD *g_block_input;
 
+/* force-terminate a window thread's process after dropping the win32k lock. */
+static void terminate_window_process(W32THREAD *t)
+{
+    if (!t || !t->Process || !t->Process->Process || !t->Process->Pid)
+        return;
+    PEPROCESS proc = t->Process->Process;
+    ObReferenceObject(proc);
+    UserLeave();
+    HANDLE h = nullptr;
+    if (NT_SUCCESS(ObOpenObjectByPointer(proc, OBJ_KERNEL_HANDLE, nullptr, 0x0001, nullptr, KernelMode, &h))) {
+        ZwTerminateProcess(h, (NTSTATUS)0xC00004B3);
+        ZwClose(h);
+    }
+    ObDereferenceObject(proc);
+    UserEnter();
+}
+
 static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR extra)
 {
     W32THREAD *t = nullptr;
@@ -711,28 +728,34 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
     }
     if (!t || no_legacy)
         return;
-    /* force-terminate a hung window's process if the user requests close again while a prior close went unpumped. */
-    if (ev->type == MIME_INPUT_WINDOW_CLOSE && t->Process && t->Process->Process && t->Process->Pid) {
-        BOOLEAN prior_close = FALSE;
-        for (PLIST_ENTRY e = t->Input.Flink; e != &t->Input; e = e->Flink) {
-            QUEUED_MESSAGE *q = CONTAINING_RECORD(e, QUEUED_MESSAGE, Links);
-            if (q->Kind == QM_INPUT && q->Input.type == MIME_INPUT_WINDOW_CLOSE) {
-                prior_close = TRUE;
-                break;
-            }
+    /*
+     * force-terminate a hung or close-ignoring window's process when the user requests close:
+     * 1) host compositor close (e.g. Super+Q): terminate immediately if the thread is already hung, or on a second
+     *    close request >=600 ms after the first if the window ignored WM_CLOSE;
+     * 2) left-click release on the Win32 titlebar [X] button of an already-hung window (Windows ghost-window close).
+     */
+    if (ev->type == MIME_INPUT_WINDOW_CLOSE) {
+        WND *w = WndLookup((HWND)(ULONG_PTR)ev->window_id);
+        DWORD now = W32TickCount();
+        if (w) {
+            if (!w->CloseCount++)
+                w->FirstCloseTick = now;
         }
-        if (prior_close && !t->InWait && (DWORD)(W32TickCount() - t->LastRead) > 1500) {
-            PEPROCESS proc = t->Process->Process;
-            ObReferenceObject(proc);
-            UserLeave();
-            HANDLE h = nullptr;
-            if (NT_SUCCESS(ObOpenObjectByPointer(proc, OBJ_KERNEL_HANDLE, nullptr, 0x0001, nullptr, KernelMode, &h))) {
-                ZwTerminateProcess(h, (NTSTATUS)0xC00004B3);
-                ZwClose(h);
-            }
-            ObDereferenceObject(proc);
-            UserEnter();
+        if (MsgThreadHung(t) || (w && w->CloseCount >= 2 && (DWORD)(now - w->FirstCloseTick) >= 600)) {
+            terminate_window_process(t);
             return;
+        }
+    } else if (ev->type == MIME_INPUT_MOUSE_UP && ev->button == MIME_MOUSE_LEFT && !injected && MsgThreadHung(t)) {
+        WND *top = WndLookup((HWND)(ULONG_PTR)ev->window_id);
+        if (!top)
+            top = WndLookup(InputTopAt((POINT){ev->x, ev->y}));
+        if (top && top->Thread == t && !(top->Flags & WNDF_NOCLOSE)) {
+            POINT hit_pt = {ev->x, ev->y};
+            DpiPixelConvert(&hit_pt, DPI_PHYSICAL, top->Awareness);
+            if (FrameHitTest(top, hit_pt) == HTCLOSE) {
+                terminate_window_process(t);
+                return;
+            }
         }
     }
     /* coalesce consecutive mouse moves still waiting in the queue. */

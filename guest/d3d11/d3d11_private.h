@@ -319,8 +319,6 @@ struct D3dResource {
     UINT eviction_priority;
     /* the submission after which the gpu no longer reads or writes it. */
     UINT64 last_use;
-    /* the last recording command list to note its use, so each list notes it once. */
-    UINT64 list_mark;
     /* buffer bytes live in a buffer block, or in the ring once renamed. */
     struct {
         UINT size, stride;
@@ -698,6 +696,7 @@ struct D3dDevice {
     UINT inf_nan_widths;
     BOOL has_video, has_unified_layouts;
     volatile BOOL has_shared_resources;
+    volatile LONG has_deferred_contexts;
     /* features the shared device enables for direct3d 12, whose state shader objects need before every draw. */
     BOOL has_vrs, has_conservative, has_mesh;
 
@@ -714,6 +713,8 @@ struct D3dDevice {
     UINT fence_wait_count;
     UINT64 next_serial;
     volatile UINT64 completed;
+    /* latest submission serial carrying a D3dQueryEnd (including D3D11_QUERY_EVENT), for smart Flush(). */
+    UINT64 last_query_end_serial;
     /* dynamic buffer renames since the last submission. */
     UINT renames;
 
@@ -998,6 +999,9 @@ struct D3dContext {
     UINT list_chunk_count, list_chunk_capacity;
     D3dResource **list_resources;
     UINT list_resource_count, list_resource_capacity;
+    /* per-context open-addressed deduplication set for list_resources (no shared writes on D3dResource). */
+    D3dResource **list_seen;
+    UINT list_seen_capacity;
     UINT64 list_id;
     /* dynamic buffers a deferred context discarded, replaced by the list's own bytes. */
     struct D3dListRange {
@@ -1005,6 +1009,16 @@ struct D3dContext {
         D3dRingSlice slice;
     } *list_ranges;
     UINT list_range_count, list_range_capacity;
+    /* temporary texel views for dynamic buffer SRVs discarded on this deferred context. */
+    struct D3dListBufferView {
+        D3dView *view;
+        VkBuffer buffer;
+        VkDeviceSize slice_offset;
+        VkBufferView vk_view;
+        UINT heap_kind;
+        UINT heap_index;
+    } *list_views;
+    UINT list_view_count, list_view_capacity;
     /* the shaders, views and samplers the commands recorded so far use. */
     IUnknown **list_held;
     UINT list_held_count, list_held_capacity;
@@ -1015,6 +1029,10 @@ struct D3dContext {
         D3dRingSlice slice;
     } list_maps[8];
     UINT list_map_count;
+    /* immediate context: recorded operation count and start tick for deadlock-free Flush() coalescing. */
+    UINT cmd_ops;
+    ULONGLONG cmd_start_tick;
+    BOOL flush_requested;
 
     /*
      * queries begun and not ended. they count in segments: one vulkan query

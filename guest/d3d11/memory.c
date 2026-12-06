@@ -200,10 +200,18 @@ static UINT sweep_blocks(D3dDevice *device, BOOL now)
 void D3dMemorySweep(D3dDevice *device, BOOL now)
 {
     ULONGLONG tick = GetTickCount64();
-    if (!now && tick - device->blocks_swept < SWEEP_MS)
-        return;
+    if (!now) {
+        ULONGLONG prev = __atomic_load_n(&device->blocks_swept, __ATOMIC_RELAXED);
+        if (tick - prev < SWEEP_MS ||
+            InterlockedCompareExchange64((volatile LONG64 *)&device->blocks_swept, (LONG64)tick, (LONG64)prev) !=
+                (LONG64)prev)
+            return;
+    } else {
+        __atomic_store_n(&device->blocks_swept, tick, __ATOMIC_RELAXED);
+    }
     /* ring chunks the gpu is done with go back to their blocks once idle (or immediately when now is set). */
-    UINT64 completed = D3dCompleted(device);
+    UINT64 completed = now ? D3dCompleted(device) : __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
+    D3dRingChunk *freed_chunks = nullptr;
     AcquireSRWLockExclusive(&device->ring_lock);
     BOOL kept_warm = FALSE;
     for (D3dRingChunk **link = &device->ring_chunks; *link;) {
@@ -216,16 +224,24 @@ void D3dMemorySweep(D3dDevice *device, BOOL now)
             }
             if (now || (chunk->idle_since && tick - chunk->idle_since >= EMPTY_MS)) {
                 *link = chunk->next;
-                if (chunk->table_set)
+                if (chunk->table_set) {
                     device->vk.vkFreeDescriptorSets(device->vk.device, device->table_pool, 1, &chunk->table_set);
-                D3dFree(device, &chunk->alloc);
-                HeapFree(GetProcessHeap(), 0, chunk);
+                    chunk->table_set = VK_NULL_HANDLE;
+                }
+                chunk->next = freed_chunks;
+                freed_chunks = chunk;
                 continue;
             }
         }
         link = &chunk->next;
     }
     ReleaseSRWLockExclusive(&device->ring_lock);
+    while (freed_chunks) {
+        D3dRingChunk *chunk = freed_chunks;
+        freed_chunks = chunk->next;
+        D3dFree(device, &chunk->alloc);
+        HeapFree(GetProcessHeap(), 0, chunk);
+    }
     AcquireSRWLockExclusive(&device->memory_lock);
     sweep_blocks(device, now);
     ReleaseSRWLockExclusive(&device->memory_lock);
@@ -481,9 +497,9 @@ HRESULT D3dMemoryInit(D3dDevice *device)
 
 /* ------------------------------------------------------------------ the ring */
 
-static D3dRingChunk *ring_chunk(D3dDevice *device, VkDeviceSize size)
+/* under ring_lock: take a completed chunk that fits size, without calling into D3dCompleted or memory_lock. */
+static D3dRingChunk *take_ring_chunk_locked(D3dDevice *device, VkDeviceSize size, UINT64 completed)
 {
-    UINT64 completed = D3dCompleted(device);
     for (D3dRingChunk **link = &device->ring_chunks; *link; link = &(*link)->next) {
         D3dRingChunk *chunk = *link;
         if (chunk->serial <= completed && chunk->alloc.size >= size) {
@@ -494,6 +510,12 @@ static D3dRingChunk *ring_chunk(D3dDevice *device, VkDeviceSize size)
             return chunk;
         }
     }
+    return nullptr;
+}
+
+/* outside ring_lock: allocate backing upload memory so ring_lock never nests with memory_lock or D3dCompleted. */
+static D3dRingChunk *alloc_ring_chunk_unlocked(D3dDevice *device, VkDeviceSize size)
+{
     D3dRingChunk *chunk = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*chunk));
     if (!chunk)
         return nullptr;
@@ -515,11 +537,42 @@ BOOL D3dRingAlloc(D3dDevice *device, VkDeviceSize size, VkDeviceSize align, D3dR
             chunk->idle_since = GetTickCount64();
             chunk->next = device->ring_chunks;
             device->ring_chunks = chunk;
+            device->ring_current = nullptr;
         }
-        chunk = device->ring_current = ring_chunk(device, size);
+        UINT64 completed = __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
+        chunk = take_ring_chunk_locked(device, size, completed);
         if (!chunk) {
             ReleaseSRWLockExclusive(&device->ring_lock);
-            return FALSE;
+            completed = D3dCompleted(device);
+            AcquireSRWLockExclusive(&device->ring_lock);
+            chunk = device->ring_current;
+            if (!chunk || D3D_ALIGN(chunk->head, align) + size > chunk->alloc.size) {
+                chunk = take_ring_chunk_locked(device, size, completed);
+                if (!chunk) {
+                    ReleaseSRWLockExclusive(&device->ring_lock);
+                    D3dRingChunk *fresh = alloc_ring_chunk_unlocked(device, size);
+                    if (!fresh)
+                        return FALSE;
+                    AcquireSRWLockExclusive(&device->ring_lock);
+                    if (device->ring_current) {
+                        device->ring_current->serial = device->next_serial;
+                        device->ring_current->idle_since = GetTickCount64();
+                        device->ring_current->next = device->ring_chunks;
+                        device->ring_chunks = device->ring_current;
+                    }
+                    device->ring_current = chunk = fresh;
+                } else {
+                    if (device->ring_current) {
+                        device->ring_current->serial = device->next_serial;
+                        device->ring_current->idle_since = GetTickCount64();
+                        device->ring_current->next = device->ring_chunks;
+                        device->ring_chunks = device->ring_current;
+                    }
+                    device->ring_current = chunk;
+                }
+            }
+        } else {
+            device->ring_current = chunk;
         }
     }
     VkDeviceSize offset = D3D_ALIGN(chunk->head, align);
@@ -537,9 +590,17 @@ BOOL D3dRingAlloc(D3dDevice *device, VkDeviceSize size, VkDeviceSize align, D3dR
 D3dRingChunk *D3dRingChunkNew(D3dDevice *device, VkDeviceSize size)
 {
     AcquireSRWLockExclusive(&device->ring_lock);
-    D3dRingChunk *chunk = ring_chunk(device, size);
+    D3dRingChunk *chunk = take_ring_chunk_locked(device, size, __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE));
     ReleaseSRWLockExclusive(&device->ring_lock);
-    return chunk;
+    if (chunk)
+        return chunk;
+    UINT64 completed = D3dCompleted(device);
+    AcquireSRWLockExclusive(&device->ring_lock);
+    chunk = take_ring_chunk_locked(device, size, completed);
+    ReleaseSRWLockExclusive(&device->ring_lock);
+    if (chunk)
+        return chunk;
+    return alloc_ring_chunk_unlocked(device, size);
 }
 
 BOOL D3dRingChunkAlloc(D3dRingChunk *chunk, VkDeviceSize size, VkDeviceSize align, D3dRingSlice *out)
@@ -573,9 +634,9 @@ struct D3dCbChunk {
     UINT cbv_base;
 };
 
-static D3dCbChunk *cb_chunk(D3dDevice *device)
+/* under cb_lock: reuse a completed unpinned chunk without calling D3dCompleted or heap/memory allocators. */
+static D3dCbChunk *take_cb_chunk_locked(D3dDevice *device, UINT64 completed)
 {
-    UINT64 completed = D3dCompleted(device);
     for (D3dCbChunk **link = &device->cb_chunks; *link; link = &(*link)->next) {
         D3dCbChunk *chunk = *link;
         if (chunk->serial <= completed && !chunk->pins) {
@@ -585,8 +646,12 @@ static D3dCbChunk *cb_chunk(D3dDevice *device)
             return chunk;
         }
     }
-    if (device->cb_chunk_count >= CB_CHUNKS_MAX)
-        return nullptr;
+    return nullptr;
+}
+
+/* outside cb_lock: allocate backing memory and uniform buffer descriptors. */
+static D3dCbChunk *alloc_cb_chunk_unlocked(D3dDevice *device)
+{
     D3dCbChunk *chunk = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*chunk));
     if (!chunk)
         return nullptr;
@@ -603,7 +668,6 @@ static D3dCbChunk *cb_chunk(D3dDevice *device)
         return nullptr;
     }
     D3dHeapWriteBuffers(device, chunk->cbv_base, chunk->alloc.buffer, chunk->alloc.offset, CB_STEP, CB_WINDOW, count);
-    device->cb_chunk_count++;
     return chunk;
 }
 
@@ -616,10 +680,32 @@ BOOL D3dCbAlloc(D3dDevice *device, VkDeviceSize size, D3dCbSlice *out, BOOL *ret
     AcquireSRWLockExclusive(&device->cb_lock);
     D3dCbChunk *chunk = device->cb_current;
     if (!chunk || chunk->head + size > CB_CHUNK_SIZE) {
-        D3dCbChunk *next = cb_chunk(device);
+        UINT64 completed = __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
+        D3dCbChunk *next = take_cb_chunk_locked(device, completed);
         if (!next) {
             ReleaseSRWLockExclusive(&device->cb_lock);
-            return FALSE;
+            completed = D3dCompleted(device);
+            AcquireSRWLockExclusive(&device->cb_lock);
+            chunk = device->cb_current;
+            if (chunk && chunk->head + size <= CB_CHUNK_SIZE)
+                goto have_chunk;
+            next = take_cb_chunk_locked(device, completed);
+            if (!next) {
+                if (device->cb_chunk_count >= CB_CHUNKS_MAX) {
+                    ReleaseSRWLockExclusive(&device->cb_lock);
+                    return FALSE;
+                }
+                device->cb_chunk_count++;
+                ReleaseSRWLockExclusive(&device->cb_lock);
+                next = alloc_cb_chunk_unlocked(device);
+                AcquireSRWLockExclusive(&device->cb_lock);
+                if (!next) {
+                    device->cb_chunk_count--;
+                    ReleaseSRWLockExclusive(&device->cb_lock);
+                    return FALSE;
+                }
+                chunk = device->cb_current;
+            }
         }
         if (chunk) {
             chunk->serial = D3D_MAX(chunk->serial, device->next_serial);
@@ -629,6 +715,7 @@ BOOL D3dCbAlloc(D3dDevice *device, VkDeviceSize size, D3dCbSlice *out, BOOL *ret
         }
         chunk = device->cb_current = next;
     }
+have_chunk:;
     VkDeviceSize offset = chunk->head;
     chunk->head += size;
     chunk->pins++;

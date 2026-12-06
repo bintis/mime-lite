@@ -104,8 +104,8 @@ BOOL D3dBufferDiscardCb(D3dDevice *device, D3dResource *r, BOOL *retired)
     if (!D3dCbAlloc(device, r->buf.size, &slice, retired))
         return FALSE;
     D3dCbUnpin(device, r->buf.cb_chunk, D3D_MAX(r->last_use, device->next_serial));
+    __atomic_store_n(&r->buf.cb_cbv, slice.cbv, __ATOMIC_RELEASE);
     r->buf.cb_chunk = slice.chunk;
-    r->buf.cb_cbv = slice.cbv;
     r->buf.buffer = slice.buffer;
     r->buf.offset = slice.offset;
     r->buf.mapped = slice.mapped;
@@ -907,14 +907,14 @@ static UINT fill_view_formats(DXGI_FORMAT dxgi_fmt, VkFormat vk_format, const D3
         ADD(VK_FORMAT_R8_SINT);
         break;
     case DXGI_FORMAT_R32_TYPELESS:
-        if (!depth_format && !(aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+        if (!depth_format) {
             ADD(VK_FORMAT_R32_SFLOAT);
             ADD(VK_FORMAT_R32_UINT);
             ADD(VK_FORMAT_R32_SINT);
         }
         break;
     case DXGI_FORMAT_R16_TYPELESS:
-        if (!depth_format && !(aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+        if (!depth_format) {
             ADD(VK_FORMAT_R16_SFLOAT);
             ADD(VK_FORMAT_R16_UNORM);
             ADD(VK_FORMAT_R16_UINT);

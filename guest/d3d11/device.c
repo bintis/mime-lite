@@ -65,34 +65,44 @@ HRESULT D3dCheckResult(D3dDevice *device, VkResult result)
     return DXGI_ERROR_DEVICE_REMOVED;
 }
 
+static BOOL advance_completed(D3dDevice *device, UINT64 value)
+{
+    for (;;) {
+        UINT64 cur = __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
+        if (value <= cur)
+            return FALSE;
+        if (InterlockedCompareExchange64((volatile LONG64 *)&device->completed, (LONG64)value, (LONG64)cur) ==
+            (LONG64)cur)
+            return TRUE;
+    }
+}
+
 UINT64 D3dCompleted(D3dDevice *device)
 {
-    UINT64 value = device->completed;
+    UINT64 value = __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
     if (value + 1 >= device->next_serial)
         return value;
     if (device->vk.vkGetSemaphoreCounterValue(device->vk.device, device->timeline, &value) == VK_SUCCESS &&
-        value > device->completed) {
-        device->completed = value;
+        advance_completed(device, value))
         D3dCollectGarbage(device);
-    }
-    return device->completed;
+    return __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE);
 }
 
 void D3dWaitSerial(D3dDevice *device, UINT64 serial)
 {
     if (serial >= device->next_serial)
         serial = device->next_serial - 1;
-    if (serial <= device->completed)
+    if (serial <= __atomic_load_n(&device->completed, __ATOMIC_ACQUIRE))
         return;
     VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     wait.semaphoreCount = 1;
     wait.pSemaphores = &device->timeline;
     wait.pValues = &serial;
     VkResult r = device->vk.vkWaitSemaphores(device->vk.device, &wait, UINT64_MAX);
-    if (r == VK_SUCCESS && serial > device->completed) {
-        device->completed = serial;
-        D3dCollectGarbage(device);
-    } else if (r != VK_SUCCESS) {
+    if (r == VK_SUCCESS) {
+        if (advance_completed(device, serial))
+            D3dCollectGarbage(device);
+    } else {
         D3dCheckResult(device, r);
     }
 }
@@ -1023,7 +1033,7 @@ static HRESULT STDMETHODCALLTYPE device_check_feature_support(ID3D11Device5 *ifa
     case D3D11_FEATURE_THREADING: {
         EXPECT(D3D11_FEATURE_DATA_THREADING);
         out->DriverConcurrentCreates = TRUE;
-        out->DriverCommandLists = GetEnvironmentVariableW(L"MIME_COMMAND_LISTS", nullptr, 0) > 0;
+        out->DriverCommandLists = GetEnvironmentVariableW(L"MIME_NO_COMMAND_LISTS", nullptr, 0) == 0;
         return S_OK;
     }
     case D3D11_FEATURE_DOUBLES: {

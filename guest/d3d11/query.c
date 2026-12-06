@@ -315,7 +315,12 @@ void D3dQueryEnd(D3dContext *c, D3dQuery *q)
         }
     }
     /* with nothing recorded since, the last submission gives the result. */
-    q->serial = c->cmd ? device->next_serial : device->next_serial - 1;
+    if (c->cmd) {
+        q->serial = device->next_serial;
+        device->last_query_end_serial = device->next_serial;
+    } else {
+        q->serial = device->next_serial - 1;
+    }
 }
 
 static UINT data_size(D3D11_QUERY query)
@@ -376,7 +381,7 @@ HRESULT D3dQueryGetData(D3dContext *c, D3dQuery *q, void *data, UINT size, UINT 
             return DXGI_ERROR_INVALID_CALL;
         BOOL ready = TRUE;
         if (q->serial >= device->next_serial) {
-            if (flags & D3D11_ASYNC_GETDATA_DONOTFLUSH)
+            if ((flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) && !c->flush_requested)
                 ready = FALSE;
             else
                 D3dContextFlush(c);

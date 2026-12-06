@@ -186,7 +186,8 @@ static void update_buffer(D3dContext *c, D3dResource *r, UINT offset, UINT size,
     if (offset >= r->buf.size || !size)
         return;
     size = D3D_MIN(size, r->buf.size - offset);
-    if (r->buf.mapped) {
+    if (r->buf.mapped && c->type == D3D11_DEVICE_CONTEXT_IMMEDIATE &&
+        (r->usage != D3D11_USAGE_DEFAULT || !__atomic_load_n(&device->has_deferred_contexts, __ATOMIC_ACQUIRE))) {
         /* the gpu may be reading the mapped memory: take a new range and carry the old bytes over. */
         if (r->last_use > device->completed) {
             renaming(c);
@@ -237,6 +238,8 @@ static void update_texture(D3dContext *c, D3dResource *r, UINT sub, const D3D11_
     UINT row = (width + f->block - 1) / f->block * f->block_bytes;
     UINT rows = (height + f->block - 1) / f->block;
     if (r->tex.staging.mapped && !r->tex.image) {
+        if (c->type == D3D11_DEVICE_CONTEXT_DEFERRED)
+            return;
         /* a staging texture: write its packed bytes once the gpu is done with them. */
         wait_idle(c, r, 0);
         BYTE *dst = r->tex.staging.mapped + r->tex.sub_offset[sub] + (SIZE_T)b.front * r->tex.sub_slice_pitch[sub] +
@@ -457,21 +460,25 @@ static void copy_buffer(D3dContext *c, D3dResource *dst, UINT x, D3dResource *sr
     VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
     if (!cmd)
         return;
-    VkDeviceSize from = src->buf.offset + left, to = dst->buf.offset + x;
-    if (src->buf.buffer == dst->buf.buffer && from < to + size && to < from + size) {
+    VkBuffer src_buf, dst_buf;
+    VkDeviceSize src_base, dst_base;
+    D3dContextBufferRange(c, src, &src_buf, &src_base);
+    D3dContextBufferRange(c, dst, &dst_buf, &dst_base);
+    VkDeviceSize from = src_base + left, to = dst_base + x;
+    if (src_buf == dst_buf && from < to + size && to < from + size) {
         /* overlapping ranges go through the ring. */
         D3dRingSlice slice;
         if (!D3dContextRingAlloc(c, size, 16, &slice))
             return;
         VkBufferCopy first = {from, slice.offset, size}, second = {slice.offset, to, size};
-        device->vk.vkCmdCopyBuffer(cmd, src->buf.buffer, slice.buffer, 1, &first);
+        device->vk.vkCmdCopyBuffer(cmd, src_buf, slice.buffer, 1, &first);
         D3dBarrierScoped(cmd, device, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                          VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        device->vk.vkCmdCopyBuffer(cmd, slice.buffer, dst->buf.buffer, 1, &second);
+        device->vk.vkCmdCopyBuffer(cmd, slice.buffer, dst_buf, 1, &second);
     } else {
         VkBufferCopy copy = {from, to, size};
-        device->vk.vkCmdCopyBuffer(cmd, src->buf.buffer, dst->buf.buffer, 1, &copy);
+        device->vk.vkCmdCopyBuffer(cmd, src_buf, dst_buf, 1, &copy);
     }
     D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, src);
