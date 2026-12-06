@@ -1150,11 +1150,56 @@ NTSTATUS NTAPI WmiQueryTraceInformation(TRACE_INFORMATION_CLASS klass, PVOID inf
     }
 }
 
-/* EtwpTraceMessageVa: the message goes to the logger the handle names; mime keeps no logger a handle can name. */
+#define TRACE_MESSAGE_GUID_ 0x0002
+#define TRACE_MESSAGE_MAX_SIZE_ 8192
+
 NTSTATUS NTAPI WmiTraceMessageVa(ULONG64 logger, ULONG flags, const GUID *guid, USHORT number, va_list args)
 {
-    (void)logger, (void)flags, (void)guid, (void)number, (void)args;
-    return STATUS_INVALID_HANDLE;
+    USHORT logger_id = (USHORT)(logger & 0xFFFF);
+    if (!logger || !logger_id || (logger_id & 0x8000))
+        return STATUS_INVALID_HANDLE;
+    if ((flags & TRACE_MESSAGE_GUID_) && !guid)
+        return STATUS_INVALID_PARAMETER;
+    UCHAR small_buf[512];
+    UCHAR *buf = small_buf;
+    ULONG cap = sizeof(small_buf);
+    ULONG used = 0;
+    va_list ap;
+    va_copy(ap, args);
+    NTSTATUS status = STATUS_SUCCESS;
+    for (;;) {
+        const void *ptr = va_arg(ap, const void *);
+        if (!ptr)
+            break;
+        SIZE_T len = va_arg(ap, SIZE_T);
+        if (len > TRACE_MESSAGE_MAX_SIZE_ || used + (ULONG)len > TRACE_MESSAGE_MAX_SIZE_) {
+            status = STATUS_BUFFER_OVERFLOW;
+            break;
+        }
+        if (used + (ULONG)len > cap) {
+            UCHAR *grown = ExAllocatePool2(POOL_FLAG_NON_PAGED, TRACE_MESSAGE_MAX_SIZE_, KI_TAG('W', 'm', 'i', 'T'));
+            if (!grown) {
+                status = STATUS_NO_MEMORY;
+                break;
+            }
+            if (used)
+                memcpy(grown, buf, used);
+            if (buf != small_buf)
+                ExFreePool(buf);
+            buf = grown;
+            cap = TRACE_MESSAGE_MAX_SIZE_;
+        }
+        if (len) {
+            memcpy(buf + used, ptr, len);
+            used += (ULONG)len;
+        }
+    }
+    va_end(ap);
+    if (NT_SUCCESS(status))
+        status = EtwpWriteTraceMessage(logger_id, guid, number, buf, used);
+    if (buf != small_buf)
+        ExFreePool(buf);
+    return status;
 }
 
 NTSTATUS WmiTraceMessage(ULONG64 logger, ULONG flags, const GUID *guid, USHORT number, ...)

@@ -75,6 +75,7 @@ typedef struct ETW_KM_ENABLE {
 
 typedef struct ETW_KM_EVENT {
     LIST_ENTRY Link;
+    USHORT Logger; /* 0 = route by provider enables; non-zero = direct to session id (WmiTraceMessageVa). */
     UCHAR Record[];
 } ETW_KM_EVENT;
 
@@ -318,9 +319,56 @@ void EtwpDrainKernelEvents(void)
         KeReleaseSpinLock(&g_event_lock, irql);
         if (!event)
             return;
-        EtwpLogKernelEvent(event->Record);
+        if (event->Logger)
+            EtwpLogSessionEvent(event->Logger, event->Record);
+        else
+            EtwpLogKernelEvent(event->Record);
         ExFreePool(event);
     }
+}
+
+/* formats a WPP trace message as an EVENT_HEADER record and routes it to the target logger session. */
+NTSTATUS EtwpWriteTraceMessage(USHORT logger, const GUID *guid, USHORT number, const UCHAR *payload, ULONG payload_len)
+{
+    ULONG total = EVENT_HEADER_SIZE + payload_len;
+    if (total > ETW_MAX_EVENT_SIZE)
+        return STATUS_INTEGER_OVERFLOW;
+    ETW_KM_EVENT *event = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(ETW_KM_EVENT) + total, ETWKM_TAG);
+    if (!event)
+        return STATUS_NO_MEMORY;
+    event->Logger = logger;
+    UCHAR *record = event->Record;
+    memset(record, 0, EVENT_HEADER_SIZE);
+    put16(record, 0, (USHORT)total);
+    put16(record, 2, HEADER_TYPE_EVENT64);
+    put16(record, 4, EVENT_FLAG_PROCESSOR_INDEX);
+    put32(record, 8, (ULONG)(ULONG_PTR)PsGetCurrentThreadId());
+    put32(record, 12, (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
+    put64(record, 16, (ULONG64)KeQueryPerformanceCounter(nullptr).QuadPart);
+    if (guid)
+        memcpy(record + 24, guid, sizeof(GUID));
+    put16(record, 40, number);
+    if (payload_len && payload)
+        memcpy(record + EVENT_HEADER_SIZE, payload, payload_len);
+    KIRQL irql = KeGetCurrentIrql();
+    if (irql <= APC_LEVEL) {
+        NTSTATUS status = EtwpLogSessionEvent(logger, record);
+        ExFreePool(event);
+        return status;
+    }
+    if (irql > DISPATCH_LEVEL) {
+        ExFreePool(event);
+        return STATUS_NO_MEMORY;
+    }
+    if (!EtwpHasSession(logger)) {
+        ExFreePool(event);
+        return STATUS_INVALID_HANDLE;
+    }
+    KeAcquireSpinLockAtDpcLevel(&g_event_lock);
+    InsertTailList(&g_events, &event->Link);
+    KeReleaseSpinLockFromDpcLevel(&g_event_lock);
+    EtwpWakeLogger();
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -340,6 +388,7 @@ static NTSTATUS write_event(ETW_KM_REGISTRATION *km, PCEVENT_DESCRIPTOR descript
     ETW_KM_EVENT *event = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(ETW_KM_EVENT) + total, ETWKM_TAG);
     if (!event)
         return STATUS_NO_MEMORY;
+    event->Logger = 0;
     UCHAR *record = event->Record;
     memset(record, 0, header);
     put16(record, 0, (USHORT)total);

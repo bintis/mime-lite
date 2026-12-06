@@ -41,9 +41,10 @@ static NTSTATUS create_handle_seen(PEPROCESS process, PVOID object, ACCESS_MASK 
     if (!ObpObjectCallbacksPresent(object))
         return create_handle(process, object, access, attributes, handle);
     BOOLEAN kernel_handle = process == PsInitialSystemProcess && (attributes & OBJ_KERNEL_HANDLE);
-    access = ObpCallPreCallbacks(object, access, duplicate, kernel_handle, source, process);
+    OB_CALL_STATE state = {};
+    access = ObpCallPreCallbacks(object, access, duplicate, kernel_handle, source, process, &state);
     NTSTATUS status = create_handle(process, object, access, attributes, handle);
-    ObpCallPostCallbacks(object, access, status, duplicate, kernel_handle);
+    ObpCallPostCallbacks(object, access, status, duplicate, kernel_handle, &state);
     return status;
 }
 
