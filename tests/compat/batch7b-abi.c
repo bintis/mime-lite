@@ -240,7 +240,7 @@ static void volume(WCHAR drive, ULONG expected_disk)
         if (!fits)
             require(filled(ext, sizeof(ext), 0xa5), "no partial extent on short output");
     }
-    require(word_at(ext, 4) == 1 && word_at(ext + 8, 4) == dev[1] && !word_at(ext + 16, 8) &&
+    require(word_at(ext, 4) == 1 && word_at(ext + 8, 4) == dev[1] && word_at(ext + 16, 8) == 34ull * 512 &&
             word_at(ext + 24, 8) == capacity && filled(ext + 32, 8, 0xa5), "extent count / disk / offset / length / guard");
     CloseHandle(h);
 }

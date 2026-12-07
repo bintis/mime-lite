@@ -1,0 +1,4 @@
+LIBRARY msmpeg2vdec.dll
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

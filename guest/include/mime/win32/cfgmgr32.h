@@ -256,6 +256,9 @@ typedef PVOID HCMNOTIFICATION, *PHCMNOTIFICATION;
 typedef DWORD(CALLBACK *PCM_NOTIFY_CALLBACK)(HCMNOTIFICATION notify, PVOID context, CM_NOTIFY_ACTION action,
                                               PCM_NOTIFY_EVENT_DATA data, DWORD size);
 
+CMAPI CONFIGRET WINAPI CMP_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID context,
+                                                PCM_NOTIFY_CALLBACK callback, PCWSTR service_name,
+                                                PHCMNOTIFICATION notify);
 CMAPI CONFIGRET WINAPI CM_Register_Notification(PCM_NOTIFY_FILTER filter, PVOID context,
                                                 PCM_NOTIFY_CALLBACK callback, PHCMNOTIFICATION notify);
 CMAPI CONFIGRET WINAPI CM_Unregister_Notification(HCMNOTIFICATION notify);

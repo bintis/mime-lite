@@ -55,7 +55,8 @@ typedef struct _WS_THREAD {
     struct protoent proto;
     char *proto_aliases[WS_ALIASES + 1];
     char proto_names[WS_ALIASES + 1][32];
-    HANDLE event; /* waited on by the blocking calls. */
+    HANDLE event; /* cached by the outermost blocking call. */
+    BOOL event_busy; /* APC reentry must not reset or signal the outer request's event. */
 } WS_THREAD;
 
 WS_THREAD *WsThread(void);

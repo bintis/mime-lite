@@ -765,7 +765,8 @@ list(APPEND MIME_EXTRA_DLLS msdelta:0x7FEB3000000 qwave:0x7FEB2000000 wintypes:0
 list(APPEND MIME_EXTRA_DLLS iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000 windows.system.diagnostics:0x7FEA60000000 actxprxy:0x7FEA30000000)
 list(APPEND MIME_EXTRA_DLLS wersvc:0x7FEA20000000)
 list(APPEND MIME_EXTRA_DLLS vaultsvc:0x7FEA30000000)
-list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000 windows.web.diagnostics:0x7FEA40000000)
+list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000 windows.web.diagnostics:0x7FEA40000000
+    msmpeg2vdec:0x7FEA10000000 msauddecmft:0x7FEA00000000)
 
 list(APPEND MIME_EXTRA_DLLS windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000
     windows.networking.connectivity:0x7FEB40000000 cryptowinrt:0x7FEB30000000)
@@ -819,7 +820,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_d2d1 ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/dwrite.lib)
     set(objects_gdiplus ${arch}-lib-vector ${arch}-lib-ttf)
     set(includes_gdiplus guest/lib)
-    set(libs_gdiplus ${MIME_LIB_${arch}}/ole32.lib)
+    set(libs_gdiplus ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/windowscodecs.lib)
     set(libs_oledlg ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_uianimation ${MIME_LIB_${arch}}/msvcrt.lib)
     set(libs_mlang ${MIME_LIB_${arch}}/oleaut32.lib)
@@ -959,6 +960,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_dxva2 ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_evr ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/gdi32.lib
         ${MIME_LIB_${arch}}/user32.lib ${MIME_LIB_${arch}}/dxva2.lib ${MIME_LIB_${arch}}/d3d9.lib)
+    set(libs_msmpeg2vdec ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib)
+    set(libs_msauddecmft ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_mfreadwrite ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_mf ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/cfgmgr32.lib ${MIME_LIB_${arch}}/ole32.lib)
     set(libs_mfcaptureengine ${MIME_LIB_${arch}}/mfplat.lib ${MIME_LIB_${arch}}/mf.lib ${MIME_LIB_${arch}}/ole32.lib)
@@ -1019,6 +1022,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
             set(file UIAnimation.dll)
         elseif(name STREQUAL "windows.graphics")
             set(file Windows.Graphics.dll)
+        elseif(name STREQUAL "msauddecmft")
+            set(file MSAudDecMFT.dll)
         endif()
         mime_glob(sources guest/${name}/*.c guest/${name}/*.cpp guest/${name}/${arch}/*.S)
         mime_runtime_sources(sources ${name} ${sources})
@@ -1483,6 +1488,8 @@ set(mfplat_imports ntdll kernel32 ole32)
 set(dxva2_imports ntdll kernel32 user32 ole32)
 set(evr_imports ntdll kernel32 mfplat ole32 gdi32 user32 dxva2 d3d9)
 list(APPEND MIME_X86_DLLS evr:0x69f80000:evr_imports)
+set(mfcodec_imports ntdll kernel32 mfplat ole32)
+list(APPEND MIME_X86_DLLS msmpeg2vdec:0x69f00000:mfcodec_imports msauddecmft:0x69e80000:mfcodec_imports)
 set(mfreadwrite_imports ntdll kernel32 mfplat ole32)
 set(mf_imports ntdll kernel32 mfplat cfgmgr32 ole32)
 set(mfce_imports ntdll kernel32 mfplat mf ole32)
@@ -1505,7 +1512,7 @@ set(uia_imports ntdll kernel32 user32 gdi32 win32u advapi32 ole32 oleaut32 oleac
 set(ctf_imports ntdll kernel32 user32 gdi32 win32u ole32 oleaut32)
 set(gdi ntdll kernel32 gdi32)
 set(user_gdi ntdll kernel32 user32 gdi32)
-set(gdiplus_imports ntdll kernel32 user32 gdi32 ole32)
+set(gdiplus_imports ntdll kernel32 user32 gdi32 ole32 windowscodecs)
 set(d2d1_imports ntdll kernel32 user32 gdi32 ole32 dwrite)
 set(msvbvm60_imports ntdll kernel32 user32 gdi32 ole32 oleaut32)
 set(crypt ntdll kernel32 crypt32)
@@ -1625,6 +1632,8 @@ foreach(entry IN LISTS MIME_X86_DLLS)
         set(file windows.storage.dll)
     elseif(name STREQUAL "wshom")
         set(file wshom.ocx)
+    elseif(name STREQUAL "msauddecmft")
+        set(file MSAudDecMFT.dll)
     endif()
     mime_dll(${name} x86 BASE ${address} FILE ${file} SOURCES ${sources} OBJECTS x86-chkstk ${objects_${name}}
         INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} OPTIONS ${options_${name}})
@@ -1846,6 +1855,18 @@ foreach(features_name OptionalFeatures dism fondue)
         ROM ${MIME_ROM_${features_arch}}/${features_name}.exe GROUPS guest)
 endforeach()
 
+# SysWOW64 feature entrypoints forward to the native System32 implementation.
+if(NOT MIME_GUEST_ARCH STREQUAL "x86")
+    mime_objects(x86-fondue32 x86 SOURCES guest/fondue32/main.c INCLUDES guest/toolutil)
+    foreach(features_name dism fondue)
+        mime_link(${MIME_OUT_x86}/${features_name}.exe x86
+            OBJECTS x86-fondue32 x86-toolutil x86-chkstk x86-div
+            LIBS ${MIME_LIB_x86}/ntdll.lib ${MIME_LIB_x86}/kernel32.lib
+            FLAGS /subsystem:console,6.0 /entry:entry /base:0x00500000 /dynamicbase /stack:0x100000,0x4000
+            ROM ${MIME_ROM_x86}/${features_name}.exe GROUPS guest)
+    endforeach()
+endif()
+
 # ===================================== cmd =====================================
 
 # cmd.exe, the command interpreter: a console program of System32 and SysWOW64.
@@ -2057,6 +2078,10 @@ else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(HOST_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon)
     pkg_check_modules(HOST_SDBUS IMPORTED_TARGET libsystemd)
+    option(MIME_ENABLE_FFMPEG "Enable host FFmpeg software decoders for Media Foundation" ON)
+    if(MIME_ENABLE_FFMPEG)
+        pkg_check_modules(HOST_FFMPEG libavcodec libavutil libswresample libswscale)
+    endif()
     find_package(Threads REQUIRED)
     mime_glob(host_sources host/*.c host/linux/*.c host/vmm/*.c host/camera/*.c guest/lib/png/*.c)
     list(FILTER host_sources EXCLUDE REGEX "/host/vmm/(vm|vcpu|lazy|loader|window)[.]c$")
@@ -2095,6 +2120,20 @@ else()
         target_link_libraries(mime PRIVATE PkgConfig::HOST_SDBUS)
     else()
         message(STATUS "mime: no libsystemd, the host will not show the guest's notification icons")
+    endif()
+    if(MIME_ENABLE_FFMPEG AND HOST_FFMPEG_FOUND)
+        # Only the headers at build time: FFmpeg is dlopen()'d lazily on first MIME_HC_CODEC call,
+        # avoiding 95+ shared-library DT_NEEDED dependencies on non-media paths and allowing clean
+        # unsupported fallback if FFmpeg libraries are absent at runtime.
+        set(ffmpeg_includes "")
+        foreach(dir ${HOST_FFMPEG_INCLUDE_DIRS})
+            list(APPEND ffmpeg_includes "-isystem${dir}")
+        endforeach()
+        set_source_files_properties(host/codec.c PROPERTIES
+            COMPILE_DEFINITIONS MIME_HAS_FFMPEG=1
+            COMPILE_OPTIONS "${ffmpeg_includes}")
+    else()
+        message(STATUS "mime: FFmpeg decoders disabled or unavailable; Media Foundation H.264/AAC software decode will report unsupported")
     endif()
     # only the headers: the library is loaded at run time, so a host without PipeWire still starts, with no sound.
     pkg_check_modules(HOST_PIPEWIRE REQUIRED libpipewire-0.3)

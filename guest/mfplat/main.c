@@ -196,34 +196,25 @@ HRESULT WINAPI MFAverageTimePerFrameToFrameRate(UINT64 time, UINT32 *numerator, 
     return S_OK;
 }
 
-/* mime registers no transforms, so every enumeration is empty. */
 HRESULT WINAPI MFTEnumEx(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
                          const MFT_REGISTER_TYPE_INFO *output, IMFActivate ***activates, UINT32 *count)
 {
-    if (!activates || !count)
-        return E_POINTER;
-    *count = 0;
-    *activates = nullptr;
-    if (flags & 0xEFFFF800)
-        return HRESULT_FROM_WIN32(ERROR_INVALID_FLAGS);
-    return S_OK;
+    return MfEnumTransformsEx(category, flags, input, output, activates, count);
 }
 
 HRESULT WINAPI MFTEnum2(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
                         const MFT_REGISTER_TYPE_INFO *output, IMFAttributes *attributes, IMFActivate ***activates,
                         UINT32 *count)
 {
-    return MFTEnumEx(category, flags, input, output, activates, count);
+    (void)attributes;
+    return MfEnumTransformsEx(category, flags, input, output, activates, count);
 }
 
 HRESULT WINAPI MFTEnum(GUID category, UINT32 flags, MFT_REGISTER_TYPE_INFO *input, MFT_REGISTER_TYPE_INFO *output,
                        IMFAttributes *attributes, CLSID **clsids, UINT32 *count)
 {
-    if (!clsids || !count)
-        return E_POINTER;
-    *count = 0;
-    *clsids = nullptr;
-    return S_OK;
+    (void)attributes;
+    return MfEnumTransforms(category, flags, input, output, clsids, count);
 }
 
 /* samples of video surfaces are allocated against a graphics device manager that is not here. */

@@ -83,6 +83,7 @@ struct MvkConnection {
     bool mirrors_pending;
     pthread_t watcher;
     bool watching;
+    bool watch_waiting; /* a Vulkan wait snapshot is in use, protected by watch_lock. */
     volatile bool watch_stop;
     pthread_mutex_t watch_lock;
     pthread_cond_t watch_round;

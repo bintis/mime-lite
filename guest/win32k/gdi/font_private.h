@@ -66,6 +66,8 @@ typedef struct FONT_FACE {
     BOOLEAN Symbol;
     BOOLEAN Loaded;
     BOOLEAN Raster;
+    BOOLEAN Signed; /* has a DSIG table. */
+    BOOLEAN Postscript; /* OpenType face with CFF outlines. */
     FNT_INFO Fnt;
     USHORT UnitsPerEm;
     LONG WinAscent;

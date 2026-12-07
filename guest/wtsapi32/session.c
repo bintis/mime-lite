@@ -535,6 +535,49 @@ WTSAPI void WINAPI WTSFreeMemory(PVOID memory)
 }
 
 WTSAPI BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version, WTS_SESSION_INFOW **sessions,
+                                         DWORD *count);
+
+/* the ANSI form of the session list: same records, WinStationName in the ANSI code page. */
+typedef struct _WTS_SESSION_INFOA {
+    DWORD SessionId;
+    LPSTR pWinStationName;
+    WTS_CONNECTSTATE_CLASS State;
+} WTS_SESSION_INFOA;
+
+WTSAPI BOOL WINAPI WTSEnumerateSessionsA(HANDLE server, DWORD reserved, DWORD version, WTS_SESSION_INFOA **sessions,
+                                         DWORD *count)
+{
+    WTS_SESSION_INFOW *wide = nullptr;
+    DWORD n = 0;
+    if (!WTSEnumerateSessionsW(server, reserved, version, &wide, &n))
+        return FALSE;
+    SIZE_T size = n * sizeof(WTS_SESSION_INFOA);
+    for (DWORD i = 0; i < n; i++) {
+        int length = WideCharToMultiByte(CP_ACP, 0, wide[i].pWinStationName, -1, nullptr, 0, nullptr, nullptr);
+        size += length > 0 ? (SIZE_T)length : 1;
+    }
+    WTS_SESSION_INFOA *out = LocalAlloc(LPTR, size);
+    if (!out) {
+        LocalFree(wide);
+        return FALSE;
+    }
+    PSTR text = (PSTR)(out + n);
+    for (DWORD i = 0; i < n; i++) {
+        out[i].SessionId = wide[i].SessionId;
+        out[i].pWinStationName = text;
+        out[i].State = wide[i].State;
+        int length = WideCharToMultiByte(CP_ACP, 0, wide[i].pWinStationName, -1, nullptr, 0, nullptr, nullptr);
+        if (length > 0)
+            WideCharToMultiByte(CP_ACP, 0, wide[i].pWinStationName, -1, text, length, nullptr, nullptr);
+        text += length > 0 ? length : 1;
+    }
+    LocalFree(wide);
+    *sessions = out;
+    *count = n;
+    return TRUE;
+}
+
+WTSAPI BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version, WTS_SESSION_INFOW **sessions,
                                          DWORD *count)
 {
     if (reserved || version != 1 || !sessions || !count) {

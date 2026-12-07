@@ -4,6 +4,7 @@
 
 #include "../audio/audio.h"
 #include "../camera/camera.h"
+#include "../codec.h"
 #include "../gpu/gpu.h"
 #include "../ui/ui.h"
 
@@ -626,6 +627,9 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     case MIME_HC_CAMERA_CONTROL:
         status = mime_camera_control(vm, regs[1]);
+        break;
+    case MIME_HC_CODEC:
+        status = mime_codec_hcall(vm, regs, &value);
         break;
     case MIME_HC_NET_SOCKET:
     case MIME_HC_NET_CLOSE:

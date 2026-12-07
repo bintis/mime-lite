@@ -14,10 +14,8 @@ typedef struct WicSession {
 static GpStatus wic_open(WicSession *s)
 {
     s->factory = nullptr;
-    /* joins com if the thread has not, a thread already in another mode is left alone. */
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
-                                  (void **)&s->factory);
+    /* WIC is source-built in this image; creating it directly must not mutate the caller's COM apartment. */
+    HRESULT hr = WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION2, &s->factory);
     if (FAILED(hr))
         return hr == E_OUTOFMEMORY ? OutOfMemory : GenericError;
     return Ok;

@@ -127,5 +127,9 @@ HRESULT MfAsyncResultCreate(IUnknown *object, IMFAsyncCallback *callback, IUnkno
 IMFAsyncCallback *MfAsyncResultCallback(IMFAsyncResult *result);
 HRESULT MfMediaEventCreate(MediaEventType type, REFGUID extended, HRESULT status, const PROPVARIANT *value,
                            IMFMediaEvent **out);
+HRESULT MfEnumTransformsEx(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
+                           const MFT_REGISTER_TYPE_INFO *output, IMFActivate ***activates, UINT32 *count);
+HRESULT MfEnumTransforms(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
+                         const MFT_REGISTER_TYPE_INFO *output, CLSID **clsids, UINT32 *count);
 
 #endif

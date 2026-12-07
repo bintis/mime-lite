@@ -144,6 +144,7 @@ static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
         return STATUS_REGISTRY_CORRUPT;
     CmpReplayFileLength = length;
     *compact = length >= CM_COMPACT_MIN_BYTES ? CmpCompactBegin() : nullptr;
+    ULONG volatile_parent_records = 0;
     while (CmpJournalOffset < length) {
         if (length - CmpJournalOffset < CM_JOURNAL_HEADER)
             return truncate_tail();
@@ -164,6 +165,7 @@ static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
         memcpy(bytes, header, sizeof(header));
         status = CmpJournalReadBytes(bytes + sizeof(header), size - sizeof(header), CmpJournalOffset + sizeof(header));
         BOOLEAN torn = FALSE;
+        BOOLEAN skipped_volatile_parent = FALSE;
         if (NT_SUCCESS(status)) {
             if (!cm_journal_validate(bytes, size, CmpJournalSequence)) {
                 torn = size == length - CmpJournalOffset;
@@ -172,7 +174,13 @@ static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
                 note_unknown(record.operation, CmpJournalOffset);
             else
                 status = CmpRestoreJournal(&record, bytes + sizeof(header), previous);
-            if (NT_SUCCESS(status) && *compact)
+            /* A stale user SID lies below volatile USER. Skip only that replay failure; do not compact it. */
+            if (status == STATUS_CHILD_MUST_BE_VOLATILE) {
+                volatile_parent_records++;
+                skipped_volatile_parent = TRUE;
+                status = STATUS_SUCCESS;
+            }
+            if (NT_SUCCESS(status) && *compact && !skipped_volatile_parent)
                 CmpCompactNote(*compact, CmpJournalOffset, &record, bytes + sizeof(header));
         }
         if (bytes != small)
@@ -184,6 +192,8 @@ static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
         CmpJournalOffset += size;
         CmpJournalSequence++;
     }
+    if (volatile_parent_records)
+        KiLogPrintf("registry: skipped %u journal record(s) below volatile parents", volatile_parent_records);
     return STATUS_SUCCESS;
 }
 

@@ -1247,11 +1247,16 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, BOOLEAN use_alt, B
     tm->tmDefaultChar = 0x1F;
     tm->tmBreakChar = 0x20;
     tm->tmItalic = f->Italic ? 255 : 0;
-    tm->tmPitchAndFamily = (f->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR | TMPF_TRUETYPE | f->PitchFamily;
+    tm->tmPitchAndFamily = (f->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR |
+                           (f->Postscript ? TMPF_DEVICE : TMPF_TRUETYPE) | f->PitchFamily;
     tm->tmCharSet = cs->Charset;
     tm->ntmFlags = (f->Weight >= FW_SEMIBOLD ? NTM_BOLD : 0) | (f->Italic ? NTM_ITALIC : 0);
     if (!tm->ntmFlags)
         tm->ntmFlags = NTM_REGULAR;
+    if (f->Postscript)
+        tm->ntmFlags |= 0x20000 /* NTM_PS_OPENTYPE */ | (f->Signed ? 0x200000 /* NTM_DSIG */ : 0);
+    else if (f->Signed)
+        tm->ntmFlags |= 0x200000 /* NTM_DSIG */ | 0x40000 /* NTM_TT_OPENTYPE */;
     tm->ntmSizeEM = f->UnitsPerEm;
     tm->ntmCellHeight = (UINT)cell;
     tm->ntmAvgWidth = (UINT)f->AvgWidth;
@@ -1272,7 +1277,7 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, BOOLEAN use_alt, B
     copy_prefixed(r->Font.elfFullName, LF_FULLFACESIZE, full, at_prefix);
     wcscpy(r->Font.elfStyle, f->Style);
     wcscpy(r->Font.elfScript, cs->Script);
-    r->Type = f->Raster ? RASTER_FONTTYPE : TRUETYPE_FONTTYPE;
+    r->Type = f->Raster ? RASTER_FONTTYPE : (f->Postscript ? DEVICE_FONTTYPE : TRUETYPE_FONTTYPE);
     if(f->Raster) {
         LONG h=f->Fnt.PixHeight;
         tm->tmHeight=h;tm->tmAscent=f->Fnt.Ascent;tm->tmDescent=h-tm->tmAscent;

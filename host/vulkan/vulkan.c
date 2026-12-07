@@ -3129,6 +3129,7 @@ static void *watcher_main(void *arg)
             }
             semaphores[n] = c->wake;
             values[n++] = seen_wake + 1;
+            c->watch_waiting = true;
         } else {
             seen_wake = c->wake_value;
         }
@@ -3141,6 +3142,7 @@ static void *watcher_main(void *arg)
         }
 
         pthread_mutex_lock(&c->watch_lock);
+        c->watch_waiting = false;
         seen_wake = c->wake_value;
         bool reached = false;
         for (uint32_t i = 0; i < c->watch_count;) {
@@ -3189,6 +3191,7 @@ static bool start_watcher(MvkConnection *c)
     if (c->fn.vkCreateSemaphore(c->device, &info, nullptr, &c->wake) != VK_SUCCESS)
         return false;
     c->wake_value = 0;
+    c->watch_waiting = false;
     c->watch_stop = false;
     c->watching = true;
     pthread_create(&c->watcher, nullptr, watcher_main, c);
@@ -3368,10 +3371,11 @@ void mvk_unwatch(MvkConnection *c, VkSemaphore semaphore)
             i++;
         }
     }
-    uint64_t round = c->rounds;
-    if (watched) {
+    /* With no active snapshot, removing the watch under the lock is enough. */
+    if (watched && c->watch_waiting) {
+        uint64_t round = c->rounds;
         wake_watcher(c);
-        while (c->rounds <= round)
+        while (c->watch_waiting && c->rounds == round)
             pthread_cond_wait(&c->watch_round, &c->watch_lock);
     }
     pthread_mutex_unlock(&c->watch_lock);
@@ -3389,6 +3393,7 @@ static void stop_watcher(MvkConnection *c)
     c->fn.vkDestroySemaphore(c->device, c->wake, nullptr);
     c->wake = VK_NULL_HANDLE;
     c->watch_count = 0;
+    c->watch_waiting = false;
     c->watching = false;
 }
 

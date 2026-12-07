@@ -8,6 +8,7 @@
 #include "../rom.h"
 #include "../audio/audio.h"
 #include "../camera/camera.h"
+#include "../codec.h"
 #include "../gpu/gpu.h"
 #include "../identity.h"
 #include "../microcode.h"
@@ -523,6 +524,7 @@ void mime_vm_shutdown(MimeVm *vm)
      */
     mime_audio_close_all();
     mime_camera_close_all();
+    mime_codec_close_all();
     mime_vk_close_all();
     mime_gpu_close_all();
 }
@@ -535,6 +537,7 @@ void mime_vm_destroy(MimeVm *vm)
     }
     mime_fs_close_all(vm);
     mime_net_close_all();
+    mime_codec_close_all();
     for (uint32_t i = 0; i < vm->vcpu_count; i++) {
         if (vm->vcpus[i].run)
             munmap(vm->vcpus[i].run, (size_t)g_vcpu_mmap_size);

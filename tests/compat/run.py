@@ -6,11 +6,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
+    "batch14-storage-contract": ["kernel32", "ntdll"],
+    "batch14-fileinfo-contract": ["kernel32", "ntdll"],
     "batch9f-harderror-box": ["kernel32", "user32", "advapi32", "msvcrt"],
     "batch9d-zip-names": ["kernel32", "shell32", "ole32", "shlwapi", "advapi32", "msvcrt"],
     "batch9d-pidl-contract": ["kernel32", "shell32", "ole32", "msvcrt"],
@@ -72,6 +75,9 @@ CASES = {
     "batch9e-defer": ["kernel32", "user32"],
     "batch9f-app-diagnostics": ["kernel32", "combase"],
     "batch9e-metafile": ["kernel32", "gdi32", "gdiplus", "comctl32"],
+    "batch12-gdiplus-apartment": ["kernel32", "gdiplus", "ole32"],
+    "batch12-cff-font-contract": ["kernel32", "user32", "gdi32"],
+    "batch12-journal-sid-contract": ["kernel32", "advapi32"],
     "batch9e-timer": ["kernel32", "user32"],
     "batch9d-extended-import": ["kernel32", "ntdll", "msvcrt"],
     "batch9d-cross-thread-timer": ["kernel32", "user32", "msvcrt"],
@@ -85,6 +91,7 @@ CASES = {
     "batch9f-etw-cross": ["kernel32", "advapi32", "ntdll"],
     "batch9f-npfs": ["kernel32", "ntdll"],
     "batch9f-notify": ["kernel32", "ntdll", "advapi32"],
+    "batch12-cmp-notify-contract": ["kernel32", "cfgmgr32"],
     "batch9d-dialog": ["kernel32", "user32", "ole32", "shell32", "shlwapi", "ntdll"],
     "batch9g-audio": ["kernel32", "winmm", "ntdll"],
     "batch9b-vbscript-register": ["kernel32", "advapi32"],
@@ -140,6 +147,10 @@ CASES = {
     "winhttp-tls-protocols": ["kernel32", "ws2_32", "winhttp"],
     "wsarecvmsg": ["kernel32", "ws2_32"],
     "net-epoll-stall-contract": ["kernel32", "ws2_32"],
+    "batch13a-alertable-socket": ["kernel32", "ws2_32"],
+    "batch13b-tcp-half-close": ["kernel32", "ws2_32", "ntdll"],
+    "batch13-connect-and-send": ["kernel32", "ws2_32", "ntdll"],
+    "quark-securityguard-wts": ["kernel32", "wtsapi32"],
     "batch4-kernel": ["kernel32", "ntdll", "user32"],
     "batch7a-pages": ["kernel32"],
     "batch7b-abi": ["kernel32", "ntdll", "ws2_32"],
@@ -236,6 +247,7 @@ CASES = {
     "taskdialog-timer": ["kernel32", "user32", "comctl32"],
     "dos-device-paths": ["kernel32"],
     "mf-session-topology": ["kernel32", "mfplat", "mf", "ole32"],
+    "batch15-mf-codec-contract": ["kernel32", "ntdll", "mfplat", "ole32"],
     "rtl-get-version": ["kernel32", "ntdll"],
     "x86-large-va": ["kernel32"],
     "section-reserve-view": ["kernel32", "ntdll"],
@@ -245,6 +257,11 @@ CASES = {
     "oppo-ipc-and-remote": ["kernel32", "ntdll", "psapi", "imm32", "wtsapi32", "ws2_32"],
     "thread-query-length": ["kernel32", "ntdll"],
     "hidden-parent-focus": ["kernel32", "user32", "ntdll"],
+}
+
+
+ADMIN_CASES = {
+    "batch9f-harderror-box",
 }
 
 
@@ -315,6 +332,8 @@ def main():
     with (output / "cfb-write.log").open("w") as log:
         command([host], stdout=log, stderr=subprocess.STDOUT)
     print((output / "cfb-write.log").read_text(), end="")
+    command([sys.executable, HERE / "batch14-storage-host.py", output / "batch14-host"])
+    command([sys.executable, HERE / "batch15-codec-host.py", output / "batch15-host"])
     material = fixtures(output)
     windows_directory = "Z:" + str(material).replace("/", "\\") + "\\"
     rsa_define = "-DMIME_RSA_FIXTURE_DIR=L" + json.dumps(windows_directory)
@@ -327,7 +346,7 @@ def main():
             exe = output / (name + "-" + arch + ".exe")
             compile_args = ["clang", "--target=" + target, "-std=c23", "-ffreestanding", "-fasynchronous-unwind-tables",
                             "-fno-stack-protector", "-mno-stack-arg-probe", "-O1",
-                            "-I", ROOT / "guest/include", "-I", ROOT / "guest/rtl"]
+                            "-I", ROOT / "include", "-I", ROOT / "guest/include", "-I", ROOT / "guest/rtl"]
             if name == "rsa-decode":
                 compile_args.append(rsa_define)
             command(compile_args + ["-c", HERE / (name + ".c"), "-o", obj])
@@ -352,8 +371,13 @@ def main():
     assert_isolated_runtime(args.mime.resolve())
     for exe in binaries:
         log_path = exe.with_suffix(".log")
+        case_name = exe.stem.rsplit("-", 1)[0]
+        run_cmd = [args.mime.resolve(), "run"]
+        if case_name in ADMIN_CASES:
+            run_cmd.append("--admin")
+        run_cmd.append(exe)
         with log_path.open("w") as log:
-            command([args.mime.resolve(), "run", exe], stdout=log, stderr=subprocess.STDOUT, timeout=120)
+            command(run_cmd, stdout=log, stderr=subprocess.STDOUT, timeout=120)
         text = log_path.read_text(errors="replace")
         print(text, end="")
         if "FAIL" in text or "REGRESSION PASS" not in text:

@@ -292,7 +292,11 @@ NTSTATUS ObInsertIntoDirectory(POBJECT_DIRECTORY dir, PVOID object, PCUNICODE_ST
 
 static void remove_from_directory(OBJECT_HEADER *h)
 {
-    POBJECT_DIRECTORY dir = h->Directory;
+    /* Object deletion and IoDeleteSymbolicLink can race on the same link. Claim the directory entry exactly once so
+     * the losing path cannot dereference a concurrently cleared directory pointer. */
+    POBJECT_DIRECTORY dir = __atomic_exchange_n(&h->Directory, nullptr, __ATOMIC_ACQ_REL);
+    if (!dir)
+        return;
     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_namespace_lock);
     OBJECT_DIRECTORY_ENTRY **link = &dir->Buckets[name_hash(&h->Name)];
     PVOID body = HEADER_TO_OBJECT(h);
@@ -302,13 +306,11 @@ static void remove_from_directory(OBJECT_HEADER *h)
             *link = e->Next;
             KeReleaseSpinLock(&g_namespace_lock, irql);
             ExFreePool(e);
-            h->Directory = nullptr;
             return;
         }
         link = &(*link)->Next;
     }
     KeReleaseSpinLock(&g_namespace_lock, irql);
-    h->Directory = nullptr;
 }
 
 /*

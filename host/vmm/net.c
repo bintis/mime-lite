@@ -63,7 +63,7 @@ typedef struct NetSocket {
     bool remote;  /* connected, or connecting, to another host than this one. */
     bool severed; /* a remote connection aborted when the machine went offline. */
 #ifndef __APPLE__
-    uint16_t armed; /* MIME_NET_READ | MIME_NET_WRITE currently armed on Linux epoll. */
+    uint16_t armed; /* MIME_NET_* interests currently armed on Linux epoll. */
 #endif
     uint64_t polled; /* the poll that listed it first, and where. */
     uint32_t polled_at;
@@ -828,6 +828,10 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
             r |= MIME_NET_HUP;
         }
     }
+#ifndef __APPLE__
+    if (s->stream && !s->listening && (revents & (POLLRDHUP | POLLHUP)) && !(r & MIME_NET_ERROR))
+        r |= MIME_NET_RDHUP;
+#endif
     return r;
 }
 
@@ -850,6 +854,10 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         socks[i] = lookup(entries[i].socket);
         fds[i].fd = socks[i] ? socks[i]->fd : -1;
         fds[i].events = POLLIN | POLLOUT;
+#ifndef __APPLE__
+        if (socks[i] && socks[i]->stream && !socks[i]->listening)
+            fds[i].events |= POLLRDHUP;
+#endif
         fds[i].revents = 0;
         if (socks[i] && socks[i]->polled == generation) {
             fds[i].fd = -1;
@@ -887,7 +895,10 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         }
         bool read_done = e->revents & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
         bool write_done = e->revents & (MIME_NET_WRITE | MIME_NET_ERROR | MIME_NET_INVALID);
-        if (((e->events & MIME_NET_READ) && read_done) || ((e->events & MIME_NET_WRITE) && write_done))
+        bool disconnect_done = e->revents & (MIME_NET_RDHUP | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
+        bool error_done = e->revents & (MIME_NET_ERROR | MIME_NET_INVALID);
+        if (((e->events & MIME_NET_READ) && read_done) || ((e->events & MIME_NET_WRITE) && write_done) ||
+            ((e->events & MIME_NET_RDHUP) && disconnect_done) || ((e->events & MIME_NET_ERROR) && error_done))
             ready++;
         if (!arm || !socks[i])
             continue;
@@ -899,7 +910,11 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         if (e->events & MIME_NET_WRITE)
             EV_SET(&changes[nchanges++], fds[i].fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, udata);
 #else
-        arm_events[socks[i]->polled_at] |= (uint16_t)(e->events & (MIME_NET_READ | MIME_NET_WRITE));
+        uint16_t interest = e->events & (MIME_NET_READ | MIME_NET_WRITE | MIME_NET_RDHUP | MIME_NET_ERROR);
+        /* EPOLLHUP is unconditional and remains set after the socket is fully closed. */
+        if ((fds[i].revents & POLLHUP) && !error_done)
+            interest &= (uint16_t)~MIME_NET_ERROR;
+        arm_events[socks[i]->polled_at] |= interest;
 #endif
     }
 #ifdef __APPLE__
@@ -916,11 +931,13 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
              * Merge across duplicate poll entries and concurrent waiters until the oneshot fires.
              */
             uint16_t want = (uint16_t)(s->armed | arm_events[i]);
-            struct epoll_event ev = {.events = EPOLLONESHOT | EPOLLRDHUP, .data.u64 = socket_id(s)};
+            struct epoll_event ev = {.events = EPOLLONESHOT, .data.u64 = socket_id(s)};
             if (want & MIME_NET_READ)
                 ev.events |= EPOLLIN;
             if (want & MIME_NET_WRITE)
                 ev.events |= EPOLLOUT;
+            if (want & MIME_NET_RDHUP)
+                ev.events |= EPOLLRDHUP;
             if (epoll_ctl(g_kq, EPOLL_CTL_MOD, s->fd, &ev) == 0 ||
                 (errno == ENOENT && epoll_ctl(g_kq, EPOLL_CTL_ADD, s->fd, &ev) == 0))
                 s->armed = want;

@@ -806,23 +806,84 @@ PIRP NTAPI IoBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOI
     return irp;
 }
 
+/* A private upper stack location owns only requests made by IoBuildDeviceIoControlRequest. Ordinary synchronous
+ * requests keep their existing completion/ownership path. A caller's completion can stop unwinding and resume it. */
+static NTSTATUS NTAPI built_control_complete(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device;
+    ULONG limit = (ULONG)(ULONG_PTR)context;
+    if ((irp->Flags & IRP_INPUT_OPERATION) && !NT_ERROR(irp->IoStatus.Status) && irp->IoStatus.Information) {
+        ULONG n = irp->IoStatus.Information < limit ? (ULONG)irp->IoStatus.Information : limit;
+        memcpy(irp->UserBuffer, irp->AssociatedIrp.SystemBuffer, n);
+    }
+    if (irp->MdlAddress) {
+        if (irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
+            MmUnlockPages(irp->MdlAddress);
+        IoFreeMdl(irp->MdlAddress);
+    }
+    if (irp->AssociatedIrp.SystemBuffer)
+        ExFreePool(irp->AssociatedIrp.SystemBuffer);
+    if (irp->UserIosb)
+        *irp->UserIosb = irp->IoStatus;
+    if (irp->UserEvent)
+        KeSetEvent(irp->UserEvent, 0, FALSE);
+    IoFreeIrp(irp);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT device, PVOID input, ULONG in_len, PVOID output,
                                          ULONG out_len, BOOLEAN internal, PKEVENT event, PIO_STATUS_BLOCK iosb)
 {
-    PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
+    if (!device || device->StackSize <= 0 || device->StackSize >= 127 || (in_len && !input) || (out_len && !output))
+        return nullptr;
+    PIRP irp = IoAllocateIrp((CCHAR)(device->StackSize + 1), FALSE);
     if (!irp)
         return nullptr;
+    ULONG method = code & 3;
+    ULONG size = method == METHOD_BUFFERED ? (in_len > out_len ? in_len : out_len)
+                                         : method == METHOD_NEITHER ? 0 : in_len;
+    if (size) {
+        irp->AssociatedIrp.SystemBuffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, KI_TAG('I', 'o', 'C', 'b'));
+        if (!irp->AssociatedIrp.SystemBuffer) {
+            IoFreeIrp(irp);
+            return nullptr;
+        }
+        if (in_len)
+            memcpy(irp->AssociatedIrp.SystemBuffer, input, in_len);
+        irp->Flags |= IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+    }
+    if ((method == METHOD_IN_DIRECT || method == METHOD_OUT_DIRECT) && out_len) {
+        NTSTATUS status;
+        irp->MdlAddress = lock_buffer(output, out_len, KernelMode,
+                                     method == METHOD_IN_DIRECT ? IoReadAccess : IoWriteAccess, &status);
+        if (!irp->MdlAddress) {
+            if (irp->AssociatedIrp.SystemBuffer)
+                ExFreePool(irp->AssociatedIrp.SystemBuffer);
+            IoFreeIrp(irp);
+            return nullptr;
+        }
+    }
+    if (method == METHOD_BUFFERED && out_len)
+        irp->Flags |= IRP_INPUT_OPERATION;
+    irp->Flags |= IRP_SYNCHRONOUS_API;
+    irp->RequestorMode = KernelMode;
     irp->UserBuffer = output;
-    irp->AssociatedIrp.SystemBuffer = input;
     irp->UserEvent = event;
     irp->UserIosb = iosb;
     irp->Tail.Overlay.Thread = PsCurrentThread();
+    /* Reserve an upper location for final copy-back and cleanup without using a caller's completion slot. */
+    irp->CurrentLocation--;
+    PIO_STACK_LOCATION owner = --irp->Tail.Overlay.CurrentStackLocation;
+    owner->CompletionRoutine = built_control_complete;
+    owner->Context = (PVOID)(ULONG_PTR)out_len;
+    owner->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
     stack->MajorFunction = internal ? IRP_MJ_INTERNAL_DEVICE_CONTROL : IRP_MJ_DEVICE_CONTROL;
     stack->Parameters.DeviceIoControl.IoControlCode = code;
     stack->Parameters.DeviceIoControl.InputBufferLength = in_len;
     stack->Parameters.DeviceIoControl.OutputBufferLength = out_len;
-    stack->Parameters.DeviceIoControl.Type3InputBuffer = input;
+    if (method == METHOD_NEITHER)
+        stack->Parameters.DeviceIoControl.Type3InputBuffer = input;
     return irp;
 }
 
@@ -853,6 +914,7 @@ void IoInitialize(void)
     IopInitializeRedirector();
     IopInitializePads();
     IopInitializeCameras();
+    IopInitializeCodec();
 
     NTSTATUS status = IoCreateDriver(L"\\FileSystem\\Ntfs", MimeFsDriverEntry, nullptr);
     if (!NT_SUCCESS(status))

@@ -809,8 +809,11 @@ static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG len, ULONG attributes, C
         if (view_container)
             create->ViewContainer = FALSE;
         if (!child) {
-            if (!create || !create->Create || (!last && !create->Kernel && !view_container))
+            if (!create || !create->Create || (!last && !create->Kernel && !view_container)) {
+                if (create && create->Replay && (node->Flags & CM_NODE_VOLATILE) && node != CmpRoot)
+                    return STATUS_CHILD_MUST_BE_VOLATILE;
                 return STATUS_OBJECT_NAME_NOT_FOUND;
+            }
             ULONG flags = 0;
             if ((create->Options & REG_OPTION_VOLATILE) ||
                 (create->Kernel && !create->Replay && (node->Flags & CM_NODE_VOLATILE)))
@@ -1633,15 +1636,15 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload, 
     CM_NODE *node = previous->Node;
     NTSTATUS status = STATUS_SUCCESS;
     if (!node || chars != previous->Chars || memcmp(previous->Buffer, payload + prefix, bytes)) {
-        CM_PARSE_CONTEXT create = {TRUE, TRUE, 0, 0, TRUE};
-        if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
-            create.Options = REG_OPTION_CREATE_LINK;
         BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
                            record->operation == CM_JOURNAL_SET_SECURITY;
+        CM_PARSE_CONTEXT create = {!deleting, TRUE, 0, 0, TRUE};
+        if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
+            create.Options = REG_OPTION_CREATE_LINK;
         BOOLEAN followed_link;
         previous->Node = nullptr;
         memcpy(previous->Buffer, payload + prefix, bytes);
-        status = walk(CmpRoot, previous->Buffer, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node, &followed_link);
+        status = walk(CmpRoot, previous->Buffer, chars, OBJ_OPENLINK, &create, &node, &followed_link);
         if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
             return STATUS_SUCCESS;
         if (!NT_SUCCESS(status))

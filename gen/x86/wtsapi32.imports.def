@@ -1,6 +1,7 @@
 LIBRARY wtsapi32.dll
 EXPORTS
     WTSCloseServer@4
+    WTSEnumerateSessionsA@20
     WTSEnumerateSessionsW@20
     WTSFreeMemory@4
     WTSOpenServerW@4
