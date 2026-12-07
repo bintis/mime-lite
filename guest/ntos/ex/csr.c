@@ -220,8 +220,12 @@ NTSTATUS NTAPI NtConnectPort(PHANDLE handle, PUNICODE_STRING name, PVOID qos, CS
         }
         if (NT_SUCCESS(status))
             status = ObStoreHandle(handle, h);
-        if (NT_SUCCESS(status))
+        if (NT_SUCCESS(status)) {
             process->CsrConnected = TRUE;
+            /* genuine KernelBase passes its CtrlRoutine to basesrv (server dll 1) on connect. */
+            if (info.ServerDll == 1 && info.Data)
+                process->ConsoleCtrlRoutine = (PVOID)(ULONG_PTR)info.Data;
+        }
     }
     if (!NT_SUCCESS(status) && base)
         MiUnmapViewOfSection(process, base);
@@ -248,6 +252,12 @@ static NTSTATUS serve(const CSR_PORT *port, CSR_MESSAGE *message)
         ULONG dll = (ULONG)message->Arguments[1], length = (ULONG)message->Arguments[3];
         PVOID data = local(port, message->Arguments[2], length);
         CSR_SERVER_CONNECT connect = dll < RTL_NUMBER_OF(g_server_dll) ? g_server_dll[dll] : nullptr;
+        if (dll == 1 && data && (length == sizeof(ULONG) || length >= sizeof(ULONG64))) {
+            ULONG64 routine = 0;
+            SIZE_T copy = length >= sizeof(ULONG64) ? sizeof(ULONG64) : sizeof(ULONG);
+            if (NT_SUCCESS(KiCopyFromUser(&routine, data, copy)) && routine)
+                PsCurrentProcess()->ConsoleCtrlRoutine = (PVOID)(ULONG_PTR)routine;
+        }
         if (connect && data && length && length <= CSR_MESSAGE_MAXIMUM) {
             UCHAR bytes[CSR_MESSAGE_MAXIMUM];
             NTSTATUS status = KiCopyFromUser(bytes, data, length);

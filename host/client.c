@@ -1031,6 +1031,9 @@ static uint32_t terminal_size(void)
  */
 static int shell_status(uint32_t code)
 {
+  if (code == 0xC000013Au)
+    return 130;
+
   int status = (int)(code & 0xFF);
 
   if (code && !status)

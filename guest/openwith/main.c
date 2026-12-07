@@ -254,6 +254,16 @@ static BOOL is_console_process(HANDLE process)
 
 /* runas with --admin, like the run as administrator command. */
 static const WCHAR *g_verb = L"open";
+static volatile LONG g_waiting_child;
+
+static BOOL WINAPI ctrl_handler(DWORD type)
+{
+  if (InterlockedCompareExchange(&g_waiting_child, 0, 0) &&
+      (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT)) {
+    return TRUE;
+  }
+  return FALSE;
+}
 
 /* opens like the run box, the error is left for the caller. */
 static BOOL shell_execute(const WCHAR *file, const WCHAR *parameters, HANDLE *process)
@@ -277,7 +287,9 @@ static int finish(HANDLE process, BOOL wait)
         return 0;
     DWORD code = 0;
     if (wait || is_console_process(process)) {
+        InterlockedIncrement(&g_waiting_child);
         WaitForSingleObject(process, INFINITE);
+        InterlockedDecrement(&g_waiting_child);
         GetExitCodeProcess(process, &code);
     }
     CloseHandle(process);
@@ -996,7 +1008,9 @@ static int run_uninstaller(const PROGRAM *program)
     }
 
     CloseHandle(process.hThread);
+    InterlockedIncrement(&g_waiting_child);
     WaitForSingleObject(process.hProcess, INFINITE);
+    InterlockedDecrement(&g_waiting_child);
     DWORD code = 0;
     GetExitCodeProcess(process.hProcess, &code);
     CloseHandle(process.hProcess);
@@ -1075,6 +1089,7 @@ static int command_features(int argc, WCHAR **argv)
 
 void entry(void)
 {
+    SetConsoleCtrlHandler(ctrl_handler, TRUE);
     int argc = 0;
     WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     int code = EXIT_USAGE;
