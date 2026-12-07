@@ -275,7 +275,10 @@ int internal_goto(const WCHAR *args, NODE *node)
         return 1;
     if (!batch_goto(g.batch, args)) {
         set_errorlevel(1);
-        terminate_current_batch();
+        /* windows eGoto unwinds locals and pops CurrentBatchFile without setting GotoFlag, so the rest of the line runs. */
+        BATCH *b = g.batch;
+        batch_unwind_locals(b);
+        g.batch = b->parent;
         return 1;
     }
     return 0;
