@@ -896,6 +896,13 @@ NODE *parse_line(const WCHAR *line, LINESRC *more, BOOL colon_is_token, int *err
     str_get(&p.buf);
     p.more = more;
     p.colon_is_token = colon_is_token;
+    skip_lead(&p);
+    if (!peek(&p) || peek(&p) == L'\n') {
+        if (error)
+            *error = 0;
+        str_free(&p.buf);
+        return nullptr;
+    }
     NODE *n = parse_s0(&p);
     if (n && !p.error) {
         skip_blank(&p);
