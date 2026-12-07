@@ -219,7 +219,7 @@ static BOOLEAN ask(ULONG index)
     PKTHREAD thread = KiCurrentThread();
     KPROCESSOR_MODE mode = thread->PreviousMode;
     thread->PreviousMode = KernelMode;
-    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (MIME_CONSOLE *)(LONG_PTR)-1, FALSE, &service);
+    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (MIME_CONSOLE *)(LONG_PTR)-1, TRUE, &service);
     thread->PreviousMode = mode;
     if (NT_SUCCESS(status) && service) {
         KeWaitForSingleObject(service, UserRequest, UserMode, FALSE, nullptr);

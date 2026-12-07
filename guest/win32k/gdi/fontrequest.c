@@ -182,7 +182,7 @@ void FontAskFor(PCWSTR face)
     UNICODE_STRING image = RTL_CONSTANT_STRING(L"C:\\Windows" MIME_FEATURE_PROGRAM), command;
     RtlInitUnicodeString(&command, line);
     PEPROCESS service = nullptr;
-    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (PVOID)(LONG_PTR)-1, FALSE, &service);
+    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (PVOID)(LONG_PTR)-1, TRUE, &service);
     if (NT_SUCCESS(status) && service) {
         KeWaitForSingleObject(service, UserRequest, UserMode, FALSE, nullptr);
         status = PsGetProcessExitStatus(service);
