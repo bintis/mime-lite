@@ -1385,32 +1385,14 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
         free_attributes(&attrs);
         return status;
     }
-    HANDLE ph = nullptr, th = nullptr;
-    /* kernelbase asks for MAXIMUM_ALLOWED, which is everything for the creator of the process. */
-    if (process_access & MAXIMUM_ALLOWED)
-        process_access = (process_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | PROCESS_ALL_ACCESS;
-    if (thread_access & MAXIMUM_ALLOWED)
-        thread_access = (thread_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | THREAD_ALL_ACCESS;
-    ObReferenceObject(process);
-    status = ObCreateHandle(creator, process, process_access, 0, &ph);
-    if (!NT_SUCCESS(status))
-        ObDereferenceObject(process);
-    if (NT_SUCCESS(status)) {
-        ObReferenceObject(thread);
-        status = ObCreateHandle(creator, thread, thread_access, 0, &th);
-        if (!NT_SUCCESS(status))
-            ObDereferenceObject(thread);
-    }
     /*
-     * like PspInsertProcess and PspInsertThread of windows 26300, the creator's handles are created before the process
-     * and initial-thread notification callbacks run.
+     * like PspInsertThread and NtCreateUserProcess of windows 26300, the process and initial-thread notification
+     * callbacks run before the creator's thread and process handles are created.
      */
-    if (NT_SUCCESS(status)) {
-        status = PspNotifyProcessCreate(process, &params.Image, &params.CommandLine);
-        if (!NT_SUCCESS(status))
-            KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
-                        &params.Image, status);
-    }
+    status = PspNotifyProcessCreate(process, &params.Image, &params.CommandLine);
+    if (!NT_SUCCESS(status))
+        KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
+                    &params.Image, status);
     if (NT_SUCCESS(status)) {
         PspNotifyThread(thread, TRUE);
         UNICODE_STRING shown = params.CommandLine;
@@ -1419,6 +1401,24 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
         KiLogPrintf("created process %u (%wZ) %wZ", (ULONG)(ULONG_PTR)process->UniqueProcessId, &params.Image, &shown);
     }
     free_params(&params);
+    HANDLE ph = nullptr, th = nullptr;
+    /* kernelbase asks for MAXIMUM_ALLOWED, which is everything for the creator of the process. */
+    if (process_access & MAXIMUM_ALLOWED)
+        process_access = (process_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | PROCESS_ALL_ACCESS;
+    if (thread_access & MAXIMUM_ALLOWED)
+        thread_access = (thread_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | THREAD_ALL_ACCESS;
+    if (NT_SUCCESS(status)) {
+        ObReferenceObject(thread);
+        status = ObCreateHandle(creator, thread, thread_access, 0, &th);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(thread);
+    }
+    if (NT_SUCCESS(status)) {
+        ObReferenceObject(process);
+        status = ObCreateHandle(creator, process, process_access, 0, &ph);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(process);
+    }
     if (NT_SUCCESS(status))
         status = KiCopyToUser(process_handle, &ph, sizeof(ph));
     if (NT_SUCCESS(status))
