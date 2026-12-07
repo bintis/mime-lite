@@ -4,7 +4,7 @@ description: Builds Mime with proper caching.
 outputs:
   cache-key:
     description: The key to save the build folder under.
-    value: build-${{ steps.dependencies.outputs.id }}-${{ github.sha }}
+    value: build-v2-${{ steps.dependencies.outputs.id }}-${{ github.sha }}
 
 runs:
   using: composite
@@ -25,18 +25,53 @@ runs:
     - uses: actions/cache/restore@v6
       with:
         path: build
-        key: build-${{ steps.dependencies.outputs.id }}-${{ github.sha }}
-        restore-keys: build-${{ steps.dependencies.outputs.id }}-
+        key: build-v2-${{ steps.dependencies.outputs.id }}-${{ github.sha }}
+        restore-keys: build-v2-${{ steps.dependencies.outputs.id }}-
 
     - name: build
       shell: bash
       run: |
-        git -c core.quotepath=off ls-files -s > sources
+        python3 - <<'EOF'
+        import os
+        import subprocess
 
-        if [ -f build/.sources ]; then
-          comm -12 <(sort build/.sources) <(sort sources) | cut -f2 | xargs -r -d '\n' touch -h -d 2000-01-01
-        fi
+        prev = {}
+        if os.path.isfile("build/.sources"):
+          with open("build/.sources", "rb") as f:
+            for entry in f.read().split(b"\0"):
+              if not entry:
+                continue
+
+              parts = entry.split(b"\t", 2)
+              if len(parts) == 3:
+                prev[parts[2]] = (parts[0], int(parts[1]))
+
+        out = subprocess.check_output(["git", "ls-files", "-s", "-z"])
+        for entry in out.split(b"\0"):
+          if not entry:
+            continue
+
+          meta, path = entry.split(b"\t", 1)
+          cached = prev.get(path)
+          if cached and cached[0] == meta:
+            t = cached[1]
+            os.utime(path, (t, t), follow_symlinks=False)
+        EOF
 
         cmake -B build -G Ninja
         cmake --build build
-        mv sources build/.sources
+
+        python3 - <<'EOF'
+        import os
+        import subprocess
+
+        out = subprocess.check_output(["git", "ls-files", "-s", "-z"])
+        with open("build/.sources", "wb") as f:
+          for entry in out.split(b"\0"):
+            if not entry:
+              continue
+
+            meta, path = entry.split(b"\t", 1)
+            t = os.lstat(path).st_mtime_ns // 1_000_000_000
+            f.write(meta + b"\t" + str(t).encode() + b"\t" + path + b"\0")
+        EOF
