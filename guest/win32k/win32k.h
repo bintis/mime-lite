@@ -1188,6 +1188,7 @@ typedef struct WND {
     UCHAR UiState;           /* UISF_HIDEFOCUS and UISF_HIDEACCEL, set while the keyboard cues are hidden. */
     BOOLEAN MenuCues;        /* Alt is down, so the bar shows its mnemonics whatever the keyboard cues say. */
     BOOLEAN MenuIcon;        /* the menu loop has the system menu icon selected. */
+    BOOLEAN HasCaption;      /* WFHASCAPTION, set by DefWindowProc WM_NCCALCSIZE. */
     REGION *Shape;     /* SetWindowRgn, window relative, NULL for none. */
     const ULONG LayerFlags; /* LWA_* for SetLayeredWindowAttributes, MIME_LAYER_UPDATE for UpdateLayeredWindow. */
     COLORREF LayerKey;
@@ -1240,6 +1241,7 @@ void WndDisplayChanged(void);
 void WndShow(WND *w, int cmd);
 void WndShowOwned(WND *owner, UINT cmd);
 void WndGetMinMaxInfo(WND *w, MINMAXINFO *info);
+void WndAdjustSize(WND *w, int *cx, int *cy);
 void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect);
 BOOL WndSetPlacement(WND *w, const WINDOWPLACEMENT *placement);
 void WndInvalidate(WND *w, const RECT *client_rect, BOOLEAN erase, BOOLEAN children);

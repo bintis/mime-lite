@@ -966,16 +966,68 @@ void WndGetMinMaxInfo(WND *w, MINMAXINFO *mmi)
     }
     mmi->ptMaxSize = (POINT){work_w + 2 * m.Border, work_h + m.Border + m.Border};
     mmi->ptMaxPosition = (POINT){-m.Border, -m.Border};
-    mmi->ptMinTrackSize = (POINT){MetricsGetFor(SM_CXMINTRACK, dpi, w->Awareness),
-                                  MetricsGetFor(SM_CYMINTRACK, dpi, w->Awareness)};
+    LONG min_border = 2 * m.Border;
+    if ((w->Style & WS_CAPTION) && !(w->ExStyle & WS_EX_TOOLWINDOW)) {
+        mmi->ptMinTrackSize = (POINT){MetricsGetFor(SM_CXMINTRACK, dpi, w->Awareness),
+                                      MetricsGetFor(SM_CYMINTRACK, dpi, w->Awareness)};
+    }
+    else {
+        LONG d = W32Max(min_border, 2);
+        mmi->ptMinTrackSize = (POINT){d, d};
+    }
     mmi->ptMaxTrackSize = (POINT){MetricsGetFor(SM_CXMAXTRACK, dpi, w->Awareness),
                                   MetricsGetFor(SM_CYMAXTRACK, dpi, w->Awareness)};
-    if (w->Style & (WS_THICKFRAME | WS_CAPTION))
-        send_kernel(w, WM_GETMINMAXINFO, 0, mmi, MIME_LPARAM_INOUT, sizeof(*mmi));
+    send_kernel(w, WM_GETMINMAXINFO, 0, mmi, MIME_LPARAM_INOUT, sizeof(*mmi));
+    if (!alive(w))
+        return;
+    LONG min_x = min_border;
+    LONG min_y = min_border;
+    if (w->HasCaption) {
+        min_y = MetricsGetFor(SM_CYMINTRACK, dpi, w->Awareness);
+        if (w->ExStyle & WS_EX_TOOLWINDOW) {
+            if (w->Style & WS_SYSMENU)
+                min_x += MetricsGetFor(SM_CXSMSIZE, dpi, w->Awareness);
+            min_x += 4;
+        }
+        else {
+            if (w->Style & WS_SYSMENU) {
+                if (w->Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
+                    min_x += 3 * MetricsGetFor(SM_CXSIZE, dpi, w->Awareness);
+                else if (w->ExStyle & WS_EX_CONTEXTHELP)
+                    min_x += 2 * MetricsGetFor(SM_CXSIZE, dpi, w->Awareness);
+                BOOLEAN has_icon = !(w->ExStyle & WS_EX_DLGMODALFRAME) || w->IconSmall || w->Icon ||
+                                   (w->Class && (w->Class->IconSmall || w->Class->Icon));
+                if (has_icon)
+                    min_x += MetricsGetFor(SM_CYSIZE, dpi, w->Awareness);
+            }
+            /* matches 4 * cxSysFontChar + 4 from xxxInitSendValidateMinMaxInfoEx. */
+            min_x += MetricsGetFor(SM_CXMINTRACK, dpi, w->Awareness) -
+                     2 * (MetricsGetFor(SM_CXFRAME, dpi, w->Awareness) +
+                          MetricsGetFor(SM_CXPADDEDBORDER, dpi, w->Awareness)) -
+                     3 * MetricsGetFor(SM_CXSIZE, dpi, w->Awareness) -
+                     MetricsGetFor(SM_CYSIZE, dpi, w->Awareness);
+        }
+    }
+    mmi->ptMinTrackSize.x = W32Max(mmi->ptMinTrackSize.x, min_x);
+    mmi->ptMinTrackSize.y = W32Max(mmi->ptMinTrackSize.y, min_y);
     mmi->ptMaxTrackSize.x = W32Max(mmi->ptMaxTrackSize.x, mmi->ptMinTrackSize.x);
     mmi->ptMaxTrackSize.y = W32Max(mmi->ptMaxTrackSize.y, mmi->ptMinTrackSize.y);
     w->MinTrack = mmi->ptMinTrackSize;
     w->MaxTrack = mmi->ptMaxTrackSize;
+}
+
+void WndAdjustSize(WND *w, int *cx, int *cy)
+{
+    if ((w->Style & (WS_POPUP | WS_CHILD)) && !(w->Style & WS_THICKFRAME))
+        return;
+    MINMAXINFO mmi;
+    WndGetMinMaxInfo(w, &mmi);
+    if (!alive(w))
+        return;
+    LONG nx = W32Max(mmi.ptMinTrackSize.x, W32Min((LONG)*cx, mmi.ptMaxTrackSize.x));
+    LONG ny = W32Max(mmi.ptMinTrackSize.y, W32Min((LONG)*cy, mmi.ptMaxTrackSize.y));
+    *cx = (int)W32Max(0, W32Min(nx, 0xFFFF));
+    *cy = (int)W32Max(0, W32Min(ny, 0xFFFF));
 }
 
 /* computes the client rectangle for a window rectangle given in parent coordinates. */
@@ -3326,18 +3378,9 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     }
 
     if ((style & WS_THICKFRAME) || !(style & (WS_POPUP | WS_CHILD))) {
-        MINMAXINFO mmi;
-        WndGetMinMaxInfo(w, &mmi);
+        WndAdjustSize(w, &cx, &cy);
         if (!alive(w))
             goto fail;
-        if (cx > mmi.ptMaxTrackSize.x)
-            cx = mmi.ptMaxTrackSize.x;
-        if (cy > mmi.ptMaxTrackSize.y)
-            cy = mmi.ptMaxTrackSize.y;
-        if ((style & WS_THICKFRAME)) {
-            cx = W32Max(cx, mmi.ptMinTrackSize.x);
-            cy = W32Max(cy, mmi.ptMinTrackSize.y);
-        }
         rect = (RECT){x, y, x + cx, y + cy};
         parent_to_screen(parent, w->Awareness, &rect);
         *WndEdit(w, WindowRect) = rect;
