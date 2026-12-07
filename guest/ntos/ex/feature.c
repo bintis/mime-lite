@@ -288,6 +288,65 @@ BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look)
     return FALSE;
 }
 
+/*
+ * shlwapi!PathFindOnPathExW searches PATH with FindFirstFileW on <name>.*,
+ * which KernelBase translates to <name>"* or <name>"<. Match only a program
+ * itself so browsing or listing the folder never asks.
+ */
+BOOLEAN ExFeatureDirectoryFault(PFILE_OBJECT dir, PCUNICODE_STRING pattern)
+{
+  ULONG volume;
+
+  if (!dir || !dir->FileName.Buffer || !pattern || !pattern->Buffer ||
+      !pattern->Length)
+    return FALSE;
+
+  if (!NT_SUCCESS(MimeFsDirectoryVolume(dir, &volume, nullptr)) ||
+      volume != MIME_FS_VOLUME_SYSTEM)
+    return FALSE;
+
+  PCWSTR d = dir->FileName.Buffer;
+  SIZE_T dchars = dir->FileName.Length / sizeof(WCHAR);
+
+  while (dchars > 1 && d[dchars - 1] == L'\\')
+    dchars--;
+
+  PCWSTR p = pattern->Buffer;
+  SIZE_T pchars = pattern->Length / sizeof(WCHAR);
+
+  for (ULONG i = 0; i < RTL_NUMBER_OF(g_programs); i++) {
+    PCWSTR full = g_programs[i].Path;
+    PCWSTR sep = wcsrchr(full, L'\\');
+
+    if (!sep)
+      continue;
+
+    SIZE_T folder_len = (SIZE_T)(sep - full);
+
+    if (dchars != folder_len || _wcsnicmp(d, full, folder_len) != 0)
+      continue;
+
+    PCWSTR file = sep + 1;
+    SIZE_T file_len = wcslen(file);
+
+    if (pchars == file_len && _wcsnicmp(p, file, file_len) == 0)
+      return ask(g_programs[i].Feature);
+
+    PCWSTR dot = wcsrchr(file, L'.');
+
+    if (dot) {
+      SIZE_T stem_len = (SIZE_T)(dot - file);
+
+      if (pchars == stem_len + 2 && _wcsnicmp(p, file, stem_len) == 0 &&
+          (p[stem_len] == L'.' || p[stem_len] == L'"') &&
+          (p[stem_len + 1] == L'*' || p[stem_len + 1] == L'<'))
+        return ask(g_programs[i].Feature);
+    }
+  }
+
+  return FALSE;
+}
+
 NTSTATUS NTAPI ZwQueryKey(HANDLE key, ULONG klass, PVOID info, ULONG length, PULONG returned);
 
 /* a key a program asked for was not found: root is the key its name is relative to, or none. */

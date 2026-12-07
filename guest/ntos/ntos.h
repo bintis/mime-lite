@@ -2021,6 +2021,7 @@ void PspReserveId(HANDLE id);
 NTSTATUS PsReferenceProcessHandle(HANDLE handle, ACCESS_MASK access, PEPROCESS *process);
 /* features on demand: a name that was not found may be the one a feature is used by. TRUE says to try the name again. */
 BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look);
+BOOLEAN ExFeatureDirectoryFault(PFILE_OBJECT dir, PCUNICODE_STRING pattern);
 BOOLEAN ExFeatureKeyFault(HANDLE root, PCUNICODE_STRING name);
 BOOLEAN ExFeatureAskCatalogs(void);
 /* the activation context of a new process, from the manifest of its image: see sxs/process.c. */
