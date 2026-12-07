@@ -14,6 +14,8 @@ static SERVICE_STATUS_HANDLE g_handle;
 static SERVICE_STATUS g_status;
 static HANDLE g_stop_event, g_stop_wait;
 static BOOL g_rpc_registered;
+static BOOL g_catdb_registered;
+static BOOL g_catdb_ep_registered;
 
 #define ACCEPTED_CONTROLS (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN)
 
@@ -72,23 +74,51 @@ static DWORD start_rpc(void)
                                                (RPC_WSTR)L"keysvc", sd);
     if (status == RPC_S_DUPLICATE_ENDPOINT)
         status = RPC_S_OK;
-    if (status == RPC_S_OK)
+    if (status == RPC_S_OK) {
         status = RpcServerRegisterIf3(keysvc_s_ifspec, nullptr, nullptr, RPC_IF_AUTOLISTEN | RPC_IF_ALLOW_LOCAL_ONLY,
                                       RPC_C_LISTEN_MAX_CALLS_DEFAULT, (unsigned int)-1, allow_local, sd);
+        if (status == RPC_S_OK)
+            g_rpc_registered = TRUE;
+    }
+    if (status == RPC_S_OK) {
+        status = RpcServerRegisterIf3(catdb_s_ifspec, nullptr, nullptr, RPC_IF_AUTOLISTEN | RPC_IF_ALLOW_LOCAL_ONLY,
+                                      RPC_C_LISTEN_MAX_CALLS_DEFAULT, (unsigned int)-1, allow_local, sd);
+        if (status == RPC_S_OK)
+            g_catdb_registered = TRUE;
+    }
+    if (status == RPC_S_OK) {
+        RPC_BINDING_VECTOR *bindings = nullptr;
+        if (RpcServerInqBindings(&bindings) == RPC_S_OK && bindings) {
+            if (RpcEpRegisterW(catdb_s_ifspec, bindings, nullptr, (RPC_WSTR)L"Catalog Database Service") == RPC_S_OK)
+                g_catdb_ep_registered = TRUE;
+            RpcBindingVectorFree(&bindings);
+        }
+    }
     if (sd)
         LocalFree(sd);
-    if (status == RPC_S_OK)
-        g_rpc_registered = TRUE;
     return status;
 }
 
 /* the stop event fired: the interface goes, then the service is down. */
 static void WINAPI terminated(void *context, BOOLEAN timed_out)
 {
+    if (g_catdb_ep_registered) {
+        RPC_BINDING_VECTOR *bindings = nullptr;
+        if (RpcServerInqBindings(&bindings) == RPC_S_OK && bindings) {
+            RpcEpUnregister(catdb_s_ifspec, bindings, nullptr);
+            RpcBindingVectorFree(&bindings);
+        }
+        g_catdb_ep_registered = FALSE;
+    }
+    if (g_catdb_registered) {
+        RpcServerUnregisterIf(catdb_s_ifspec, nullptr, 1);
+        g_catdb_registered = FALSE;
+    }
     if (g_rpc_registered) {
         RpcServerUnregisterIf(keysvc_s_ifspec, nullptr, 1);
         g_rpc_registered = FALSE;
     }
+    CatDbCleanup();
     g_status.dwControlsAccepted = 0;
     g_status.dwCurrentState = SERVICE_STOPPED;
     g_status.dwCheckPoint = 0;
