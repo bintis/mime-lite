@@ -309,6 +309,10 @@ static bool create_skeleton(const MimePaths *paths)
         "Windows/Microsoft.NET/Assembly/GAC_MSIL", "Windows/assembly/GAC_32", "Windows/assembly/GAC_64",
         "Windows/assembly/GAC_MSIL", "Windows/assembly/NativeImages_v4.0.30319_32",
         "Windows/assembly/NativeImages_v4.0.30319_64", "Program Files (x86)/Microsoft/EdgeWebView/Application",
+        "Windows/System32/CatRoot/{F750E6C3-38EE-11D1-85E5-00C04FC295EE}",
+        "Windows/System32/CatRoot/{127D0A1D-4EF2-11D1-8608-00C04FC295EE}",
+        "Windows/System32/CatRoot2/{F750E6C3-38EE-11D1-85E5-00C04FC295EE}",
+        "Windows/System32/CatRoot2/{127D0A1D-4EF2-11D1-8608-00C04FC295EE}",
     };
     return make_dirs_nocase(paths, feature_folders, MIME_ARRAY_COUNT(feature_folders));
 }

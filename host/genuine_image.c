@@ -30,6 +30,7 @@ typedef struct Chunk {
 
 typedef struct Image {
   const char *url;
+  const char *chunk_dir;
   CURL *curl;
   uint64_t total;
   long status;
@@ -48,9 +49,9 @@ typedef struct Sink {
     bool refused;
 } Sink;
 
-static void chunk_path(const Chunk *c, bool part, char *out, size_t size)
+static void chunk_path(const Image *image, const Chunk *c, bool part, char *out, size_t size)
 {
-    snprintf(out, size, "%s/.chunks/%llu.%s", g_genuine_dir, (unsigned long long)c->offset, part ? "part" : "chunk");
+    snprintf(out, size, "%s/%llu.%s", image->chunk_dir, (unsigned long long)c->offset, part ? "part" : "chunk");
 }
 
 /* ------------------------------------------------------------------ ranges */
@@ -137,7 +138,7 @@ static int io_read(void *context, uint64_t offset, size_t length, void *buffer)
         if (offset < c->offset || offset + length > c->offset + c->stored)
             continue;
         char path[MIME_PATH_MAX];
-        chunk_path(c, false, path, sizeof(path));
+        chunk_path(image, c, false, path, sizeof(path));
         int fd = open(path, O_RDONLY | O_CLOEXEC);
         ssize_t got = fd >= 0 ? pread(fd, buffer, length, (off_t)(offset - c->offset)) : -1;
         if (fd >= 0)
@@ -195,7 +196,7 @@ static size_t on_chunk(char *ptr, size_t size, size_t count, void *context)
 static bool start_chunk(CURLM *multi, Transfer *t, Image *image, Chunk *chunk)
 {
     char path[MIME_PATH_MAX];
-    chunk_path(chunk, true, path, sizeof(path));
+    chunk_path(image, chunk, true, path, sizeof(path));
     *t = (Transfer){image, chunk, fopen(path, "ab"), nullptr, false};
     if (t->file)
         t->curl = curl_easy_init();
@@ -230,8 +231,8 @@ static bool end_chunk(CURLM *multi, Transfer *t)
     if (!flushed || t->chunk->have != t->chunk->stored)
         return false;
     char part[MIME_PATH_MAX], path[MIME_PATH_MAX];
-    chunk_path(t->chunk, true, part, sizeof(part));
-    chunk_path(t->chunk, false, path, sizeof(path));
+    chunk_path(t->image, t->chunk, true, part, sizeof(part));
+    chunk_path(t->image, t->chunk, false, path, sizeof(path));
     return rename(part, path) == 0;
 }
 
@@ -256,8 +257,8 @@ static bool fetch_chunks(Image *image)
                 break;
             attempts[k] = 0;
             if (!start_chunk(multi, &slots[k], image, &image->chunks[next++])) {
-                snprintf(image->detail, image->detail_size, "cannot start a download into %s/.chunks: %s",
-                         g_genuine_dir, strerror(errno));
+                snprintf(image->detail, image->detail_size, "cannot start a download into %s: %s",
+                         image->chunk_dir, strerror(errno));
                 ok = false;
             }
         }
@@ -332,14 +333,14 @@ static void count_cached(Image *image)
         Chunk *c = &image->chunks[i];
         char path[MIME_PATH_MAX];
         struct stat st;
-        chunk_path(c, false, path, sizeof(path));
+        chunk_path(image, c, false, path, sizeof(path));
         if (stat(path, &st) == 0 && (uint64_t)st.st_size == c->stored) {
             c->have = c->stored;
             continue;
         }
         unlink(path);
         char part[MIME_PATH_MAX];
-        chunk_path(c, true, part, sizeof(part));
+        chunk_path(image, c, true, part, sizeof(part));
         if (stat(part, &st) != 0 || (uint64_t)st.st_size > c->stored)
             unlink(part);
         else if ((uint64_t)st.st_size < c->stored)
@@ -359,7 +360,7 @@ static void forget_chunks(Image *image, const MimeWim *wim, const MimeWimStream 
         if (c->solid != stream->solid || c->index < first || c->index > last)
             continue;
         char path[MIME_PATH_MAX];
-        chunk_path(c, false, path, sizeof(path));
+        chunk_path(image, c, false, path, sizeof(path));
         unlink(path);
     }
 }
@@ -378,41 +379,49 @@ static const char *wim_error(int error)
     }
 }
 
-bool genuine_from_image(const char *url, char *detail, size_t detail_size)
+typedef struct StreamOrder {
+    uint32_t pos;
+    int solid;
+    uint64_t offset;
+} StreamOrder;
+
+static int compare_stream_order(const void *a, const void *b)
 {
-    uint32_t want = 0;
-    for (uint32_t i = 0; i < g_genuine_count; i++)
-        want += g_genuine[i].image && !genuine_cached(i);
-    if (!want)
+    const StreamOrder *x = a, *y = b;
+    if (x->solid != y->solid)
+        return x->solid < y->solid ? -1 : 1;
+    return x->offset < y->offset ? -1 : x->offset > y->offset ? 1 : 0;
+}
+
+bool genuine_fetch_image_items(const char *url, const char *chunk_dir, const GenuineImageItem *items, uint32_t count,
+                               const char *download_label, const char *extract_label, GenuineImageInstallFn install,
+                               void *context, char *detail, size_t detail_size)
+{
+    if (!count)
         return true;
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    Image image = {.url = url, .detail = detail, .detail_size = detail_size};
-    uint32_t *index = calloc(want, sizeof(*index));
-    MimeWimStream *streams = calloc(want, sizeof(*streams));
+    Image image = {.url = url, .chunk_dir = chunk_dir, .detail = detail, .detail_size = detail_size};
+    MimeWimStream *streams = calloc(count, sizeof(*streams));
+    StreamOrder *order = calloc(count, sizeof(*order));
     MimeWim *wim = calloc(1, sizeof(*wim));
     image.curl = curl_easy_init();
     bool ok = false, opened = false;
     uint8_t *bytes = nullptr;
-    if (!index || !streams || !wim || !image.curl) {
+    if (!streams || !order || !wim || !image.curl) {
         snprintf(detail, detail_size, "cannot start a download");
         goto done;
     }
     common_options(image.curl, url);
     curl_easy_setopt(image.curl, CURLOPT_HEADERFUNCTION, on_header);
     curl_easy_setopt(image.curl, CURLOPT_HEADERDATA, &image);
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < g_genuine_count; i++) {
-        if (!g_genuine[i].image || genuine_cached(i))
-            continue;
-        index[n] = i;
-        memcpy(streams[n].sha1, g_genuine[i].sha1, 20);
-        streams[n].size = g_genuine[i].size;
-        n++;
+    for (uint32_t k = 0; k < count; k++) {
+        memcpy(streams[k].sha1, items[k].sha1, 20);
+        streams[k].size = items[k].size;
     }
     MimeSpinner inspect = {};
     mime_spinner_start(&inspect, "Inspecting Windows image...");
     MimeWimIo io = {&image, io_read, io_total, io_alloc, io_free};
-    int error = mime_wim_open(wim, &io, streams, n);
+    int error = mime_wim_open(wim, &io, streams, count);
     mime_spinner_clear(&inspect);
     opened = true;
     if (error) {
@@ -421,40 +430,39 @@ bool genuine_from_image(const char *url, char *detail, size_t detail_size)
         goto done;
     }
     size_t room = 0;
-    for (uint32_t k = 0; k < n; k++) {
+    for (uint32_t k = 0; k < count; k++) {
         if (!streams[k].found) {
             snprintf(detail, detail_size, "the Windows image at %s does not have %s, a file of Windows build %s", url,
-                     g_genuine[index[k]].path, g_genuine_build);
+                     items[k].name, g_genuine_build);
             goto done;
         }
         uint32_t first, last;
         mime_wim_chunks(wim, &streams[k], &first, &last);
         room += last - first + 1;
+        order[k] = (StreamOrder){k, streams[k].solid, streams[k].offset};
     }
-    image.chunks = calloc(room, sizeof(Chunk));
+    image.chunks = calloc(room ? room : 1, sizeof(Chunk));
     if (!image.chunks) {
         snprintf(detail, detail_size, "cannot start a download");
         goto done;
     }
-    for (uint32_t k = 0; k < n; k++) {
+    for (uint32_t k = 0; k < count; k++) {
         uint32_t first, last;
         mime_wim_chunks(wim, &streams[k], &first, &last);
         for (uint32_t c = first; c <= last; c++)
             add_chunk(&image, wim, streams[k].solid, c);
     }
     qsort(image.chunks, image.chunk_count, sizeof(Chunk), compare_chunks);
-    char folder[MIME_PATH_MAX];
-    snprintf(folder, sizeof(folder), "%s/.chunks", g_genuine_dir);
-    if (!mime_mkdir_p(folder, 0755)) {
-        snprintf(detail, detail_size, "cannot make %s: %s", folder, strerror(errno));
+    qsort(order, count, sizeof(StreamOrder), compare_stream_order);
+    if (!mime_mkdir_p(chunk_dir, 0755)) {
+        snprintf(detail, detail_size, "cannot make %s: %s", chunk_dir, strerror(errno));
         goto done;
     }
     count_cached(&image);
     for (uint32_t i = 0; i < image.chunk_count; i++)
         image.expect += image.chunks[i].stored - image.chunks[i].have;
     if (image.expect) {
-      mime_progress_begin(&image.prog, "Downloading Windows image",
-                          image.expect, "", true);
+      mime_progress_begin(&image.prog, download_label, image.expect, "", true);
       mime_progress_update(&image.prog, 0, 0);
 
       if (!fetch_chunks(&image)) {
@@ -466,59 +474,44 @@ bool genuine_from_image(const char *url, char *detail, size_t detail_size)
       uint64_t elapsed_ms = (mime_now_ns() - image.prog.start_ns) / 1000000ull;
       mime_ui_format_bytes(image.expect, size_text, sizeof(size_text));
       mime_ui_format_duration(elapsed_ms, dur_text, sizeof(dur_text));
-      mime_progress_done(&image.prog, "Downloaded Windows image, %s in %s.",
-                         size_text, dur_text);
+      mime_progress_done(&image.prog, "Downloaded %s, %s in %s.",
+                         download_label, size_text, dur_text);
     }
 
     MimeProgress unpack = {};
-    mime_progress_begin(&unpack, "Extracting system files", n, "files", false);
+    mime_progress_begin(&unpack, extract_label, count, "files", false);
     mime_progress_update(&unpack, 0, 0);
 
-    for (uint32_t done_files = 0, k = 0; k < n; k++) {
-      uint32_t best = k;
-
-      for (uint32_t j = k + 1; j < n; j++) {
-        if (streams[j].solid < streams[best].solid ||
-            (streams[j].solid == streams[best].solid &&
-             streams[j].offset < streams[best].offset))
-          best = j;
-      }
-
-      MimeWimStream s = streams[k];
-      streams[k] = streams[best];
-      streams[best] = s;
-      uint32_t i = index[k];
-      index[k] = index[best];
-      index[best] = i;
-      const GenuineEntry *e = &g_genuine[index[k]];
-      bytes = malloc(e->size ? e->size : 1);
+    for (uint32_t done_files = 0, k = 0; k < count; k++) {
+      uint32_t pos = order[k].pos;
+      const GenuineImageItem *item = &items[pos];
+      bytes = malloc(item->size ? item->size : 1);
 
       if (!bytes) {
         mime_progress_clear(&unpack);
         snprintf(detail, detail_size, "Not enough memory to extract %s.",
-                 e->path);
+                 item->name);
         goto done;
       }
 
-      error = mime_wim_read(wim, &streams[k], bytes);
+      error = mime_wim_read(wim, &streams[pos], bytes);
 
       if (error > 0) {
         mime_progress_clear(&unpack);
         goto done;
       }
 
-      if (error < 0 || !genuine_install(index[k], bytes, e->size,
-                                        "the Windows image", detail,
-                                        detail_size)) {
+      if (error < 0 || !install(pos, bytes, item->size, context, detail,
+                                detail_size)) {
         mime_progress_clear(&unpack);
 
         if (error < 0) {
           snprintf(detail, detail_size,
-                   "The part of the Windows image holding %s %s.", e->path,
+                   "The part of the Windows image holding %s %s.", item->name,
                    wim_error(error));
         }
 
-        forget_chunks(&image, wim, &streams[k]);
+        forget_chunks(&image, wim, &streams[pos]);
         goto done;
       }
 
@@ -527,9 +520,9 @@ bool genuine_from_image(const char *url, char *detail, size_t detail_size)
       mime_progress_update(&unpack, ++done_files, 0);
     }
 
-    mime_progress_done(&unpack, "Extracted %u Windows system files.", n);
+    mime_progress_done(&unpack, "Extracted %u files.", count);
     ok = true;
-    genuine_remove_tree(folder);
+    genuine_remove_tree(chunk_dir);
 done:
     free(bytes);
     if (opened)
@@ -538,7 +531,48 @@ done:
         curl_easy_cleanup(image.curl);
     free(image.chunks);
     free(wim);
+    free(order);
     free(streams);
-    free(index);
+    return ok;
+}
+
+static bool install_genuine_item(uint32_t item_index, const uint8_t *bytes, size_t length, void *context,
+                                 char *detail, size_t detail_size)
+{
+    const uint32_t *indices = context;
+    return genuine_install(indices[item_index], bytes, length, "the Windows image", detail, detail_size);
+}
+
+bool genuine_from_image(const char *url, char *detail, size_t detail_size)
+{
+    uint32_t want = 0;
+    for (uint32_t i = 0; i < g_genuine_count; i++)
+        want += g_genuine[i].image && !genuine_cached(i);
+    if (!want)
+        return true;
+    uint32_t *indices = calloc(want, sizeof(*indices));
+    GenuineImageItem *items = calloc(want, sizeof(*items));
+    if (!indices || !items) {
+        free(indices);
+        free(items);
+        snprintf(detail, detail_size, "cannot start a download");
+        return false;
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < g_genuine_count; i++) {
+        if (!g_genuine[i].image || genuine_cached(i))
+            continue;
+        indices[n] = i;
+        items[n].name = g_genuine[i].path;
+        memcpy(items[n].sha1, g_genuine[i].sha1, 20);
+        items[n].size = g_genuine[i].size;
+        n++;
+    }
+    char chunk_dir[MIME_PATH_MAX];
+    snprintf(chunk_dir, sizeof(chunk_dir), "%s/.chunks", g_genuine_dir);
+    bool ok = genuine_fetch_image_items(url, chunk_dir, items, n, "Windows image", "Extracting system files",
+                                        install_genuine_item, indices, detail, detail_size);
+    free(items);
+    free(indices);
     return ok;
 }

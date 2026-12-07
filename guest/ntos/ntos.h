@@ -2023,7 +2023,6 @@ NTSTATUS PsReferenceProcessHandle(HANDLE handle, ACCESS_MASK access, PEPROCESS *
 BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look);
 BOOLEAN ExFeatureDirectoryFault(PFILE_OBJECT dir, PCUNICODE_STRING pattern);
 BOOLEAN ExFeatureKeyFault(HANDLE root, PCUNICODE_STRING name);
-BOOLEAN ExFeatureAskCatalogs(void);
 /* the activation context of a new process, from the manifest of its image: see sxs/process.c. */
 void PspSxsInitialize(void);
 NTSTATUS PspSxsCreateProcessContext(PEPROCESS process, PCUNICODE_STRING image);

@@ -1963,14 +1963,8 @@ static NTSTATUS lookup_hash_in_catalogs(const UCHAR *hash, ULONG hash_size, BOOL
                                         PLARGE_INTEGER signing_time, PVOID tsa_policy_out, UCHAR *out_level,
                                         UCHAR out_leaf_thumb[32])
 {
-    NTSTATUS status = lookup_hash_in_catalogs_once(hash, hash_size, reload, requested_level, signer_policy_out,
-                                                   catalog_name_out, signing_time, tsa_policy_out, out_level,
-                                                   out_leaf_thumb);
-    if (status == STATUS_NOT_FOUND && ExFeatureAskCatalogs())
-        status = lookup_hash_in_catalogs_once(hash, hash_size, TRUE, requested_level, signer_policy_out,
-                                                catalog_name_out, signing_time, tsa_policy_out, out_level,
-                                                out_leaf_thumb);
-    return status;
+    return lookup_hash_in_catalogs_once(hash, hash_size, reload, requested_level, signer_policy_out, catalog_name_out,
+                                         signing_time, tsa_policy_out, out_level, out_leaf_thumb);
 }
 
 NTSTATUS NTAPI SeCiVerifyHashInCatalog(PVOID hash, SIZE_T hash_size, ULONG algorithm, BOOLEAN reload, ULONG flags,

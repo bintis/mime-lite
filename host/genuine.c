@@ -164,7 +164,7 @@ static uint32_t missing_from(bool image)
     return n;
 }
 
-static bool hash_is(const uint8_t *bytes, size_t length, const char *want_hex)
+bool genuine_hash_is(const uint8_t *bytes, size_t length, const char *want_hex)
 {
     uint8_t digest[32];
     char got[65];
@@ -187,16 +187,9 @@ bool genuine_make_parents(const char *path)
     return mime_mkdir_p(work, 0755);
 }
 
-/* checks the bytes against the manifest and puts them in the cache in one rename, so a reader never sees half a file. */
-bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const char *from, char *detail, size_t detail_size)
+bool genuine_write_atomic(const char *path, const uint8_t *bytes, size_t length, char *detail, size_t detail_size)
 {
-    const GenuineEntry *e = &g_genuine[index];
-    if (length != e->size || !hash_is(bytes, length, e->sha256)) {
-        snprintf(detail, detail_size, "the %s that %s gave is not the one of Windows build %s", e->name, from, g_genuine_build);
-        return false;
-    }
-    char path[MIME_PATH_MAX], part[MIME_PATH_MAX];
-    cache_path(index, path, sizeof(path));
+    char part[MIME_PATH_MAX];
     snprintf(part, sizeof(part), "%s.%d.part", path, (int)getpid());
     int fd = genuine_make_parents(path) ? open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
     if (fd < 0) {
@@ -219,6 +212,19 @@ bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const 
     snprintf(detail, detail_size, "cannot write %s: %s", path, strerror(errno));
     unlink(part);
     return false;
+}
+
+/* checks the bytes against the manifest and puts them in the cache in one rename, so a reader never sees half a file. */
+bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const char *from, char *detail, size_t detail_size)
+{
+    const GenuineEntry *e = &g_genuine[index];
+    if (length != e->size || !genuine_hash_is(bytes, length, e->sha256)) {
+        snprintf(detail, detail_size, "the %s that %s gave is not the one of Windows build %s", e->name, from, g_genuine_build);
+        return false;
+    }
+    char path[MIME_PATH_MAX];
+    cache_path(index, path, sizeof(path));
+    return genuine_write_atomic(path, bytes, length, detail, detail_size);
 }
 
 void genuine_remove_tree(const char *path)
@@ -487,7 +493,7 @@ static bool from_network(char *detail, size_t detail_size)
 }
 
 /* a file whose bytes are not the manifest's any more, the disk's doing or a hand's, goes and comes again. */
-static bool hash_file_is(const char *path, const char *want_hex)
+bool genuine_hash_file_is(const char *path, const char *want_hex)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -524,7 +530,7 @@ static uint32_t remove_damaged(void)
     if (!genuine_cached(i))
       continue;
 
-    if (!hash_file_is(path, g_genuine[i].sha256)) {
+    if (!genuine_hash_file_is(path, g_genuine[i].sha256)) {
       unlink(path);
       removed++;
     }
@@ -571,7 +577,7 @@ static void adopt_from_old_sets(void)
             snprintf(old, sizeof(old), "%s/%s/%s", base, d->d_name, g_genuine[i].path);
             cache_path(i, path, sizeof(path));
             struct stat st;
-            if (stat(old, &st) == 0 && (uint64_t)st.st_size == g_genuine[i].size && hash_file_is(old, g_genuine[i].sha256) &&
+            if (stat(old, &st) == 0 && (uint64_t)st.st_size == g_genuine[i].size && genuine_hash_file_is(old, g_genuine[i].sha256) &&
                 genuine_make_parents(path))
                 rename(old, path);
         }
@@ -587,37 +593,41 @@ int mime_genuine_ensure(const MimePaths *paths, bool verify)
   if (verify)
     remove_damaged();
 
-  if (!missing()) {
-    remove_old_sets();
-    return 0;
-  }
-
-  adopt_from_old_sets();
-
-  if (!missing()) {
-    remove_old_sets();
-    return 0;
-  }
-
   g_genuine_terminal = mime_ui_stdout_tty();
   char detail[1024] = "";
-  bool ok = !missing_from(false) || from_network(detail, sizeof(detail));
+  bool ok = true;
+  bool downloaded_genuine = false;
 
-  if (ok && missing_from(true)) {
-    if (g_image[0]) {
-      ok = genuine_from_image(g_image, detail, sizeof(detail));
-    }
-    else {
-      snprintf(detail, sizeof(detail),
-               "Manifest references a Windows image that is missing.");
-      ok = false;
+  if (missing()) {
+    adopt_from_old_sets();
+
+    if (missing()) {
+      downloaded_genuine = true;
+      ok = !missing_from(false) || from_network(detail, sizeof(detail));
+
+      if (ok && missing_from(true)) {
+        if (g_image[0]) {
+          ok = genuine_from_image(g_image, detail, sizeof(detail));
+        }
+        else {
+          snprintf(detail, sizeof(detail),
+                   "Manifest references a Windows image that is missing.");
+          ok = false;
+        }
+      }
     }
   }
 
   if (ok && !missing()) {
     remove_old_sets();
-    mime_ui_ok("Windows system files ready, build %s.", g_genuine_build);
-    return 0;
+
+    if (downloaded_genuine)
+      mime_ui_ok("Windows system files ready, build %s.", g_genuine_build);
+
+    if (mime_catalogs_ensure(paths, g_image, verify, detail, sizeof(detail)))
+      return 0;
+
+    ok = false;
   }
 
   if (!detail[0]) {

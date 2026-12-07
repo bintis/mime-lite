@@ -73,18 +73,6 @@ static BOOLEAN powershell_present(void)
     return file_exists(L"\\??\\C:" POWERSHELL_PROGRAM);
 }
 
-#define CATALOG_STORE L"\\Windows\\System32\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\\"
-
-/* the catalog of the build's rollup, which names most of the system files. the catalogs are those of amd64 only. */
-static BOOLEAN catalogs_present(void)
-{
-#ifdef __x86_64__
-    return file_exists(L"\\??\\C:" CATALOG_STORE L"Package_for_RollupFix~31bf3856ad364e35~amd64~~26100.9457.1.0.cat");
-#else
-    return TRUE;
-#endif
-}
-
 #define SYSTEM_FOLDER L"\\Windows\\System32\\"
 
 /*
@@ -111,13 +99,12 @@ static BOOLEAN vcruntime_present(void)
     return TRUE;
 }
 
-enum { FEATURE_WEBVIEW2, FEATURE_NETFX, FEATURE_POWERSHELL, FEATURE_CATALOGS, FEATURE_VCRUNTIME };
+enum { FEATURE_WEBVIEW2, FEATURE_NETFX, FEATURE_POWERSHELL, FEATURE_VCRUNTIME };
 
 static const FEATURE g_features[] = {
     [FEATURE_WEBVIEW2] = {L"WebView2", webview2_present},
     [FEATURE_NETFX] = {L"NetFx4", netfx_present},
     [FEATURE_POWERSHELL] = {L"PowerShell", powershell_present},
-    [FEATURE_CATALOGS] = {L"SystemCatalogs", catalogs_present},
     [FEATURE_VCRUNTIME] = {L"VCRuntime.x64", vcruntime_present},
 };
 
@@ -128,7 +115,6 @@ static const FOLDER g_folders[] = {
     {L"\\Program Files (x86)\\Microsoft\\EdgeWebView\\", FEATURE_WEBVIEW2},
     {L"\\Windows\\Microsoft.NET\\", FEATURE_NETFX},
     {L"\\Windows\\assembly\\", FEATURE_NETFX},
-    {CATALOG_STORE, FEATURE_CATALOGS},
 };
 
 /* the programs a feature is started by: a search for one looks at its attributes and opens nothing. */
@@ -241,11 +227,6 @@ static BOOLEAN ask(ULONG index)
     }
     __atomic_fetch_and(&process->FeaturesAsking, (UCHAR)~bit, __ATOMIC_SEQ_CST);
     return feature->Present();
-}
-
-BOOLEAN ExFeatureAskCatalogs(void)
-{
-    return ask(FEATURE_CATALOGS);
 }
 
 /*

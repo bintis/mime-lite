@@ -15,7 +15,6 @@
 #define MIME_FEATURE_NETFX4 L"NetFx4"
 #define MIME_FEATURE_POWERSHELL L"PowerShell"
 #define MIME_FEATURE_VCRUNTIME_X64 L"VCRuntime.x64"
-#define MIME_FEATURE_SYSTEM_CATALOGS L"SystemCatalogs"
 
 /* The program that serves requests, below the windows folder. */
 #define MIME_FEATURE_PROGRAM L"\\System32\\OptionalFeatures.exe"
