@@ -452,8 +452,10 @@ static DWORD op_change_config(CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     DWORD tag = 0;
     error = DbChange(s, type, start, error_control, path, group, want_tag ? &tag : nullptr, dependencies, dep_chars,
                      account, password, display);
-    if (!error)
+    if (!error) {
         ScmPutU32(w, tag);
+        NotifyServiceConfigChanged(s);
+    }
 done:
     SvcFree(path);
     SvcFree(group);
@@ -638,8 +640,10 @@ static DWORD op_change_config2(CLIENT *cl, SCM_READER *r)
         break;
     }
     RegCloseKey(key);
-    if (!error)
+    if (!error) {
         s->Stamp = ++g_stamp;
+        NotifyServiceConfigChanged(s);
+    }
     return error;
 }
 
@@ -1420,6 +1424,67 @@ DWORD MainRpcRequest(DWORD pid, DWORD op, SCM_WRITER *request, SCM_WRITER *reply
     KEEP keep = KEEP_NONE;
     ScmWriterInit(reply, 0);
     return handle_request(&c, op, &r, reply, &keep);
+}
+
+static WCHAR *read_raw_string(HKEY key, const WCHAR *value)
+{
+  DWORD type = 0, size = 0;
+  if (RegQueryValueExW(key, value, nullptr, &type, nullptr, &size) != ERROR_SUCCESS)
+    return nullptr;
+  if ((type != REG_SZ && type != REG_EXPAND_SZ) || size < sizeof(WCHAR))
+    return nullptr;
+  WCHAR *text = SvcAllocZero(size + sizeof(WCHAR));
+  if (!text)
+    return nullptr;
+  if (RegQueryValueExW(key, value, nullptr, &type, (BYTE *)text, &size) != ERROR_SUCCESS) {
+    SvcFree(text);
+    return nullptr;
+  }
+  return text;
+}
+
+DWORD MainQueryServiceConfig(DWORD pid, UINT64 id, DWORD level, WNF_STATE_NAME *wnf_out, WCHAR **display_out,
+                             WCHAR **desc_out, WCHAR **image_out)
+{
+  if (level < 1 || level > 4)
+    return ERROR_INVALID_LEVEL;
+  EnterCriticalSection(&g_lock);
+  CLIENT *cl = client_get(pid);
+  DWORD error = ERROR_NOT_ENOUGH_MEMORY;
+  if (cl) {
+    cl->Refs++;
+    DWORD kind = level == 2 ? SCH_MANAGER : SCH_SERVICE;
+    DWORD req = (level == 1 || level == 4) ? SERVICE_QUERY_CONFIG
+                : (level == 2 ? SC_MANAGER_ENUMERATE_SERVICE : SERVICE_QUERY_STATUS);
+    SCHANDLE *h = handle_find(cl, id, kind);
+    if (!h) {
+      error = ERROR_INVALID_HANDLE;
+    }
+    else if (!need(h, req)) {
+      error = ERROR_ACCESS_DENIED;
+    }
+    else if (level == 1) {
+      HKEY key = DbOpenKey(h->Service->Name, KEY_READ, FALSE);
+      if (!key) {
+        error = ERROR_FILE_NOT_FOUND;
+      }
+      else {
+        *display_out = read_raw_string(key, L"DisplayName");
+        *desc_out = read_raw_string(key, L"Description");
+        *image_out = read_raw_string(key, L"ImagePath");
+        RegCloseKey(key);
+        error = ERROR_SUCCESS;
+      }
+    }
+    else {
+      error = NotifyGetWnfName(level == 2 ? nullptr : h->Service, level, wnf_out);
+    }
+    if (!--cl->Refs && cl->Dead)
+      client_rundown(cl);
+  }
+  MainCollect();
+  LeaveCriticalSection(&g_lock);
+  return error;
 }
 
 static DWORD WINAPI connection(LPVOID context)
