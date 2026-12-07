@@ -1589,6 +1589,7 @@ void entry(void)
     InitializeConditionVariable(&g_changed);
     TimerInit();
     AccessInit();
+    ElevateInit();
     read_timeouts();
     DbLoadNames();
 

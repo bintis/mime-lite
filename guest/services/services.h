@@ -424,6 +424,7 @@ typedef struct ELEVATE_RESULT {
     UINT64 Process, Thread; /* handles in the client's process. */
 } ELEVATE_RESULT;
 
+void ElevateInit(void);
 DWORD ElevateLaunch(HANDLE pipe, DWORD pid, const ELEVATE_REQUEST *request, ELEVATE_RESULT *result);
 DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *request, ELEVATE_RESULT *result);
 

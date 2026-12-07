@@ -9,6 +9,8 @@
  * gets the limited half of an elevated caller's token, or the caller's own when it is not elevated.
  */
 #include "services.h"
+#include <mime/abi.h>
+#include <mime/ntuser.h>
 
 #define SecurityImpersonation_ 2
 #define TokenElevationType_ 18
@@ -23,6 +25,13 @@
 #define PROCESS_DUP_HANDLE_ 0x0040
 #define PROCESS_QUERY_LIMITED_INFORMATION_ 0x1000
 #define CREATE_DEFAULT_ERROR_MODE_ 0x04000000
+
+static CRITICAL_SECTION g_uac_lock;
+
+void ElevateInit(void)
+{
+    InitializeCriticalSection(&g_uac_lock);
+}
 
 typedef struct {
     HANDLE Token;
@@ -66,13 +75,100 @@ static BOOL consent_given(void)
     return !declined;
 }
 
+static void put_u16(USHORT *to, SIZE_T chars, const WCHAR *from)
+{
+    SIZE_T i = 0;
+    for (; from && from[i] && i + 1 < chars; i++)
+        to[i] = from[i];
+    to[i] = 0;
+}
+
+static void program_label(const WCHAR *application, const WCHAR *command_line, WCHAR *out, SIZE_T chars)
+{
+    WCHAR path[MAX_PATH] = {};
+    const WCHAR *src = (application && application[0]) ? application : command_line;
+    if (src) {
+        while (*src == L' ' || *src == L'\t')
+            src++;
+        SIZE_T len = 0;
+        if (*src == L'"') {
+            src++;
+            while (src[len] && src[len] != L'"' && len + 1 < RTL_NUMBER_OF(path))
+                path[len] = src[len], len++;
+        }
+        else {
+            while (src[len] && src[len] != L' ' && src[len] != L'\t' && len + 1 < RTL_NUMBER_OF(path))
+                path[len] = src[len], len++;
+        }
+        path[len] = 0;
+    }
+    const WCHAR *base = path;
+    for (const WCHAR *p = path; *p; p++) {
+        if (*p == L'\\' || *p == L'/')
+            base = p + 1;
+    }
+    if (!base[0])
+        base = L"A Windows program";
+    lstrcpynW(out, base, (int)chars);
+}
+
+static BOOL prompt_uac(HANDLE client, const WCHAR *application, const WCHAR *command_line)
+{
+    WCHAR name[256], instruction[256], content[1024];
+    program_label(application, command_line, name, RTL_NUMBER_OF(name));
+    const WCHAR *target = (application && application[0]) ? application : (command_line ? command_line : name);
+    _snwprintf(instruction, RTL_NUMBER_OF(instruction), L"Allow %ls to make changes to your device?", name);
+    instruction[RTL_NUMBER_OF(instruction) - 1] = 0;
+    _snwprintf(content, RTL_NUMBER_OF(content), L"%ls is requesting administrator privileges.\n\nProgram: %ls",
+               name, target);
+    content[RTL_NUMBER_OF(content) - 1] = 0;
+
+    MimeShellDialog d = {.op = MIME_SHELL_DIALOG, .kind = MIME_DIALOG_ASK, .button_count = 2};
+    put_u16(d.title, RTL_NUMBER_OF(d.title), L"User Account Control");
+    put_u16(d.instruction, RTL_NUMBER_OF(d.instruction), instruction);
+    put_u16(d.content, RTL_NUMBER_OF(d.content), content);
+    put_u16(d.buttons[0], RTL_NUMBER_OF(d.buttons[0]), L"Allow");
+    put_u16(d.buttons[1], RTL_NUMBER_OF(d.buttons[1]), L"Deny");
+
+    EnterCriticalSection(&g_uac_lock);
+    LONG r = NtUserMimeShell(MIME_SHELLOP_COMMAND, 0, (PUCHAR)&d, sizeof(d));
+    if (r == (LONG)0xC00000BBL /* STATUS_NOT_SUPPORTED */) {
+        LeaveCriticalSection(&g_uac_lock);
+        return TRUE;
+    }
+    if (r <= 0) {
+        LeaveCriticalSection(&g_uac_lock);
+        return FALSE;
+    }
+    ULONG id = (ULONG)r;
+    BOOL allowed = FALSE;
+    for (;;) {
+        MIME_SHELL_EVENT ev = {};
+        r = NtUserMimeShell(MIME_SHELLOP_WAIT, 200, (PUCHAR)&ev, sizeof(ev));
+        if (r == 1 && ev.Kind == MIME_SHELL_EVENT_DIALOG_ANSWERED && ev.Id == id) {
+            allowed = ev.Arg == 0;
+            break;
+        }
+        if (r < 0)
+            break;
+        if (client && WaitForSingleObject(client, 0) == WAIT_OBJECT_0) {
+            MimeShellDialog end = {.op = MIME_SHELL_DIALOG, .id = id, .kind = MIME_DIALOG_END};
+            NtUserMimeShell(MIME_SHELLOP_COMMAND, 0, (PUCHAR)&end, sizeof(end));
+            break;
+        }
+    }
+    LeaveCriticalSection(&g_uac_lock);
+    return allowed;
+}
+
 /* a primary token for the new process, or NULL with an error. */
-static HANDLE elevated_token(HANDLE caller, DWORD *error, DWORD *elevation)
+static HANDLE elevated_token(HANDLE caller, DWORD *error, DWORD *elevation, BOOL *escalated)
 {
     DWORD type = token_dword(caller, TokenElevationType_, ELEVATION_DEFAULT);
     HANDLE source = caller;
     LINKED_TOKEN linked = {};
     DWORD returned;
+    *escalated = FALSE;
     if (type == ELEVATION_LIMITED) {
         /* the linked token is usable as a primary token only when queried by the system, as here. */
         if (!GetTokenInformation(caller, TokenLinkedToken_, &linked, sizeof(linked), &returned)) {
@@ -81,6 +177,7 @@ static HANDLE elevated_token(HANDLE caller, DWORD *error, DWORD *elevation)
         }
         source = linked.Token;
         *elevation = ELEVATION_FULL;
+        *escalated = TRUE;
     } else if (type == ELEVATION_FULL || token_dword(caller, TokenElevation_, 0)) {
         /* already elevated: the process gets the caller's token. */
         *elevation = type == ELEVATION_FULL ? ELEVATION_FULL : ELEVATION_DEFAULT;
@@ -139,6 +236,7 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
 {
     DWORD error;
     DWORD elevation = ELEVATION_DEFAULT;
+    BOOL escalated = FALSE;
     HANDLE token;
     if (q->Unelevated) {
         token = limited_token(caller, &error);
@@ -148,7 +246,7 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
             return error;
         }
     } else {
-        token = elevated_token(caller, &error, &elevation);
+        token = elevated_token(caller, &error, &elevation, &escalated);
         CloseHandle(caller);
         if (!token) {
             SvcLog("elevation: %ls for process %lu is refused, the token has no administrator: %lu", q->CommandLine, pid, error);
@@ -161,11 +259,17 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
         }
     }
 
-    HANDLE client = OpenProcess(PROCESS_DUP_HANDLE_ | PROCESS_CREATE_PROCESS_ | PROCESS_QUERY_LIMITED_INFORMATION_, FALSE, pid);
+    HANDLE client = OpenProcess(PROCESS_DUP_HANDLE_ | PROCESS_CREATE_PROCESS_ | PROCESS_QUERY_LIMITED_INFORMATION_ | SYNCHRONIZE, FALSE, pid);
     if (!client) {
         error = GetLastError();
         CloseHandle(token);
         return error;
+    }
+    if (escalated && !prompt_uac(client, q->Application, q->CommandLine)) {
+        SvcLog("elevation: %ls for process %lu was declined by the user", q->CommandLine, pid);
+        CloseHandle(client);
+        CloseHandle(token);
+        return ERROR_CANCELLED;
     }
     /* the token user's environment, not the caller's modified one. */
     LPVOID environment = nullptr;

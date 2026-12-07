@@ -1427,7 +1427,10 @@ int mime_cmd_run(const MimePaths *paths, int argc, char **argv)
     bool windows = ((target[0] | 0x20) >= 'a' && (target[0] | 0x20) <= 'z') && target[1] == ':';
     /* elevation goes through the shell's runas verb, so programs go to openwith too. */
     if (windows) {
-        if (is_program(target) && !admin)
+        char host_file[MIME_PATH_MAX];
+        bool needs_uac = mime_paths_to_host(paths, target, host_file, sizeof(host_file)) &&
+                         mime_pe_run_level(host_file) >= 2;
+        if (is_program(target) && !admin && !needs_uac)
             return run_program(paths, argc, argv);
     } else {
         char cwd[MIME_PATH_MAX], joined[MIME_PATH_MAX], resolved[PATH_MAX];
@@ -1439,7 +1442,8 @@ int mime_cmd_run(const MimePaths *paths, int argc, char **argv)
             mime_strlcpy(joined, target, sizeof(joined));
         bool path = target[0] == '/' || !strncmp(target, "./", 2) || !strncmp(target, "../", 3);
         if (realpath(joined, resolved)) {
-            if (is_program(resolved) && !mime_dir_exists(resolved) && !admin)
+            if (is_program(resolved) && !mime_dir_exists(resolved) && !admin &&
+                mime_pe_run_level(resolved) < 2)
                 return run_program(paths, argc, argv);
             mime_paths_to_guest(paths, resolved, guest, sizeof(guest));
             target = guest;

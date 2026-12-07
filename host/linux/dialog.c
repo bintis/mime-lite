@@ -535,7 +535,7 @@ static bool window_progress(const MimeShellDialog *d)
 
 uint64_t mime_ui_dialog(const MimeShellDialog *d)
 {
-    if (!getenv("WAYLAND_DISPLAY") && !getenv("DISPLAY"))
+    if (!mime_ui_has_video() || (!getenv("WAYLAND_DISPLAY") && !getenv("DISPLAY")))
         return MIME_HC_STATUS_UNSUPPORTED;
     if (d->kind == MIME_DIALOG_END) {
         /* a question the guest takes away: its helper ends, and the answer is that it was closed. */
