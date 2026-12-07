@@ -1146,18 +1146,17 @@ static MIME_PARAMETERS32 *parameters32(PEPROCESS process)
 }
 
 /*
- * PS_STD_HANDLE_INFO. on request, for a program of the subsystem it names that inherits nothing, the child gets a copy
- * of each standard handle of its creator. always, as with a parent process attribute, the handles kernelbase put in the
- * parameters are copied from that parent. a handle the mask calls a console pseudo handle stays as it is, one that
- * cannot be copied becomes empty.
+ * PS_STD_HANDLE_INFO. Windows PspSetupUserProcessAddressSpace duplicates
+ * the creator's standard handles on PsRequestDuplicate whenever the child
+ * matches StdHandleSubsystem, even with INHERIT_HANDLES set, using
+ * DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES.
  */
-static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCESS parent, const PSP_ATTRIBUTES *a,
-                                  BOOLEAN inherit)
+static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCESS parent, const PSP_ATTRIBUTES *a)
 {
     ULONG state = a->StdHandleFlags & 3;
     if (!state || state == 3)
         return;
-    if (state == 1 && (inherit || process->Subsystem != a->StdHandleSubsystem))
+    if (state == 1 && process->Subsystem != a->StdHandleSubsystem)
         return;
     HANDLE values[3] = {};
     PEPROCESS source = state == 1 ? creator : parent;
@@ -1172,7 +1171,7 @@ static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCES
         if (!values[i] || ((a->StdHandleFlags & (4u << i)) && ((ULONG_PTR)values[i] & 3) == 3))
             continue;
         HANDLE copy = nullptr;
-        if (!NT_SUCCESS(ObDuplicateHandle(source, values[i], process, &copy, 0, 0, 2 /* DUPLICATE_SAME_ACCESS */)))
+        if (!NT_SUCCESS(ObDuplicateHandle(source, values[i], process, &copy, 0, 0, 6)))
             copy = nullptr;
         values[i] = copy;
     }
@@ -1352,7 +1351,7 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
             status = attrs.HasHandleList ? ObInheritHandleList(parent, process, attrs.HandleList, attrs.HandleCount)
                                          : ObInheritHandles(parent, process);
         if (NT_SUCCESS(status))
-            duplicate_std_handles(process, creator, parent, &attrs, (process_flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES) != 0);
+            duplicate_std_handles(process, creator, parent, &attrs);
         /* a program that shares its creator's console gets its own handle to it, after the inherited ones. */
         if (NT_SUCCESS(status) && process->ConsoleShared)
             status = give_console_reference(process);
