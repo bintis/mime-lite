@@ -33,4 +33,8 @@ void mime_instance_publish(int lock_fd, const MimePaths *paths);
 void mime_instance_set_tpm_fd(int fd);
 int mime_instance_take_tpm_fd(void);
 
+/* passes the privileged port bind helper socket across mime_instance_launch to the machine process. */
+void mime_instance_set_bind_fd(int fd);
+int mime_instance_take_bind_fd(void);
+
 #endif

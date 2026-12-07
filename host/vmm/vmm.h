@@ -389,6 +389,15 @@ void mime_net_close_all(void);
 /* offline, the guest reaches loopback alone and its connections to other hosts are aborted. */
 void mime_net_set_offline(bool offline);
 bool mime_net_offline(void);
+#ifdef __linux__
+int mime_net_bind_helper(int argc, char **argv);
+int mime_net_bind_spawn_root(uid_t uid, gid_t gid);
+void mime_net_set_bind_fd(int fd);
+int mime_net_take_bind_fd(void);
+int mime_net_privileged_bind(int fd, const void *addr, uint32_t addrlen, bool stream, uint32_t pid,
+                             const char *process);
+void mime_net_privileged_bind_shutdown(void);
+#endif
 
 /* lazy.c */
 bool mime_lazy_init(MimeLazyRegion *r, uint64_t ipa, uint64_t size, int fd, const void *src, uint64_t src_size);

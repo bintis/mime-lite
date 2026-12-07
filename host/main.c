@@ -4,6 +4,9 @@
 #include "mime_cli.h"
 #include "ui/app_identity.h"
 #include "ui/ui.h"
+#ifdef __linux__
+#include "vmm/vmm.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -110,6 +113,12 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
+#ifdef __linux__
+  int bind_result = mime_net_bind_helper(argc, argv);
+  if (bind_result >= 0)
+    return bind_result;
+#endif
+
   int presence_result = mime_ui_presence_helper(argc, argv);
   if (presence_result >= 0)
     return presence_result;

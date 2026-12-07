@@ -416,6 +416,26 @@ void mime_ui_alert(const char *text)
         show(&d);
 }
 
+static uint32_t g_host_dialog_id = 0x80000000u;
+
+int mime_ui_ask(const char *title, const char *instruction, const char *content, const char *allow_label,
+                const char *deny_label)
+{
+    if (!getenv("WAYLAND_DISPLAY") && !getenv("DISPLAY"))
+        return -1;
+    MimeShellDialog d = {
+        .id = __atomic_add_fetch(&g_host_dialog_id, 1, __ATOMIC_RELAXED),
+        .kind = MIME_DIALOG_ASK,
+        .button_count = 2,
+    };
+    mime_utf8_to_utf16(d.title, MIME_ARRAY_COUNT(d.title), title);
+    mime_utf8_to_utf16(d.instruction, MIME_ARRAY_COUNT(d.instruction), instruction);
+    mime_utf8_to_utf16(d.content, MIME_ARRAY_COUNT(d.content), content);
+    mime_utf8_to_utf16(d.buttons[0], MIME_ARRAY_COUNT(d.buttons[0]), allow_label);
+    mime_utf8_to_utf16(d.buttons[1], MIME_ARRAY_COUNT(d.buttons[1]), deny_label);
+    return show(&d);
+}
+
 /* the dialogs are those of the desktop: no process of mime shows one. */
 int mime_ui_dialog_helper(int argc, char **argv)
 {

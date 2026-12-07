@@ -7,6 +7,9 @@
 #include "mime_cli.h"
 #include "pagefile.h"
 #include "vmm/pci.h"
+#ifdef __linux__
+#include "vmm/vmm.h"
+#endif
 
 #include <mime/abi.h>
 
@@ -309,6 +312,11 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
   mime_spinner_start(&hw, "Preparing memory and hardware...");
   int pagefile = mime_pagefile_prepare(paths);
   int tpm_fd = open("/dev/tpmrm0", O_RDWR | O_CLOEXEC);
+  uid_t invoker_uid = 0;
+  gid_t invoker_gid = 0;
+  int bind_fd = mime_invoker_ids(&invoker_uid, &invoker_gid)
+                  ? mime_net_bind_spawn_root(invoker_uid, invoker_gid)
+                  : -1;
   bool saved = mime_invoker_drop() && mime_paths_ensure(paths) &&
                mime_firmware_save(paths, firmware, size) &&
                mime_pci_save(paths, pci, pci_size);
@@ -319,17 +327,23 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
   if (!saved) {
     if (tpm_fd >= 0)
       close(tpm_fd);
+    if (bind_fd >= 0)
+      close(bind_fd);
 
     mime_pagefile_release(pagefile, false);
     return 1;
   }
 
   mime_instance_set_tpm_fd(tpm_fd);
+  mime_instance_set_bind_fd(bind_fd);
   int r = machine_up(paths, false);
   mime_instance_set_tpm_fd(-1);
+  mime_instance_set_bind_fd(-1);
 
   if (tpm_fd >= 0)
     close(tpm_fd);
+  if (bind_fd >= 0)
+    close(bind_fd);
 
   mime_pagefile_release(pagefile, r == 0);
   return r;

@@ -190,6 +190,12 @@ typedef struct AFD_RESOLVER {
     KEVENT Wake;
 } AFD_RESOLVER;
 
+/* a thread waiting for a host privileged bind. */
+typedef struct AFD_BINDER {
+    LIST_ENTRY Links;
+    KEVENT Wake;
+} AFD_BINDER;
+
 static PDEVICE_OBJECT g_device;
 static KMUTEX g_lock;
 static KEVENT g_work;
@@ -197,6 +203,8 @@ static LIST_ENTRY g_sockets;
 static LIST_ENTRY g_pollers;
 static LIST_ENTRY g_native_polls;
 static LIST_ENTRY g_resolvers;
+static LIST_ENTRY g_binders;
+static KSPIN_LOCK g_binders_lock;
 static LIST_ENTRY g_echoes;
 static PUCHAR g_bounce;
 /* host arguments live in the kernel image, which is physically contiguous. */
@@ -1133,6 +1141,101 @@ static void NTAPI worker(PVOID context)
 void AfdInterrupt(void)
 {
     KeSetEvent(&g_work, IO_NO_INCREMENT, FALSE);
+    KeAcquireSpinLockAtDpcLevel(&g_binders_lock);
+    if (g_binders.Flink) {
+        for (PLIST_ENTRY e = g_binders.Flink; e != &g_binders; e = e->Flink) {
+            AFD_BINDER *w = CONTAINING_RECORD(e, AFD_BINDER, Links);
+            KeSetEvent(&w->Wake, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    KeReleaseSpinLockFromDpcLevel(&g_binders_lock);
+}
+
+typedef struct AFD_BIND_BUF {
+    MIME_AFD_ADDRESS Addr;
+    CHAR Name[256];
+} AFD_BIND_BUF;
+
+static ULONG copy_process_name(CHAR *out, ULONG cap)
+{
+    PEPROCESS p = PsCurrentProcess();
+    if (!p || !cap)
+        return 0;
+    if (p->ImagePath.Buffer && p->ImagePath.Length >= sizeof(WCHAR)) {
+        ULONG chars = p->ImagePath.Length / sizeof(WCHAR);
+        ULONG start = 0;
+        for (ULONG i = 0; i < chars; i++) {
+            WCHAR c = p->ImagePath.Buffer[i];
+            if (c == L'\\' || c == L'/')
+                start = i + 1;
+        }
+        ULONG n = 0;
+        for (ULONG i = start; i < chars && n + 4 < cap; i++) {
+            ULONG ch = p->ImagePath.Buffer[i];
+            if (ch < 0x80) {
+                out[n++] = (CHAR)ch;
+            } else if (ch < 0x800) {
+                out[n++] = (CHAR)(0xC0 | (ch >> 6));
+                out[n++] = (CHAR)(0x80 | (ch & 0x3F));
+            } else {
+                out[n++] = (CHAR)(0xE0 | (ch >> 12));
+                out[n++] = (CHAR)(0x80 | ((ch >> 6) & 0x3F));
+                out[n++] = (CHAR)(0x80 | (ch & 0x3F));
+            }
+        }
+        if (n) {
+            out[n] = 0;
+            return n;
+        }
+    }
+    ULONG n = 0;
+    while (n + 1 < cap && n < sizeof(p->ImageFileName) && p->ImageFileName[n]) {
+        out[n] = p->ImageFileName[n];
+        n++;
+    }
+    out[n] = 0;
+    return n;
+}
+
+LONG AfdHostBind(ULONG host_sock, const void *addr)
+{
+    AFD_BIND_BUF *buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*buf), KI_TAG('A', 'f', 'd', 'b'));
+    if (!buf)
+        return WSAENOBUFS;
+    memcpy(&buf->Addr, addr, sizeof(buf->Addr));
+    ULONG name_len = copy_process_name(buf->Name, sizeof(buf->Name));
+    PEPROCESS p = PsCurrentProcess();
+    ULONG64 pid = p ? (ULONG64)(ULONG_PTR)p->UniqueProcessId : 0;
+    ULONG64 val = 0;
+    ULONG64 hs =
+        HalHypercallUnlocked(MIME_HC_NET_BIND, host_sock, pa(&buf->Addr), pid, pa(buf->Name), name_len, 0, &val);
+    ExFreePool(buf);
+    if (hs == MIME_HC_STATUS_OK)
+        return 0;
+    if (hs == MIME_HC_STATUS_NET_ERROR)
+        return (LONG)val;
+    if (hs != MIME_HC_STATUS_PENDING)
+        return hs == MIME_HC_STATUS_UNSUPPORTED ? 10045 : WSAEINVAL;
+    ULONG64 bind_id = val;
+    AFD_BINDER waiter;
+    KeInitializeEvent(&waiter.Wake, SynchronizationEvent, FALSE);
+    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_binders_lock);
+    InsertTailList(&g_binders, &waiter.Links);
+    KeReleaseSpinLock(&g_binders_lock, irql);
+    for (;;) {
+        hs = HalHypercallUnlocked(MIME_HC_NET_BIND_RESULT, bind_id, 0, 0, 0, 0, 0, &val);
+        if (hs != MIME_HC_STATUS_PENDING)
+            break;
+        KeWaitForSingleObject(&waiter.Wake, Executive, KernelMode, FALSE, nullptr);
+    }
+    irql = KeAcquireSpinLockRaiseToDpc(&g_binders_lock);
+    RemoveEntryList(&waiter.Links);
+    KeReleaseSpinLock(&g_binders_lock, irql);
+    if (hs == MIME_HC_STATUS_OK)
+        return 0;
+    if (hs == MIME_HC_STATUS_NET_ERROR)
+        return (LONG)val;
+    return hs == MIME_HC_STATUS_UNSUPPORTED ? 10045 : WSAEINVAL;
 }
 
 /* ------------------------------------------------------------ device controls */
@@ -2040,9 +2143,12 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
         } else if (!NT_SUCCESS(status = check_address(a, s))) {
             break;
         } else {
-            g_addr = *a;
-            e = host(MIME_HC_NET_BIND, s->Host, pa(&g_addr), 0, 0, 0, nullptr);
-            if (!e)
+            MIME_AFD_ADDRESS addr = *a;
+            ULONG host_sock = s->Host;
+            unlock();
+            e = AfdHostBind(host_sock, &addr);
+            lock();
+            if (!e && !s->Closed)
                 s->Bound = TRUE;
         }
         break;
@@ -2442,6 +2548,8 @@ void IopInitializeAfd(void)
     InitializeListHead(&g_pollers);
     InitializeListHead(&g_native_polls);
     InitializeListHead(&g_resolvers);
+    InitializeListHead(&g_binders);
+    KeInitializeSpinLock(&g_binders_lock);
     InitializeListHead(&g_echoes);
     g_bounce = ExAllocatePool2(POOL_FLAG_NON_PAGED, AFD_CHUNK, KI_TAG('A', 'f', 'd', 'B'));
     if (!g_bounce) {

@@ -2253,6 +2253,7 @@ BOOLEAN NpfsHostEvent(ULONG sock);
 void IopInitializeAfd(void);
 void IopInitializeRedirector(void);
 void AfdInterrupt(void);
+LONG AfdHostBind(ULONG host_sock, const void *addr);
 BOOLEAN IopIsAfd(PFILE_OBJECT file);
 NTSTATUS AfdDeviceControl(PFILE_OBJECT file, HANDLE event, PVOID apc, PVOID context, PIO_STATUS_BLOCK iosb,
                           ULONG code, PVOID input, ULONG in_len, PVOID output, ULONG out_len);

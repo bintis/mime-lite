@@ -779,7 +779,7 @@ enum {
     /* host sockets, failing with MIME_HC_STATUS_NET_ERROR and a winsock error as the value. */
     MIME_HC_NET_SOCKET = 0x30,     /* (family, type, protocol) -> socket */
     MIME_HC_NET_CLOSE = 0x31,      /* (socket) */
-    MIME_HC_NET_BIND = 0x32,       /* (socket, MimeNetAddr pa) */
+    MIME_HC_NET_BIND = 0x32,       /* (socket, MimeNetAddr pa, pid, name pa, name len) -> 0 or pending bind id */
     MIME_HC_NET_LISTEN = 0x33,     /* (socket, backlog) */
     MIME_HC_NET_CONNECT = 0x34,    /* (socket, MimeNetAddr pa) WSAEWOULDBLOCK while it goes on */
     MIME_HC_NET_ACCEPT = 0x35,     /* (socket, MimeNetAddr pa) -> socket of the connection */
@@ -815,6 +815,7 @@ enum {
      */
     MIME_HC_NET_ECHO = 0x5A,       /* (MimeNetEcho pa, pa, len) -> socket */
     MIME_HC_NET_ECHO_REPLY = 0x5B, /* (socket, MimeNetEchoReply pa, pa, max) -> bytes of payload written */
+    MIME_HC_NET_BIND_RESULT = 0x5C, /* (id) -> OK or NET_ERROR, frees a pending privileged bind */
 
     /* the clipboard in every format the host and the guest can exchange, see MIME_CLIP_*. */
     MIME_HC_CLIP_OFFER = 0x48,   /* (MIME_CLIP_* mask) the guest owns the clipboard and can render these, none to withdraw */
@@ -901,6 +902,7 @@ enum {
     MIME_HC_STATUS_REPARSE = 14,        /* a component of the path is a link, see the reparse fields of MimeFsOpen. */
     MIME_HC_STATUS_NOT_REPARSE = 15,    /* the file is not a link. */
     MIME_HC_STATUS_TAG_MISMATCH = 16,   /* the link has another tag than the one asked about. */
+    MIME_HC_STATUS_PENDING = 17,        /* waiting on host action; an event will fire on MIME_IRQ_NET. */
 };
 
 /*
