@@ -12,6 +12,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CASES = {
+    "batch17-nlm-contract": ["kernel32", "advapi32", "ole32", "oleaut32", "ws2_32", "iphlpapi", "user32", "msvcrt"],
+    "batch17-nlm-user-contract": ["kernel32", "ole32", "oleaut32", "msvcrt"],
+    "batch17-dns-contract": ["kernel32", "advapi32", "user32", "msvcrt"],
+    "batch17-dns-user-contract": ["kernel32", "msvcrt"],
+    "batch16-authz-contract": ["kernel32", "advapi32", "authz", "ntdll"],
+    "batch16-samr-contract": ["kernel32", "advapi32", "rpcrt4", "ntdll", "msvcrt"],
+    "batch16-lsa-contract": ["kernel32", "advapi32", "rpcrt4", "ntdll", "msvcrt"],
+    "batch16-sspi-contract": ["kernel32", "advapi32", "rpcrt4", "ntdll", "msvcrt"],
+    "batch16-service-security": ["kernel32", "advapi32", "ntdll"],
     "batch14-storage-contract": ["kernel32", "ntdll"],
     "batch14-fileinfo-contract": ["kernel32", "ntdll"],
     "batch9f-harderror-box": ["kernel32", "user32", "advapi32", "msvcrt"],
@@ -261,6 +270,11 @@ CASES = {
 
 
 ADMIN_CASES = {
+    "batch17-nlm-contract",
+    "batch17-dns-contract",
+    "batch16-service-security",
+    "batch16-samr-contract",
+    "batch16-sspi-contract",
     "batch9f-harderror-box",
 }
 

@@ -1,0 +1,4 @@
+LIBRARY netprofm.dll
+EXPORTS
+    DllCanUnloadNow@0
+    DllGetClassObject@12

@@ -1273,9 +1273,18 @@ static void serve(SCONN *c, ULONG call_id, USHORT context_id, USHORT opnum, cons
     call.Handle->AuthnLevel = c->AuthLevel;
     call.Handle->AuthnService = c->AuthType;
 
+    RPC_THREAD *thread = RpcpThread();
+    SCALL *saved = thread ? thread->Call : nullptr;
+    if (thread)
+        thread->Call = &call;
     call_begin();
     InterlockedIncrement(&sif->Active);
-    RPC_STATUS status = check_access(c, ctx, &call);
+    RPC_STATUS status = RPC_S_OK;
+    __try {
+        status = check_access(c, ctx, &call);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        status = exception_status(GetExceptionCode());
+    }
     RPC_MGR_EPV *epv = nullptr;
     if (!status)
         epv = manager_for(sif, object, &status);
@@ -1296,10 +1305,6 @@ static void serve(SCONN *c, ULONG call_id, USHORT context_id, USHORT opnum, cons
         m.RpcInterfaceInformation = ctx->Ole ? (void *)&ctx->OleIface : (void *)sif->Iface;
         m.ManagerEpv = epv;
         m.RpcFlags = RPC_BUFFER_COMPLETE | RPCFLG_LOCAL_CALL;
-        RPC_THREAD *thread = RpcpThread();
-        SCALL *saved = thread ? thread->Call : nullptr;
-        if (thread)
-            thread->Call = &call;
         ULONG fault = 0;
         __try {
             table->DispatchTable[ctx->Ole ? 0 : opnum](&m);
@@ -1307,17 +1312,17 @@ static void serve(SCONN *c, ULONG call_id, USHORT context_id, USHORT opnum, cons
         __except (EXCEPTION_EXECUTE_HANDLER) {
             fault = exception_status(GetExceptionCode());
         }
-        if (call.Impersonating) {
-            RpcpAdvapi()->RevertToSelf();
-            call.Impersonating = FALSE;
-        }
-        if (thread)
-            thread->Call = saved;
         if (fault)
             send_fault(c, call_id, context_id, fault, FALSE);
         else
             send_response(c, &call, &m);
     }
+    if (call.Impersonating) {
+        RpcpAdvapi()->RevertToSelf();
+        call.Impersonating = FALSE;
+    }
+    if (thread)
+        thread->Call = saved;
     InterlockedDecrement(&sif->Active);
     call_end();
     RpcpBufferFree(call.Reply);

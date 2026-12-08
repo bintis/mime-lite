@@ -373,13 +373,20 @@ NETAPI NET_API_STATUS WINAPI NetLocalGroupGetMembers(LMCSTR server, LMCSTR group
         return ERROR_BAD_NETPATH;
     static const BYTE interactive[] = {1, 1, 0, 0, 0, 0, 0, 5, 4, 0, 0, 0};
     static const BYTE authenticated[] = {1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0};
-    MEMBER *members = LocalAlloc(LMEM_FIXED | LMEM_ZEROINIT, 2 * sizeof(MEMBER));
+    MEMBER *members = LocalAlloc(LMEM_FIXED | LMEM_ZEROINIT, 3 * sizeof(MEMBER));
     DWORD count = 0;
     LPBYTE info = nullptr;
     BYTE **made = nullptr;
     if (!members)
         return ERROR_NOT_ENOUGH_MEMORY;
-    if (!_wcsicmp(group, L"Administrators")) {
+    BOOL users = !_wcsicmp(group, L"Users");
+    if (users) {
+        members[0] = (MEMBER){interactive, SidTypeWellKnownGroup_, L"NT AUTHORITY\\INTERACTIVE"};
+        members[1] = (MEMBER){authenticated, SidTypeWellKnownGroup_, L"NT AUTHORITY\\Authenticated Users"};
+        count = 2;
+    }
+    /* the account made at setup is in Administrators and in Users, as windows puts it. */
+    if (users || !_wcsicmp(group, L"Administrators")) {
         WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1], user[257];
         DWORD n = RTL_NUMBER_OF(computer);
         if (!GetComputerNameW(computer, &n) || !user_name(user, RTL_NUMBER_OF(user))) {
@@ -392,14 +399,10 @@ NETAPI NET_API_STATUS WINAPI NetLocalGroupGetMembers(LMCSTR server, LMCSTR group
             return status;
         }
         /* the sid of level 23 is its last field. */
-        members[0].Sid = *(const BYTE **)(info + 3 * sizeof(PVOID) + sizeof(PVOID));
-        members[0].Usage = SidTypeUser_;
-        _snwprintf(members[0].Name, RTL_NUMBER_OF(members[0].Name), L"%ls\\%ls", computer, user);
-        count = 1;
-    } else if (!_wcsicmp(group, L"Users")) {
-        members[0] = (MEMBER){interactive, SidTypeWellKnownGroup_, L"NT AUTHORITY\\INTERACTIVE"};
-        members[1] = (MEMBER){authenticated, SidTypeWellKnownGroup_, L"NT AUTHORITY\\Authenticated Users"};
-        count = 2;
+        members[count].Sid = *(const BYTE **)(info + 3 * sizeof(PVOID) + sizeof(PVOID));
+        members[count].Usage = SidTypeUser_;
+        _snwprintf(members[count].Name, RTL_NUMBER_OF(members[count].Name), L"%ls\\%ls", computer, user);
+        count++;
     } else {
         /* a group a program made keeps the sids of its members. */
         DWORD found = AliasMemberSids(group, &made);

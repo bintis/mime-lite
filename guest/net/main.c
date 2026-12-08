@@ -3,6 +3,7 @@
  *
  *   net start [service]       net stop service     net pause service     net continue service
  *   net session               net helpmsg number    net use
+ *   net localgroup [group [member ...]] [/add | /delete] [/comment:"text"]
  *
  * `net session` succeeds when the caller runs with the full administrator token and is refused with system error 5
  * otherwise, which is how scripts find out whether they were elevated. the exit code is 0, 1 for a wrong command line
@@ -324,6 +325,158 @@ done:
 
 /* ------------------------------------------------------------------ the command */
 
+/* ------------------------------------------------------------------ local groups */
+
+typedef DWORD(WINAPI *NET_ENUM)(LPCWSTR, DWORD, LPBYTE *, DWORD, LPDWORD, LPDWORD, PDWORD_PTR);
+typedef DWORD(WINAPI *NET_GET)(LPCWSTR, LPCWSTR, DWORD, LPBYTE *);
+typedef DWORD(WINAPI *NET_MEMBERS)(LPCWSTR, LPCWSTR, DWORD, LPBYTE *, DWORD, LPDWORD, LPDWORD, PDWORD_PTR);
+typedef DWORD(WINAPI *NET_ADD)(LPCWSTR, DWORD, LPBYTE, LPDWORD);
+typedef DWORD(WINAPI *NET_CHANGE)(LPCWSTR, LPCWSTR, DWORD, LPBYTE, DWORD);
+typedef DWORD(WINAPI *NET_SET)(LPCWSTR, LPCWSTR, DWORD, LPBYTE, LPDWORD);
+typedef DWORD(WINAPI *NET_DEL)(LPCWSTR, LPCWSTR);
+typedef DWORD(WINAPI *NET_FREE)(LPVOID);
+
+#define NERR_GROUP_NOT_FOUND 2220
+#define ERROR_NO_SUCH_ALIAS_ 1376
+#define MAX_PREFERRED_LENGTH_ ((DWORD)-1)
+
+static const WCHAR g_rule[] = L"-------------------------------------------------------------------------------\n";
+
+static FARPROC netapi(const char *name)
+{
+    static HMODULE module;
+    if (!module)
+        module = LoadLibraryW(L"netapi32.dll");
+    return module ? GetProcAddress(module, name) : nullptr;
+}
+
+/* a group that is not there is told as the account manager tells it. */
+static int group_error(DWORD error)
+{
+    return system_error(error == NERR_GROUP_NOT_FOUND ? ERROR_NO_SUCH_ALIAS_ : error);
+}
+
+static void sort_names(WCHAR **names, DWORD count)
+{
+    for (DWORD i = 1; i < count; i++)
+        for (DWORD j = i; j && _wcsicmp(names[j - 1], names[j]) > 0; j--) {
+            WCHAR *t = names[j];
+            names[j] = names[j - 1];
+            names[j - 1] = t;
+        }
+}
+
+static int list_groups(void)
+{
+    NET_ENUM enumerate = (NET_ENUM)netapi("NetLocalGroupEnum");
+    NET_FREE release = (NET_FREE)netapi("NetApiBufferFree");
+    LPBYTE buffer = nullptr;
+    DWORD read = 0, total = 0;
+    DWORD error = enumerate ? enumerate(nullptr, 0, &buffer, MAX_PREFERRED_LENGTH_, &read, &total, nullptr)
+                            : ERROR_PROC_NOT_FOUND;
+    if (error)
+        return system_error(error);
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD chars = TU_ARRAY(computer);
+    if (!GetComputerNameW(computer, &chars))
+        computer[0] = 0;
+    WCHAR **names = (WCHAR **)buffer;
+    sort_names(names, read);
+    tu_print(L"\nAliases for \\\\%s\n\n%s", computer, g_rule);
+    for (DWORD i = 0; i < read; i++)
+        tu_print(L"*%s\n", names[i]);
+    release(buffer);
+    return completed();
+}
+
+/* the members as windows lists them: sorted, the accounts of this computer without its name. */
+static int show_group(const WCHAR *group)
+{
+    NET_GET get = (NET_GET)netapi("NetLocalGroupGetInfo");
+    NET_MEMBERS members = (NET_MEMBERS)netapi("NetLocalGroupGetMembers");
+    NET_FREE release = (NET_FREE)netapi("NetApiBufferFree");
+    if (!get || !members || !release)
+        return system_error(ERROR_PROC_NOT_FOUND);
+    LPBYTE info = nullptr;
+    DWORD error = get(nullptr, group, 1, &info);
+    if (error)
+        return group_error(error);
+    LPBYTE list = nullptr;
+    DWORD read = 0, total = 0;
+    error = members(nullptr, group, 3, &list, MAX_PREFERRED_LENGTH_, &read, &total, nullptr);
+    if (error) {
+        release(info);
+        return group_error(error);
+    }
+    WCHAR **fields = (WCHAR **)info;
+    tu_print(L"Alias name     %s\nComment        %s\n\nMembers\n\n%s", fields[0], fields[1] ? fields[1] : L"", g_rule);
+    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD chars = TU_ARRAY(computer);
+    if (!GetComputerNameW(computer, &chars))
+        computer[0] = 0;
+    WCHAR **names = (WCHAR **)list;
+    SIZE_T prefix = wcslen(computer);
+    for (DWORD i = 0; i < read; i++)
+        if (prefix && !_wcsnicmp(names[i], computer, prefix) && names[i][prefix] == L'\\')
+            names[i] += prefix + 1;
+    sort_names(names, read);
+    for (DWORD i = 0; i < read; i++)
+        tu_print(L"%s\n", names[i]);
+    release(list);
+    release(info);
+    return completed();
+}
+
+/* net localgroup [group [member ...]] [/add | /delete] [/comment:"text"] */
+static int localgroup(void)
+{
+    const WCHAR *group = nullptr, *comment = nullptr;
+    const WCHAR *members[64];
+    DWORD count = 0;
+    BOOL add = FALSE, remove = FALSE;
+    for (int i = 2; i < tu_argc; i++) {
+        const WCHAR *arg = tu_argv[i], *rest;
+        if (arg[0] == L'/') {
+            if (tu_prefix(arg, L"/comment:", &rest))
+                comment = rest;
+            else if (tu_eq(arg, L"/add"))
+                add = TRUE;
+            else if (tu_eq(arg, L"/delete") || tu_eq(arg, L"/del"))
+                remove = TRUE;
+            else if (!tu_eq(arg, L"/domain"))
+                return syntax(L"NET LOCALGROUP\n[groupname [/COMMENT:\"text\"]] [/DOMAIN]\n              groupname {/ADD [/COMMENT:\"text\"] | /DELETE}  [/DOMAIN]\n              groupname name [...] {/ADD | /DELETE} [/DOMAIN]");
+        } else if (!group) {
+            group = arg;
+        } else if (count < TU_ARRAY(members)) {
+            members[count++] = arg;
+        }
+    }
+    if (!group)
+        return list_groups();
+    if (add && remove)
+        return syntax(L"NET LOCALGROUP\n[groupname [/COMMENT:\"text\"]] [/DOMAIN]");
+    DWORD error = 0;
+    if (count && (add || remove)) {
+        NET_CHANGE change = (NET_CHANGE)netapi(add ? "NetLocalGroupAddMembers" : "NetLocalGroupDelMembers");
+        error = change ? change(nullptr, group, 3, (LPBYTE)members, count) : ERROR_PROC_NOT_FOUND;
+    } else if (add) {
+        NET_ADD create = (NET_ADD)netapi("NetLocalGroupAdd");
+        const WCHAR *fields[2] = {group, comment ? comment : L""};
+        error = create ? create(nullptr, 1, (LPBYTE)fields, nullptr) : ERROR_PROC_NOT_FOUND;
+    } else if (remove) {
+        NET_DEL destroy = (NET_DEL)netapi("NetLocalGroupDel");
+        error = destroy ? destroy(nullptr, group) : ERROR_PROC_NOT_FOUND;
+    } else if (comment) {
+        NET_SET set = (NET_SET)netapi("NetLocalGroupSetInfo");
+        const WCHAR *fields[1] = {comment};
+        error = set ? set(nullptr, group, 1002, (LPBYTE)fields, nullptr)
+                    : ERROR_PROC_NOT_FOUND;
+    } else {
+        return show_group(group);
+    }
+    return error ? group_error(error) : completed();
+}
+
 int tool_main(void)
 {
     if (tu_argc < 2)
@@ -367,7 +520,9 @@ int tool_main(void)
         tu_print(L"\n%s\n", text);
         return 0;
     }
-    if (tu_eq(command, L"user") || tu_eq(command, L"localgroup") || tu_eq(command, L"group") || tu_eq(command, L"accounts") ||
+    if (tu_eq(command, L"localgroup"))
+        return localgroup();
+    if (tu_eq(command, L"user") || tu_eq(command, L"group") || tu_eq(command, L"accounts") ||
         tu_eq(command, L"share") || tu_eq(command, L"view") || tu_eq(command, L"config") || tu_eq(command, L"time") ||
         tu_eq(command, L"statistics") || tu_eq(command, L"file") || tu_eq(command, L"computer"))
         return system_error(ERROR_NOT_SUPPORTED);

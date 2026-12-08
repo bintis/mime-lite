@@ -259,8 +259,15 @@ static DWORD op_open_manager(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     }
     SvcFree(database);
     DWORD granted = 0;
+    DWORD sd_length = GetSecurityDescriptorLength(g_manager_sd);
+    PSECURITY_DESCRIPTOR sd = SvcAlloc(sd_length);
+    if (!sd)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(sd, g_manager_sd, sd_length);
     LeaveCriticalSection(&g_lock);
-    DWORD error = AccessCheckClient(c->Pipe, g_manager_sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted);
+    DWORD error = AccessCheckClient(c->Pipe, sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted,
+                                     L"Service Control Manager");
+    SvcFree(sd);
     EnterCriticalSection(&g_lock);
     if (error)
         return error;
@@ -301,10 +308,18 @@ static DWORD op_open_service(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     if (error)
         goto done;
     s->OpenHandles++; /* keeps it alive while the lock is dropped for the check. */
-    PSECURITY_DESCRIPTOR sd = s->Sd;
+    DWORD sd_length = GetSecurityDescriptorLength(s->Sd);
+    PSECURITY_DESCRIPTOR sd = SvcAlloc(sd_length);
+    if (!sd) {
+        s->OpenHandles--;
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    memcpy(sd, s->Sd, sd_length);
     DWORD granted = 0;
     LeaveCriticalSection(&g_lock);
-    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted);
+    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted, s->Name);
+    SvcFree(sd);
     EnterCriticalSection(&g_lock);
     s->OpenHandles--;
     if (error)
@@ -1084,10 +1099,13 @@ static DWORD op_query_security(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w
     SCHANDLE *h = handle_any(cl, id);
     if (!h)
         return ERROR_INVALID_HANDLE;
+    if (!information || (information & ~SCM_SECURITY_INFORMATION))
+        return ERROR_INVALID_PARAMETER;
     DWORD access = 0;
-    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION))
+    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+                       LABEL_SECURITY_INFORMATION))
         access |= READ_CONTROL;
-    if (information & SACL_SECURITY_INFORMATION)
+    if (information & (SACL_SECURITY_INFORMATION | PROCESS_TRUST_LABEL_SECURITY_INFORMATION_))
         access |= ACCESS_SYSTEM_SECURITY;
     if (!need(h, access))
         return ERROR_ACCESS_DENIED;
@@ -1115,7 +1133,7 @@ static DWORD op_query_security(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w
     return error;
 }
 
-static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
+static DWORD op_set_security(CONN *c, CLIENT *cl, SCM_READER *r)
 {
     UINT64 id = ScmGetU64(r);
     DWORD information = ScmGetU32(r);
@@ -1131,12 +1149,12 @@ static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
     DWORD access = 0;
     if (information & DACL_SECURITY_INFORMATION)
         access |= WRITE_DAC;
-    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
+    if (information & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION))
         access |= WRITE_OWNER;
-    if (information & SACL_SECURITY_INFORMATION)
+    if (information & (SACL_SECURITY_INFORMATION | PROCESS_TRUST_LABEL_SECURITY_INFORMATION_))
         access |= ACCESS_SYSTEM_SECURITY;
-    if (!access || (information & ~(OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
-                                    SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)))
+    if (!access || (information & ~(SCM_SECURITY_INFORMATION | 0xF0000000u)) ||
+        ((information & 0xC0000000u) == 0xC0000000u && !(information & (DACL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION))))
         return ERROR_INVALID_PARAMETER;
     if (!need(h, access))
         return ERROR_ACCESS_DENIED;
@@ -1144,19 +1162,25 @@ static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
     if (!modification)
         return ERROR_NOT_ENOUGH_MEMORY;
     memcpy(modification, bytes, length);
-    if (!IsValidSecurityDescriptor(modification)) {
+    extern BOOLEAN NTAPI RtlValidRelativeSecurityDescriptor(PVOID, ULONG, DWORD);
+    if (length < 20 || !RtlValidRelativeSecurityDescriptor(modification, length, information)) {
         LocalFree(modification);
         return ERROR_INVALID_SECURITY_DESCR_;
     }
-    DWORD error;
+    HANDLE token = nullptr;
+    DWORD error = information & OWNER_SECURITY_INFORMATION ? AccessClientToken(c->Pipe, &token) : ERROR_SUCCESS;
+    if (error) {
+        LocalFree(modification);
+        return error;
+    }
     if (h->Kind == SCH_SERVICE) {
         error = AccessReadSd(h->Service);
         if (!error)
-            error = AccessSetSd(&h->Service->Sd, information, modification);
+            error = AccessSetSd(&h->Service->Sd, information, modification, &g_service_mapping, token);
         if (!error)
             error = AccessWriteSd(h->Service);
     } else {
-        error = AccessSetSd(&g_manager_sd, information, modification);
+        error = AccessSetSd(&g_manager_sd, information, modification, &g_manager_mapping, token);
         if (!error) {
             HKEY key = nullptr;
             if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder\\Security", 0,
@@ -1167,6 +1191,8 @@ static DWORD op_set_security(CLIENT *cl, SCM_READER *r)
             }
         }
     }
+    if (token)
+        CloseHandle(token);
     LocalFree(modification);
     return error;
 }
@@ -1316,7 +1342,7 @@ static DWORD handle_request(CONN *c, DWORD op, SCM_READER *r, SCM_WRITER *w, KEE
             error = op_query_security(c, cl, r, w);
             break;
         case SCM_OP_SET_SECURITY:
-            error = op_set_security(cl, r);
+            error = op_set_security(c, cl, r);
             break;
         case SCM_OP_LOCK_DATABASE:
             error = op_lock(c, cl, r);
@@ -1560,6 +1586,9 @@ void entry(void)
     ShutdownInit();
     TriggerStart();
     DpapiStart();
+    SamStart();
+    LsaPolicyStart();
+    SspiRpcStart();
 
     /* clients wait on this event. it is created here or already was by the first client. */
     HANDLE ready = SvcCreateWorldEvent(SCM_START_EVENT);

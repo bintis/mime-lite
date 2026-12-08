@@ -68,9 +68,14 @@ static const struct {
     {L"IIS_IUSRS", L"Built-in group used by Internet Information Services."},
     {L"Cryptographic Operators", L"Members are authorized to perform cryptographic operations."},
     {L"Event Log Readers", L"Members of this group can read event logs from local machine"},
-    {L"Access Control Assistance Operators", L"Members of this group can remotely query authorization attributes and permissions for resources on this computer"},
+    {L"Access Control Assistance Operators", L"Members of this group can remotely query authorization attributes and permissions for resources on this computer."},
     {L"Remote Management Users", L"Members of this group can access WMI resources over management protocols (such as WS-Management via the Windows Remote Management service). This applies only to WMI namespaces that grant access to the user."},
     {L"Device Owners", L"Members of this group can change system-wide settings."},
+    {L"Hyper-V Administrators", L"Members of this group have complete and unrestricted access to all features of Hyper-V."},
+    {L"System Managed Accounts Group", L"Members of this group are managed by the system."},
+    {L"User Mode Hardware Operators", L"Members of this group may operate hardware from user mode."},
+    {L"OpenSSH Users", L"Members of this group may connect to this computer using SSH."},
+    {L"Agent Users", L"Members of this group are non-human agentic users."},
 };
 
 static int stock_index(LMCSTR name)

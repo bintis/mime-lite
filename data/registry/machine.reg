@@ -32,7 +32,7 @@
 "DcomLaunch"=multi:"DcomLaunch"
 "LocalService"=multi:"NSI"
 "LocalServiceNoNetwork"=multi:"CoreMessagingRegistrar"
-"NetworkService"=multi:"LanmanWorkstation"
+"NetworkService"=multi:"LanmanWorkstation","Dnscache"
 "RPCSS"=multi:"RpcEptMapper","RpcSs"
 "WerSvcGroup"=multi:"WerSvc"
 

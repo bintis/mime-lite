@@ -851,13 +851,45 @@ static void credential_file_name(const CM_CREDENTIAL *c, WCHAR name[33])
 static BOOL credentials_folder(DWORD persist, WCHAR path[MAX_PATH], BOOL create)
 {
     WCHAR base[MAX_PATH];
-    DWORD n = GetEnvironmentVariableW(persist == CRED_PERSIST_ENTERPRISE ? L"APPDATA" : L"LOCALAPPDATA", base, MAX_PATH);
+    HANDLE impersonation = nullptr;
+    NTSTATUS status = NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &impersonation);
+    DWORD n = 0;
+    if (NT_SUCCESS(status)) {
+        /* A service using this backend must use the impersonated account's profile, never its own environment. */
+        BYTE sid[SECURITY_MAX_SID_SIZE];
+        PWSTR text = nullptr;
+        BOOL known = AdvCurrentUserSid(sid) && ConvertSidToStringSidW(sid, &text);
+        WCHAR key[200];
+        DWORD bytes = sizeof(base);
+        if (known) {
+            _snwprintf(key, RTL_NUMBER_OF(key), L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\%ls", text);
+            known = !RegGetValueW(HKEY_LOCAL_MACHINE, key, L"ProfileImagePath",
+                                  RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, base, &bytes);
+        }
+        LocalFree(text);
+        NtClose(impersonation);
+        if (!known || !bytes || bytes > sizeof(base) || base[bytes / sizeof(WCHAR) - 1]) {
+            SetLastError(ERROR_NO_SUCH_LOGON_SESSION);
+            return FALSE;
+        }
+        n = (DWORD)wcslen(base);
+        if (n + 17 >= MAX_PATH)
+            return FALSE;
+        wcscat(base, persist == CRED_PERSIST_ENTERPRISE ? L"\\AppData\\Roaming" : L"\\AppData\\Local");
+    } else if (status == STATUS_NO_TOKEN) {
+        n = GetEnvironmentVariableW(persist == CRED_PERSIST_ENTERPRISE ? L"APPDATA" : L"LOCALAPPDATA", base, MAX_PATH);
+    } else {
+        AdvSetStatus(status);
+        return FALSE;
+    }
     if (!n || n >= MAX_PATH) {
         n = GetEnvironmentVariableW(L"USERPROFILE", base, MAX_PATH);
         if (!n || n >= MAX_PATH)
             return FALSE;
         wcscat(base, persist == CRED_PERSIST_ENTERPRISE ? L"\\AppData\\Roaming" : L"\\AppData\\Local");
     }
+    if (wcslen(base) + 23 >= MAX_PATH)
+        return FALSE;
     _snwprintf(path, MAX_PATH, L"%ls\\Microsoft", base);
     if (create)
         CreateDirectoryW(path, nullptr);
@@ -947,13 +979,16 @@ static CM_CREDENTIAL *file_read(PCWSTR path)
 /* the credentials of the logon session are values of a volatile key, encrypted for the logon session. */
 static HKEY session_key(BOOL create)
 {
-    HKEY key = nullptr;
+    HKEY key = nullptr, user = nullptr;
+    if (RegOpenCurrentUser(KEY_READ | KEY_WRITE, &user))
+        return nullptr;
     DWORD disposition;
     if (create)
-        RegCreateKeyExW(HKEY_CURRENT_USER, L"Volatile Environment\\Credentials", 0, nullptr, REG_OPTION_VOLATILE,
+        RegCreateKeyExW(user, L"Volatile Environment\\Credentials", 0, nullptr, REG_OPTION_VOLATILE,
                         KEY_READ | KEY_WRITE, nullptr, &key, &disposition);
     else
-        RegOpenKeyExW(HKEY_CURRENT_USER, L"Volatile Environment\\Credentials", 0, KEY_READ | KEY_WRITE, &key);
+        RegOpenKeyExW(user, L"Volatile Environment\\Credentials", 0, KEY_READ | KEY_WRITE, &key);
+    RegCloseKey(user);
     return key;
 }
 
@@ -2005,13 +2040,16 @@ static INFO *unmarshal_info(const BYTE *data, DWORD size)
 
 static HKEY info_key(BOOL create)
 {
-    HKEY key = nullptr;
+    HKEY key = nullptr, user = nullptr;
+    if (RegOpenCurrentUser(create ? KEY_READ | KEY_WRITE : KEY_READ, &user))
+        return nullptr;
     DWORD disposition;
     if (create)
-        RegCreateKeyExW(HKEY_CURRENT_USER, L"Volatile Environment\\Credentials\\TargetInfo", 0, nullptr, REG_OPTION_VOLATILE,
+        RegCreateKeyExW(user, L"Volatile Environment\\Credentials\\TargetInfo", 0, nullptr, REG_OPTION_VOLATILE,
                         KEY_READ | KEY_WRITE, nullptr, &key, &disposition);
     else
-        RegOpenKeyExW(HKEY_CURRENT_USER, L"Volatile Environment\\Credentials\\TargetInfo", 0, KEY_READ, &key);
+        RegOpenKeyExW(user, L"Volatile Environment\\Credentials\\TargetInfo", 0, KEY_READ, &key);
+    RegCloseKey(user);
     return key;
 }
 

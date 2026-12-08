@@ -162,8 +162,16 @@ DWORD ElevateLaunch(HANDLE pipe, DWORD pid, const ELEVATE_REQUEST *q, ELEVATE_RE
         CloseHandle(token);
         return error;
     }
-    AccessEnablePrivilege(L"SeAssignPrimaryTokenPrivilege");
-    AccessEnablePrivilege(L"SeIncreaseQuotaPrivilege");
+    PVOID assign = AccessAcquirePrivilege(L"SeAssignPrimaryTokenPrivilege");
+    PVOID quota = assign ? AccessAcquirePrivilege(L"SeIncreaseQuotaPrivilege") : nullptr;
+    if (!assign || !quota) {
+        DWORD failure = GetLastError();
+        AccessReleasePrivilege(quota);
+        AccessReleasePrivilege(assign);
+        CloseHandle(client);
+        CloseHandle(token);
+        return failure;
+    }
 
     /* the token user's environment, not the caller's modified one. */
     LPVOID environment = nullptr;
@@ -227,5 +235,7 @@ DWORD ElevateLaunch(HANDLE pipe, DWORD pid, const ELEVATE_REQUEST *q, ELEVATE_RE
         CloseHandle(pi.hProcess);
     }
     CloseHandle(client);
+    AccessReleasePrivilege(quota);
+    AccessReleasePrivilege(assign);
     return error;
 }

@@ -4,6 +4,22 @@
  */
 #include "services.h"
 #include <crypto/crypto.h>
+#include "../lib/aclview.h"
+
+static BOOL impersonate(HANDLE pipe)
+{
+    if (pipe != SCM_RPC_CALLER)
+        return ImpersonateNamedPipeClient(pipe);
+    RPC_STATUS status = RpcImpersonateClient(nullptr);
+    if (status)
+        SetLastError(ERROR_ACCESS_DENIED);
+    return status == RPC_S_OK;
+}
+
+static BOOL revert(HANDLE pipe)
+{
+    return pipe == SCM_RPC_CALLER ? RpcRevertToSelf() == RPC_S_OK : RevertToSelf();
+}
 
 PSECURITY_DESCRIPTOR g_manager_sd;
 /* windows' generic mappings for the manager and for services. */
@@ -19,19 +35,36 @@ static PSECURITY_DESCRIPTOR g_default_service_sd;
 static const WCHAR g_manager_sddl[] =
     L"O:SYG:SYD:(A;;CC;;;AU)(A;;CCLCRPRC;;;IU)(A;;CCLCRPRC;;;SU)(A;;CCLCRPWPRC;;;SY)(A;;KA;;;BA)(A;;CC;;;AC)";
 static const WCHAR g_service_sddl[] = L"O:SYG:SYD:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
-                                      L"(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
+                                      L"(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+                                      L"S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)";
 
-void AccessEnablePrivilege(const WCHAR *name)
+NTSYSAPI NTSTATUS NTAPI RtlAcquirePrivilege(PULONG privileges, ULONG count, ULONG flags, PVOID *state);
+NTSYSAPI void NTAPI RtlReleasePrivilege(PVOID state);
+NTSYSAPI NTSTATUS NTAPI RtlQuerySecurityObject(PSECURITY_DESCRIPTOR object, DWORD information,
+                                               PSECURITY_DESCRIPTOR result, ULONG length, PULONG needed);
+NTSYSAPI NTSTATUS NTAPI RtlSetSecurityObject(DWORD information, PSECURITY_DESCRIPTOR modification,
+                                             PSECURITY_DESCRIPTOR *object, const GENERIC_MAPPING *mapping,
+                                             HANDLE token);
+
+PVOID AccessAcquirePrivilege(const WCHAR *name)
 {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
-        return;
-    TOKEN_PRIVILEGES p;
-    p.PrivilegeCount = 1;
-    p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueW(nullptr, name, &p.Privileges[0].Luid))
-        AdjustTokenPrivileges(token, FALSE, &p, sizeof(p), nullptr, nullptr);
-    CloseHandle(token);
+    LUID luid;
+    PVOID state = nullptr;
+    if (!LookupPrivilegeValueW(nullptr, name, &luid))
+        return nullptr;
+    NTSTATUS status = RtlAcquirePrivilege(&luid.LowPart, 1, 0, &state);
+    if (!NT_SUCCESS(status))
+        SetLastError(RtlNtStatusToDosError(status));
+    return state;
+}
+
+void AccessReleasePrivilege(PVOID state)
+{
+    if (state) {
+        DWORD error = GetLastError();
+        RtlReleasePrivilege(state);
+        SetLastError(error);
+    }
 }
 
 static PSECURITY_DESCRIPTOR from_registry(HKEY key)
@@ -109,18 +142,75 @@ DWORD AccessWriteSd(SERVICE *s)
     return error;
 }
 
+/* Audit decisions use the same caller token as access checking and go to the persistent VM security trace. */
+static void audit_access(HANDLE token, PSECURITY_DESCRIPTOR descriptor, DWORD desired, DWORD granted,
+                          BOOL allowed, const WCHAR *object)
+{
+    PVOID sacl = nullptr;
+    BOOL present, defaulted;
+    if (!GetSecurityDescriptorSacl(descriptor, &present, &sacl, &defaulted) || !present || !sacl)
+        return;
+    BYTE user[256];
+    DWORD needed = 0;
+    if (!GetTokenInformation(token, TokenUser, user, sizeof(user), &needed))
+        return;
+    typedef struct { DWORD Count; struct { PSID Sid; DWORD Attributes; } Groups[1]; } GROUPS;
+    GetTokenInformation(token, 2, nullptr, 0, &needed);
+    GROUPS *groups = needed ? SvcAlloc(needed) : nullptr;
+    if (groups && !GetTokenInformation(token, 2, groups, needed, &needed)) {
+        SvcFree(groups);
+        groups = nullptr;
+    }
+    const BYTE *acl = (const BYTE *)sacl;
+    MimeAclView view;
+    if (!mime_acl_open(sacl, mime_acl_u16(acl + 2), &view)) {
+        SvcFree(groups);
+        return;
+    }
+    BOOL record = FALSE;
+    const uint8_t *ace;
+    uint32_t size;
+    while (mime_acl_next(&view, &ace, &size) > 0) {
+        if (ace[0] == 2 && !(ace[1] & 8) && (ace[1] & (allowed ? 0x40 : 0x80)) &&
+            mime_acl_sid_ace(ace, size) && (*(const DWORD *)(ace + 4) & desired)) {
+            PSID sid = (PSID)(ace + 8);
+            BOOL match = EqualSid(*(PSID *)user, sid);
+            for (DWORD j = 0; !match && groups && j < groups->Count; j++) {
+                DWORD attributes = groups->Groups[j].Attributes;
+                if ((attributes & (allowed ? 4u : 0x14u)) &&
+                    !(allowed && (attributes & 0x10u)) && EqualSid(groups->Groups[j].Sid, sid))
+                    match = TRUE;
+            }
+            record |= match;
+        }
+    }
+    SvcFree(groups);
+    if (record) {
+        WCHAR *sid = nullptr;
+        if (ConvertSidToStringSidW(*(PSID *)user, &sid)) {
+            SvcLog("scm-audit: object=%ls sid=%ls desired=0x%08lx granted=0x%08lx result=%s",
+                    object, sid, desired, granted, allowed ? "success" : "failure");
+            LocalFree(sid);
+        }
+    }
+}
+
 /* what the client is granted of the rights it asks for; ERROR_ACCESS_DENIED when it gets none. */
 DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, const GENERIC_MAPPING *mapping,
-                        DWORD *granted)
+                        DWORD *granted, const WCHAR *object)
 {
     if (!sd)
         return ERROR_INVALID_SECURITY_DESCR_;
-    if (!ImpersonateNamedPipeClient(pipe))
+    if (!impersonate(pipe))
         return GetLastError();
     HANDLE token;
     BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
     DWORD error = ok ? 0 : GetLastError();
-    RevertToSelf();
+    if (!revert(pipe)) {
+        if (ok)
+            CloseHandle(token);
+        return ERROR_ACCESS_DENIED;
+    }
     if (!ok)
         return error;
     GENERIC_MAPPING map = *mapping;
@@ -130,7 +220,9 @@ DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, con
     DWORD length = sizeof(privileges), got = 0;
     BOOL allowed = FALSE;
     ok = AccessCheck(sd, token, mask, &map, &privileges, &length, &got, &allowed);
-    error = ok ? (allowed ? 0 : ERROR_ACCESS_DENIED) : GetLastError();
+    error = ok ? (allowed ? ERROR_SUCCESS : ERROR_ACCESS_DENIED) : GetLastError();
+    if (ok)
+        audit_access(token, sd, mask, allowed ? got : 0, allowed, object);
     CloseHandle(token);
     if (!error)
         *granted = got;
@@ -140,12 +232,16 @@ DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, con
 /* DOMAIN\name of the client, for the lock owner. */
 DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars)
 {
-    if (!ImpersonateNamedPipeClient(pipe))
+    if (!impersonate(pipe))
         return GetLastError();
     HANDLE token;
     BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
     DWORD error = ok ? 0 : GetLastError();
-    RevertToSelf();
+    if (!revert(pipe)) {
+        if (ok)
+            CloseHandle(token);
+        return ERROR_ACCESS_DENIED;
+    }
     if (!ok)
         return error;
     BYTE buffer[256];
@@ -168,36 +264,14 @@ DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars)
 /* the security information must only name the four parts that exist. */
 DWORD AccessQuerySd(PSECURITY_DESCRIPTOR sd, DWORD information, void *out, DWORD size, DWORD *needed)
 {
-    BOOL present, defaulted;
-    PSID owner = nullptr, group = nullptr;
-    PVOID dacl = nullptr, sacl = nullptr;
-    BYTE absolute[SECURITY_DESCRIPTOR_MIN_LENGTH_];
-    if (!InitializeSecurityDescriptor(absolute, 1))
-        return GetLastError();
-    if (information & OWNER_SECURITY_INFORMATION) {
-        GetSecurityDescriptorOwner(sd, &owner, &defaulted);
-        SetSecurityDescriptorOwner(absolute, owner, defaulted);
-    }
-    if (information & GROUP_SECURITY_INFORMATION) {
-        GetSecurityDescriptorGroup(sd, &group, &defaulted);
-        SetSecurityDescriptorGroup(absolute, group, defaulted);
-    }
-    if (information & DACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted);
-        SetSecurityDescriptorDacl(absolute, present, dacl, defaulted);
-    }
-    if (information & SACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorSacl(sd, &present, &sacl, &defaulted);
-        SetSecurityDescriptorSacl(absolute, present, sacl, defaulted);
-    }
-    DWORD length = size;
-    if (MakeSelfRelativeSD(absolute, out, &length)) {
-        *needed = length;
-        return ERROR_SUCCESS;
-    }
-    DWORD error = GetLastError();
+    ULONG length = 0;
+    NTSTATUS status = RtlQuerySecurityObject(sd, information, out, size, &length);
     *needed = length;
-    return error == ERROR_INSUFFICIENT_BUFFER ? ERROR_INSUFFICIENT_BUFFER : error;
+    if (NT_SUCCESS(status))
+        return ERROR_SUCCESS;
+    if (status == STATUS_BUFFER_TOO_SMALL)
+        return ERROR_INSUFFICIENT_BUFFER;
+    return RtlNtStatusToDosError(status);
 }
 
 /* ------------------------------------------------------------------ service process tokens */
@@ -312,10 +386,15 @@ static HANDLE build_service_token(DWORD account, const WCHAR *name, DWORD sid_ty
     InitializeObjectAttributes(&oa, nullptr, 0, nullptr, nullptr);
     oa.SecurityQualityOfService = &qos;
     LARGE_INTEGER expiration = {.QuadPart = 0x7FFFFFFFFFFFFFFFll};
-    AccessEnablePrivilege(L"SeCreateTokenPrivilege");
+    PVOID privilege = AccessAcquirePrivilege(L"SeCreateTokenPrivilege");
+    if (!privilege) {
+        *error = GetLastError();
+        return nullptr;
+    }
     HANDLE token = nullptr;
     NTSTATUS status = NtCreateToken(&token, TOKEN_ALL_ACCESS, &oa, TokenPrimary, &authentication, &expiration, &user,
                                     &groups, &privileges, &owner, &primary, nullptr, &source);
+    AccessReleasePrivilege(privilege);
     if (!NT_SUCCESS(status)) {
         *error = RtlNtStatusToDosError(status);
         return nullptr;
@@ -378,50 +457,85 @@ HANDLE AccessServiceToken(SERVICE *s, DWORD *error)
     return token;
 }
 
-/* replaces the descriptor parts the information names with the modification's. */
-DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sdp, DWORD information, PSECURITY_DESCRIPTOR modification)
+
+/* A proposed owner must be the user, an owner-enabled group, or a restore-privileged caller. */
+BOOL AccessOwnerAllowed(HANDLE token, PSID owner)
 {
-    BOOL present = FALSE, defaulted = FALSE;
-    PSID owner = nullptr, group = nullptr;
-    PVOID dacl = nullptr, sacl = nullptr;
-    BOOL dacl_present = FALSE, sacl_present = FALSE;
-    PSECURITY_DESCRIPTOR old = *sdp;
-    GetSecurityDescriptorOwner(old, &owner, &defaulted);
-    GetSecurityDescriptorGroup(old, &group, &defaulted);
-    GetSecurityDescriptorDacl(old, &dacl_present, &dacl, &defaulted);
-    GetSecurityDescriptorSacl(old, &sacl_present, &sacl, &defaulted);
-    if (information & OWNER_SECURITY_INFORMATION)
-        GetSecurityDescriptorOwner(modification, &owner, &defaulted);
-    if (information & GROUP_SECURITY_INFORMATION)
-        GetSecurityDescriptorGroup(modification, &group, &defaulted);
-    if (information & DACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorDacl(modification, &present, &dacl, &defaulted);
-        dacl_present = present;
+    if (!token || !owner)
+        return FALSE;
+    BYTE user[256];
+    DWORD size = 0;
+    if (!GetTokenInformation(token, TokenUser, user, sizeof(user), &size))
+        return FALSE;
+    if (EqualSid(*(PSID *)user, owner))
+        return TRUE;
+    GetTokenInformation(token, 2, nullptr, 0, &size);
+    BYTE *memory = size ? SvcAllocZero(size) : nullptr;
+    BOOL allowed = FALSE;
+    typedef struct { DWORD Count; struct { PSID Sid; DWORD Attributes; } Groups[1]; } GROUPS;
+    if (memory && GetTokenInformation(token, 2, memory, size, &size)) {
+        GROUPS *groups = (GROUPS *)memory;
+        for (DWORD i = 0; i < groups->Count; i++)
+            if ((groups->Groups[i].Attributes & 0x1C) == 0x0C && EqualSid(groups->Groups[i].Sid, owner))
+                allowed = TRUE;
     }
-    if (information & SACL_SECURITY_INFORMATION) {
-        GetSecurityDescriptorSacl(modification, &present, &sacl, &defaulted);
-        sacl_present = present;
+    SvcFree(memory);
+    GetTokenInformation(token, 3, nullptr, 0, &size);
+    memory = size ? SvcAllocZero(size) : nullptr;
+    if (memory && GetTokenInformation(token, 3, memory, size, &size)) {
+        TOKEN_PRIVILEGES *privileges = (TOKEN_PRIVILEGES *)memory;
+        for (DWORD i = 0; i < privileges->PrivilegeCount; i++)
+            if (privileges->Privileges[i].Luid.LowPart == 18 && !privileges->Privileges[i].Luid.HighPart &&
+                (privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED))
+                allowed = TRUE;
     }
-    BYTE absolute[SECURITY_DESCRIPTOR_MIN_LENGTH_];
-    if (!InitializeSecurityDescriptor(absolute, 1))
-        return GetLastError();
-    SetSecurityDescriptorOwner(absolute, owner, FALSE);
-    SetSecurityDescriptorGroup(absolute, group, FALSE);
-    SetSecurityDescriptorDacl(absolute, dacl_present, dacl, FALSE);
-    SetSecurityDescriptorSacl(absolute, sacl_present, sacl, FALSE);
-    DWORD length = 0;
-    MakeSelfRelativeSD(absolute, nullptr, &length);
-    if (!length)
-        return GetLastError();
+    SvcFree(memory);
+    return allowed;
+}
+
+DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sdp, DWORD information, PSECURITY_DESCRIPTOR modification,
+                  const GENERIC_MAPPING *mapping, HANDLE token)
+{
+    if (information & OWNER_SECURITY_INFORMATION) {
+        PSID owner = nullptr;
+        BOOL defaulted;
+        if (!GetSecurityDescriptorOwner(modification, &owner, &defaulted) || !AccessOwnerAllowed(token, owner))
+            return 1307; /* ERROR_INVALID_OWNER */
+    }
+    DWORD length = GetSecurityDescriptorLength(*sdp);
+    PSECURITY_DESCRIPTOR object = HeapAlloc(GetProcessHeap(), 0, length);
+    if (!object)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(object, *sdp, length);
+    NTSTATUS status = RtlSetSecurityObject(information, modification, &object, mapping, token);
+    if (!NT_SUCCESS(status)) {
+        HeapFree(GetProcessHeap(), 0, object);
+        return RtlNtStatusToDosError(status);
+    }
+    length = GetSecurityDescriptorLength(object);
     PSECURITY_DESCRIPTOR fresh = LocalAlloc(0, length);
+    if (fresh)
+        memcpy(fresh, object, length);
+    HeapFree(GetProcessHeap(), 0, object);
     if (!fresh)
         return ERROR_NOT_ENOUGH_MEMORY;
-    if (!MakeSelfRelativeSD(absolute, fresh, &length)) {
-        DWORD error = GetLastError();
-        LocalFree(fresh);
-        return error;
-    }
-    LocalFree(old);
+    LocalFree(*sdp);
     *sdp = fresh;
     return ERROR_SUCCESS;
+}
+
+DWORD AccessClientToken(HANDLE pipe, HANDLE *token)
+{
+    *token = nullptr;
+    if (!impersonate(pipe))
+        return GetLastError();
+    BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, token);
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    if (!revert(pipe)) {
+        if (*token)
+            CloseHandle(*token);
+        *token = nullptr;
+        return ERROR_ACCESS_DENIED;
+    }
+    return error;
 }

@@ -81,7 +81,9 @@ static RPC_STATUS map_io_error(RPC_STREAM *stream, DWORD error)
 static BOOL authority_endpoint(const BINDING *b)
 {
     return !_wcsicmp(b->Protseq, L"ncalrpc") &&
-           (!_wcsicmp(b->Endpoint, L"Vault") || !_wcsicmp(b->Endpoint, L"protected_storage"));
+           (!_wcsicmp(b->Endpoint, L"Vault") || !_wcsicmp(b->Endpoint, L"protected_storage") ||
+            !_wcsicmp(b->Endpoint, L"samss lpc") || !_wcsicmp(b->Endpoint, L"LSARPC_ENDPOINT") ||
+            !_wcsicmp(b->Endpoint, L"lsasspirpc"));
 }
 
 static BOOL authority_server(HANDLE pipe, const BINDING *b)

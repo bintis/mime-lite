@@ -7,6 +7,8 @@ EXPORTS
     DnsFlushResolverCacheEntry_W=_DnsFlushResolverCacheEntry_W@4
     DnsExtractRecordsFromMessage_W=_DnsExtractRecordsFromMessage_W@12
     DnsFree=_DnsFree@8
+    DnsGetCacheDataTable=_DnsGetCacheDataTable@4
+    DnsGetCacheDataTableEx=_DnsGetCacheDataTableEx@12
     DnsQueryConfig=_DnsQueryConfig@24
     DnsQueryEx=_DnsQueryEx@12
     DnsQueryExA=_DnsQueryExA@12

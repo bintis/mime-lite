@@ -11,6 +11,7 @@
 #include <mime/scm.h>
 #include <mime/win32/winsvc.h>
 #include <mime/win32/winnls.h>
+#include <mime/win32/rpc.h>
 
 /* ------------------------------------------------------------------ advapi32 declarations */
 
@@ -59,6 +60,10 @@ typedef struct _SECURITY_QUALITY_OF_SERVICE_ {
 #define DACL_SECURITY_INFORMATION 0x4
 #define SACL_SECURITY_INFORMATION 0x8
 #define LABEL_SECURITY_INFORMATION 0x10
+#define ATTRIBUTE_SECURITY_INFORMATION_ 0x20
+#define SCOPE_SECURITY_INFORMATION_ 0x40
+#define PROCESS_TRUST_LABEL_SECURITY_INFORMATION_ 0x80
+#define SCM_SECURITY_INFORMATION 0x9Fu
 #define SDDL_REVISION_1 1
 #define TokenUser 1
 #define TokenPrimary 1
@@ -344,15 +349,55 @@ PSECURITY_DESCRIPTOR AccessDefaultServiceSd(void);
 extern PSECURITY_DESCRIPTOR g_manager_sd;
 extern GENERIC_MAPPING g_manager_mapping, g_service_mapping;
 DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, const GENERIC_MAPPING *mapping,
-                        DWORD *granted);
+                        DWORD *granted, const WCHAR *object);
 DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars);
 BOOL AccessClientIsAdmin(HANDLE pipe);
 DWORD AccessReadSd(SERVICE *s);
 DWORD AccessWriteSd(SERVICE *s);
 DWORD AccessQuerySd(PSECURITY_DESCRIPTOR sd, DWORD information, void *out, DWORD size, DWORD *needed);
-DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sd, DWORD information, PSECURITY_DESCRIPTOR modification);
+DWORD AccessSetSd(PSECURITY_DESCRIPTOR *sd, DWORD information, PSECURITY_DESCRIPTOR modification,
+                  const GENERIC_MAPPING *mapping, HANDLE token);
+DWORD AccessClientToken(HANDLE pipe, HANDLE *token);
 HANDLE AccessServiceToken(SERVICE *s, DWORD *error);
-void AccessEnablePrivilege(const WCHAR *name);
+PVOID AccessAcquirePrivilege(const WCHAR *name);
+void AccessReleasePrivilege(PVOID state);
+BOOL AccessOwnerAllowed(HANDLE token, PSID owner);
+
+/* The RPC server uses the same impersonated-token access checks as the service-control pipe. */
+#define SCM_RPC_CALLER ((HANDLE)(LONG_PTR)-10)
+DWORD SecurityRpcCaller(HANDLE *token, DWORD *pid);
+RPC_STATUS RPC_ENTRY SecurityRpcAuthorize(RPC_IF_HANDLE interface, void *context);
+void LsaPolicyStart(void);
+void SamStart(void);
+void SspiRpcStart(void);
+BOOL LsaMachineUser(BYTE sid[68], WCHAR name[64]);
+DWORD SecurityRpcIdentity(BYTE sid[68], DWORD *pid, ULONGLONG *logon, DWORD *session);
+BOOL SecurityRpcSameCaller(const BYTE sid[68], DWORD pid, ULONGLONG logon, DWORD session);
+BOOL SecurityRpcLocalName(const WCHAR *name);
+PSECURITY_DESCRIPTOR SecurityRpcEndpointSd(void);
+
+/* Match the credential layout used by the LSARPC interface; existing local Credential Manager storage stays in place. */
+typedef struct CRED_ATTRIBUTE {
+    WCHAR *Keyword;
+    DWORD Flags;
+    DWORD ValueSize;
+    BYTE *Value;
+} CRED_ATTRIBUTE;
+typedef struct CRED_RECORD {
+    DWORD Flags, Type;
+    WCHAR *TargetName, *Comment;
+    FILETIME LastWritten;
+    DWORD CredentialBlobSize;
+    BYTE *CredentialBlob;
+    DWORD Persist, AttributeCount;
+    CRED_ATTRIBUTE *Attributes;
+    WCHAR *TargetAlias, *UserName;
+} CRED_RECORD;
+typedef struct CRED_TARGET {
+    WCHAR *TargetName, *NetbiosServerName, *DnsServerName, *NetbiosDomainName, *DnsDomainName, *DnsTreeName, *PackageName;
+    DWORD Flags, CredTypeCount;
+    DWORD *CredTypes;
+} CRED_TARGET;
 
 /* elevate.c: the broker for processes that need administrator rights. */
 typedef struct ELEVATE_REQUEST {

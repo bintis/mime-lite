@@ -351,8 +351,11 @@ static void handle_failure(SERVICE *s)
         WCHAR message[256];
         _snwprintf(message, RTL_NUMBER_OF(message) - 1, L"%ls", reboot ? reboot : L"");
         message[RTL_NUMBER_OF(message) - 1] = 0;
-        AccessEnablePrivilege(L"SeShutdownPrivilege");
-        InitiateSystemShutdownExW(nullptr, message, action.Delay / 1000, TRUE, TRUE, 0x80000000u | 0x00040000u);
+        PVOID privilege = AccessAcquirePrivilege(L"SeShutdownPrivilege");
+        if (privilege) {
+            InitiateSystemShutdownExW(nullptr, message, action.Delay / 1000, TRUE, TRUE, 0x80000000u | 0x00040000u);
+            AccessReleasePrivilege(privilege);
+        }
         break;
     }
     default:
@@ -657,10 +660,12 @@ static DWORD spawn_image(SERVICE *s, const WCHAR *command, IMAGE **out)
         ok = FALSE;
         SetLastError(token_error);
     } else if (token) {
-        AccessEnablePrivilege(L"SeAssignPrimaryTokenPrivilege");
-        AccessEnablePrivilege(L"SeIncreaseQuotaPrivilege");
-        ok = CreateProcessAsUserW(token, nullptr, line, nullptr, nullptr, FALSE, flags, made ? environment : nullptr,
-                                  n ? directory : nullptr, &si, &pi);
+        PVOID assign = AccessAcquirePrivilege(L"SeAssignPrimaryTokenPrivilege");
+        PVOID quota = assign ? AccessAcquirePrivilege(L"SeIncreaseQuotaPrivilege") : nullptr;
+        ok = assign && quota && CreateProcessAsUserW(token, nullptr, line, nullptr, nullptr, FALSE, flags,
+                                                     made ? environment : nullptr, n ? directory : nullptr, &si, &pi);
+        AccessReleasePrivilege(quota);
+        AccessReleasePrivilege(assign);
     } else {
         ok = CreateProcessW(nullptr, line, nullptr, nullptr, FALSE, flags, made ? environment : nullptr,
                             n ? directory : nullptr, &si, &pi);
@@ -822,9 +827,11 @@ static DWORD driver_request(SERVICE *s, BOOL unload)
     SvcCopyName(key + at, s->Name, SVC_NAME_MAX);
     UNICODE_STRING name;
     RtlInitUnicodeString(&name, key);
-    BOOLEAN was;
-    RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &was);
+    PVOID privilege = AccessAcquirePrivilege(L"SeLoadDriverPrivilege");
+    if (!privilege)
+        return GetLastError();
     NTSTATUS status = unload ? NtUnloadDriver(&name) : NtLoadDriver(&name);
+    AccessReleasePrivilege(privilege);
     switch (status) {
     case STATUS_SUCCESS:
         return ERROR_SUCCESS;
