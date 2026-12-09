@@ -19,7 +19,6 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -47,8 +46,7 @@ static struct {
     uint8_t *base; /* the window range in this process, for the signal handler. */
     uint32_t bus_lock;
     uint32_t bus_tail;
-    uint64_t bus_page[BUS_RING];  /* offsets of faulted pages in the range, plus one. */
-    uint8_t bus_result[BUS_RING]; /* 0 = pending, 1 = replaced, 2 = rejected. */
+    uint64_t bus_page[BUS_RING]; /* offsets of faulted pages in the range, plus one. */
     uint32_t bus_head;
 } g_lost = {.lock = PTHREAD_MUTEX_INITIALIZER, .acked = PTHREAD_COND_INITIALIZER, .inotify = -1, .wake = -1};
 
@@ -206,19 +204,13 @@ static void *lost_main(void *arg)
                 __atomic_store_n(&g_lost.bus_page[slot], 0, __ATOMIC_RELAXED);
                 uint64_t ipa = page ? MIME_WINDOW_BASE + (page - 1) : 0;
                 uint64_t id = 0;
-                bool replaced = false;
                 if (page) {
                     pthread_mutex_lock(WINDOW_LOCK_OF(vm));
                     MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
-                    if (w) {
+                    if (w)
                         id = w->id;
-                        replaced = mmap(vm->window_host + (ipa - MIME_WINDOW_BASE), WINDOW_PAGE,
-                                        PROT_READ | PROT_WRITE,
-                                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != MAP_FAILED;
-                    }
                     pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
                 }
-                __atomic_store_n(&g_lost.bus_result[slot], replaced ? 1u : 2u, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_lost.bus_head, head + 1, __ATOMIC_RELEASE);
                 if (id && notify_count < BUS_RING)
                     notify[notify_count++] = (typeof(notify[0])){id, ipa};
@@ -285,9 +277,9 @@ static void start_watching(MimeVm *vm)
 }
 
 /*
- * async-signal-safe SIGBUS handler: never calls mmap or non-async-signal-safe functions. records the faulted
- * page before release-incrementing bus_tail, wakes the watcher via eventfd, and waits for it to replace the
- * page with zeros so the faulting instruction can safely resume.
+ * lock-free async-signal-safe SIGBUS recovery: directly swaps the faulted window page with an anonymous zero
+ * page via raw mmap(MAP_FIXED) in ~1 us (never blocking on window_lock, eliminating self-deadlock when the
+ * faulting thread holds window_lock), then notifies lost_main asynchronously via eventfd.
  */
 bool mime_window_bus_fault(void *address)
 {
@@ -297,55 +289,27 @@ bool mime_window_bus_fault(void *address)
         errno = saved_errno;
         return false;
     }
-    if (!__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE) || g_lost.wake < 0) {
-        errno = saved_errno;
-        return false;
-    }
     uint64_t offset = (uint64_t)((uint8_t *)address - base) & ~(uint64_t)(WINDOW_PAGE - 1);
-    while (__atomic_exchange_n(&g_lost.bus_lock, 1u, __ATOMIC_ACQUIRE)) {
-#if defined(__x86_64__)
-        __builtin_ia32_pause();
-#elif defined(__aarch64__)
-        __asm__ volatile("yield");
-#endif
-    }
-    uint32_t tail = __atomic_load_n(&g_lost.bus_tail, __ATOMIC_RELAXED);
-    uint32_t head = __atomic_load_n(&g_lost.bus_head, __ATOMIC_ACQUIRE);
-    if (tail - head >= BUS_RING) {
-        __atomic_store_n(&g_lost.bus_lock, 0u, __ATOMIC_RELEASE);
+    if (mmap(base + offset, WINDOW_PAGE, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) {
         errno = saved_errno;
         return false;
     }
-    uint32_t slot = tail % BUS_RING;
-    __atomic_store_n(&g_lost.bus_result[slot], 0u, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_lost.bus_page[slot], offset + 1, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_lost.bus_tail, tail + 1, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_lost.bus_lock, 0u, __ATOMIC_RELEASE);
-
-    uint64_t one = 1;
-    ssize_t w;
-    do {
-        w = write(g_lost.wake, &one, sizeof(one));
-    } while (w < 0 && errno == EINTR);
-
-    uint8_t res = 0;
-    for (int spin = 0; spin < 2000; spin++) {
-        res = __atomic_load_n(&g_lost.bus_result[slot], __ATOMIC_ACQUIRE);
-        if (res != 0)
-            break;
-        if (spin < 500) {
-#if defined(__x86_64__)
-            __builtin_ia32_pause();
-#elif defined(__aarch64__)
-            __asm__ volatile("yield");
-#endif
-        } else {
-            struct timeval tv = {.tv_sec = 0, .tv_usec = 1000};
-            select(0, nullptr, nullptr, nullptr, &tv);
+    if (__atomic_load_n(&g_lost.started, __ATOMIC_ACQUIRE) && g_lost.wake >= 0 &&
+        !__atomic_exchange_n(&g_lost.bus_lock, 1u, __ATOMIC_ACQUIRE)) {
+        uint32_t tail = __atomic_load_n(&g_lost.bus_tail, __ATOMIC_RELAXED);
+        uint32_t head = __atomic_load_n(&g_lost.bus_head, __ATOMIC_ACQUIRE);
+        if (tail - head < BUS_RING) {
+            __atomic_store_n(&g_lost.bus_page[tail % BUS_RING], offset + 1, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_lost.bus_tail, tail + 1, __ATOMIC_RELEASE);
+            uint64_t one = 1;
+            ssize_t w = write(g_lost.wake, &one, sizeof(one));
+            (void)w;
         }
+        __atomic_store_n(&g_lost.bus_lock, 0u, __ATOMIC_RELEASE);
     }
     errno = saved_errno;
-    return res == 1;
+    return true;
 }
 
 /* pre-registers the entire 256 GiB window VA reservation as a single KVM memslot once at VM init. */

@@ -210,14 +210,91 @@ static void write_sysfs_text(const char *path, const char *text)
     close(fd);
 }
 
+typedef struct SavedGpuProfile {
+    char path[512];
+    char mode[16];
+} SavedGpuProfile;
+
+static SavedGpuProfile g_saved_gpu_profiles[4];
+static uint32_t g_saved_gpu_count;
+
+static bool parse_active_power_profile(const char *buf, char *mode_out, size_t mode_size)
+{
+    for (const char *p = buf; p && *p;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        const char *star = memchr(p, '*', len);
+        if (star) {
+            const char *q = p;
+            while (q < p + len && (*q == ' ' || *q == '\t'))
+                q++;
+            if (q < p + len && *q >= '0' && *q <= '9') {
+                unsigned idx = (unsigned)strtoul(q, nullptr, 10);
+                snprintf(mode_out, mode_size, "%u\n", idx);
+                return true;
+            }
+        }
+        p = nl ? nl + 1 : nullptr;
+    }
+    return false;
+}
+
+static void save_gpu_profiles_file(const MimePaths *paths)
+{
+    if (!paths || !g_saved_gpu_count)
+        return;
+    char state[MIME_PATH_MAX];
+    snprintf(state, sizeof(state), "%s/gpu-profile.state", paths->runtime);
+    FILE *f = fopen(state, "w");
+    if (!f)
+        return;
+    for (uint32_t i = 0; i < g_saved_gpu_count; i++)
+        fprintf(f, "%s\t%s", g_saved_gpu_profiles[i].path, g_saved_gpu_profiles[i].mode);
+    fclose(f);
+}
+
+static void restore_host_gaming_runtime(const MimePaths *paths)
+{
+    for (uint32_t i = 0; i < g_saved_gpu_count; i++)
+        write_sysfs_text(g_saved_gpu_profiles[i].path, g_saved_gpu_profiles[i].mode);
+    g_saved_gpu_count = 0;
+    if (!paths)
+        return;
+    char state[MIME_PATH_MAX];
+    snprintf(state, sizeof(state), "%s/gpu-profile.state", paths->runtime);
+    FILE *f = fopen(state, "r");
+    if (!f)
+        return;
+    char line[600];
+    bool all_restored = true;
+    while (fgets(line, sizeof(line), f)) {
+        char *tab = strchr(line, '\t');
+        if (!tab)
+            continue;
+        *tab++ = '\0';
+        int fd = open(line, O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            ssize_t wrote = write(fd, tab, strlen(tab));
+            (void)wrote;
+            close(fd);
+        } else {
+            all_restored = false;
+        }
+    }
+    fclose(f);
+    if (all_restored)
+        unlink(state);
+}
+
 /*
  * apply safe, best-effort Linux gaming runtime defaults while still root:
- * 1) switch discrete host amdgpu (>= 2 GiB VRAM, never a passthrough iGPU) from BOOTUP_DEFAULT/3D_FULL_SCREEN to VR
- *    (70% SMU busy target + 600 MHz MinActiveFreq on RDNA 4, falling back to 3D_FULL_SCREEN if VR is absent);
+ * 1) switch discrete host amdgpu (vendor 0x1002 + >= 2 GiB dedicated VRAM, no hardcoded PCI slots) from
+ *    BOOTUP_DEFAULT/3D_FULL_SCREEN to VR, saving the prior profile so `mime down` / startup failure restores it;
  * 2) accelerate khugepaged collapse so fragmented guest RAM recovers 2 MiB THP promptly.
  */
 static void tune_host_gaming_runtime(void)
 {
+    g_saved_gpu_count = 0;
     DIR *dir = opendir("/sys/class/drm");
     if (dir) {
         struct dirent *de;
@@ -227,10 +304,11 @@ static void tune_host_gaming_runtime(void)
                 continue;
             char path[512];
             char buf[4096];
-            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/uevent", de->d_name);
-            if (!read_sysfs_text(path, buf, sizeof(buf)))
+            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/vendor", de->d_name);
+            if (!read_sysfs_text(path, buf, sizeof(buf)) || strtoul(buf, nullptr, 16) != 0x1002ul)
                 continue;
-            if (!strstr(buf, "DRIVER=amdgpu") || strstr(buf, "PCI_SLOT_NAME=0000:0f:00.0"))
+            snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/uevent", de->d_name);
+            if (!read_sysfs_text(path, buf, sizeof(buf)) || !strstr(buf, "DRIVER=amdgpu"))
                 continue;
             snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/mem_info_vram_total", de->d_name);
             if (!read_sysfs_text(path, buf, sizeof(buf)))
@@ -240,11 +318,23 @@ static void tune_host_gaming_runtime(void)
             snprintf(path, sizeof(path), "/sys/class/drm/%.64s/device/pp_power_profile_mode", de->d_name);
             if (!read_sysfs_text(path, buf, sizeof(buf)))
                 continue;
+            const char *target = nullptr;
             if (strstr(buf, " 0 BOOTUP_DEFAULT*") || strstr(buf, " 1 3D_FULL_SCREEN*")) {
                 if (strstr(buf, "\n 4 ") && strstr(buf, "VR :"))
-                    write_sysfs_text(path, "4\n");
+                    target = "4\n";
                 else if (strstr(buf, " 0 BOOTUP_DEFAULT*") && strstr(buf, " 1 3D_FULL_SCREEN"))
-                    write_sysfs_text(path, "1\n");
+                    target = "1\n";
+            }
+            if (target) {
+                char prev[16];
+                if (g_saved_gpu_count < 4 && parse_active_power_profile(buf, prev, sizeof(prev))) {
+                    mime_strlcpy(g_saved_gpu_profiles[g_saved_gpu_count].path, path,
+                                 sizeof(g_saved_gpu_profiles[0].path));
+                    mime_strlcpy(g_saved_gpu_profiles[g_saved_gpu_count].mode, prev,
+                                 sizeof(g_saved_gpu_profiles[0].mode));
+                    g_saved_gpu_count++;
+                }
+                write_sysfs_text(path, target);
             }
         }
         closedir(dir);
@@ -277,13 +367,16 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
     /* the guest shows this machine and nothing made up, so a machine that cannot be read is not started. */
     MimeFirmware *firmware = nullptr;
     size_t size = 0;
-    if (!mime_firmware_build(&firmware, &size))
+    if (!mime_firmware_build(&firmware, &size)) {
+        restore_host_gaming_runtime(nullptr);
         return 1;
+    }
     /* and the pci configuration spaces past their headers, root only too. */
     MimePciCapture *pci = nullptr;
     size_t pci_size = 0;
     if (!mime_pci_capture(&pci, &pci_size)) {
         free(firmware);
+        restore_host_gaming_runtime(nullptr);
         return 1;
     }
     /* hardware TPM 2.0 resource manager, root/tss only. */
@@ -298,6 +391,7 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
             close(tpm_fd);
         return 1;
     }
+    save_gpu_profiles_file(paths);
     mime_instance_set_tpm_fd(tpm_fd);
     int r = machine_up(paths, false);
     mime_instance_set_tpm_fd(-1);
@@ -509,6 +603,9 @@ static int machine_down(const MimePaths *paths, const MimeIpcStop *stop, bool qu
         while (kill(pid, 0) == 0 && mime_now_ns() < deadline)
             usleep(2000);
     }
+#ifdef __linux__
+    restore_host_gaming_runtime(paths);
+#endif
     if (!quiet)
         printf("Mime machine stopped.\n");
     return 0;

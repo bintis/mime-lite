@@ -324,7 +324,7 @@ extern BOOLEAN FsCacheHasWindow(MIMEFS_CACHE *c);
 typedef struct MIMEFS_RING_REQ {
     LIST_ENTRY DoneLinks;
     KEVENT Event;
-    volatile LONG Completed;
+    volatile LONG SyncState; /* 0 = pending, 1 = waiting on Event, 2 = done */
     USHORT Slot;
     BOOLEAN InUse;
     BOOLEAN IsSync;
@@ -376,9 +376,8 @@ static void unpin_iov(const MimeFsIov *iov, ULONG count)
         ULONG64 first = iov[i].gpa & ~(ULONG64)(PAGE_SIZE - 1);
         ULONG64 last = (iov[i].gpa + iov[i].len - 1) & ~(ULONG64)(PAGE_SIZE - 1);
         for (ULONG64 pa = first; pa <= last; pa += PAGE_SIZE) {
-            PMMPFN pfn = MiGetPfn(pa);
-            if (pfn)
-                __atomic_sub_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+            if (MiGetPfn(pa))
+                MmDereferencePage(pa);
         }
     }
 }
@@ -482,12 +481,12 @@ static ULONG build_user_iov_ex(PVOID buf, const ULONG64 *pages, ULONG len, KPROC
         if (iov_count > 0 && iov[iov_count - 1].gpa + iov[iov_count - 1].len == seg_pa &&
             iov[iov_count - 1].len <= 0xFFFFFFFFu - chunk) {
             if (pfn)
-                __atomic_add_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+                MmReferencePage(page_pa);
             iov[iov_count - 1].len += chunk;
             done += chunk;
         } else if (iov_count < max_iov) {
             if (pfn)
-                __atomic_add_fetch(&pfn->RefCount, 1, __ATOMIC_RELAXED);
+                MmReferencePage(page_pa);
             iov[iov_count].gpa = seg_pa;
             iov[iov_count].len = chunk;
             iov[iov_count].pad = 0;
@@ -604,8 +603,8 @@ static void mimefs_ring_drain_cq(void)
             req->Result = batch[i].result;
             req->HostStatus = batch[i].status;
             if (req->IsSync) {
-                KeSetEvent(&req->Event, IO_DISK_INCREMENT, FALSE);
-                __atomic_store_n(&req->Completed, 1, __ATOMIC_RELEASE);
+                if (__atomic_exchange_n(&req->SyncState, 2, __ATOMIC_ACQ_REL) == 1)
+                    KeSetEvent(&req->Event, IO_DISK_INCREMENT, FALSE);
             } else {
                 const MimeFsIov *pinned = req->ExtIov ? req->ExtIov : req->InlineIov;
                 unpin_iov(pinned, req->IovCount);
@@ -637,10 +636,13 @@ static void mimefs_ring_dpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 }
 
 /* interrupt level: works during early Phase 1 boot before MiSessionInitialize sets g_ready. */
-void MimeFsRingScheduleDpc(void)
+BOOLEAN MimeFsRingScheduleDpc(void)
 {
-    if (__atomic_load_n(&g_ring_ready, __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&g_ring_ready, __ATOMIC_ACQUIRE)) {
         KeInsertQueueDpc(&g_ring_irq_dpc, nullptr, nullptr);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static void NTAPI mimefs_async_worker(PVOID context)
@@ -742,8 +744,7 @@ static BOOLEAN mimefs_ring_submit_sync(ULONG op, ULONG64 host_handle, ULONG64 of
         if (!req)
             return FALSE;
     }
-    KeInitializeEvent(&req->Event, NotificationEvent, FALSE);
-    req->Completed = 0;
+    req->SyncState = 0;
     req->IsSync = TRUE;
     req->IsWrite = (op == MIME_FS_OP_WRITEV);
     req->Irp = nullptr;
@@ -755,18 +756,21 @@ static BOOLEAN mimefs_ring_submit_sync(ULONG op, ULONG64 host_handle, ULONG64 of
 
     ring_submit_sqe(ring_req_token(req), op, host_handle, offset, iov, iov_count, ext_pa);
 
-    /* brief spin polling CQ directly for microsecond page-cache latency before sleeping on the event. */
-    for (ULONG spin = 0; spin < FS_RING_SPIN_ITERS && !__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE); spin++) {
+    /* brief spin polling CQ directly for microsecond page-cache latency without initializing or touching Event. */
+    for (ULONG spin = 0; spin < FS_RING_SPIN_ITERS && __atomic_load_n(&req->SyncState, __ATOMIC_ACQUIRE) != 2; spin++) {
         if (__atomic_load_n(&g_ring->cq_tail, __ATOMIC_ACQUIRE) != __atomic_load_n(&g_ring->cq_head, __ATOMIC_RELAXED))
             mimefs_ring_drain_cq();
-        if (__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE))
+        if (__atomic_load_n(&req->SyncState, __ATOMIC_ACQUIRE) == 2)
             break;
         KiPause();
     }
-    if (!__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE)) {
-        KeWaitForSingleObject(&req->Event, Executive, KernelMode, FALSE, nullptr);
-        while (!__atomic_load_n(&req->Completed, __ATOMIC_ACQUIRE))
-            KiPause();
+    if (__atomic_load_n(&req->SyncState, __ATOMIC_ACQUIRE) != 2) {
+        KeInitializeEvent(&req->Event, NotificationEvent, FALSE);
+        LONG expected = 0;
+        if (__atomic_compare_exchange_n(&req->SyncState, &expected, 1, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            while (KeWaitForSingleObject(&req->Event, Executive, KernelMode, FALSE, nullptr) != STATUS_SUCCESS)
+                ;
+        }
     }
     *hs_out = req->HostStatus;
     *done_out = req->Result > 0 ? (ULONG64)req->Result : 0;
@@ -957,7 +961,7 @@ static BOOLEAN mimefs_ring_rw_async(PIRP irp, PFILE_OBJECT file, ULONG volume, U
         }
     }
 
-    req->Completed = 0;
+    req->SyncState = 0;
     req->IsSync = FALSE;
     req->IsWrite = write;
     req->IovCount = cnt;

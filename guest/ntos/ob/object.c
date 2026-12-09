@@ -393,25 +393,35 @@ NTSTATUS ObInsertIntoDirectory(POBJECT_DIRECTORY dir, PVOID object, PCUNICODE_ST
     return STATUS_SUCCESS;
 }
 
-static void remove_from_directory(OBJECT_HEADER *h)
+static void remove_from_directory_ex(OBJECT_HEADER *h, BOOLEAN only_temp_unhandled)
 {
-    POBJECT_DIRECTORY dir = h->Directory;
     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&g_namespace_lock);
+    POBJECT_DIRECTORY dir = h->Directory;
+    if (!dir || (only_temp_unhandled &&
+                 ((h->Flags & OB_FLAG_PERMANENT) || __atomic_load_n(&h->HandleCount, __ATOMIC_ACQUIRE)))) {
+        KeReleaseSpinLock(&g_namespace_lock, irql);
+        return;
+    }
     OBJECT_DIRECTORY_ENTRY **link = &dir->Buckets[name_hash(&h->Name)];
     PVOID body = HEADER_TO_OBJECT(h);
     while (*link) {
         if ((*link)->Object == body) {
             OBJECT_DIRECTORY_ENTRY *e = *link;
             *link = e->Next;
+            h->Directory = nullptr;
             KeReleaseSpinLock(&g_namespace_lock, irql);
             ExFreePool(e);
-            h->Directory = nullptr;
             return;
         }
         link = &(*link)->Next;
     }
-    KeReleaseSpinLock(&g_namespace_lock, irql);
     h->Directory = nullptr;
+    KeReleaseSpinLock(&g_namespace_lock, irql);
+}
+
+static void remove_from_directory(OBJECT_HEADER *h)
+{
+    remove_from_directory_ex(h, FALSE);
 }
 
 /*
@@ -422,7 +432,7 @@ void ObpDeleteNameCheck(PVOID object)
 {
     OBJECT_HEADER *h = OBJECT_TO_HEADER(object);
     if (h->Directory && !(h->Flags & OB_FLAG_PERMANENT) && !__atomic_load_n(&h->HandleCount, __ATOMIC_ACQUIRE))
-        remove_from_directory(h);
+        remove_from_directory_ex(h, TRUE);
 }
 
 /*

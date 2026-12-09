@@ -147,19 +147,8 @@ static bool read_cpu_topology_id(int cpu, const char *file, int *out)
     return ok;
 }
 
-/*
- * match physical CPU cores by default (avoiding SMT vCPU overcommit against host Vulkan/compositor threads
- * that causes guest kernel lock-holder preemption). MIME_VCPUS overrides when explicitly set.
- */
-static uint32_t host_cpu_count(void)
+static uint32_t host_physical_cores(void)
 {
-    const char *env = getenv("MIME_VCPUS");
-    if (env && *env) {
-        char *end = nullptr;
-        long v = strtol(env, &end, 10);
-        if (end != env && *end == '\0' && v >= 1)
-            return (uint32_t)MIME_MIN((uint64_t)v, MIME_VMM_MAX_VCPUS);
-    }
     cpu_set_t set;
     bool have_affinity = sched_getaffinity(0, sizeof(set), &set) == 0;
     if (have_affinity) {
@@ -195,6 +184,22 @@ static uint32_t host_cpu_count(void)
     if (n < 1)
         n = 1;
     return (uint32_t)MIME_MIN((uint64_t)n, MIME_VMM_MAX_VCPUS);
+}
+
+/*
+ * match physical CPU cores by default (avoiding SMT vCPU overcommit against host Vulkan/compositor threads
+ * that causes guest kernel lock-holder preemption). MIME_VCPUS overrides when explicitly set.
+ */
+static uint32_t host_cpu_count(void)
+{
+    const char *env = getenv("MIME_VCPUS");
+    if (env && *env) {
+        char *end = nullptr;
+        long v = strtol(env, &end, 10);
+        if (end != env && *end == '\0' && v >= 1)
+            return (uint32_t)MIME_MIN((uint64_t)v, MIME_VMM_MAX_VCPUS);
+    }
+    return host_physical_cores();
 }
 
 /* checks whether transparent huge pages are always enabled or enabled on request. */
@@ -875,21 +880,56 @@ static bool setup_vcpu(MimeVcpu *vcpu)
     MimeVm *vm = vcpu->vm;
     struct kvm_cpuid2 *cpuid = calloc(1, sizeof(*cpuid) + g_cpuid->nent * sizeof(struct kvm_cpuid_entry2));
     memcpy(cpuid, g_cpuid, sizeof(*cpuid) + g_cpuid->nent * sizeof(struct kvm_cpuid_entry2));
+    uint32_t vcpus = vm->vcpu_count ? vm->vcpu_count : 1u;
+    uint32_t phys = host_physical_cores();
+    bool smt = vcpus > phys;
+    uint32_t threads_per_core = smt ? 2u : 1u;
+    uint32_t thread_width = smt ? 1u : 0u;
+    uint32_t pkg_shift = 0;
+    while ((1u << pkg_shift) < vcpus)
+        pkg_shift++;
     for (uint32_t i = 0; i < cpuid->nent; i++) {
         struct kvm_cpuid_entry2 *e = &cpuid->entries[i];
-        if (e->function == 1)
-            e->ebx = (e->ebx & 0x00FFFFFF) | vcpu->index << 24;
-        if (e->function == 0xB || e->function == 0x1F)
+        if (e->function == 1) {
+            uint32_t logical = vcpus < 255u ? vcpus : 255u;
+            e->ebx = (e->ebx & 0x0000FFFFu) | (logical << 16) | (vcpu->index << 24);
+            if (vcpus > 1u)
+                e->edx |= (1u << 28);
+            else
+                e->edx &= ~(1u << 28);
+        }
+        if (e->function == 4 || e->function == 0x8000001D) {
+            uint32_t cache_type = e->eax & 0x1Fu;
+            if (cache_type != 0) {
+                uint32_t level = (e->eax >> 5) & 7u;
+                uint32_t share = (level >= 3u) ? (vcpus - 1u) : (threads_per_core - 1u);
+                e->eax = (e->eax & ~(0xFFFu << 14)) | ((share & 0xFFFu) << 14);
+                if (e->function == 4)
+                    e->eax = (e->eax & ~(0x3Fu << 26)) | (((vcpus - 1u) & 0x3Fu) << 26);
+            }
+        }
+        if (e->function == 0xB || e->function == 0x1F) {
             e->edx = vcpu->index;
+            if (e->index == 0) {
+                e->eax = (e->eax & ~0x1Fu) | thread_width;
+                e->ebx = (e->ebx & ~0xFFFFu) | threads_per_core;
+                e->ecx = (1u << 8) | 0u;
+            } else if (e->index == 1) {
+                e->eax = (e->eax & ~0x1Fu) | pkg_shift;
+                e->ebx = (e->ebx & ~0xFFFFu) | vcpus;
+                e->ecx = (2u << 8) | 1u;
+            }
+        }
+        if (e->function == 0x80000008) {
+            e->ecx = (e->ecx & ~0xFFu) | ((vcpus - 1u) & 0xFFu);
+            uint32_t apic_bits = (e->ecx >> 12) & 0xFu;
+            if (apic_bits && apic_bits < pkg_shift)
+                e->ecx = (e->ecx & ~(0xFu << 12)) | ((pkg_shift & 0xFu) << 12);
+        }
         if (e->function == 0x8000001E) {
-            uint32_t max_leaf[4], topo[4] = {};
-            host_cpuid(0, 0, max_leaf);
-            if (max_leaf[0] >= 0xB)
-                host_cpuid(0xB, 0, topo);
-            uint32_t thread_width = topo[0] & 0x1Fu;
-            uint32_t threads_per_core = (topo[1] & 0xFFFFu) ? (topo[1] & 0xFFFFu) : 1u;
             e->eax = vcpu->index;
             e->ebx = ((threads_per_core - 1u) << 8) | ((vcpu->index >> thread_width) & 0xFFu);
+            e->ecx = 0;
         }
     }
     int r = ioctl(vcpu->fd, KVM_SET_CPUID2, cpuid);
@@ -1234,6 +1274,15 @@ void mime_kvm_prefault_open(MimeVm *vm)
     int fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, (unsigned long)vm->vcpu_count);
     if (fd < 0)
         return;
+    /* disable LAPIC on the non-running prefault vCPU so broadcast IPIs never target it. */
+    struct kvm_lapic_state lapic;
+    if (ioctl(fd, KVM_GET_LAPIC, &lapic) == 0) {
+        uint32_t spiv = 0;
+        memcpy(&spiv, lapic.regs + 0xF0, sizeof(spiv));
+        spiv &= ~(1u << 8);
+        memcpy(lapic.regs + 0xF0, &spiv, sizeof(spiv));
+        (void)ioctl(fd, KVM_SET_LAPIC, &lapic);
+    }
     pthread_mutex_lock(&g_prefault_ioctl_lock);
     g_prefault_fd = fd;
     pthread_mutex_unlock(&g_prefault_ioctl_lock);

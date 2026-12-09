@@ -162,19 +162,20 @@ static void shootdown(BOOLEAN global, USHORT asid)
         PKPCR pcr = CONTAINING_RECORD(p, KPCR, Prcb);
         __atomic_fetch_or(&pcr->FlushPending, global ? KPCR_FLUSH_GLOBAL | KPCR_FLUSH_USER : KPCR_FLUSH_USER,
                           __ATOMIC_SEQ_CST);
-        if (!global && __atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) &&
-            (asid ? p->CurrentThread->ApcStateProcess->Asid == asid : p->CurrentThread->ApcStateProcess == process)) {
+        if (__atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) &&
+            (global || (asid ? p->CurrentThread->ApcStateProcess->Asid == asid : p->CurrentThread->ApcStateProcess == process))) {
             targets |= 1ull << i;
         }
     }
     if (targets)
         HalSendFlushIpi(targets);
     /* a processor has answered once it left user mode or flushed and cleared the request. */
+    UCHAR want = global ? KPCR_FLUSH_GLOBAL : KPCR_FLUSH_USER;
     while (targets) {
         ULONG i = (ULONG)__builtin_ctzll(targets);
         PKPCR pcr = CONTAINING_RECORD(KiProcessorBlock[i], KPCR, Prcb);
         if (!__atomic_load_n(&pcr->UserMode, __ATOMIC_SEQ_CST) ||
-            !(__atomic_load_n(&pcr->FlushPending, __ATOMIC_SEQ_CST) & KPCR_FLUSH_USER))
+            !(__atomic_load_n(&pcr->FlushPending, __ATOMIC_SEQ_CST) & want))
             targets &= targets - 1;
         else
             KiPause();

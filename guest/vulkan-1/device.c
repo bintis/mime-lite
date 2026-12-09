@@ -32,11 +32,11 @@ static void map_grow(Map *m)
 {
     size_t old = m->size;
     MapEntry *prev = m->entries;
-    m->size = old ? old * 2 : 256;
+    m->size = old ? old * 2 : 64;
     m->entries = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, m->size * sizeof(MapEntry));
     m->used = 0;
     for (size_t i = 0; i < old; i++)
-        if (prev[i].id && prev[i].value)
+        if (prev[i].id)
             map_put_locked(m, prev[i].id, prev[i].value);
     if (prev)
         HeapFree(GetProcessHeap(), 0, prev);
@@ -65,35 +65,48 @@ static void map_put(Map *m, uint64_t id, void *value)
     ReleaseSRWLockExclusive(&m->lock);
 }
 
+static void *map_get_locked(const Map *m, uint64_t id)
+{
+    if (!m->size || !id)
+        return nullptr;
+    size_t mask = m->size - 1;
+    for (size_t i = mix(id) & mask; m->entries[i].id; i = (i + 1) & mask)
+        if (m->entries[i].id == id)
+            return m->entries[i].value;
+    return nullptr;
+}
+
 static void *map_get(Map *m, uint64_t id)
 {
-    void *v = nullptr;
     AcquireSRWLockShared(&m->lock);
-    if (m->size) {
-        size_t mask = m->size - 1;
-        for (size_t i = mix(id) & mask; m->entries[i].id; i = (i + 1) & mask)
-            if (m->entries[i].id == id) {
-                v = m->entries[i].value;
-                break;
-            }
-    }
+    void *v = map_get_locked(m, id);
     ReleaseSRWLockShared(&m->lock);
     return v;
 }
 
-/* removal keeps the slot so probe chains stay whole; a later put reuses it. */
+/* zero-tombstone backward-shift deletion keeps O(1) probes and O(live) memory forever under ID churn. */
 static void *map_take(Map *m, uint64_t id)
 {
     void *v = nullptr;
     AcquireSRWLockExclusive(&m->lock);
-    if (m->size) {
+    if (m->size && id) {
         size_t mask = m->size - 1;
-        for (size_t i = mix(id) & mask; m->entries[i].id; i = (i + 1) & mask)
-            if (m->entries[i].id == id) {
-                v = m->entries[i].value;
-                m->entries[i].value = nullptr;
-                break;
+        size_t i = mix(id) & mask;
+        while (m->entries[i].id && m->entries[i].id != id)
+            i = (i + 1) & mask;
+        if (m->entries[i].id == id) {
+            v = m->entries[i].value;
+            m->used--;
+            for (size_t j = (i + 1) & mask; m->entries[j].id; j = (j + 1) & mask) {
+                size_t nat = mix(m->entries[j].id) & mask;
+                if (((j - nat) & mask) >= ((j - i) & mask)) {
+                    m->entries[i] = m->entries[j];
+                    i = j;
+                }
             }
+            m->entries[i].id = 0;
+            m->entries[i].value = nullptr;
+        }
     }
     ReleaseSRWLockExclusive(&m->lock);
     return v;
@@ -367,7 +380,9 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceMemoryCommitment(VkDevice device, VkDevice
 
 /* ------------------------------------------------------------------ command buffer streams */
 
-#define STREAM_BLOCK (4u << 20)
+/* progressive command-stream block allocation: 256 KiB -> 512 KiB -> 1 MiB -> 2 MiB -> 4 MiB cap (16x smaller startup). */
+#define STREAM_BLOCK_MIN (256u << 10)
+static uint32_t g_stream_blocks;
 
 typedef struct Chunk {
     struct Chunk *next;
@@ -400,8 +415,11 @@ static Chunk *chunk_alloc(void)
     }
     if (!g_free_chunks) {
         ULONG64 pa;
-        uint8_t *block = mvk_block_alloc(STREAM_BLOCK, &pa);
-        for (uint32_t i = 0; block && i < STREAM_BLOCK / MVK_STREAM_CHUNK; i++) {
+        uint32_t block_bytes = STREAM_BLOCK_MIN << (g_stream_blocks < 4u ? g_stream_blocks : 4u);
+        uint8_t *block = mvk_block_alloc(block_bytes, &pa);
+        if (block && g_stream_blocks < 4u)
+            g_stream_blocks++;
+        for (uint32_t i = 0; block && i < block_bytes / MVK_STREAM_CHUNK; i++) {
             Chunk *c = zalloc(sizeof(*c));
             if (!c)
                 break;
@@ -1673,6 +1691,7 @@ typedef struct SetLayout {
 typedef struct SetPool {
     BOOL counted;
     /* no set freed and none of a layout that is not counted, since the pool was made or reset. */
+    SRWLOCK lock;
     BOOL exact;
     uint32_t max_sets, sets;
     Counts sizes, used;
@@ -1685,10 +1704,8 @@ static BOOL counts_add(Counts *c, VkDescriptorType type, uint32_t count)
     if (type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK || type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT)
         return FALSE;
     for (uint32_t i = 0; i < c->types; i++)
-        if (c->of[i].type == type) {
-            c->of[i].count += count;
-            return TRUE;
-        }
+        if (c->of[i].type == type)
+            return !__builtin_add_overflow(c->of[i].count, count, &c->of[i].count);
     if (c->types == POOL_TYPES)
         return FALSE;
     c->of[c->types].type = type;
@@ -1739,8 +1756,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDescriptorPool(VkDevice device, const VkD
 {
     VkResult r = create_object(MVK_OP_CREATE_DESCRIPTOR_POOL, (uint64_t *)pool,
                                (void (*)(MvkEncoder *, const void *))mvk_put_VkDescriptorPoolCreateInfo, info);
-    SetPool *p = zalloc(sizeof(*p));
+    SetPool *p = r == VK_SUCCESS ? zalloc(sizeof(*p)) : nullptr;
     if (p) {
+        InitializeSRWLock(&p->lock);
         p->counted = p->exact = TRUE;
         p->max_sets = info->maxSets;
         for (uint32_t i = 0; i < info->poolSizeCount && p->counted; i++)
@@ -1763,9 +1781,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetDescriptorPool(VkDevice device, VkDescript
 {
     SetPool *p = map_get(&g_set_pools, (uint64_t)pool);
     if (p) {
+        AcquireSRWLockExclusive(&p->lock);
         p->sets = 0;
         p->used = (Counts){};
         p->exact = TRUE;
+        ReleaseSRWLockExclusive(&p->lock);
     }
     MvkEncoder *e = mvk_call_begin(MVK_OP_RESET_DESCRIPTOR_POOL);
     mvk_put_u64(e, (uint64_t)pool);
@@ -1779,15 +1799,22 @@ static BOOL sets_need(const VkDescriptorSetAllocateInfo *info, Counts *need)
     *need = (Counts){};
     if (info->pNext)
         return FALSE;
-    for (uint32_t i = 0; i < info->descriptorSetCount; i++) {
-        const SetLayout *l = map_get(&g_set_layouts, (uint64_t)info->pSetLayouts[i]);
-        if (!l || !l->counted)
-            return FALSE;
+    AcquireSRWLockShared(&g_set_layouts.lock);
+    BOOL ok = TRUE;
+    for (uint32_t i = 0; i < info->descriptorSetCount && ok; i++) {
+        const SetLayout *l = map_get_locked(&g_set_layouts, (uint64_t)info->pSetLayouts[i]);
+        if (!l || !l->counted) {
+            ok = FALSE;
+            break;
+        }
         for (uint32_t k = 0; k < l->needs.types; k++)
-            if (!counts_add(need, l->needs.of[k].type, l->needs.of[k].count))
-                return FALSE;
+            if (!counts_add(need, l->needs.of[k].type, l->needs.of[k].count)) {
+                ok = FALSE;
+                break;
+            }
     }
-    return TRUE;
+    ReleaseSRWLockShared(&g_set_layouts.lock);
+    return ok;
 }
 
 static BOOL pool_fits(const SetPool *p, uint32_t sets, const Counts *need)
@@ -1814,7 +1841,26 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const V
     SetPool *p = map_get(&g_set_pools, (uint64_t)info->descriptorPool);
     Counts need;
     BOOL known = p && sets_need(info, &need);
-    BOOL fits = known && pool_fits(p, info->descriptorSetCount, &need);
+    BOOL fits = FALSE;
+    if (p) {
+        AcquireSRWLockExclusive(&p->lock);
+        fits = known && pool_fits(p, info->descriptorSetCount, &need);
+        if (fits) {
+            uint32_t next_sets = 0;
+            if (__builtin_add_overflow(p->sets, info->descriptorSetCount, &next_sets)) {
+                fits = FALSE;
+                p->exact = FALSE;
+            } else {
+                p->sets = next_sets;
+                for (uint32_t i = 0; i < need.types; i++)
+                    if (!counts_add(&p->used, need.of[i].type, need.of[i].count))
+                        p->exact = FALSE;
+            }
+        } else {
+            p->exact = FALSE;
+        }
+        ReleaseSRWLockExclusive(&p->lock);
+    }
     MvkEncoder *e = mvk_call_begin(MVK_OP_ALLOCATE_DESCRIPTOR_SETS);
     mvk_put_VkDescriptorSetAllocateInfo(e, info);
     for (uint32_t i = 0; i < info->descriptorSetCount; i++) {
@@ -1833,14 +1879,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateDescriptorSets(VkDevice device, const V
         }
         return r;
     }
-    if (p && known) {
-        p->sets += info->descriptorSetCount;
-        for (uint32_t i = 0; i < need.types; i++)
-            if (!counts_add(&p->used, need.of[i].type, need.of[i].count))
-                p->exact = FALSE;
-    } else if (p) {
-        p->exact = FALSE;
-    }
     return VK_SUCCESS;
 }
 
@@ -1848,8 +1886,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescripto
                                                     const VkDescriptorSet *sets)
 {
     SetPool *p = map_get(&g_set_pools, (uint64_t)pool);
-    if (p)
+    if (p) {
+        AcquireSRWLockExclusive(&p->lock);
         p->exact = FALSE;
+        ReleaseSRWLockExclusive(&p->lock);
+    }
     MvkEncoder *e = mvk_call_begin(MVK_OP_FREE_DESCRIPTOR_SETS);
     mvk_put_u64(e, (uint64_t)pool);
     mvk_put_u32(e, count);
@@ -1859,6 +1900,39 @@ VKAPI_ATTR VkResult VKAPI_CALL vkFreeDescriptorSets(VkDevice device, VkDescripto
     for (uint32_t i = 0; i < count; i++)
         mvk_free_id((uint64_t)sets[i]);
     return VK_SUCCESS;
+}
+
+/* zero-copy GPA pipeline cache readback: fixes inout *pDataSize and removes any reply-slot size cap. */
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPipelineCacheData(VkDevice device, VkPipelineCache pipelineCache, size_t *pDataSize,
+                                                      void *pData)
+{
+    if (!pDataSize)
+        return VK_SUCCESS;
+    uint64_t cap = pData ? (uint64_t)*pDataSize : 0ull;
+    void *blk = nullptr;
+    ULONG64 gpa = 0;
+    if (pData && cap > 0) {
+        blk = mvk_block_alloc((SIZE_T)cap, &gpa);
+        if (!blk)
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    MvkEncoder *e = mvk_call_begin(MVK_OP_GET_PIPELINE_CACHE_DATA);
+    mvk_put_handle(e, 1, mvk_dispatch_id(device));
+    mvk_put_handle(e, 0, (uint64_t)pipelineCache);
+    mvk_put_u64(e, cap);
+    mvk_put_u64(e, gpa);
+    MvkDecoder *d = mvk_call_wait(e);
+    VkResult r = d ? (VkResult)mvk_get_u32(d) : VK_ERROR_DEVICE_LOST;
+    if (d) {
+        uint64_t actual = mvk_get_u64(d);
+        if (blk && (r == VK_SUCCESS || r == VK_INCOMPLETE) && actual <= cap && actual > 0)
+            memcpy(pData, blk, (size_t)actual);
+        *pDataSize = (size_t)actual;
+    }
+    mvk_call_done(d);
+    if (blk)
+        mvk_block_free(blk);
+    return r;
 }
 
 /* ------------------------------------------------------------------ queries */

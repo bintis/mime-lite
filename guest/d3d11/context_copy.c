@@ -491,6 +491,8 @@ void D3dCtxCopySubresourceRegion(D3dContext *c, ID3D11Resource *dst, UINT dst_su
     D3dResource *d = D3dResourceFrom(dst), *s = D3dResourceFrom(src);
     if (!d || !s || (d->dimension == D3D11_RESOURCE_DIMENSION_BUFFER) != (s->dimension == D3D11_RESOURCE_DIMENSION_BUFFER))
         return;
+    D3dSwapChainTouchBack(c, d, FALSE);
+    D3dSwapChainTouchBack(c, s, FALSE);
     if (d->dimension == D3D11_RESOURCE_DIMENSION_BUFFER)
         copy_buffer(c, d, x, s, box);
     else
@@ -502,6 +504,8 @@ void D3dCtxCopyResource(D3dContext *c, ID3D11Resource *dst, ID3D11Resource *src)
     D3dResource *d = D3dResourceFrom(dst), *s = D3dResourceFrom(src);
     if (!d || !s || d == s || d->dimension != s->dimension)
         return;
+    D3dSwapChainTouchBack(c, d, TRUE);
+    D3dSwapChainTouchBack(c, s, FALSE);
     if (d->dimension == D3D11_RESOURCE_DIMENSION_BUFFER) {
         copy_buffer(c, d, 0, s, nullptr);
         return;
@@ -552,6 +556,8 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
 {
     D3dDevice *device = c->child.device;
     D3dVk *vk = &device->vk;
+    if (view->kind == D3D_VIEW_RTV)
+        D3dSwapChainTouchBack(c, view->resource, rects == nullptr);
     /* close a stale pass whose targets were already changed so upcoming clears can fold into the new pass. */
     if (c->rendering && c->targets_dirty)
         D3dContextEndRendering(c);

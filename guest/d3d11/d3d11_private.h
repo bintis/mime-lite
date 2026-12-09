@@ -55,6 +55,7 @@
     X(vkQueueSubmit2)                                                                                                  \
     X(vkCreateCommandPool)                                                                                             \
     X(vkDestroyCommandPool)                                                                                            \
+    X(vkResetCommandPool)                                                                                              \
     X(vkDestroyDescriptorSetLayout)                                                                                    \
     X(vkDestroyPipelineLayout)                                                                                         \
     X(vkDestroyDescriptorPool)                                                                                         \
@@ -254,6 +255,7 @@ typedef struct D3dRingSlice {
 typedef struct D3dDevice D3dDevice;
 typedef struct D3dContext D3dContext;
 typedef struct D3dResource D3dResource;
+typedef struct D3dSwapChain D3dSwapChain;
 typedef struct D3dView D3dView;
 
 /* the direct3d 10 interface an object also answers to, see d3d10_objects.c. */
@@ -373,6 +375,7 @@ struct D3dResource {
     BOOL swapchain;
     /* direct-flip swapchain backing: WSI images rotated into tex.image on each Present. */
     BOOL swapchain_direct;
+    D3dSwapChain *direct_sc;
     UINT swapchain_count;
     UINT swapchain_index;
     UINT swapchain_generation;
@@ -735,11 +738,13 @@ struct D3dDevice {
     D3dBlock *blocks;
     /* when empty blocks were last looked for, to give back the ones that stayed empty. */
     ULONGLONG blocks_swept;
+    UINT block_allocs[D3D_MEMORY_KINDS];
     UINT buffer_types[D3D_MEMORY_KINDS];
     UINT buffer_bits; /* the memory types buffers may take. */
     UINT image_type_device;
 
     SRWLOCK ring_lock;
+    UINT ring_allocs;
     /* one texture gets its image at a time. the formats known to be sampled, or not, are found under it too. */
     SRWLOCK realize_lock;
     struct {
@@ -749,6 +754,16 @@ struct D3dDevice {
     UINT kept_format_count;
     D3dRingChunk *ring_chunks;
     D3dRingChunk *ring_current;
+
+    /* recycled (VkCommandPool, VkCommandBuffer) pairs for deferred ID3D11CommandLists. */
+#define D3D_CMD_POOL_CACHE 32
+    SRWLOCK list_pool_lock;
+    struct {
+        VkCommandPool pool;
+        VkCommandBuffer cmd;
+        UINT64 serial;
+    } list_pool_cache[D3D_CMD_POOL_CACHE];
+    UINT list_pool_cache_count;
 
     /* where dynamic constant buffers go when discarded. */
     SRWLOCK cb_lock;
@@ -999,8 +1014,8 @@ struct D3dContext {
     UINT list_chunk_count, list_chunk_capacity;
     D3dResource **list_resources;
     UINT list_resource_count, list_resource_capacity;
-    /* per-context open-addressed deduplication set for list_resources (no shared writes on D3dResource). */
-    D3dResource **list_seen;
+    /* unified per-context open-addressed deduplication set: bit 0 = 0 for D3dResource*, 1 for IUnknown*. */
+    uintptr_t *list_seen;
     UINT list_seen_capacity;
     UINT64 list_id;
     /* dynamic buffers a deferred context discarded, replaced by the list's own bytes. */
@@ -1022,8 +1037,6 @@ struct D3dContext {
     /* the shaders, views and samplers the commands recorded so far use. */
     IUnknown **list_held;
     UINT list_held_count, list_held_capacity;
-    IUnknown **list_held_seen;
-    UINT list_held_seen_capacity;
     /* dynamic textures a deferred context mapped, written to list memory until unmapped. */
     struct {
         D3dResource *resource;
@@ -1150,6 +1163,10 @@ void D3dCtxClearDepthStencilRects(D3dContext *c, ID3D11DepthStencilView *iface, 
 void D3dCtxBlit(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, const RECT *dst_rect, ID3D11Resource *src,
                 UINT src_sub, const RECT *src_rect, BOOL linear);
 void D3dCtxCopyResource(D3dContext *c, ID3D11Resource *dst, ID3D11Resource *src);
+void D3dSwapChainTouchBack(D3dContext *c, D3dResource *res, BOOL full_overwrite);
+BOOL D3dListPoolAcquire(D3dDevice *device, VkCommandPool *pool_out, VkCommandBuffer *cmd_out);
+void D3dListPoolRelease(D3dDevice *device, VkCommandPool pool, VkCommandBuffer cmd, UINT64 serial);
+void D3dListPoolDestroyAll(D3dDevice *device);
 D3dBlendState *D3dBlendFrom(ID3D11BlendState *iface);
 D3dRasterizerState *D3dRasterizerFrom(ID3D11RasterizerState *iface);
 D3dDepthStencilState *D3dDepthStencilFrom(ID3D11DepthStencilState *iface);

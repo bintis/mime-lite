@@ -50,7 +50,7 @@ typedef struct POOL_BIG_BLOCK {
 } POOL_BIG_BLOCK;
 
 #define POOL_BIG_SLOTS 16384
-static POOL_BIG_BLOCK g_big[POOL_BIG_SLOTS];
+static POOL_BIG_BLOCK *g_big;
 static USHORT g_big_free, g_big_top;
 static volatile LONG g_big_lock;
 
@@ -90,6 +90,8 @@ static void count_free(ULONG tag, BOOLEAN paged, SIZE_T bytes)
 /* the slot of a block of whole pages, 1 based, 0 when the table is full. */
 static USHORT big_take(SIZE_T size, ULONG tag, BOOLEAN paged)
 {
+    if (!g_big)
+        return 0;
     ULONG64 state = KiAcquireRawLock(&g_big_lock);
     USHORT slot = g_big_free;
     if (slot)
@@ -104,7 +106,7 @@ static USHORT big_take(SIZE_T size, ULONG tag, BOOLEAN paged)
 
 static void big_give(USHORT slot)
 {
-    if (!slot)
+    if (!slot || !g_big)
         return;
     ULONG64 state = KiAcquireRawLock(&g_big_lock);
     g_big[slot - 1].Used = FALSE;
@@ -151,6 +153,8 @@ ULONG ExQueryBigPool(PVOID out, ULONG room)
         ULONG Tag, Pad;
     } *entry = out;
     ULONG count = 0;
+    if (!g_big)
+        return 0;
     ULONG64 state = KiAcquireRawLock(&g_big_lock);
     for (ULONG i = 0; i < g_big_top; i++) {
         if (!g_big[i].Used)
@@ -352,4 +356,8 @@ void MimeRtlFree(PVOID p)
 
 void ExInitializePool(void)
 {
+    SIZE_T pages = (POOL_BIG_SLOTS * sizeof(POOL_BIG_BLOCK) + PAGE_SIZE - 1) / PAGE_SIZE;
+    ULONG64 pa = MmAllocateContiguous(pages);
+    if (pa)
+        g_big = HalPhysmap(pa);
 }

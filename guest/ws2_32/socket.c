@@ -566,8 +566,11 @@ int WSAAPI connect(SOCKET s, const struct sockaddr *name, int namelen)
         return WsFail(error);
     MIME_AFD_CONNECT c;
     memset(&c, 0, sizeof(c));
-    if ((error = to_address(sock, name, namelen, &c.Address)))
+    if (sock->type == SOCK_DGRAM && name && namelen >= (int)sizeof(short) && name->sa_family == AF_UNSPEC) {
+        c.Address.Family = 0;
+    } else if ((error = to_address(sock, name, namelen, &c.Address))) {
         return fail(sock, error);
+    }
     error = MimeAfdError(socket_call(sock, IOCTL_AFD_CONNECT, &c, sizeof(c), nullptr, 0, nullptr));
     return error ? fail(sock, error) : succeed(sock);
 }
@@ -1790,8 +1793,10 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
             error = WSAEFAULT;
         else if (sock->type != SOCK_DGRAM)
             error = WSAEINVAL;
-        else if (code == SIO_UDP_CONNRESET)
+        else if (code == SIO_UDP_CONNRESET) {
             sock->connreset = *(const BYTE *)in != 0;
+            error = host_option(sock, MIME_AFD_OPTION_UDP_CONNRESET, TRUE, sock->connreset ? 1u : 0u, nullptr);
+        }
         break;
     case SIO_KEEPALIVE_VALS: {
         if (!in || in_size < sizeof(struct tcp_keepalive)) {

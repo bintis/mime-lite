@@ -1188,6 +1188,8 @@ void MmFreePage(ULONG64 pa);
 void MmFreePages(const ULONG64 *pages, ULONG count);
 void MmFreePagesQuiet(const ULONG64 *pages, ULONG count);
 void MmFreeZeroedPagesQuiet(const ULONG64 *pages, ULONG count);
+void MmReferencePage(ULONG64 pa);
+void MmDereferencePage(ULONG64 pa);
 #define MM_BATCH_PAGES 16
 ULONG MmAllocateZeroedPages(ULONG count, ULONG64 *pages); /* up to MM_BATCH_PAGES, returns how many. */
 ULONG64 MmAllocateContiguous(SIZE_T pages); /* zeroed run. */

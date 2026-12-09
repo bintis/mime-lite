@@ -72,6 +72,7 @@ ULONG64 Control; ULONG64 ControlLength; ULONG64 MessageFlags; } MIME_AFD_TRANSFE
 #define MIME_AFD_OPT_RECV_FIRST 17
 #define MIME_AFD_OPT_RECV_LAST 24
 #define MIME_AFD_OPTION_NONBLOCKING 0x100 /* the FIONBIO mode, kept by the driver */
+#define MIME_AFD_OPTION_UDP_CONNRESET 0x101 /* SIO_UDP_CONNRESET, kept by the driver */
 typedef struct MIME_AFD_OPTION {
     ULONG Option; /* MIME_NET_OPT_* or MIME_AFD_OPTION_* */
 ULONG Set; ULONG Value; } MIME_AFD_OPTION;

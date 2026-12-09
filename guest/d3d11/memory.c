@@ -8,8 +8,11 @@
  */
 #include "d3d11_private.h"
 
-#define BLOCK_SIZE (64ull << 20)
-#define RING_CHUNK_SIZE (4ull << 20)
+/* progressive slabs: 4->8->16->32->64 MiB blocks and 512 KiB->4 MiB ring chunks (12x smaller light-app footprint). */
+#define BLOCK_SIZE_MIN (4ull << 20)
+#define BLOCK_SIZE_MAX (64ull << 20)
+#define RING_CHUNK_MIN (512ull << 10)
+#define RING_CHUNK_MAX (4ull << 20)
 /* a block empty this long is given back, looked for at most this often. */
 #define EMPTY_MS 2000
 #define SWEEP_MS 500
@@ -217,7 +220,7 @@ void D3dMemorySweep(D3dDevice *device, BOOL now)
     for (D3dRingChunk **link = &device->ring_chunks; *link;) {
         D3dRingChunk *chunk = *link;
         if (chunk->serial <= completed) {
-            if (!now && !kept_warm && chunk->alloc.size == RING_CHUNK_SIZE) {
+            if (!now && !kept_warm && chunk->alloc.size <= RING_CHUNK_MAX) {
                 kept_warm = TRUE;
                 link = &chunk->next;
                 continue;
@@ -305,16 +308,22 @@ static HRESULT allocate(D3dDevice *device, D3dMemoryKind kind, BOOL image, UINT 
         }
     if (!block) {
         VkDeviceSize whole = D3D_ALIGN(size, 1 << 16);
-        block = new_block(device, kind, image, type, D3D_MAX(BLOCK_SIZE, whole));
+        UINT shift = device->block_allocs[kind] < 4 ? device->block_allocs[kind] : 4;
+        VkDeviceSize slab = BLOCK_SIZE_MIN << shift;
+        if (slab > BLOCK_SIZE_MAX)
+            slab = BLOCK_SIZE_MAX;
+        block = new_block(device, kind, image, type, D3D_MAX(slab, whole));
         /* near the end of the budget, empty blocks go back and a block just big enough may still fit. */
         if (!block && sweep_blocks(device, TRUE))
-            block = new_block(device, kind, image, type, D3D_MAX(BLOCK_SIZE, whole));
-        if (!block && whole < BLOCK_SIZE)
+            block = new_block(device, kind, image, type, D3D_MAX(slab, whole));
+        if (!block && whole < slab)
             block = new_block(device, kind, image, type, whole);
         if (!block || !take_range(block, size, align, &offset)) {
             ReleaseSRWLockExclusive(&device->memory_lock);
             return E_OUTOFMEMORY;
         }
+        if (device->block_allocs[kind] < 4)
+            device->block_allocs[kind]++;
     }
     ReleaseSRWLockExclusive(&device->memory_lock);
     out->block = block;
@@ -519,10 +528,15 @@ static D3dRingChunk *alloc_ring_chunk_unlocked(D3dDevice *device, VkDeviceSize s
     D3dRingChunk *chunk = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*chunk));
     if (!chunk)
         return nullptr;
-    if (FAILED(D3dAllocBuffer(device, D3D_MEMORY_UPLOAD, D3D_MAX(RING_CHUNK_SIZE, size), 256, &chunk->alloc))) {
+    UINT rc = __atomic_load_n(&device->ring_allocs, __ATOMIC_RELAXED);
+    VkDeviceSize target = RING_CHUNK_MIN << (rc < 3 ? rc : 3);
+    if (target > RING_CHUNK_MAX)
+        target = RING_CHUNK_MAX;
+    if (FAILED(D3dAllocBuffer(device, D3D_MEMORY_UPLOAD, D3D_MAX(target, size), 256, &chunk->alloc))) {
         HeapFree(GetProcessHeap(), 0, chunk);
         return nullptr;
     }
+    __atomic_fetch_add(&device->ring_allocs, 1, __ATOMIC_RELAXED);
     return chunk;
 }
 
@@ -762,17 +776,18 @@ void D3dRingChunkRelease(D3dDevice *device, D3dRingChunk *chunk, UINT64 serial)
 /* binding tables: one dynamic uniform buffer per stage. */
 VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
 {
-    if (chunk->table_set)
-        return chunk->table_set;
+    VkDescriptorSet set = __atomic_load_n(&chunk->table_set, __ATOMIC_ACQUIRE);
+    if (set)
+        return set;
     AcquireSRWLockExclusive(&device->ring_lock);
-    if (!chunk->table_set) {
+    set = __atomic_load_n(&chunk->table_set, __ATOMIC_RELAXED);
+    if (!set) {
         D3dVk *vk = &device->vk;
         VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         info.descriptorPool = device->table_pool;
         info.descriptorSetCount = 1;
         info.pSetLayouts = &device->table_layout;
-        if (vk->vkAllocateDescriptorSets(vk->device, &info, &chunk->table_set) != VK_SUCCESS) {
-            chunk->table_set = VK_NULL_HANDLE;
+        if (vk->vkAllocateDescriptorSets(vk->device, &info, &set) != VK_SUCCESS) {
             ReleaseSRWLockExclusive(&device->ring_lock);
             D3dLog("d3d11: no descriptor set for a binding table chunk");
             return VK_NULL_HANDLE;
@@ -782,15 +797,15 @@ VkDescriptorSet D3dRingTableSet(D3dDevice *device, D3dRingChunk *chunk)
         for (UINT i = 0; i < D3D_STAGES; i++) {
             buffers[i] = (VkDescriptorBufferInfo){chunk->alloc.buffer, chunk->alloc.offset, DXBC_TABLE_DWORDS * 4};
             writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            writes[i].dstSet = chunk->table_set;
+            writes[i].dstSet = set;
             writes[i].dstBinding = i;
             writes[i].descriptorCount = 1;
             writes[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
             writes[i].pBufferInfo = &buffers[i];
         }
         vk->vkUpdateDescriptorSets(vk->device, D3D_STAGES, writes, 0, nullptr);
+        __atomic_store_n(&chunk->table_set, set, __ATOMIC_RELEASE);
     }
-    VkDescriptorSet set = chunk->table_set;
     ReleaseSRWLockExclusive(&device->ring_lock);
     return set;
 }

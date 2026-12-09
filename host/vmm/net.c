@@ -66,6 +66,7 @@ typedef struct NetSocket {
     _Atomic bool severed; /* a remote connection aborted when the machine went offline. */
     _Atomic bool closed;  /* detached from g_slots by close/close_all. */
     bool epoll_added;     /* Linux: registered in g_kq; guarded by lock. */
+    _Atomic uint16_t armed; /* Linux: EPOLLONESHOT event mask currently armed until watch fires. */
     bool echo;            /* an icmp echo of MIME_HC_NET_ECHO. */
     uint16_t echo_id, echo_sequence;
     _Atomic uint8_t recv_info; /* the MIME_NET_OPT_RECV_* asked, a bit each from the first. */
@@ -312,13 +313,14 @@ static void sock_put(NetSocket *s)
 }
 
 /* g_table_lock held. */
-static void push_ring_locked(uint32_t id)
+static bool push_ring_locked(uint32_t id)
 {
     uint32_t next = (g_ring_head + 1) % NET_RING;
     if (next == g_ring_tail)
-        return;
+        return false;
     g_ring[g_ring_head] = id;
     g_ring_head = next;
+    return true;
 }
 
 static void *watch_thread(void *arg)
@@ -357,10 +359,12 @@ static void *watch_thread(void *arg)
             }
             NetSocket *s = lookup_locked(events[i].data.u64);
 #endif
-            if (s && !s->queued) {
-                s->queued = true;
-                push_ring_locked(s->id);
-                raise = true;
+            if (s) {
+                atomic_store_explicit(&s->armed, 0, memory_order_release);
+                if (!s->queued && push_ring_locked(s->id)) {
+                    s->queued = true;
+                    raise = true;
+                }
             }
         }
         MimeVm *vm = g_vm;
@@ -450,6 +454,7 @@ static uint32_t add_socket(int fd, bool stream, bool remote, bool echo, uint16_t
     atomic_init(&s->remote, remote);
     atomic_init(&s->severed, false);
     atomic_init(&s->closed, false);
+    atomic_init(&s->armed, 0);
     s->echo = echo;
     s->echo_id = echo_id;
     s->echo_sequence = echo_seq;
@@ -520,6 +525,7 @@ static bool close_socket_id(uint64_t id)
         return false;
 #ifndef __APPLE__
     pthread_mutex_lock(&s->lock);
+    atomic_store_explicit(&s->armed, 0, memory_order_release);
     if (s->epoll_added && kq >= 0) {
         epoll_ctl(kq, EPOLL_CTL_DEL, s->fd, nullptr);
         s->epoll_added = false;
@@ -956,6 +962,7 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
         return MIME_NET_ERROR;
     }
     bool listening = atomic_load_explicit(&s->listening, memory_order_acquire);
+    int peek_err = 0;
     if (revents & POLLIN) {
         if (!s->stream || listening) {
             r |= MIME_NET_READ;
@@ -970,8 +977,11 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
                     r |= MIME_NET_READ;
                 else if (got == 0)
                     r |= MIME_NET_HUP;
-                else if (errno != EWOULDBLOCK && errno != EINTR)
+                else if (errno != EWOULDBLOCK && errno != EINTR) {
+                    /* Linux MSG_PEEK may consume sk_err, so preserve errno for SO_ERROR fallback below. */
+                    peek_err = errno;
                     revents |= POLLERR;
+                }
             }
         }
     }
@@ -984,7 +994,11 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
     if (revents & (POLLERR | POLLHUP)) {
         int e = 0;
         socklen_t el = sizeof(e);
-        if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) == 0 && e) {
+        if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &el) != 0)
+            e = 0;
+        if (!e && peek_err)
+            e = peek_err;
+        if (e) {
             r |= MIME_NET_ERROR;
             *error = wsa_error(e);
         } else if ((revents & POLLHUP) && s->stream && !listening && !(r & MIME_NET_READ)) {
@@ -1109,16 +1123,17 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
         if (mask & MIME_NET_WRITE)
             EV_SET(&changes[nchanges++], fds[i].fd, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, udata);
 #else
-        /* one watch per descriptor: both directions at once, until it fires. */
+        /* one watch per descriptor: merge concurrent waiters' event masks until oneshot fires. */
         NetSocket *s = socks[i];
         pthread_mutex_lock(&s->lock);
         if (!atomic_load_explicit(&s->closed, memory_order_acquire)) {
+            uint16_t merged = atomic_fetch_or_explicit(&s->armed, mask, memory_order_acq_rel) | mask;
             struct epoll_event ev = {.events = EPOLLONESHOT, .data.u64 = s->id};
-            if (mask & MIME_NET_READ)
+            if (merged & MIME_NET_READ)
                 ev.events |= EPOLLIN;
-            if (mask & MIME_NET_WRITE)
+            if (merged & MIME_NET_WRITE)
                 ev.events |= EPOLLOUT;
-            if (mask & MIME_NET_RDHUP)
+            if (merged & MIME_NET_RDHUP)
                 ev.events |= EPOLLRDHUP;
             if (s->epoll_added) {
                 if (epoll_ctl(kq, EPOLL_CTL_MOD, s->fd, &ev) != 0 && errno == ENOENT) {
@@ -1814,6 +1829,14 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         socklen_t sl;
         if (!a) {
             status = MIME_HC_STATUS_INVALID;
+        } else if (!s->stream && a->family == 0) {
+            /* Windows UDP disconnect via AF_UNSPEC. */
+            struct sockaddr sa = {.sa_family = AF_UNSPEC};
+            int r = connect(s->fd, &sa, sizeof(sa));
+            if (r == 0 || errno == EAFNOSUPPORT)
+                atomic_store_explicit(&s->remote, false, memory_order_release);
+            else
+                status = fail_errno(&value);
         } else if (!to_host(a, &ss, &sl)) {
             status = fail(&value, 10047);
         } else if (atomic_load_explicit(&s->severed, memory_order_acquire)) {
@@ -1969,9 +1992,8 @@ void mime_net_set_offline(bool offline)
         atomic_store_explicit(&s->severed, true, memory_order_release);
         atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
         to_shut[shut_count++] = s;
-        if (!s->queued) {
+        if (!s->queued && push_ring_locked(s->id)) {
             s->queued = true;
-            push_ring_locked(s->id);
             raise = true;
         }
     }

@@ -402,6 +402,7 @@ void mime_window_warm(MimeVm *vm, uint64_t ipa);
 uint64_t mime_window_lost(MimeVm *vm, uint64_t pa);
 /* the fatal signal handler, for a bus error on a window: the page is replaced by zeros and true is returned. */
 bool mime_window_bus_fault(void *address);
+void mime_vm_punch_gdi(MimeVm *vm, uint64_t offset, size_t size);
 #endif
 
 /* net.c */

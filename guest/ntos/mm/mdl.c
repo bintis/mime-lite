@@ -18,8 +18,10 @@ static void initialize_mdl(PMDL mdl, PVOID va, SIZE_T length)
 
 PMDL NTAPI IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
 {
+    if (!length || (ULONG_PTR)va + length < (ULONG_PTR)va)
+        return nullptr;
     SIZE_T pages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, length);
-    if (!length || pages > 0x2000)
+    if (pages > 0x2000)
         return nullptr;
     PMDL mdl = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MDL) + pages * sizeof(ULONG64), KI_TAG('I', 'o', 'M', 'd'));
     if (!mdl)
@@ -104,8 +106,12 @@ void NTAPI MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION op
         if (operation != IoReadAccess && user)
             *page = value;
         ULONG64 frame = frame_of(root, (ULONG_PTR)page);
-        if (!frame)
+        if (!frame) {
+            for (SIZE_T j = 0; j < i; j++)
+                MmDereferencePage(MDL_PFNS(mdl)[j] << PAGE_SHIFT);
             ExRaiseStatus(STATUS_ACCESS_VIOLATION);
+        }
+        MmReferencePage(frame << PAGE_SHIFT);
         MDL_PFNS(mdl)[i] = frame;
     }
     mdl->Process = process;
@@ -116,7 +122,12 @@ void NTAPI MmUnlockPages(PMDL mdl)
 {
     if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
         MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
-    mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+    if (mdl->MdlFlags & MDL_PAGES_LOCKED) {
+        SIZE_T pages = MDL_PAGES(mdl);
+        for (SIZE_T i = 0; i < pages; i++)
+            MmDereferencePage(MDL_PFNS(mdl)[i] << PAGE_SHIFT);
+        mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+    }
 }
 
 /* a second mapping of the frames in system space, writable whatever the first one is. */

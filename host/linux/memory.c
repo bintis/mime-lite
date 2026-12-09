@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/falloc.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -351,6 +352,18 @@ static void *monitor_main(void *arg)
         __atomic_fetch_add(&vm->shared->memory_serial, 1, __ATOMIC_ACQ_REL);
         mime_vm_raise_irq(vm, MIME_IRQ_MEMORY);
     }
+}
+
+void mime_vm_punch_gdi(MimeVm *vm, uint64_t offset, size_t size)
+{
+    if (!vm || vm->gdi_fd < 0 || size < 65536 || offset >= vm->gdi_size)
+        return;
+    if (size > vm->gdi_size - offset)
+        size = (size_t)(vm->gdi_size - offset);
+    uint64_t start = MIME_ALIGN_UP(offset, (uint64_t)MIME_HOST_PAGE);
+    uint64_t end = (offset + size) & ~((uint64_t)MIME_HOST_PAGE - 1);
+    if (end > start && end - start >= 65536)
+        (void)fallocate(vm->gdi_fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)start, (off_t)(end - start));
 }
 
 void mime_memory_monitor_start(MimeVm *vm)

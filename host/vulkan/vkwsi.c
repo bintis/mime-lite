@@ -152,6 +152,8 @@ struct Presenter {
     VkDeviceMemory readback_memory;
     uint8_t *readback_map;
     VkDeviceSize readback_size;
+    VkCommandBuffer pending_copy;
+    VkFence pending_copy_fence;
 };
 
 typedef struct MvkWsi {
@@ -192,6 +194,7 @@ static pthread_rwlock_t g_swapchain_lock = PTHREAD_RWLOCK_WRITER_NONRECURSIVE_IN
 static pthread_rwlock_t g_swapchain_lock = PTHREAD_RWLOCK_INITIALIZER;
 #endif
 static Presenter *g_presenters[MAX_PRESENTERS];
+static _Atomic uint32_t g_captures;
 
 /* ------------------------------------------------------------------ WSI init & helpers. */
 
@@ -391,7 +394,7 @@ static VkResult alloc_image_mem(MvkConnection *c, const VkImageCreateInfo *info,
                                       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
     VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, dmabuf ? &exp : nullptr, req.size,
                                   (uint32_t)type};
-    r = type < 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : c->fn.vkAllocateMemory(c->device, &alloc, nullptr, mem);
+    r = type < 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : mvk_budget_allocate(c, &alloc, req.memoryTypeBits, mem);
     if (r == VK_SUCCESS)
         r = c->fn.vkBindImageMemory(c->device, *img, *mem, 0);
     if (r == VK_SUCCESS && !(*sem = new_semaphore(c)))
@@ -815,8 +818,24 @@ static void drop_fallback(MvkConnection *c, Presenter *p, bool drop_vk_surface)
     }
 }
 
+static bool settle_pending_copy(MvkConnection *c, Presenter *p, uint64_t timeout_ns)
+{
+    if (!p->pending_copy_fence)
+        return true;
+    VkResult r = c->fn.vkWaitForFences(c->device, 1, &p->pending_copy_fence, VK_TRUE, timeout_ns);
+    if (r == VK_TIMEOUT)
+        return false;
+    c->fn.vkDestroyFence(c->device, p->pending_copy_fence, nullptr);
+    if (p->pending_copy && p->pool)
+        c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &p->pending_copy);
+    p->pending_copy_fence = VK_NULL_HANDLE;
+    p->pending_copy = VK_NULL_HANDLE;
+    return true;
+}
+
 static void drop_readback(MvkConnection *c, Presenter *p)
 {
+    (void)settle_pending_copy(c, p, UINT64_MAX);
     if (p->readback)
         c->fn.vkDestroyBuffer(c->device, p->readback, nullptr);
     if (p->readback_memory)
@@ -1528,6 +1547,29 @@ void mvk_wsi_acquire(MvkCall *call)
                 wait_tl = false;
             }
         }
+    } else if (s->dmabuf && !s->explicit_sync && s->wl_bufs[index] &&
+               atomic_load_explicit(&s->wl_bufs[index]->busy, memory_order_acquire)) {
+        /* implicit-sync compositor: detach live frontbuffer if re-acquiring shown_index and wait briefly for release. */
+        bool same_front = false;
+        uint32_t clear_win = 0, clear_src = 0;
+        if (s->presenter) {
+            pthread_mutex_lock(&s->presenter->lock);
+            if (s->presenter->shown_from == s && s->presenter->shown_index == index) {
+                same_front = true;
+                clear_win = s->presenter->window;
+                clear_src = s->presenter->source;
+                s->presenter->shown_from = nullptr;
+            }
+            pthread_mutex_unlock(&s->presenter->lock);
+        }
+        if (same_front && clear_win)
+            mime_ui_vk_clear_surface(clear_win, clear_src);
+        for (int tries = 0; tries < 80 && atomic_load_explicit(&s->wl_bufs[index]->busy, memory_order_acquire) &&
+                            !atomic_load_explicit(&c->closing, memory_order_acquire);
+             tries++) {
+            struct timespec pause = {0, 100000};
+            nanosleep(&pause, nullptr);
+        }
     }
 
     if (!wait_sem && !semaphore && !fence) {
@@ -1538,7 +1580,8 @@ void mvk_wsi_acquire(MvkCall *call)
                                          &wait_val, semaphore ? 1u : 0u, &sig_val};
     VkSubmitInfo sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO, wait_tl ? &tsi : nullptr, wait_sem ? 1u : 0u, &wait_sem, &stage,
                         0, nullptr, semaphore ? 1u : 0u, &semaphore};
-    if (submit_locked(c, c->queues[0].queue, &sub, fence) == VK_SUCCESS)
+    VkQueue q = (s->presenter && s->presenter->last_queue) ? s->presenter->last_queue : c->queues[0].queue;
+    if (submit_locked(c, q, &sub, fence) == VK_SUCCESS)
         s->pending[index] = s->binary_pending[index] = s->rel_pending[index] = false;
 }
 
@@ -1604,6 +1647,10 @@ void mvk_wsi_close(MvkConnection *c)
     MvkWsi *w = c->wsi;
     if (!w)
         return;
+    while (atomic_load_explicit(&g_captures, memory_order_acquire) != 0) {
+        struct timespec pause = {0, 100000};
+        nanosleep(&pause, nullptr);
+    }
     for (;;) {
         pthread_mutex_lock(&w->swapchains_lock);
         Swapchain *s = w->swapchains;
@@ -1724,6 +1771,8 @@ static bool readback_copy_shown(MvkConnection *c, Presenter *p)
     Swapchain *s = p->shown_from;
     if (!s || !s->images[p->shown_index] || !p->last_queue || !ensure_pool(c, p, p->last_family))
         return false;
+    if (!settle_pending_copy(c, p, 0))
+        return false;
     VkCommandBuffer cmd;
     VkFence fence;
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, p->pool,
@@ -1760,8 +1809,12 @@ static bool readback_copy_shown(MvkConnection *c, Presenter *p)
     bool ok = c->fn.vkQueueSubmit(p->last_queue, 1, &sub, fence) == VK_SUCCESS;
     pthread_mutex_unlock(&c->queue_lock);
     VkResult waited = ok ? c->fn.vkWaitForFences(c->device, 1, &fence, VK_TRUE, 2000000000ull) : VK_SUCCESS;
-    if (waited == VK_TIMEOUT)
+    if (waited == VK_TIMEOUT) {
+        /* keep timed-out copy fence & command buffer tracked so drop_readback/teardown waits safely without UAF. */
+        p->pending_copy = cmd;
+        p->pending_copy_fence = fence;
         return false;
+    }
     c->fn.vkDestroyFence(c->device, fence, nullptr);
     c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &cmd);
     return ok && waited == VK_SUCCESS;
@@ -1771,6 +1824,7 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
                       uint32_t stride, uint32_t *width, uint32_t *height, MimeRect *client, uint64_t *serial,
                       uint32_t *flags)
 {
+    atomic_fetch_add_explicit(&g_captures, 1, memory_order_acq_rel);
     bool layers = mime_ui_vk_layers();
     if (pixels)
         mime_vk_sync();
@@ -1785,8 +1839,10 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
         }
     }
     pthread_mutex_unlock(&g_presenters_lock);
-    if (!p)
+    if (!p) {
+        atomic_fetch_sub_explicit(&g_captures, 1, memory_order_acq_rel);
         return false;
+    }
 
     MvkConnection *c = p->conn;
     bool ok = false;
@@ -1800,6 +1856,7 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
         }
         pthread_mutex_unlock(&p->info_lock);
         presenter_put(c, p);
+        atomic_fetch_sub_explicit(&g_captures, 1, memory_order_acq_rel);
         return ok;
     }
 
@@ -1841,7 +1898,7 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
             p->readback_coherent = true;
         }
         VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, (uint32_t)type};
-        if (type < 0 || c->fn.vkAllocateMemory(c->device, &alloc, nullptr, &p->readback_memory) != VK_SUCCESS ||
+        if (type < 0 || mvk_budget_allocate(c, &alloc, req.memoryTypeBits, &p->readback_memory) != VK_SUCCESS ||
             c->fn.vkBindBufferMemory(c->device, p->readback, p->readback_memory, 0) != VK_SUCCESS ||
             c->fn.vkMapMemory(c->device, p->readback_memory, 0, VK_WHOLE_SIZE, 0, (void **)&p->readback_map) != VK_SUCCESS)
             goto out;
@@ -1860,6 +1917,7 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
 out:
     pthread_mutex_unlock(&p->lock);
     presenter_put(c, p);
+    atomic_fetch_sub_explicit(&g_captures, 1, memory_order_acq_rel);
     return ok;
 }
 

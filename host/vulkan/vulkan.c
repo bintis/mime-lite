@@ -111,16 +111,16 @@ static void reverse_del(MvkConnection *c, uint64_t handle)
         while (c->reverse[i].handle && c->reverse[i].handle != handle)
             i = (i + 1) & mask;
         if (c->reverse[i].handle) {
-            c->reverse[i].handle = 0;
-            c->reverse[i].id = 0;
             c->reverse_used--;
             for (size_t j = (i + 1) & mask; c->reverse[j].handle; j = (j + 1) & mask) {
-                uint64_t h = c->reverse[j].handle, id = c->reverse[j].id;
-                c->reverse[j].handle = 0;
-                c->reverse[j].id = 0;
-                c->reverse_used--;
-                reverse_put_locked(c, h, id);
+                size_t nat = mix(c->reverse[j].handle) & mask;
+                if (((j - nat) & mask) >= ((j - i) & mask)) {
+                    c->reverse[i] = c->reverse[j];
+                    i = j;
+                }
             }
+            c->reverse[i].handle = 0;
+            c->reverse[i].id = 0;
         }
     }
     pthread_rwlock_unlock(&c->reverse_lock);
@@ -173,15 +173,16 @@ void mvk_forget(MvkConnection *c, uint64_t handle)
         while (c->live[i].handle && c->live[i].handle != handle)
             i = (i + 1) & mask;
         if (c->live[i].handle) {
-            c->live[i].handle = 0;
             c->live_used--;
             for (size_t j = (i + 1) & mask; c->live[j].handle; j = (j + 1) & mask) {
-                uint64_t h = c->live[j].handle;
-                uint32_t k = c->live[j].kind;
-                c->live[j].handle = 0;
-                c->live_used--;
-                live_put(c, h, k);
+                size_t nat = mix(c->live[j].handle) & mask;
+                if (((j - nat) & mask) >= ((j - i) & mask)) {
+                    c->live[i] = c->live[j];
+                    i = j;
+                }
             }
+            c->live[i].handle = 0;
+            c->live[i].kind = 0;
         }
     }
     pthread_mutex_unlock(&c->live_lock);
@@ -414,17 +415,16 @@ static void pool_of_del(MvkConnection *c, VkCommandBuffer buffer)
         i = (i + 1) & mask;
     if (!c->buffer_pools[i].buffer)
         return;
-    c->buffer_pools[i].buffer = VK_NULL_HANDLE;
-    c->buffer_pools[i].pool = VK_NULL_HANDLE;
     c->buffer_pool_used--;
     for (size_t j = (i + 1) & mask; c->buffer_pools[j].buffer; j = (j + 1) & mask) {
-        VkCommandBuffer b = c->buffer_pools[j].buffer;
-        VkCommandPool p = c->buffer_pools[j].pool;
-        c->buffer_pools[j].buffer = VK_NULL_HANDLE;
-        c->buffer_pools[j].pool = VK_NULL_HANDLE;
-        c->buffer_pool_used--;
-        pool_of_put(c, b, p);
+        size_t nat = mix((uint64_t)(uintptr_t)c->buffer_pools[j].buffer) & mask;
+        if (((j - nat) & mask) >= ((j - i) & mask)) {
+            c->buffer_pools[i] = c->buffer_pools[j];
+            i = j;
+        }
     }
+    c->buffer_pools[i].buffer = VK_NULL_HANDLE;
+    c->buffer_pools[i].pool = VK_NULL_HANDLE;
 }
 
 static void pool_of_del_pool(MvkConnection *c, VkCommandPool pool)
@@ -4019,6 +4019,41 @@ static void stop_watcher(MvkConnection *c)
 
 /* ------------------------------------------------------------------ running calls. */
 
+static void get_pipeline_cache_data(MvkCall *call)
+{
+    MvkConnection *c = call->conn;
+    MvkDecoder *d = &call->in;
+    VkDevice device = (VkDevice)mvk_get_handle(d, 1);
+    VkPipelineCache cache = (VkPipelineCache)mvk_get_handle(d, 0);
+    uint64_t cap = mvk_get_u64(d);
+    uint64_t gpa = mvk_get_u64(d);
+    if (d->error) {
+        mvk_malformed(call, "vkGetPipelineCacheData");
+        return;
+    }
+    if (!c->fn.vkGetPipelineCacheData) {
+        mvk_unsupported(call, "vkGetPipelineCacheData");
+        return;
+    }
+    void *dst = nullptr;
+    if (gpa && cap > 0) {
+        dst = mime_vm_phys_rw(c->vm, gpa, (size_t)cap);
+        if (!dst) {
+            MvkEncoder *e = mvk_reply_begin(call);
+            mvk_put_u32(e, (uint32_t)VK_ERROR_OUT_OF_HOST_MEMORY);
+            mvk_put_u64(e, 0);
+            mvk_reply_end(call);
+            return;
+        }
+    }
+    size_t actual = (size_t)cap;
+    VkResult r = c->fn.vkGetPipelineCacheData(device, cache, &actual, dst);
+    MvkEncoder *e = mvk_reply_begin(call);
+    mvk_put_u32(e, (uint32_t)r);
+    mvk_put_u64(e, (uint64_t)actual);
+    mvk_reply_end(call);
+}
+
 static void run_hand(MvkCall *call)
 {
     switch (call->header.op) {
@@ -4090,6 +4125,7 @@ static void run_hand(MvkCall *call)
     case MVK_OP_SHARE_IMPORT_MEMORY: mvk_share_import_memory(call); break;
     case MVK_OP_SHARE_EXPORT_SEMAPHORE: mvk_share_export_semaphore(call); break;
     case MVK_OP_SHARE_IMPORT_SEMAPHORE: mvk_share_import_semaphore(call); break;
+    case MVK_OP_GET_PIPELINE_CACHE_DATA: get_pipeline_cache_data(call); break;
     default:
         mime_warn("vulkan: unknown call %#x", call->header.op);
         break;
@@ -4157,7 +4193,7 @@ static void *connection_main(void *arg)
         uint64_t put = __atomic_load_n(&h->put, __ATOMIC_ACQUIRE);
         if (put == get) {
             /* drain queued calls, including final destructions, before closing. */
-            if (c->closing)
+            if (atomic_load_explicit(&c->closing, memory_order_acquire))
                 break;
             /* a short spin catches the next call of a busy guest without a kick, and updates pending fence mirrors. */
             uint64_t until = mime_now_ns() + 50000;
@@ -4177,7 +4213,8 @@ static void *connection_main(void *arg)
                 __atomic_store_n(&h->host_idle, 1, __ATOMIC_SEQ_CST);
                 put = __atomic_load_n(&h->put, __ATOMIC_SEQ_CST);
                 if (put == get) {
-                    while (!c->closing && !mime_wake_wait(c->kick, 100) &&
+                    while (!atomic_load_explicit(&c->closing, memory_order_acquire) &&
+                           !mime_wake_wait(c->kick, 100) &&
                            __atomic_load_n(&h->put, __ATOMIC_SEQ_CST) == get)
                         ;
                 }
@@ -4204,9 +4241,39 @@ static void *connection_main(void *arg)
         bool has_reply = false;
         uint32_t reply_offset = MVK_NO_REPLY;
         if (header.op != MVK_OP_NOP) {
-            /* decode directly in-place from the ring without copying into a separate call buffer. */
+            /* decode directly in-place from the ring (or zero-copy shared block for MVK_OP_INDIRECT). */
             const uint8_t *ring_ptr = c->ring + at;
+            const uint8_t *payload_start = ring_ptr + sizeof(header);
+            const uint8_t *payload_end = ring_ptr + header.size;
             MvkCall call = {.conn = c, .fn = &c->fn, .header = header};
+            if (header.op == MVK_OP_INDIRECT) {
+                uint32_t real_op = 0, real_size = 0;
+                uint64_t gpa = 0;
+                if (header.size != sizeof(header) + 16) {
+                    mime_warn("vulkan: connection %u lost: bad indirect size %u", c->index, header.size);
+                    __atomic_store_n(&h->lost, 1, __ATOMIC_RELEASE);
+                    mime_vm_raise_irq(c->vm, MIME_IRQ_GPU);
+                    break;
+                }
+                memcpy(&real_op, ring_ptr + sizeof(header), 4);
+                memcpy(&real_size, ring_ptr + sizeof(header) + 4, 4);
+                memcpy(&gpa, ring_ptr + sizeof(header) + 8, 8);
+                const uint8_t *jumbo =
+                    (real_size >= sizeof(header) && !(real_size & 7) && real_size <= (256u << 20))
+                        ? mime_vm_phys_ro(c->vm, gpa, real_size)
+                        : nullptr;
+                if (!jumbo) {
+                    mime_warn("vulkan: connection %u lost: invalid indirect block 0x%llx (%u bytes)", c->index,
+                              (unsigned long long)gpa, real_size);
+                    __atomic_store_n(&h->lost, 1, __ATOMIC_RELEASE);
+                    mime_vm_raise_irq(c->vm, MIME_IRQ_GPU);
+                    break;
+                }
+                call.header.op = real_op;
+                call.header.size = real_size;
+                payload_start = jumbo + sizeof(header);
+                payload_end = jumbo + real_size;
+            }
             if (header.reply != MVK_NO_REPLY &&
                 (header.reply > MVK_REPLY_SIZE || header.reply_size > MVK_REPLY_SIZE - header.reply ||
                  header.reply_size < 16))
@@ -4215,8 +4282,7 @@ static void *connection_main(void *arg)
                 has_reply = true;
                 reply_offset = call.header.reply;
             }
-            call.in = (MvkDecoder){ring_ptr + sizeof(header), ring_ptr + sizeof(header), ring_ptr + header.size, 0, c,
-                                   c->arena, 0, ARENA_SIZE, nullptr};
+            call.in = (MvkDecoder){payload_start, payload_start, payload_end, 0, c, c->arena, 0, ARENA_SIZE, nullptr};
             run_call(&call);
             trim_arena_tail(c->arena, call.in.arena_used);
             mvk_decoder_reset(&call.in);
@@ -4409,7 +4475,7 @@ void mime_vk_sync(void)
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 1; i < MAX_CONNECTIONS; i++) {
         MvkConnection *c = g_connections[i];
-        if (!c || !c->header)
+        if (!c || !c->header || atomic_load_explicit(&c->closing, memory_order_acquire))
             continue;
         __atomic_add_fetch(&c->syncing, 1, __ATOMIC_ACQ_REL);
         list[count] = c;
@@ -4422,7 +4488,8 @@ void mime_vk_sync(void)
         MvkHeader *h = c->header;
         if (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i])
             mime_wake_signal(c->kick);
-        while (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i] && !c->closing &&
+        while (__atomic_load_n(&h->get, __ATOMIC_ACQUIRE) < put[i] &&
+               !atomic_load_explicit(&c->closing, memory_order_acquire) &&
                !__atomic_load_n(&h->lost, __ATOMIC_ACQUIRE) && mime_now_ns() < until) {
             struct timespec pause = {0, 100000};
             nanosleep(&pause, nullptr);
@@ -4447,12 +4514,12 @@ void mime_vk_close(uint64_t index)
 {
     pthread_mutex_lock(&g_lock);
     MvkConnection *c = index < MAX_CONNECTIONS ? g_connections[index] : nullptr;
-    if (c)
-        g_connections[index] = nullptr;
-    pthread_mutex_unlock(&g_lock);
-    if (!c)
+    if (!c || atomic_exchange_explicit(&c->closing, true, memory_order_acq_rel)) {
+        pthread_mutex_unlock(&g_lock);
         return;
-    c->closing = true;
+    }
+    /* keep g_connections[index] reserved until mime_wake_destroy deassigns the KVM ioeventfd datamatch. */
+    pthread_mutex_unlock(&g_lock);
     mime_wake_signal(c->kick);
     /* a read of a window that sync waits for the connection is done with it first. */
     while (__atomic_load_n(&c->syncing, __ATOMIC_ACQUIRE)) {
@@ -4500,7 +4567,11 @@ void mime_vk_close(uint64_t index)
     pthread_cond_destroy(&c->record_done);
     pthread_mutex_destroy(&c->live_lock);
     free(c->arena);
+    pthread_mutex_lock(&g_lock);
     mime_wake_destroy(c->vm, c->kick);
+    if (g_connections[index] == c)
+        g_connections[index] = nullptr;
+    pthread_mutex_unlock(&g_lock);
     free(c);
 }
 

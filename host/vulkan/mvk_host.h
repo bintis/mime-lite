@@ -33,7 +33,7 @@ struct MvkConnection {
     uint8_t *reply;
     pthread_t thread;
     MimeWake *kick; /* what the thread sleeps on with no call to run. */
-    volatile bool closing;
+    _Atomic bool closing;
     volatile uint32_t syncing; /* reads of the screen waiting for what the guest posted, see mime_vk_sync. */
 
     /* handle-table chunks never move, allowing recording threads to read while new handles are bound. */

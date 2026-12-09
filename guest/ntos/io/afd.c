@@ -139,6 +139,7 @@ typedef struct AFD_SOCKET {
     BOOLEAN Closed;
     BOOLEAN Bound;
     BOOLEAN NonBlocking;
+    BOOLEAN UdpConnReset;
     BOOLEAN ShutRead;
     BOOLEAN ShutWrite;
     BOOLEAN Hup;    /* the peer ended the stream */
@@ -895,6 +896,8 @@ static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
                 got = iov_bytes;
                 status = STATUS_BUFFER_OVERFLOW;
             } else if (e) {
+                if (!stream && e == 10054 && !s->UdpConnReset)
+                    continue;
                 if (stream && !s->Broken) {
                     s->Broken = TRUE;
                     s->BrokenError = e;
@@ -915,6 +918,8 @@ static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
                 status = STATUS_BUFFER_OVERFLOW;
             } else if (e) {
                 bounce_unlock();
+                if (!stream && e == 10054 && !s->UdpConnReset)
+                    continue;
                 if (stream && !s->Broken) {
                     s->Broken = TRUE;
                     s->BrokenError = e;
@@ -1939,13 +1944,25 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
         r->Total = c.Length;
     }
     sock_lock(s);
-    if (!s->Host || s->Closed)
-        status = MimeAfdStatus(WSAENOTSOCK);
-    else
-        status = check_address(&c.Address, s);
+    if (!s->Host || s->Closed) {
+        sock_unlock(s);
+        return immediate(r, MimeAfdStatus(WSAENOTSOCK), 0);
+    }
+    if (s->Type == SOCK_DGRAM && c.Address.Family == 0) {
+        s->Addr = c.Address;
+        LONG e = host(MIME_HC_NET_CONNECT, s->Host, pa(&s->Addr), 0, 0, 0, nullptr);
+        if (!e) {
+            s->State = MIME_AFD_STATE_OPEN;
+            s->ConnectTime = 0;
+            s->ConnectFailed = FALSE;
+        }
+        sock_unlock(s);
+        return immediate(r, e ? MimeAfdStatus(e) : STATUS_SUCCESS, 0);
+    }
+    status = check_address(&c.Address, s);
     if (!NT_SUCCESS(status))
         ;
-    else if (s->State == MIME_AFD_STATE_CONNECTED)
+    else if (s->State == MIME_AFD_STATE_CONNECTED && s->Type == SOCK_STREAM)
         status = MimeAfdStatus(WSAEISCONN);
     else if (s->State == MIME_AFD_STATE_CONNECTING)
         status = MimeAfdStatus((c.AfdFlags & MIME_AFD_OVERLAPPED) ? WSAEINVAL : WSAEALREADY);
@@ -2558,6 +2575,10 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
             else if (o->Set)
                 s->NonBlocking = o->Value != 0;
             value = s->NonBlocking;
+        } else if (o->Option == MIME_AFD_OPTION_UDP_CONNRESET) {
+            if (o->Set)
+                s->UdpConnReset = o->Value != 0;
+            value = s->UdpConnReset;
         } else if (o->Option == MIME_NET_OPT_ERROR && !o->Set && s->SoError) {
             value = (ULONG)s->SoError;
             s->SoError = 0;
@@ -2608,7 +2629,6 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
         for (int i = 0; i < 10; i++)
             ev.Errors[i] = (s->Recorded & (1u << i)) ? s->Errors[i] : 0;
         s->Recorded = 0;
-        sock_unlock(s);
         if (in_len >= sizeof(ULONG64) && *(ULONG64 *)in) {
             PKEVENT event;
             if (NT_SUCCESS(ObReferenceHandle((HANDLE)(ULONG_PTR) * (ULONG64 *)in, ExEventType, UserMode,
@@ -2617,6 +2637,7 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
                 ObDereferenceObject(event);
             }
         }
+        sock_unlock(s);
         status = KiCopyToUser(output, &ev, sizeof(ev));
         *information = sizeof(ev);
         return status;
@@ -2813,6 +2834,7 @@ static NTSTATUS NTAPI afd_create(PDEVICE_OBJECT device, PIRP irp)
     InitializeListHead(&s->Connects);
     InitializeListHead(&s->Accepters);
     s->Enabled = FD_ALL;
+    s->UdpConnReset = TRUE;
     s->ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
     lock();
     InsertTailList(&g_sockets, &s->Links);

@@ -100,10 +100,8 @@ void NTAPI KeReleaseSpinLockForDpc(PKSPIN_LOCK lock, KIRQL irql)
 
 BOOLEAN FASTCALL KeTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
-    if (*lock)
-        return FALSE;
-    *lock = 1;
-    return TRUE;
+    KSPIN_LOCK expected = 0;
+    return __atomic_compare_exchange_n(lock, &expected, 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 
 BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK lock)
@@ -377,7 +375,8 @@ void FASTCALL ExAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
         KeBugCheckEx(0x000000E5, (ULONG_PTR)mutex, 0, 0, 0); /* recursive acquisition. */
     if (__atomic_sub_fetch(&mutex->Count, 1, __ATOMIC_ACQUIRE) != 0) {
         mutex->Contention++;
-        KeWaitForSingleObject(&mutex->Event, WrFastMutex, KernelMode, FALSE, nullptr);
+        while (KeWaitForSingleObject(&mutex->Event, WrFastMutex, KernelMode, FALSE, nullptr) != STATUS_SUCCESS)
+            ;
     }
     mutex->Owner = self;
 }

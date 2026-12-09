@@ -23,14 +23,42 @@ FORCEINLINE UINT64 MimeVblankIndex(const MIME_VBLANK *info, UINT64 counter) { re
  * for better, and a blank comes every 6.9 ms on a panel of 144 Hz: the wait is on a timer of its own, as fine as
  * the kernel makes them.
  */
-FORCEINLINE void MimeSleepUntil(UINT64 counter) { LARGE_INTEGER now, frequency; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&frequency);
+FORCEINLINE void MimeSleepUntil(UINT64 counter)
+{
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
     if ((UINT64)now.QuadPart >= counter)
-return; UINT64 left = counter - (UINT64)now.QuadPart; LARGE_INTEGER due = {.QuadPart = -(LONGLONG)(left * 10000000 / (UINT64)frequency.QuadPart)};
-HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        return;
+    UINT64 left = counter - (UINT64)now.QuadPart;
+    LARGE_INTEGER due = {.QuadPart = -(LONGLONG)(left * 10000000 / (UINT64)frequency.QuadPart)};
+    /* cache one high-resolution waitable timer per thread to avoid Create/CloseHandle kernel churn per vblank. */
+    static volatile LONG tls_plus1 = 0;
+    LONG slot_p1 = InterlockedCompareExchange(&tls_plus1, 0, 0);
+    if (!slot_p1) {
+        DWORD alloc = TlsAlloc();
+        if (alloc != TLS_OUT_OF_INDEXES) {
+            LONG prev = InterlockedCompareExchange(&tls_plus1, (LONG)(alloc + 1), 0);
+            if (prev) {
+                TlsFree(alloc);
+                slot_p1 = prev;
+            } else {
+                slot_p1 = (LONG)(alloc + 1);
+            }
+        }
+    }
+    HANDLE timer = slot_p1 ? (HANDLE)TlsGetValue((DWORD)(slot_p1 - 1)) : nullptr;
+    BOOL cached = timer != nullptr;
+    if (!timer) {
+        timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (timer && slot_p1 && TlsSetValue((DWORD)(slot_p1 - 1), timer))
+            cached = TRUE;
+    }
     if (timer && due.QuadPart && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
-WaitForSingleObject(timer, INFINITE);
+        WaitForSingleObject(timer, INFINITE);
     else
-Sleep((DWORD)(left * 1000 / (UINT64)frequency.QuadPart) + 1);
-    if (timer)
-CloseHandle(timer); }
+        Sleep((DWORD)(left * 1000 / (UINT64)frequency.QuadPart) + 1);
+    if (timer && !cached)
+        CloseHandle(timer);
+}
 #endif

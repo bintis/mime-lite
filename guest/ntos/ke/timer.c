@@ -390,21 +390,21 @@ void KiChargeServiceTime(PKPRCB prcb, ULONG64 start_counter, BOOLEAN dpc)
 void KiCatchUpClockTick(void)
 {
     PKPRCB prcb = KeGetCurrentPrcb();
-    if (g_timer_cpu < 64 && !(KiActiveCpuMask & (1ull << g_timer_cpu))) {
-#ifdef __x86_64__
-        PKPRCB owner = g_timer_cpu < KeNumberProcessors ? KiProcessorBlock[g_timer_cpu] : nullptr;
-        ULONG64 tick_target = g_boot_counter + HalHnsToCounter(g_next_tick);
-        if (!owner || !owner->TimerArmed || owner->TimerArmed > tick_target)
-            g_timer_cpu = prcb->Number;
-#else
-        g_timer_cpu = prcb->Number;
-#endif
-    }
     ULONG64 counter = HalReadCounter();
     ULONG64 now = HalCounterToHns(counter - g_boot_counter);
     if (now >= g_next_tick) {
         g_next_tick += ((now - g_next_tick) / KI_CLOCK_TICK_HNS + 1) * KI_CLOCK_TICK_HNS;
         update_shared_time(counter);
+    }
+    if (g_timer_cpu < 64 && !(KiActiveCpuMask & (1ull << g_timer_cpu))) {
+#ifdef __x86_64__
+        PKPRCB owner = g_timer_cpu < KeNumberProcessors ? KiProcessorBlock[g_timer_cpu] : nullptr;
+        ULONG64 tick_target = g_boot_counter + HalHnsToCounter(g_next_tick);
+        if (!owner || !owner->TimerArmed || owner->TimerArmed <= counter || owner->TimerArmed > tick_target)
+            g_timer_cpu = prcb->Number;
+#else
+        g_timer_cpu = prcb->Number;
+#endif
     }
 }
 

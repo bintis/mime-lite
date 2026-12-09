@@ -36,12 +36,13 @@ BOOLEAN KeInsertQueueApc(PKAPC apc, PVOID arg1, PVOID arg2, KPRIORITY increment)
     apc->SystemArgument2 = arg2;
     apc->Inserted = TRUE;
     if (apc->ApcMode == KernelMode) {
-        if (!apc->NormalRoutine)
+        BOOLEAN special = !apc->NormalRoutine;
+        if (special)
             InsertHeadList(&thread->ApcListHead[KernelMode], &apc->ApcListEntry);
         else
             InsertTailList(&thread->ApcListHead[KernelMode], &apc->ApcListEntry);
         thread->KernelApcPending = TRUE;
-        if (thread->State == Waiting && !thread->KernelApcDisable && !thread->SpecialApcDisable)
+        if (thread->State == Waiting && !thread->SpecialApcDisable && (special || !thread->KernelApcDisable))
             KiUnwaitThread(thread, STATUS_KERNEL_APC);
         else
             KiInterruptThread(thread);
@@ -61,7 +62,7 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame)
     PKTHREAD thread = KiCurrentThread();
     for (;;) {
         ULONG64 s = KiAcquireDispatcherLock();
-        if (thread->KernelApcDisable || thread->SpecialApcDisable) {
+        if (thread->SpecialApcDisable) {
             KiReleaseDispatcherLock(s);
             return;
         }
@@ -70,7 +71,12 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame)
             KiReleaseDispatcherLock(s);
             break;
         }
-        PKAPC apc = CONTAINING_RECORD(RemoveHeadList(&thread->ApcListHead[KernelMode]), KAPC, ApcListEntry);
+        PKAPC apc = CONTAINING_RECORD(thread->ApcListHead[KernelMode].Flink, KAPC, ApcListEntry);
+        if (apc->NormalRoutine && thread->KernelApcDisable) {
+            KiReleaseDispatcherLock(s);
+            return;
+        }
+        RemoveEntryList(&apc->ApcListEntry);
         apc->Inserted = FALSE;
         KiReleaseDispatcherLock(s);
         PKNORMAL_ROUTINE normal = apc->NormalRoutine;

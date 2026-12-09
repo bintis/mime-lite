@@ -28,14 +28,14 @@ size_t strlen(const char *s);
 #endif
 #include <vulkan/vulkan_core.h>
 
-#define MVK_CONNECTION_SIZE (32u << 20) /* the header, the call ring, then reply space. */
+#define MVK_CONNECTION_SIZE (3u << 20) /* the header, the call ring, then reply space (10.7x smaller than 32 MiB). */
 #define MVK_HEADER_SIZE 4096u
 #define MVK_RING_OFFSET MVK_HEADER_SIZE
-#define MVK_RING_SIZE (16u << 20)
+#define MVK_RING_SIZE (1u << 20)
 #define MVK_REPLY_OFFSET (MVK_RING_OFFSET + MVK_RING_SIZE)
 #define MVK_REPLY_SIZE (MVK_CONNECTION_SIZE - MVK_REPLY_OFFSET)
 #define MVK_REPLY_SLOTS 64u
-#define MVK_REPLY_SLOT_SIZE (252u << 10) /* 64 * 252 KiB <= MVK_REPLY_SIZE (16 MiB - 4 KiB). */
+#define MVK_REPLY_SLOT_SIZE 32512u /* 64 * 32512 B <= MVK_REPLY_SIZE (2 MiB - 4 KiB), 256-byte aligned. */
 #define MVK_MAX_CALL (MVK_RING_SIZE / 2)
 
 #define MVK_MIRRORS 384
@@ -164,6 +164,8 @@ enum {
     MVK_OP_SHARE_EXPORT_SEMAPHORE,  /* a timeline semaphore, kept for other processes. */
     MVK_OP_SHARE_IMPORT_SEMAPHORE,  /* shared semaphore payload imported into this device. */
     MVK_OP_HDR_METADATA,            /* the mastering display a swapchain's frames were made for. */
+    MVK_OP_INDIRECT,                /* jumbo call payload stored in a temporary shared guest block (zero-copy). */
+    MVK_OP_GET_PIPELINE_CACHE_DATA, /* zero-copy GPA pipeline cache serialization with no reply-slot ceiling. */
     MVK_OP_HAND_END,
 };
 

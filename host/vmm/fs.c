@@ -1696,6 +1696,7 @@ typedef struct FsUringReq {
     uint32_t iov_count;
     uint32_t iov_cursor;
     uint32_t retries;
+    uint16_t pool_idx;
     bool keeping;
     bool has_path;
     char path[MIME_PATH_MAX];
@@ -1719,6 +1720,9 @@ typedef struct FsUringCtx {
     uint32_t cq_tail;
     FsUringReq *inflight_head;
     uint32_t inflight_count;
+    uint32_t free_top;
+    uint16_t free_stack[FS_URING_MAX_INFLIGHT];
+    FsUringReq req_pool[FS_URING_MAX_INFLIGHT];
 } FsUringCtx;
 
 static pthread_mutex_t g_fs_ring_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1746,14 +1750,41 @@ static void fs_uring_req_unlink(FsUringCtx *ctx, FsUringReq *req)
     ctx->inflight_count--;
 }
 
-static void fs_uring_req_free(MimeVm *vm, FsUringReq *req)
+static FsUringReq *fs_uring_req_alloc(FsUringCtx *ctx)
+{
+    if (!ctx->free_top)
+        return nullptr;
+    uint16_t idx = ctx->free_stack[--ctx->free_top];
+    FsUringReq *req = &ctx->req_pool[idx];
+    req->next = nullptr;
+    req->prev = nullptr;
+    req->fh = nullptr;
+    req->user_data = 0;
+    req->offset = 0;
+    req->total_len = 0;
+    req->done = 0;
+    req->op = 0;
+    req->seq = 0;
+    req->iov_count = 0;
+    req->iov_cursor = 0;
+    req->retries = 0;
+    req->pool_idx = idx;
+    req->keeping = false;
+    req->has_path = false;
+    req->iov = nullptr;
+    return req;
+}
+
+static void fs_uring_req_free(FsUringCtx *ctx, FsUringReq *req)
 {
     if (!req)
         return;
-    fs_handle_put(vm, req->fh);
+    fs_handle_put(ctx->vm, req->fh);
+    req->fh = nullptr;
     if (req->iov && req->iov != req->inline_iov)
         free(req->iov);
-    free(req);
+    req->iov = nullptr;
+    ctx->free_stack[ctx->free_top++] = req->pool_idx;
 }
 
 static void fs_uring_push_cqe(FsUringCtx *ctx, uint64_t user_data, int64_t result, uint32_t status, uint32_t seq)
@@ -1872,17 +1903,18 @@ static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
                 *completed_any = true;
                 continue;
             }
-            struct io_uring_sqe *usqe = fs_uring_get_sqe(ctx);
-            if (!usqe) {
-                fs_handle_put(vm, fh);
-                fs_uring_push_cqe(ctx, sqe.user_data, -EAGAIN, MIME_HC_STATUS_IO_ERROR, sqe.seq);
-                *completed_any = true;
-                continue;
-            }
-            FsUringReq *req = calloc(1, sizeof(*req));
+            FsUringReq *req = fs_uring_req_alloc(ctx);
             if (!req) {
                 fs_handle_put(vm, fh);
                 fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
+                *completed_any = true;
+                continue;
+            }
+            struct io_uring_sqe *usqe = fs_uring_get_sqe(ctx);
+            if (!usqe) {
+                req->fh = fh;
+                fs_uring_req_free(ctx, req);
+                fs_uring_push_cqe(ctx, sqe.user_data, -EAGAIN, MIME_HC_STATUS_IO_ERROR, sqe.seq);
                 *completed_any = true;
                 continue;
             }
@@ -1936,7 +1968,7 @@ static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
             }
         }
 
-        FsUringReq *req = calloc(1, sizeof(*req));
+        FsUringReq *req = fs_uring_req_alloc(ctx);
         if (!req) {
             fs_handle_put(vm, fh);
             fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
@@ -1946,8 +1978,8 @@ static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
         if (sqe.iov_count > MIME_FS_MAX_INLINE_IOV) {
             req->iov = calloc(sqe.iov_count, sizeof(struct iovec));
             if (!req->iov) {
-                free(req);
-                fs_handle_put(vm, fh);
+                req->fh = fh;
+                fs_uring_req_free(ctx, req);
                 fs_uring_push_cqe(ctx, sqe.user_data, -ENOMEM, MIME_HC_STATUS_NO_MEMORY, sqe.seq);
                 *completed_any = true;
                 continue;
@@ -1986,14 +2018,14 @@ static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
         }
         if (bad_iov) {
             req->fh = fh;
-            fs_uring_req_free(vm, req);
+            fs_uring_req_free(ctx, req);
             fs_uring_push_cqe(ctx, sqe.user_data, -EFAULT, MIME_HC_STATUS_INVALID, sqe.seq);
             *completed_any = true;
             continue;
         }
         if (out_cnt == 0 || total_len == 0) {
             req->fh = fh;
-            fs_uring_req_free(vm, req);
+            fs_uring_req_free(ctx, req);
             fs_uring_push_cqe(ctx, sqe.user_data, 0, MIME_HC_STATUS_OK, sqe.seq);
             *completed_any = true;
             continue;
@@ -2002,7 +2034,7 @@ static bool fs_uring_drain_sq(FsUringCtx *ctx, bool *completed_any)
         struct io_uring_sqe *usqe = fs_uring_get_sqe(ctx);
         if (!usqe) {
             req->fh = fh;
-            fs_uring_req_free(vm, req);
+            fs_uring_req_free(ctx, req);
             fs_uring_push_cqe(ctx, sqe.user_data, -EAGAIN, MIME_HC_STATUS_IO_ERROR, sqe.seq);
             *completed_any = true;
             continue;
@@ -2120,7 +2152,7 @@ static bool fs_uring_harvest_cq(FsUringCtx *ctx, bool *completed_any)
         uint64_t ud = req->user_data;
         uint32_t seq = req->seq;
         fs_uring_req_unlink(ctx, req);
-        fs_uring_req_free(vm, req);
+        fs_uring_req_free(ctx, req);
         fs_uring_push_cqe(ctx, ud, result, status, seq);
         *completed_any = true;
     }
@@ -2239,6 +2271,9 @@ static uint64_t fs_ring_setup(MimeVm *vm, uint64_t pa, uint64_t size)
         return errno_status(-ur);
     }
     ctx->ring_inited = true;
+    for (uint32_t i = 0; i < FS_URING_MAX_INFLIGHT; i++)
+        ctx->free_stack[i] = (uint16_t)(FS_URING_MAX_INFLIGHT - 1u - i);
+    ctx->free_top = FS_URING_MAX_INFLIGHT;
     ctx->sq_head = __atomic_load_n(&ring->sq_head, __ATOMIC_RELAXED);
     ctx->cq_tail = __atomic_load_n(&ring->cq_tail, __ATOMIC_RELAXED);
 
@@ -2293,7 +2328,7 @@ void mime_fs_ring_destroy(MimeVm *vm)
     while (ctx->inflight_head) {
         FsUringReq *req = ctx->inflight_head;
         fs_uring_req_unlink(ctx, req);
-        fs_uring_req_free(vm, req);
+        fs_uring_req_free(ctx, req);
     }
     if (ctx->kick_fd >= 0)
         close(ctx->kick_fd);

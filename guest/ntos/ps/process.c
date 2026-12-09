@@ -217,8 +217,11 @@ NTSTATUS PspCreateProcessObject(PEPROCESS parent, PEPROCESS *out)
     process->ObjectTable = &process->HandleTable;
     if (NT_SUCCESS(status)) {
         process->AddressSpace.Asid = g_next_asid++;
-        if (g_next_asid == 0)
+        if (g_next_asid == 0) {
             g_next_asid = 1;
+            /* flush all CPUs' TLBs before recycling 16-bit ASIDs to prevent cross-process aliasing. */
+            MiFlushTlbAll();
+        }
         status = MmCreateAddressSpace(&process->AddressSpace);
     }
     if (NT_SUCCESS(status))

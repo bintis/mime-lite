@@ -22,7 +22,7 @@ static MvkHeader *g_header;
 static uint8_t *g_ring, *g_reply;
 static SRWLOCK g_connect_lock = SRWLOCK_INIT;
 static SRWLOCK g_ring_lock = SRWLOCK_INIT;
-static uint64_t g_reply_busy = 0;
+static uint64_t g_reply_busy __attribute__((aligned(8))) = 0;
 static uint64_t g_serial;
 static DWORD g_tls = TLS_OUT_OF_INDEXES;
 
@@ -186,20 +186,43 @@ typedef struct Scratch {
     MvkDecoder dec;
     uint8_t *buffer;
     size_t size;
+    uint8_t *jumbo_base;
+    uint64_t jumbo_pa;
+    size_t jumbo_size;
     uint64_t ring_put;
     int in_ring;
     int reply_slot;
+    int reply_count;
 } Scratch;
 
 static int grow(MvkEncoder *e, size_t n)
 {
     Scratch *s = (Scratch *)e;
     size_t used = (size_t)(e->p - e->start);
-    size_t want = s->size;
-    while (want - used < n + 64)
+    size_t cur_size = s->jumbo_base ? s->jumbo_size : s->size;
+    size_t want = cur_size ? cur_size : (64u << 10);
+    while (want - used < n + 64) {
+        if (want > (size_t)(128u << 20))
+            return 0;
         want *= 2;
-    if (want > MVK_MAX_CALL)
-        return 0;
+    }
+    if (want > MVK_MAX_CALL) {
+        /* spill jumbo payloads (e.g. multi-MiB shader modules or pipeline caches) into a zero-copy shared block. */
+        ULONG64 pa = 0;
+        uint8_t *blk = mvk_block_alloc(want, &pa);
+        if (!blk)
+            return 0;
+        memcpy(blk, e->start, used);
+        if (s->jumbo_base)
+            mvk_block_free(s->jumbo_base);
+        s->jumbo_base = blk;
+        s->jumbo_pa = pa;
+        s->jumbo_size = want;
+        e->start = blk;
+        e->p = blk + used;
+        e->end = blk + want;
+        return 1;
+    }
     uint8_t *buffer = HeapAlloc(GetProcessHeap(), 0, want);
     if (!buffer)
         return 0;
@@ -311,11 +334,32 @@ static uint64_t submit(MvkEncoder *e, uint32_t reply, uint32_t reply_size)
     AcquireSRWLockExclusive(&g_ring_lock);
     uint64_t serial = g_serial + 1;
     __atomic_store_n(&g_serial, serial, __ATOMIC_RELEASE);
-    h->serial = serial;
+    uint8_t *jbase = s->jumbo_base;
+    struct {
+        MvkCallHeader hdr;
+        uint32_t real_op;
+        uint32_t real_size;
+        uint64_t gpa;
+    } indirect;
+    const void *wire_src = e->start;
+    uint32_t wire_size = size;
+    if (jbase) {
+        indirect.hdr = (MvkCallHeader){MVK_OP_INDIRECT, (uint32_t)sizeof(indirect), serial, reply, reply_size};
+        indirect.real_op = h->op;
+        indirect.real_size = size;
+        indirect.gpa = s->jumbo_pa;
+        s->jumbo_base = nullptr;
+        s->jumbo_pa = 0;
+        s->jumbo_size = 0;
+        wire_src = &indirect;
+        wire_size = (uint32_t)sizeof(indirect);
+    } else {
+        h->serial = serial;
+    }
     uint64_t put = g_header->put;
     uint32_t at = (uint32_t)(put % MVK_RING_SIZE);
-    uint64_t needed = size;
-    if (MVK_RING_SIZE - at < size)
+    uint64_t needed = wire_size;
+    if (MVK_RING_SIZE - at < wire_size)
         needed += MVK_RING_SIZE - at;
     unsigned round = 0;
     while (put + needed - __atomic_load_n(&g_header->get, __ATOMIC_ACQUIRE) > MVK_RING_SIZE) {
@@ -325,7 +369,7 @@ static uint64_t submit(MvkEncoder *e, uint32_t reply, uint32_t reply_size)
             NtGdiMimeVkKick();
         mvk_spin(round++);
     }
-    if (MVK_RING_SIZE - at < size) {
+    if (MVK_RING_SIZE - at < wire_size) {
         /* pad the end of the ring with a nop when one fits. */
         if (MVK_RING_SIZE - at >= sizeof(MvkCallHeader)) {
             MvkCallHeader nop = {MVK_OP_NOP, MVK_RING_SIZE - at, serial, MVK_NO_REPLY, 0};
@@ -334,11 +378,13 @@ static uint64_t submit(MvkEncoder *e, uint32_t reply, uint32_t reply_size)
         put += MVK_RING_SIZE - at;
         at = 0;
     }
-    memcpy(g_ring + at, e->start, size);
-    __atomic_store_n(&g_header->put, put + size, __ATOMIC_SEQ_CST);
+    memcpy(g_ring + at, wire_src, wire_size);
+    __atomic_store_n(&g_header->put, put + wire_size, __ATOMIC_SEQ_CST);
     ReleaseSRWLockExclusive(&g_ring_lock);
     if (__atomic_load_n(&g_header->host_idle, __ATOMIC_SEQ_CST))
         NtGdiMimeVkKick();
+    if (jbase)
+        mvk_block_free_after(jbase, serial);
     return serial;
 }
 
@@ -351,6 +397,12 @@ void mvk_call_end(MvkEncoder *e)
         if (s->in_ring) {
             s->in_ring = 0;
             ReleaseSRWLockExclusive(&g_ring_lock);
+        }
+        if (s->jumbo_base) {
+            mvk_block_free(s->jumbo_base);
+            s->jumbo_base = nullptr;
+            s->jumbo_pa = 0;
+            s->jumbo_size = 0;
         }
         mvk_log("vulkan: call too large for the ring");
         return;
@@ -397,24 +449,51 @@ BOOL mvk_wait_events(uint64_t seen, ULONG timeout_ms, BOOL spin)
     return NtGdiMimeVkWait(MVK_WAIT_EVENTS | seen, timeout_ms) == STATUS_SUCCESS;
 }
 
-static int try_alloc_reply_slot(void)
+static uint32_t reply_slots_for_op(uint32_t op)
 {
-    uint64_t busy = __atomic_load_n(&g_reply_busy, __ATOMIC_RELAXED);
-    for (;;) {
-        uint64_t avail = ~busy;
-        if (!avail)
-            return -1;
-        uint32_t slot = (uint32_t)__builtin_ctzll(avail);
-        uint64_t bit = 1ull << slot;
-        if (__atomic_compare_exchange_n(&g_reply_busy, &busy, busy | bit, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-            return (int)slot;
+    switch (op) {
+    case MVK_OP_INSTANCE_EXTENSIONS:
+    case MVK_OP_DEVICE_EXTENSIONS:
+    case MVK_OP_vkGetPipelineExecutablePropertiesKHR:
+    case MVK_OP_vkGetPipelineExecutableStatisticsKHR:
+    case MVK_OP_vkGetPipelineExecutableInternalRepresentationsKHR:
+        return 4u; /* 130 KiB span covers ~500 extension/executable structs comfortably. */
+    default:
+        return 1u;
     }
 }
 
-static uint32_t alloc_reply_slot(void)
+static int try_alloc_reply_slots(uint32_t count)
+{
+    uint64_t mask = (count >= 64u) ? ~0ull : ((1ull << count) - 1ull);
+    uint64_t busy = __atomic_load_n(&g_reply_busy, __ATOMIC_RELAXED);
+    for (;;) {
+        int picked = -1;
+        if (count == 1u) {
+            uint64_t avail = ~busy;
+            if (!avail)
+                return -1;
+            picked = (int)__builtin_ctzll(avail);
+        } else {
+            for (uint32_t slot = 0; slot <= MVK_REPLY_SLOTS - count; slot++) {
+                if ((busy & (mask << slot)) == 0) {
+                    picked = (int)slot;
+                    break;
+                }
+            }
+            if (picked < 0)
+                return -1;
+        }
+        uint64_t bits = mask << (uint32_t)picked;
+        if (__atomic_compare_exchange_n(&g_reply_busy, &busy, busy | bits, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return picked;
+    }
+}
+
+static uint32_t alloc_reply_slots(uint32_t count)
 {
     for (unsigned round = 0;; round++) {
-        int slot = try_alloc_reply_slot();
+        int slot = try_alloc_reply_slots(count);
         if (slot >= 0)
             return (uint32_t)slot;
         if (round < 64)
@@ -426,9 +505,10 @@ static uint32_t alloc_reply_slot(void)
     }
 }
 
-static void free_reply_slot(uint32_t slot)
+static void free_reply_slots(uint32_t slot, uint32_t count)
 {
-    __atomic_fetch_and(&g_reply_busy, ~(1ull << slot), __ATOMIC_RELEASE);
+    uint64_t mask = (count >= 64u) ? ~0ull : ((1ull << count) - 1ull);
+    __atomic_fetch_and(&g_reply_busy, ~(mask << slot), __ATOMIC_RELEASE);
 }
 
 void mvk_wait_slot(uint32_t slot, uint64_t serial)
@@ -458,29 +538,39 @@ MvkDecoder *mvk_call_wait(MvkEncoder *e)
             s->in_ring = 0;
             ReleaseSRWLockExclusive(&g_ring_lock);
         }
+        if (s->jumbo_base) {
+            mvk_block_free(s->jumbo_base);
+            s->jumbo_base = nullptr;
+            s->jumbo_pa = 0;
+            s->jumbo_size = 0;
+        }
         return nullptr;
     }
-    int picked = try_alloc_reply_slot();
+    uint32_t op = ((const MvkCallHeader *)e->start)->op;
+    uint32_t want_slots = reply_slots_for_op(op);
+    int picked = try_alloc_reply_slots(want_slots);
     if (picked < 0) {
         if (s->in_ring)
             ring_spill(e, 0);
-        picked = (int)alloc_reply_slot();
+        picked = (int)alloc_reply_slots(want_slots);
     }
     uint32_t slot = (uint32_t)picked;
     uint32_t offset = slot * MVK_REPLY_SLOT_SIZE;
+    uint32_t reply_bytes = want_slots * MVK_REPLY_SLOT_SIZE;
     uint8_t *reply_base = g_reply + offset;
     uint32_t pending = 1;
     memcpy(reply_base, &pending, 4);
-    uint64_t serial = submit(e, offset, MVK_REPLY_SLOT_SIZE);
+    uint64_t serial = submit(e, offset, reply_bytes);
     mvk_wait_slot(slot, serial);
     uint32_t status = 1;
     memcpy(&status, reply_base, 4);
     if (__atomic_load_n(&g_header->lost, __ATOMIC_ACQUIRE) || status != 0) {
-        free_reply_slot(slot);
+        free_reply_slots(slot, want_slots);
         return nullptr;
     }
     s->reply_slot = (int)slot;
-    s->dec = (MvkDecoder){reply_base, reply_base + 8, reply_base + MVK_REPLY_SLOT_SIZE, 0, s, nullptr, 0, 0, nullptr};
+    s->reply_count = (int)want_slots;
+    s->dec = (MvkDecoder){reply_base, reply_base + 8, reply_base + reply_bytes, 0, s, nullptr, 0, 0, nullptr};
     return &s->dec;
 }
 
@@ -491,8 +581,10 @@ void mvk_call_done(MvkDecoder *d)
     Scratch *s = d->owner;
     if (s && s->reply_slot >= 0) {
         uint32_t slot = (uint32_t)s->reply_slot;
+        uint32_t count = s->reply_count > 0 ? (uint32_t)s->reply_count : 1u;
         s->reply_slot = -1;
-        free_reply_slot(slot);
+        s->reply_count = 0;
+        free_reply_slots(slot, count);
     }
 }
 

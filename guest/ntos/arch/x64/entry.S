@@ -173,10 +173,19 @@ KiFlushIpi:
     testb   $RPL_USER, 32(%rsp)         /* the interrupted code segment, above three registers and rip */
     jz      1f
     swapgs
-1:  movq    %cr3, %rax
+1:  testb   $KPCR_FLUSH_GLOBAL, %gs:KPCR_FLUSH_PENDING
+    jz      5f
+    movq    %cr4, %rax
+    movq    %rax, %rcx
+    andq    $~0x80, %rcx                /* toggle CR4.PGE to flush both global and non-global TLB entries */
+    movq    %rcx, %cr4
+    movq    %rax, %cr4
+    lock andb $0xFC, %gs:KPCR_FLUSH_PENDING
+    jmp     6f
+5:  movq    %cr3, %rax
     movq    %rax, %cr3                  /* the translations of the address space, not the global ones */
     lock andb $0xFE, %gs:KPCR_FLUSH_PENDING
-    cmpb    $0, HalApicMemory(%rip)
+6:  cmpb    $0, HalApicMemory(%rip)
     jne     3f
     xorl    %eax, %eax
     xorl    %edx, %edx

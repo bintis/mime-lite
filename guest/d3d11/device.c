@@ -402,6 +402,7 @@ static void destroy_device(D3dDevice *device)
         vk->vkDestroyPipelineLayout(vk->device, device->pipeline_layout, nullptr);
         vk->vkDestroyDescriptorSetLayout(vk->device, device->heap_layout, nullptr);
         vk->vkDestroyDescriptorSetLayout(vk->device, device->table_layout, nullptr);
+        D3dListPoolDestroyAll(device);
         vk->vkDestroyCommandPool(vk->device, device->init_pool, nullptr);
         vk->vkDestroySemaphore(vk->device, device->timeline, nullptr);
         release_vulkan_device(device);
