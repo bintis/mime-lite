@@ -130,6 +130,7 @@ ULONG64 RxBytes; ULONG64 RxPackets; ULONG64 RxMulticast; ULONG64 RxErrors; ULONG
 UCHAR DhcpServer[4];
     ULONG DhcpLease;      /* seconds the lease lasts */
     ULONG64 DhcpObtained; /* seconds since 1970 */
+    CHAR Description[64]; /* host NIC hardware description, empty when unknown */
 } MIME_AFD_LINK;
 #define MIME_AFD_ADDR_DYNAMIC 0x1
 #define MIME_AFD_ADDR_TEMPORARY 0x2
@@ -141,11 +142,37 @@ ULONG Preferred; UCHAR Prefix; UCHAR Pad[3]; MIME_AFD_ADDRESS Address; } MIME_AF
 #define MIME_AFD_ROUTE_STATIC 0
 #define MIME_AFD_ROUTE_DHCP 1
 #define MIME_AFD_ROUTE_RA 2
-typedef struct MIME_AFD_ROUTE { ULONG Index; ULONG Metric; UCHAR Prefix; UCHAR Origin; UCHAR Pad[2]; MIME_AFD_ADDRESS Destination; MIME_AFD_ADDRESS Gateway; } MIME_AFD_ROUTE;
+
+typedef struct MIME_AFD_ROUTE {
+    ULONG Index;
+    ULONG Metric;
+    UCHAR Prefix;
+    UCHAR Origin;
+    UCHAR Pad[2];
+    MIME_AFD_ADDRESS Destination;
+    MIME_AFD_ADDRESS Gateway;
+} MIME_AFD_ROUTE;
+
+typedef struct MIME_AFD_NEIGHBOR {
+    ULONG Index;
+    UCHAR State;
+    UCHAR Flags;
+    UCHAR MacLength;
+    UCHAR Pad;
+    UCHAR Mac[8];
+    MIME_AFD_ADDRESS Address;
+} MIME_AFD_NEIGHBOR;
+
 #define MIME_AFD_MAX_DNS 8
 typedef struct MIME_AFD_CONFIG {
     ULONG Size; /* bytes of the whole answer, more than returned when the buffer was too small */
-ULONG Links; ULONG Addresses; ULONG Routes; ULONG Servers; ULONG Pad; CHAR Domain[256];
+    ULONG Links;
+    ULONG Addresses;
+    ULONG Routes;
+    ULONG Servers;
+    ULONG Neighbors;
+    UCHAR Seed[16];
+    CHAR Domain[256];
     CHAR Search[256]; /* separated by spaces */
 MIME_AFD_ADDRESS Server[MIME_AFD_MAX_DNS]; } MIME_AFD_CONFIG;
 /* an open socket of any process, for the tcp and udp tables. */

@@ -94,7 +94,6 @@ static const UCHAR g_usb_descriptor[18] = {
 };
 
 static const WCHAR g_product[] = L"Controller (XBOX 360 For Windows)";
-static const WCHAR g_hid_hardware_id[] = L"USB\\VID_045E&PID_028E&IG_00\0";
 
 /* xusb22's hat switch from the four d-pad bits, oddities included. */
 static const UCHAR g_hat[16] = {0, 1, 5, 0, 7, 8, 6, 1, 3, 2, 4, 3, 6, 1, 5, 0};
@@ -106,6 +105,7 @@ typedef struct PAD {
     ULONG HostId;
     ULONG Slot;
     ULONG Generation;
+    USHORT VendorId, ProductId;
     USHORT Buttons;
     SHORT Axes[MIME_PAD_AXES];
     ULONG Packet;
@@ -294,11 +294,12 @@ static void deliver(PAD_FILE *f, const UCHAR *report)
 static void name_pad(PAD *p)
 {
     ULONG tag = 0x2A3F1B0C ^ (g_connections * 0x9E3779B1);
-    _snwprintf(p->UsbInstance, RTL_NUMBER_OF(p->UsbInstance), L"USB\\VID_045E&PID_028E\\5&%08X&0&%u", tag, p->Slot + 1);
-    _snwprintf(p->GameInstance, RTL_NUMBER_OF(p->GameInstance), L"USB\\VID_045E&PID_028E&IG_00\\6&%08X&0&00",
-               tag + 1);
-    _snwprintf(p->HidInstance, RTL_NUMBER_OF(p->HidInstance), L"HID\\VID_045E&PID_028E&IG_00\\7&%08X&0&0000",
-               tag + 2);
+    _snwprintf(p->UsbInstance, RTL_NUMBER_OF(p->UsbInstance), L"USB\\VID_%04X&PID_%04X\\5&%08X&0&%u",
+               p->VendorId, p->ProductId, tag, p->Slot + 1);
+    _snwprintf(p->GameInstance, RTL_NUMBER_OF(p->GameInstance), L"USB\\VID_%04X&PID_%04X&IG_00\\6&%08X&0&00",
+               p->VendorId, p->ProductId, tag + 1);
+    _snwprintf(p->HidInstance, RTL_NUMBER_OF(p->HidInstance), L"HID\\VID_%04X&PID_%04X&IG_00\\7&%08X&0&0000",
+               p->VendorId, p->ProductId, tag + 2);
 }
 
 static void arrived(const MimeInputEvent *ev)
@@ -313,6 +314,8 @@ static void arrived(const MimeInputEvent *ev)
         return;
     p->Used = TRUE;
     p->HostId = ev->pad;
+    p->VendorId = ev->pad_vid ? ev->pad_vid : 0x045Eu;
+    p->ProductId = ev->pad_pid ? ev->pad_pid : 0x028Eu;
     p->Generation++;
     p->Buttons = 0;
     memset(p->Axes, 0, sizeof(p->Axes));
@@ -333,9 +336,32 @@ static void arrived(const MimeInputEvent *ev)
 
     WCHAR location[32];
     _snwprintf(location, RTL_NUMBER_OF(location), L"XBOX_360_DEVICE_%02X:00", p->Slot);
-    static const MIME_DEVICE_PROPERTIES USB = {
+    WCHAR usb_hwids[96] = {};
+    int n1 = _snwprintf(usb_hwids, 48, L"USB\\VID_%04X&PID_%04X&REV_0114", p->VendorId, p->ProductId);
+    if (n1 > 0 && n1 < 47)
+        _snwprintf(usb_hwids + n1 + 1, 95 - n1 - 1, L"USB\\VID_%04X&PID_%04X", p->VendorId, p->ProductId);
+    WCHAR game_hwids[48] = {};
+    _snwprintf(game_hwids, 46, L"USB\\VID_%04X&PID_%04X&IG_00", p->VendorId, p->ProductId);
+    WCHAR hid_hwids[192] = {};
+    PWCHAR hp = hid_hwids;
+    SIZE_T hrem = RTL_NUMBER_OF(hid_hwids) - 1;
+    int hn = _snwprintf(hp, hrem, L"HID\\VID_%04X&PID_%04X&IG_00", p->VendorId, p->ProductId);
+    if (hn > 0 && (SIZE_T)hn < hrem) {
+        hp += hn + 1;
+        hrem -= (SIZE_T)hn + 1;
+    }
+    hn = _snwprintf(hp, hrem, L"HID\\VID_%04X&UP:0001_U:0005", p->VendorId);
+    if (hn > 0 && (SIZE_T)hn < hrem) {
+        hp += hn + 1;
+        hrem -= (SIZE_T)hn + 1;
+    }
+    static const WCHAR hid_tail[] = L"HID_DEVICE_SYSTEM_GAME\0HID_DEVICE_UP:0001_U:0005\0HID_DEVICE\0";
+    if (hrem >= RTL_NUMBER_OF(hid_tail))
+        memcpy(hp, hid_tail, sizeof(hid_tail));
+
+    MIME_DEVICE_PROPERTIES usb = {
         .DeviceDesc = L"Xbox 360 Controller for Windows",
-        .HardwareIds = L"USB\\VID_045E&PID_028E&REV_0114\0USB\\VID_045E&PID_028E\0",
+        .HardwareIds = usb_hwids,
         .CompatibleIds = L"USB\\Class_FF&SubClass_FF&Prot_FF\0USB\\Class_FF&SubClass_FF\0USB\\Class_FF\0",
         .Class = L"XnaComposite",
         .ClassGuid = L"{d61ca365-5af4-4486-998b-9db4734c6ca3}",
@@ -344,7 +370,7 @@ static void arrived(const MimeInputEvent *ev)
     };
     MIME_DEVICE_PROPERTIES game = {
         .DeviceDesc = g_product,
-        .HardwareIds = L"USB\\VID_045E&PID_028E&IG_00\0",
+        .HardwareIds = game_hwids,
         .CompatibleIds = L"USB\\Class_03&Subclass_00&Prot_00\0USB\\Class_03&Subclass_00\0USB\\Class_03\0",
         .Class = L"HIDClass",
         .ClassGuid = L"{745a17a0-74d3-11d0-b6fe-00a0c90f57da}",
@@ -352,20 +378,19 @@ static void arrived(const MimeInputEvent *ev)
         .Service = L"HidUsb",
         .Location = location,
     };
-    static const MIME_DEVICE_PROPERTIES HID = {
+    MIME_DEVICE_PROPERTIES hid = {
         .DeviceDesc = L"HID-compliant game controller",
-        .HardwareIds = L"HID\\VID_045E&PID_028E&IG_00\0HID\\VID_045E&UP:0001_U:0005\0HID_DEVICE_SYSTEM_GAME\0"
-                       L"HID_DEVICE_UP:0001_U:0005\0HID_DEVICE\0",
+        .HardwareIds = hid_hwids,
         .Class = L"HIDClass",
         .ClassGuid = L"{745a17a0-74d3-11d0-b6fe-00a0c90f57da}",
         .Manufacturer = L"(Standard system devices)",
     };
     WCHAR device[32];
-    MimePnpAddDevice(p->UsbInstance, nullptr, &USB);
+    MimePnpAddDevice(p->UsbInstance, nullptr, &usb);
     _snwprintf(device, RTL_NUMBER_OF(device), L"\\Device\\XusbPad%u", p->Slot);
     MimePnpAddInterface(p->UsbInstance, &GUID_DEVINTERFACE_XUSB, device);
     MimePnpAddDevice(p->GameInstance, p->UsbInstance, &game);
-    MimePnpAddDevice(p->HidInstance, p->GameInstance, &HID);
+    MimePnpAddDevice(p->HidInstance, p->GameInstance, &hid);
     _snwprintf(device, RTL_NUMBER_OF(device), L"\\Device\\HidGamePad%u", p->Slot);
     MimePnpAddInterface(p->HidInstance, &GUID_DEVINTERFACE_HID, device);
 }
@@ -451,8 +476,8 @@ BOOLEAN NTAPI MimePadHidInfo(ULONG host, MIME_PAD_HID *info)
         wcscpy(info->Path + n, L"#{4d1e55b2-f16f-11cf-88cb-001111000030}");
         info->Preparsed = g_preparsed;
         info->PreparsedLength = g_preparsed_length;
-        info->VendorId = 0x045E;
-        info->ProductId = 0x028E;
+        info->VendorId = p->VendorId;
+        info->ProductId = p->ProductId;
         info->UsagePage = 1;
         info->Usage = 5;
         build_report(p, info->Report);
@@ -512,8 +537,8 @@ static NTSTATUS hid_control(PAD_FILE *f, PAD *p, ULONG code, const UCHAR *in, UL
         if (out_len < 12)
             return answer(a, STATUS_INVALID_BUFFER_SIZE, 12);
         put32(a->Out, g_preparsed_length);
-        put16(a->Out + 6, 0x045E);
-        put16(a->Out + 8, 0x028E);
+        put16(a->Out + 6, p->VendorId);
+        put16(a->Out + 8, p->ProductId);
         return answer(a, STATUS_SUCCESS, 12);
     case IOCTL_HID_GET_COLLECTION_DESCRIPTOR: {
         /* method neither: a short buffer still gets what fits. */
@@ -579,13 +604,17 @@ static NTSTATUS hid_control(PAD_FILE *f, PAD *p, ULONG code, const UCHAR *in, UL
     case IOCTL_GET_PHYSICAL_DESCRIPTOR:
     case IOCTL_HID_GET_MS_GENRE_DESCRIPTOR:
         return answer(a, STATUS_INVALID_PARAMETER, 0);
-    case IOCTL_HID_GET_HARDWARE_ID:
+    case IOCTL_HID_GET_HARDWARE_ID: {
         if (!output || !out_len)
             return answer(a, STATUS_INVALID_USER_BUFFER, 0);
-        if (out_len < sizeof(g_hid_hardware_id))
+        WCHAR hwid[32] = {};
+        int n = _snwprintf(hwid, 30, L"USB\\VID_%04X&PID_%04X&IG_00", p->VendorId, p->ProductId);
+        ULONG bytes = (ULONG)(n + 2) * sizeof(WCHAR);
+        if (out_len < bytes)
             return answer(a, STATUS_BUFFER_TOO_SMALL, 0);
-        memcpy(a->Out, g_hid_hardware_id, sizeof(g_hid_hardware_id));
-        return answer(a, STATUS_SUCCESS, sizeof(g_hid_hardware_id));
+        memcpy(a->Out, hwid, bytes);
+        return answer(a, STATUS_SUCCESS, bytes);
+    }
     case IOCTL_HID_ENABLE_SECURE_READ:
     case IOCTL_HID_DISABLE_SECURE_READ:
         return answer(a, STATUS_PRIVILEGE_NOT_HELD, 0);
@@ -635,8 +664,8 @@ static NTSTATUS xusb_control(PAD_FILE *f, PAD *p, ULONG code, const UCHAR *in, U
             return answer(a, STATUS_INVALID_PARAMETER, 12);
         put16(a->Out, XUSB_VERSION);
         a->Out[2] = 1;
-        put16(a->Out + 8, 0x045E);
-        put16(a->Out + 10, 0x028E);
+        put16(a->Out + 8, p->VendorId);
+        put16(a->Out + 10, p->ProductId);
         return answer(a, STATUS_SUCCESS, 12);
     case IOCTL_XUSB_GET_STATE: {
         if (out_len < 2)
@@ -697,8 +726,8 @@ static NTSTATUS xusb_control(PAD_FILE *f, PAD *p, ULONG code, const UCHAR *in, U
         if (size == 36) {
             /* type gamepad, no flags: no headset or plug in module is bound. */
             o[2] = 1;
-            put16(o + 6, 0x045E);
-            put16(o + 8, 0x028E);
+            put16(o + 6, p->VendorId);
+            put16(o + 8, p->ProductId);
             put16(o + 10, PAD_REVISION);
             o += 12;
         }
@@ -754,8 +783,10 @@ static NTSTATUS xusb_control(PAD_FILE *f, PAD *p, ULONG code, const UCHAR *in, U
         }
         put16(a->Out + 3, 32);
         memcpy(a->Out + 5, g_usb_descriptor, sizeof(g_usb_descriptor));
-        put16(a->Out + 23, 0x045E);
-        put16(a->Out + 25, 0x028E);
+        put16(a->Out + 5 + 8, p->VendorId);
+        put16(a->Out + 5 + 10, p->ProductId);
+        put16(a->Out + 23, p->VendorId);
+        put16(a->Out + 25, p->ProductId);
         put16(a->Out + 27, PAD_REVISION);
         return answer(a, STATUS_SUCCESS, XUSB_INFO_EX_SIZE);
     default:

@@ -19,7 +19,17 @@ set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O2 -g" CACHE STRING "")
 set(CMAKE_ASM_FLAGS_RELWITHDEBINFO "" CACHE STRING "")
 set(MIME_HOST_OPT_FLAGS "-O3" CACHE STRING "Optimization flags for host targets only")
 
-project(mime VERSION 0.1.1 LANGUAGES C CXX ASM)
+option(MIME_GUEST_DEBUG "emit DWARF debug binaries and map files for guest images" OFF)
+option(MIME_USE_CCACHE "use ccache or sccache when available" ON)
+if(MIME_USE_CCACHE AND NOT CMAKE_C_COMPILER_LAUNCHER AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(MIME_COMPILER_CACHE NAMES ccache sccache)
+    if(MIME_COMPILER_CACHE)
+        set(CMAKE_C_COMPILER_LAUNCHER ${MIME_COMPILER_CACHE})
+        set(CMAKE_CXX_COMPILER_LAUNCHER ${MIME_COMPILER_CACHE})
+    endif()
+endif()
+
+project(mime VERSION 0.2.0 LANGUAGES C CXX ASM)
 unset(_CMAKE_APPLE_ARCHS_DEFAULT)
 
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_COMPILER_VERSION VERSION_LESS 19)
@@ -61,7 +71,15 @@ set(MIME_SYSX64 ${CMAKE_BINARY_DIR}/guest/sysx64)
 set(MIME_SYSX86 ${CMAKE_BINARY_DIR}/guest/syswow64)
 set(MIME_ROM ${CMAKE_BINARY_DIR}/guest/rom)
 set(MIME_LIB ${CMAKE_BINARY_DIR}/lib)
-file(MAKE_DIRECTORY ${MIME_BUILD_GEN}/res ${MIME_SYSTEM32} ${MIME_SYSX64} ${MIME_SYSX86} ${MIME_LIB}/x64 ${MIME_LIB}/x86)
+file(MAKE_DIRECTORY ${MIME_BUILD_GEN}/res/common ${MIME_BUILD_GEN}/res/x64 ${MIME_BUILD_GEN}/res/x86
+    ${MIME_BUILD_GEN}/res/arm64 ${MIME_SYSTEM32} ${MIME_SYSTEM32}/drivers ${MIME_SYSX64} ${MIME_SYSX86}
+    ${MIME_ROM} ${MIME_ROM}/windrivers ${MIME_ROM}/winroot ${MIME_ROM}/winwbem
+    ${MIME_ROM}/sysx64 ${MIME_ROM}/syswow64 ${MIME_ROM}/syswow64wbem
+    ${MIME_LIB}/x64 ${MIME_LIB}/x86 ${CMAKE_BINARY_DIR}/guest/hives ${MIME_BUILD_GEN}/assets/nls)
+if(NOT EXISTS ${MIME_BUILD_GEN}/pch.c)
+    file(WRITE ${MIME_BUILD_GEN}/pch.c "\n")
+endif()
+file(GLOB MIME_TLB_INCLUDES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/guest/*/*.tlb)
 
 # ===================================== assets =====================================
 
@@ -172,9 +190,14 @@ set(MIME_MACHINE_x64 x64)
 set(MIME_MACHINE_arm64 arm64)
 set(MIME_MACHINE_x86 x86)
 
-set(MIME_GUEST_C_OPTIONS -ffreestanding -nostdlibinc -fms-extensions -fno-stack-protector -gdwarf
+set(MIME_GUEST_C_OPTIONS -ffreestanding -nostdlibinc -fms-extensions -fno-stack-protector
     -fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=
     -Wall -Wextra -Wimplicit-fallthrough -Wno-unused-parameter -Wno-missing-field-initializers)
+if(MIME_GUEST_DEBUG)
+    list(APPEND MIME_GUEST_C_OPTIONS -gdwarf)
+else()
+    list(APPEND MIME_GUEST_C_OPTIONS -g0)
+endif()
 set(MIME_GUEST_CXX_OPTIONS -fno-threadsafe-statics -fexceptions -fcxx-exceptions)
 
 function(mime_flavor name arch)
@@ -184,6 +207,14 @@ function(mime_flavor name arch)
         "$<$<COMPILE_LANGUAGE:CXX>:${MIME_GUEST_CXX_OPTIONS}>")
     target_include_directories(mime-flags-${name} INTERFACE include guest/include guest/rtl ${MIME_GEN})
     set(MIME_ARCH_${name} ${arch} PARENT_SCOPE)
+    if(NOT name STREQUAL "kernel")
+        add_library(mime-pch-${name} OBJECT EXCLUDE_FROM_ALL ${MIME_BUILD_GEN}/pch.c)
+        target_link_libraries(mime-pch-${name} PRIVATE mime-flags-${name})
+        set_target_properties(mime-pch-${name} PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON)
+        target_precompile_headers(mime-pch-${name} PRIVATE
+            <mime/nt.h> <mime/ntapi.h> <mime/ntrtl.h>
+            <mime/win32/winbase.h> <mime/win32/winuser.h> <mime/win32/wingdi.h> <mime/win32/winnls.h>)
+    endif()
 endfunction()
 
 if(MIME_GUEST_ARCH STREQUAL "x64")
@@ -201,7 +232,7 @@ endif()
 mime_flavor(x86 x86)
 
 function(mime_objects target flavor)
-    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "SOURCES;OPTIONS;INCLUDES;DEPENDS")
+    cmake_parse_arguments(PARSE_ARGV 2 arg "NO_PCH" "PCH" "SOURCES;OPTIONS;INCLUDES;DEPENDS")
     add_library(${target} OBJECT EXCLUDE_FROM_ALL ${arg_SOURCES})
     mime_only_targets(depends ${arg_DEPENDS})
     target_link_libraries(${target} PRIVATE mime-flags-${flavor})
@@ -213,6 +244,15 @@ function(mime_objects target flavor)
     endif()
     set_target_properties(${target} PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON)
+    if(arg_PCH)
+        target_precompile_headers(${target} PRIVATE ${arg_PCH})
+    elseif(NOT arg_NO_PCH AND NOT arg_OPTIONS AND TARGET mime-pch-${flavor})
+        set(c_sources ${arg_SOURCES})
+        list(FILTER c_sources INCLUDE REGEX "\\.c$")
+        if(c_sources)
+            target_precompile_headers(${target} REUSE_FROM mime-pch-${flavor})
+        endif()
+    endif()
     if(depends)
         add_dependencies(${target} ${depends})
     endif()
@@ -225,7 +265,7 @@ function(mime_object_list out)
             string(REPLACE "." "[.]" source "${CMAKE_MATCH_2}")
             list(APPEND list "$<FILTER:$<TARGET_OBJECTS:${CMAKE_MATCH_1}>,INCLUDE,/${source}[.]o$>")
         else()
-            list(APPEND list "$<TARGET_OBJECTS:${spec}>")
+            list(APPEND list "$<FILTER:$<TARGET_OBJECTS:${spec}>,EXCLUDE,[.]pch$>")
         endif()
     endforeach()
     set(${out} ${list} PARENT_SCOPE)
@@ -247,31 +287,39 @@ function(mime_only_targets out)
     set(${out} ${list} PARENT_SCOPE)
 endfunction()
 
-function(mime_resource name arch)
-    get_property(done GLOBAL PROPERTY MIME_RESOURCE_${arch}_${name})
+function(mime_resource out name arch)
+    string(TOLOWER ${name} lower)
+    set(version ${MIME_GEN}/version/${lower}.rc)
+    set(bucket common)
+    if(arch STREQUAL "x86" AND EXISTS ${MIME_GEN}/version/x86/${lower}.rc)
+        set(version ${MIME_GEN}/version/x86/${lower}.rc)
+        set(bucket x86)
+    endif()
+    if("${ARGN}" MATCHES "_(x86|x64|arm64)\\.rc$")
+        set(bucket ${MIME_MACHINE_${arch}})
+    endif()
+    set(base ${MIME_BUILD_GEN}/res/${bucket}/${name})
+    set(${out} ${base}.res PARENT_SCOPE)
+    get_property(done GLOBAL PROPERTY MIME_RESOURCE_${bucket}_${name})
     if(done)
         return()
     endif()
-    set_property(GLOBAL PROPERTY MIME_RESOURCE_${arch}_${name} TRUE)
-    string(TOLOWER ${name} lower)
-    set(ver_key "${lower}.rc")
-    if(arch STREQUAL "x86")
-        set(ver_key "x86/${lower}.rc")
+    set_property(GLOBAL PROPERTY MIME_RESOURCE_${bucket}_${name} TRUE)
+    set(inputs ${version} ${ARGN})
+    if(NOT ARGN)
+        add_custom_command(OUTPUT ${base}.res
+            COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${version}
+            DEPENDS ${version} VERBATIM)
+    else()
+        set(includes ${MIME_TLB_INCLUDES})
+        mime_script_assets(assets ${inputs})
+        list(APPEND includes ${assets})
+        add_custom_command(OUTPUT ${base}.res
+            COMMAND ${CMAKE_COMMAND} -DOUTPUT=${base}.rc "-DINPUTS=${inputs}" -DROOT=${CMAKE_SOURCE_DIR}
+                -DASSETS=${MIME_ASSETS} -P ${CMAKE_SOURCE_DIR}/scripts/concat.cmake
+            COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${base}.rc
+            DEPENDS ${inputs} ${includes} scripts/concat.cmake VERBATIM)
     endif()
-    set(base ${MIME_BUILD_GEN}/res/${MIME_MACHINE_${arch}}/${name})
-    set(ver_rc ${base}.ver.rc)
-    set(inputs ${ver_rc} ${ARGN})
-    file(GLOB includes CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/guest/*/*.tlb)
-    mime_script_assets(assets ${ARGN})
-    list(APPEND includes ${assets})
-    add_custom_command(OUTPUT ${base}.res
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${MIME_BUILD_GEN}/res/${MIME_MACHINE_${arch}}
-        COMMAND ${CMAKE_COMMAND} -DTSV=${CMAKE_SOURCE_DIR}/data/versions.tsv -DKEY=${ver_key} -DOUTPUT=${ver_rc}
-            -P ${CMAKE_SOURCE_DIR}/scripts/version.cmake
-        COMMAND ${CMAKE_COMMAND} -DOUTPUT=${base}.rc "-DINPUTS=${inputs}" -DROOT=${CMAKE_SOURCE_DIR} -DASSETS=${MIME_ASSETS}
-            -P ${CMAKE_SOURCE_DIR}/scripts/concat.cmake
-        COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${base}.rc
-        DEPENDS ${ARGN} ${includes} data/versions.tsv scripts/version.cmake scripts/concat.cmake VERBATIM)
 endfunction()
 
 function(mime_arch_script out prefix arch)
@@ -284,8 +332,11 @@ function(mime_arch_script out prefix arch)
     set(${out} ${script} PARENT_SCOPE)
 endfunction()
 
-set(MIME_LINK_FLAGS /nologo /debug:dwarf /build-id /nodefaultlib /opt:ref /incremental:no /filealign:0x1000
+set(MIME_LINK_FLAGS /nologo /build-id /nodefaultlib /opt:ref /incremental:no /filealign:0x1000
     /version:10.0 /osversion:10.0 /Brepro /release)
+if(MIME_GUEST_DEBUG)
+    list(APPEND MIME_LINK_FLAGS /debug:dwarf)
+endif()
 
 function(mime_link output arch)
     cmake_parse_arguments(PARSE_ARGV 2 arg "" "IMPLIB;RESOURCE;RESOURCE_SCRIPT;IMPORTS;ROM"
@@ -322,23 +373,45 @@ function(mime_link output arch)
     endif()
     set(resource)
     if(arg_RESOURCE)
-        mime_resource(${arg_RESOURCE} ${arch} ${arg_RESOURCE_SCRIPT})
-        set(resource ${MIME_BUILD_GEN}/res/${MIME_MACHINE_${arch}}/${arg_RESOURCE}.res)
+        mime_resource(resource ${arg_RESOURCE} ${arch} ${arg_RESOURCE_SCRIPT})
     endif()
     set(depends ${objects} ${object_targets} ${arg_LIBS} ${resource} ${arg_DEPENDS})
+    if(arg_ROM AND NOT MIME_GUEST_DEBUG)
+        list(FILTER flags EXCLUDE REGEX "^/map:")
+        if(NOT arg_IMPLIB)
+            list(APPEND flags /noimplib)
+        endif()
+        set(rom_outputs ${arg_ROM})
+        if(arg_IMPLIB)
+            list(APPEND rom_outputs ${arg_IMPLIB})
+        endif()
+        get_filename_component(directory ${arg_ROM} DIRECTORY)
+        file(MAKE_DIRECTORY ${directory})
+        file(RELATIVE_PATH comment ${CMAKE_BINARY_DIR} ${arg_ROM})
+        add_custom_command(OUTPUT ${rom_outputs}
+            COMMAND ${MIME_LLD_LINK} ${flags} /out:${arg_ROM} ${objects} ${arg_LIBS} ${resource}
+            ${post}
+            DEPENDS ${depends}
+            COMMENT "Linking ${comment}" COMMAND_EXPAND_LISTS VERBATIM)
+        set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${arg_ROM})
+        foreach(group IN LISTS arg_GROUPS)
+            set_property(GLOBAL APPEND PROPERTY MIME_GROUP_${group} ${arg_ROM})
+        endforeach()
+        return()
+    endif()
     get_filename_component(directory ${output} DIRECTORY)
+    file(MAKE_DIRECTORY ${directory})
     file(RELATIVE_PATH comment ${CMAKE_BINARY_DIR} ${output})
     add_custom_command(OUTPUT ${outputs}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${directory}
         COMMAND ${MIME_LLD_LINK} ${flags} /out:${output} ${objects} ${arg_LIBS} ${resource}
         ${post}
         DEPENDS ${depends}
         COMMENT "Linking ${comment}" COMMAND_EXPAND_LISTS VERBATIM)
     if(arg_ROM)
         get_filename_component(directory ${arg_ROM} DIRECTORY)
+        file(MAKE_DIRECTORY ${directory})
         file(RELATIVE_PATH comment ${CMAKE_BINARY_DIR} ${arg_ROM})
         add_custom_command(OUTPUT ${arg_ROM}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${directory}
             COMMAND ${MIME_LLD_LINK} ${rom_flags} /out:${arg_ROM} ${objects} ${arg_LIBS} ${resource}
             DEPENDS ${depends}
             COMMENT "Linking ${comment}" COMMAND_EXPAND_LISTS VERBATIM)
@@ -400,6 +473,11 @@ endif()
 mime_objects(kernel-ntos kernel SOURCES ${ntos_common} ${ntos_arch} ${ntos_asm} ${ntos_layout_sources}
     guest/lib/crypto/hash.c guest/lib/crypto/bignum.c guest/lib/crypto/rsa.c
     OPTIONS ${ntos_options} ${ntos_layout_options} INCLUDES guest/ntos guest/lib)
+target_precompile_headers(kernel-ntos PRIVATE guest/ntos/ntos.h)
+set(ntos_no_pch ${ntos_common})
+list(FILTER ntos_no_pch INCLUDE REGEX "/guest/ntos/sxs/")
+set_source_files_properties(${ntos_no_pch} guest/lib/crypto/hash.c guest/lib/crypto/bignum.c guest/lib/crypto/rsa.c
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 mime_objects(kernel-rtl kernel SOURCES ${rtl_sources} OPTIONS ${ntos_options} ${ntos_layout_options}
     INCLUDES guest/ntos)
 mime_objects(kernel-crt kernel SOURCES ${crt_sources} ${crt_kernel_asm} OPTIONS -fno-builtin ${ntos_layout_options})
@@ -420,11 +498,17 @@ function(mime_link_kernel output rom)
     set(directory ${CMAKE_BINARY_DIR}/guest/kimage)
     mime_object_list(objects ${arg_OBJECTS})
     mime_object_targets(object_targets ${arg_OBJECTS})
-    mime_resource(${arg_RESOURCE} ${MIME_GUEST_ARCH})
-    set(resource ${MIME_BUILD_GEN}/res/${MIME_MACHINE_${MIME_GUEST_ARCH}}/${arg_RESOURCE}.res)
+    mime_resource(resource ${arg_RESOURCE} ${MIME_GUEST_ARCH})
     # folding would give two routines one address, across the sections windows keeps them apart in.
     set(flags /machine:${MIME_MACHINE_${MIME_GUEST_ARCH}} ${MIME_LINK_FLAGS} ${arg_FLAGS} /opt:noicf /guard:cf /def:${arg_DEF}
         @${directory}/merge.rsp @${directory}/objects.rsp ${resource})
+    set(map_flag)
+    if(MIME_GUEST_DEBUG)
+        set(map_flag /map:${CMAKE_BINARY_DIR}/guest/ntoskrnl.map)
+    endif()
+    get_filename_component(output_directory ${output} DIRECTORY)
+    get_filename_component(rom_directory ${rom} DIRECTORY)
+    file(MAKE_DIRECTORY ${directory}/measured ${directory}/linked ${output_directory} ${rom_directory})
     file(GENERATE OUTPUT ${directory}/list.txt CONTENT "$<JOIN:${objects},\n>\n")
     add_custom_command(OUTPUT ${directory}/objects.rsp
         COMMAND kimage place ${arg_LAYOUT} ${arg_DEF} ${directory} ${directory}/list.txt
@@ -435,7 +519,6 @@ function(mime_link_kernel output rom)
         DEPENDS kimage ${arg_LAYOUT} VERBATIM)
     # the export directory names the image after the file the linker writes.
     add_custom_command(OUTPUT ${directory}/measured/ntoskrnl.exe
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${directory}/measured ${directory}/linked
         COMMAND ${MIME_LLD_LINK} ${flags} /noimplib /out:${directory}/measured/ntoskrnl.exe ${directory}/empty.obj
         DEPENDS ${directory}/objects.rsp ${directory}/merge.rsp ${directory}/empty.obj ${resource} ${arg_DEF}
         COMMENT "Measuring the sections of the kernel" VERBATIM)
@@ -443,14 +526,11 @@ function(mime_link_kernel output rom)
         COMMAND kimage fill ${arg_LAYOUT} -m ${directory}/measured/ntoskrnl.exe -o ${directory}/fill.obj
         DEPENDS kimage ${arg_LAYOUT} ${directory}/measured/ntoskrnl.exe VERBATIM)
     add_custom_command(OUTPUT ${directory}/linked/ntoskrnl.exe ${arg_IMPLIB}
-        COMMAND ${MIME_LLD_LINK} ${flags} /implib:${arg_IMPLIB} /map:${CMAKE_BINARY_DIR}/guest/ntoskrnl.map
+        COMMAND ${MIME_LLD_LINK} ${flags} /implib:${arg_IMPLIB} ${map_flag}
             /out:${directory}/linked/ntoskrnl.exe ${directory}/fill.obj
         DEPENDS ${directory}/objects.rsp ${directory}/merge.rsp ${directory}/fill.obj ${resource} ${arg_DEF}
         COMMENT "Linking guest/kimage/linked/ntoskrnl.exe" VERBATIM)
-    get_filename_component(output_directory ${output} DIRECTORY)
-    get_filename_component(rom_directory ${rom} DIRECTORY)
     add_custom_command(OUTPUT ${output} ${rom}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${output_directory} ${rom_directory}
         COMMAND kimage finish ${arg_LAYOUT} ${directory}/linked/ntoskrnl.exe ${output} ${rom}
         DEPENDS kimage ${arg_LAYOUT} ${directory}/linked/ntoskrnl.exe
         COMMENT "Laying out guest/system32/ntoskrnl.exe" VERBATIM)
@@ -513,11 +593,15 @@ if(EXISTS ${MIME_KERNEL_LAYOUT})
     mime_kernel_library(globmerger globmerger.sys DRIVER)
 endif()
 
-mime_glob(win32k_sources guest/win32k/*.c guest/win32k/*/*.c guest/lib/ttf/*.c guest/lib/png/*.c guest/lib/msstyles/*.c)
+mime_glob(win32k_core_sources guest/win32k/*.c guest/win32k/*/*.c)
+mime_glob(win32k_lib_sources guest/lib/ttf/*.c guest/lib/png/*.c guest/lib/msstyles/*.c)
 # what the desktop heap shows is const in win32k's structures: no pointer to it loses that on the way to a function.
-mime_objects(kernel-win32k kernel SOURCES ${win32k_sources} ${MIME_GEN}/win32k_services.c
+mime_objects(kernel-win32k kernel SOURCES ${win32k_core_sources} ${win32k_lib_sources} ${MIME_GEN}/win32k_services.c
     INCLUDES guest/win32k guest/lib ${VULKAN_HEADERS_INCLUDE_DIR} ${OPENGL_INCLUDE_DIR} third_party/khronos
     OPTIONS -Werror=incompatible-pointer-types-discards-qualifiers)
+target_precompile_headers(kernel-win32k PRIVATE guest/win32k/win32k.h)
+set_source_files_properties(${win32k_lib_sources} ${MIME_GEN}/win32k_services.c
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 mime_link(${MIME_SYSTEM32}/win32k.sys ${MIME_GUEST_ARCH} OBJECTS kernel-win32k LIBS ${MIME_NTOSKRNL_LIB}
     FLAGS /subsystem:native,10.0 /driver /entry:DriverEntry /base:0xFFFFF80040000000 /stack:0x40000,0x1000
         /map:${CMAKE_BINARY_DIR}/guest/win32k.map
@@ -567,6 +651,11 @@ set(MIME_DLL_FLAGS_arm64 /dll /subsystem:console,10.0 /highentropyva /dynamicbas
 set(MIME_DLL_FLAGS_x64 ${MIME_DLL_FLAGS_arm64})
 set(MIME_DLL_FLAGS_x86 /dll /subsystem:console,6.0 /dynamicbase /stack:0x40000,0x1000)
 
+set(MIME_GUEST_LIBS privdata dxbc dxil hlsl png pngio jpeg tiff gif bcn vector msstyles compound cabinet audio dinput xinput richedit crypto ttf xmldom cbs lzms wim msdelta winrt icc par transfer)
+foreach(lib IN LISTS MIME_GUEST_LIBS)
+    mime_glob(MIME_LIB_SOURCES_${lib} guest/lib/${lib}/*.c)
+endforeach()
+mime_glob(MIME_LIB_SOURCES_jxr guest/lib/jxr/*.c)
 set(MIME_CHKSTK_arm64 guest/crt/chkstk.S)
 set(MIME_CHKSTK_x64 guest/crt/x64/chkstk.S)
 set(MIME_CHKSTK_x86 guest/crt/x86/chkstk.S)
@@ -575,14 +664,14 @@ foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
     mime_objects(${arch}-crt ${arch} SOURCES ${crt_sources} OPTIONS -fno-builtin)
     mime_objects(${arch}-chkstk ${arch} SOURCES ${MIME_CHKSTK_${arch}})
     mime_objects(${arch}-loadconfig ${arch} SOURCES guest/crt/dll/loadconfig.c)
+    mime_objects(${arch}-combase-winrt ${arch} SOURCES guest/combase/audioendpoint.c guest/combase/async.c
+        INCLUDES guest/lib)
     set(lib_includes guest/lib ${SPIRV_UNIFIED_INCLUDE_DIR})
-    foreach(lib privdata dxbc dxil hlsl png pngio jpeg tiff gif bcn vector msstyles compound cabinet audio dinput xinput richedit crypto ttf cbs lzms wim msdelta winrt icc par transfer)
-        mime_glob(lib_sources guest/lib/${lib}/*.c)
-        mime_objects(${arch}-lib-${lib} ${arch} SOURCES ${lib_sources} INCLUDES ${lib_includes})
+    foreach(lib IN LISTS MIME_GUEST_LIBS)
+        mime_objects(${arch}-lib-${lib} ${arch} SOURCES ${MIME_LIB_SOURCES_${lib}} INCLUDES ${lib_includes})
     endforeach()
     # damaged jpeg xr data can overflow the integer transforms, which must wrap.
-    mime_glob(lib_sources guest/lib/jxr/*.c)
-    mime_objects(${arch}-lib-jxr ${arch} SOURCES ${lib_sources} INCLUDES ${lib_includes} OPTIONS -fwrapv)
+    mime_objects(${arch}-lib-jxr ${arch} SOURCES ${MIME_LIB_SOURCES_jxr} INCLUDES ${lib_includes} OPTIONS -fwrapv)
 endforeach()
 mime_objects(x86-div x86 SOURCES guest/crt/x86/div.c guest/crt/x86/div_entry.S)
 mime_objects(x86-win32kmime x86 SOURCES guest/win32u/mime_x86.S)
@@ -630,12 +719,33 @@ set(MIME_DUAL_ENTRY_X64
     explorerframe.dll fwpuclnt.dll gpapi.dll hid.dll imm32.dll mmdevapi.dll
     mpr.dll msacm32.dll msauddecmft.dll mscms.dll msctf.dll msftedit.dll msimg32.dll msmpeg2vdec.dll mswsock.dll ndfapi.dll netapi32.dll
     netutils.dll nlansp_c.dll normaliz.dll oleacc.dll oledlg.dll opengl32.dll pdh.dll psapi.dll riched20.dll rpcss.dll
-    schannel.dll secur32.dll sensapi.dll setupapi.dll shfolder.dll srvcli.dll tbs.dll tdh.dll twinapi.appcore.dll
+    schannel.dll secur32.dll sensapi.dll setupapi.dll shfolder.dll srvcli.dll sspicli.dll tbs.dll tdh.dll twinapi.appcore.dll
     uiautomationcore.dll usp10.dll vaultcli.dll wevtapi.dll windowscodecs.dll winmm.dll
     winspool.drv winsta.dll winusb.dll wkscli.dll wlanapi.dll wldp.dll wsock32.dll xinput1_4.dll xinput9_1_0.dll)
 
+set(MIME_PCH_d3d11 guest/d3d11/d3d11_private.h)
+set(MIME_PCH_d3d12 guest/d3d12/d3d12_private.h)
+set(MIME_PCH_d3d9 guest/d3d9/d3d9_private.h)
+set(MIME_PCH_d2d1 guest/d2d1/d2d_private.h)
+set(MIME_PCH_opengl32 guest/opengl32/opengl32.h)
+set(MIME_PCH_msi guest/msi/msi_private.h)
+set(MIME_PCH_gdiplus guest/gdiplus/gp_private.h)
+set(MIME_PCH_comctl32 guest/comctl32/comctl32_private.h)
+set(MIME_PCH_advapi32 guest/advapi32/advapi32_private.h)
+set(MIME_PCH_windowscodecs guest/windowscodecs/wic_private.h)
+set(MIME_PCH_crypt32 guest/crypt32/crypt32_private.h)
+set(MIME_PCH_shell32 guest/shell32/shell32_private.h)
+set(MIME_PCH_uiautomationcore guest/uiautomationcore/uia.h)
+set(MIME_PCH_dwrite guest/dwrite/dw_private.h)
+set(MIME_PCH_ddraw guest/ddraw/ddraw_private.h)
+set(MIME_PCH_kernelbase guest/kernelbase/kernelbase_private.h)
+set_source_files_properties(guest/ntdll/actgen.c guest/ntdll/manifest.c
+    guest/opengl32/dsa.c guest/opengl32/robust.c
+    ${MIME_GEN}/opengl32/dlist_gen.c ${MIME_GEN}/opengl32/procs.c ${MIME_GEN}/opengl32/x64_thunks.c
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
 function(mime_dll name arch)
-    cmake_parse_arguments(PARSE_ARGV 2 arg "NOIMPLIB" "BASE;FILE;ENTRY;DEF;IMPORTS_DEF"
+    cmake_parse_arguments(PARSE_ARGV 2 arg "NOIMPLIB;NO_PCH" "BASE;FILE;ENTRY;DEF;IMPORTS_DEF"
         "SOURCES;OBJECTS;OPTIONS;INCLUDES;IMPORTS;LIBS;FLAGS;DEPENDS")
     if(NOT arg_FILE)
         set(arg_FILE ${name}.dll)
@@ -646,7 +756,11 @@ function(mime_dll name arch)
     string(TOLOWER "${arg_FILE}" dual_file)
     if(genuine AND NOT (arch STREQUAL "x64" AND dual_file IN_LIST MIME_DUAL_ENTRY_X64))
         if(NOT arg_NOIMPLIB AND arch STREQUAL "x86")
-            mime_implib(${name} x86 FILE ${arg_FILE} DEF ${arg_IMPORTS_DEF})
+            if(arg_IMPORTS_DEF)
+                mime_implib(${name} x86 FILE ${arg_FILE} DEF ${arg_IMPORTS_DEF})
+            else()
+                mime_implib(${name} x86 FILE ${arg_FILE})
+            endif()
         elseif(NOT arg_NOIMPLIB)
             if(EXISTS ${MIME_GEN}/${arch}/${name}.def OR EXISTS ${MIME_GEN}/implib/${name}.def)
                 mime_implib(${name} ${arch} FILE ${arg_FILE})
@@ -669,7 +783,16 @@ function(mime_dll name arch)
     set(objects ${arg_OBJECTS})
     if(arg_SOURCES)
         mime_only_targets(target_depends ${arg_DEPENDS})
-        mime_objects(${arch}-${name} ${arch} SOURCES ${arg_SOURCES} OPTIONS ${arg_OPTIONS}
+        set(pch_args)
+        if(arg_NO_PCH)
+            set(pch_args NO_PCH)
+        elseif(DEFINED MIME_PCH_${name})
+            list(LENGTH arg_SOURCES n_src)
+            if(n_src GREATER_EQUAL 4)
+                set(pch_args PCH ${MIME_PCH_${name}})
+            endif()
+        endif()
+        mime_objects(${arch}-${name} ${arch} ${pch_args} SOURCES ${arg_SOURCES} OPTIONS ${arg_OPTIONS}
             INCLUDES guest/${name} ${arg_INCLUDES} DEPENDS ${target_depends})
         list(PREPEND objects ${arch}-${name})
     endif()
@@ -787,7 +910,8 @@ if(MIME_GUEST_ARCH STREQUAL "arm64")
 endif()
 
 # vulkan, forwarded over the wire to the host's driver: the system's on linux, mime's own on metal on macos.
-mime_glob(MIME_VULKAN_SOURCES guest/vulkan-1/*.c)
+mime_glob(MIME_VULKAN_COMMON_SOURCES guest/vulkan-1/*.c)
+list(FILTER MIME_VULKAN_COMMON_SOURCES EXCLUDE REGEX "/main\\.c$")
 set(MIME_VULKAN_GEN_SOURCES mvk_structs.c mvk_guest_commands.c mvk_guest_out.c mvk_guest_procs.c)
 list(TRANSFORM MIME_VULKAN_GEN_SOURCES PREPEND ${MIME_GEN}/vulkan/)
 set(MIME_VULKAN_OPTIONS -DMVK_GUEST=1 -Wno-unused-variable -Wno-unused-function -Wno-unused-but-set-variable)
@@ -909,11 +1033,15 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(includes_wininet guest/lib)
     set(libs_wininet ${MIME_LIB_${arch}}/ws2_32.lib ${MIME_LIB_${arch}}/kernelbase.lib)
     set(libs_urlmon ${MIME_LIB_${arch}}/wininet.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/oleaut32.lib ${MIME_LIB_${arch}}/kernelbase.lib)
-    mime_objects(${arch}-mvk-embedded ${arch} SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
+    mime_objects(${arch}-mvk-common ${arch} PCH ${MIME_GEN}/vulkan/mvk_protocol.h
+        SOURCES ${MIME_VULKAN_COMMON_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
+        OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES})
+    mime_objects(${arch}-mvk-embedded ${arch} SOURCES guest/vulkan-1/main.c
         OPTIONS ${MIME_VULKAN_OPTIONS} -DMVK_EMBEDDED=1 INCLUDES ${MIME_VULKAN_INCLUDES})
-    set(objects_dxgi ${arch}-lib-privdata ${arch}-mvk-embedded)
+    set(objects_dxgi ${arch}-lib-privdata ${arch}-mvk-common ${arch}-mvk-embedded)
     set(objects_d3d11 ${arch}-lib-privdata ${arch}-lib-dxbc)
-    set(objects_d3d12 ${arch}-lib-privdata ${arch}-lib-dxbc ${arch}-lib-dxil)
+    set(objects_d3d12 ${arch}-lib-privdata ${arch}-lib-dxbc ${arch}-lib-dxil
+        ${arch}-d3d11:guest/d3d11/format.c ${arch}-d3d11:guest/d3d11/vkprofile.c ${arch}-d3d11:guest/d3d11/gfxshare.c)
     set(objects_d3dcompiler_47 ${arch}-lib-dxbc:guest/lib/dxbc/container.c ${arch}-lib-dxbc:guest/lib/dxbc/reader.c ${arch}-lib-hlsl)
     set(objects_d3d9 ${arch}-lib-privdata ${arch}-lib-dxbc:guest/lib/dxbc/container.c)
     set(objects_d3d10 ${arch}-lib-dxbc:guest/lib/dxbc/container.c)
@@ -1103,23 +1231,30 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         endif()
         mime_glob(sources guest/${name}/*.c guest/${name}/*.cpp guest/${name}/${arch}/*.S)
         # the classes are those mime's combase had, each compiled into the library windows keeps it in.
+        set(extra_objects)
+        set(extra_dll_flags)
         if(name STREQUAL "windows.media.devices")
-            list(APPEND sources guest/combase/mediadevice.c guest/combase/audioendpoint.c)
+            list(APPEND sources guest/combase/mediadevice.c)
+            list(APPEND extra_objects ${arch}-combase-winrt:guest/combase/audioendpoint.c)
         elseif(name STREQUAL "windows.devices.enumeration")
-            list(APPEND sources guest/combase/devinfo.c guest/combase/audioendpoint.c)
+            list(APPEND sources guest/combase/devinfo.c)
+            list(APPEND extra_objects ${arch}-combase-winrt:guest/combase/audioendpoint.c)
         elseif(name STREQUAL "windows.networking.connectivity")
-            list(APPEND sources guest/combase/netinfo.c guest/combase/async.c guest/combase/collections.c)
+            list(APPEND sources guest/combase/netinfo.c guest/combase/collections.c)
+            list(APPEND extra_objects ${arch}-combase-winrt:guest/combase/async.c)
         elseif(name STREQUAL "cryptowinrt")
-            list(APPEND sources guest/combase/keycred.c guest/combase/async.c)
+            list(APPEND sources guest/combase/keycred.c)
+            list(APPEND extra_objects ${arch}-combase-winrt:guest/combase/async.c)
         elseif(name STREQUAL "dnsrslvr")
             # the service makes its lookups with dnsapi's code.
             list(APPEND sources guest/dnsapi/dnsclient.c guest/dnsapi/dnswire.c guest/dnsapi/dnsrecord.c)
-        elseif(name STREQUAL "d3d12")
-            list(APPEND sources guest/d3d11/format.c guest/d3d11/vkprofile.c guest/d3d11/gfxshare.c)
+        elseif(name STREQUAL "msimg32")
+            set(extra_dll_flags NO_PCH)
         endif()
-        mime_dll(${name} ${arch} BASE ${base} FILE ${file} SOURCES ${sources} OBJECTS ${arch}-chkstk ${objects_${name}}
+        mime_dll(${name} ${arch} BASE ${base} FILE ${file} SOURCES ${sources}
+            OBJECTS ${arch}-chkstk ${objects_${name}} ${extra_objects}
             INCLUDES ${includes_${name}} IMPORTS ntdll kernel32 user32 gdi32 win32u LIBS ${libs_${name}}
-            DEPENDS ${depends_${name}})
+            DEPENDS ${depends_${name}} ${extra_dll_flags})
     endforeach()
 endforeach()
 
@@ -1132,6 +1267,7 @@ mime_link(${MIME_OUT_${services_arch}}/services.exe ${services_arch}
         ${services_arch}-lib-crypto:guest/lib/crypto/modes.c ${services_arch}-lib-crypto:guest/lib/crypto/kdf.c
     LIBS ${MIME_LIB_${services_arch}}/ntdll.lib ${MIME_LIB_${services_arch}}/kernel32.lib
         ${MIME_LIB_${services_arch}}/advapi32.lib ${MIME_LIB_${services_arch}}/rpcrt4.lib
+        ${MIME_LIB_${services_arch}}/win32u.lib
     FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6A8000000 /highentropyva /dynamicbase /stack:0x100000,0x4000
     RESOURCE services.exe ROM ${MIME_ROM_${services_arch}}/services.exe GROUPS guest)
 
@@ -1219,6 +1355,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
 endforeach()
 
 # wscript.exe and cscript.exe are served as genuine Windows 11 26300.9457 in data/genuine-x64.manifest.
+    endif()
+endforeach()
 
 set(MIME_ACM_CODECS msg711:0x7FF360000000 imaadp32:0x7FF350000000 msadp32:0x7FF340000000 msgsm32:0x7FF330000000
     l3codeca:0x7FF3F0000000)
@@ -1259,8 +1397,8 @@ mime_dll(opengl32 x64 BASE 0x7FF550000000 ENTRY /noentry
     INCLUDES ${opengl32_includes} DEF ${MIME_GEN}/opengl32/native.def NOIMPLIB)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
-    mime_dll(vulkan-1 ${arch} BASE 0x7FF710000000 SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
-        OBJECTS ${arch}-chkstk OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES}
+    mime_dll(vulkan-1 ${arch} BASE 0x7FF710000000 SOURCES guest/vulkan-1/main.c
+        OBJECTS ${arch}-mvk-common ${arch}-chkstk OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES}
         IMPORTS ntdll kernel32 win32u user32 DEF ${MIME_GEN}/vulkan/mvk_exports.def)
 endforeach()
 
@@ -1558,15 +1696,18 @@ set(evr_imports ntdll kernel32 mfplat ole32 gdi32 user32 dxva2 d3d9)
 list(APPEND MIME_X86_DLLS evr:0x32F90000:evr_imports)
 set(objects_d3dcompiler_47 x86-lib-dxbc:guest/lib/dxbc/container.c x86-lib-dxbc:guest/lib/dxbc/reader.c x86-lib-hlsl x86-div)
 
-mime_dll(vulkan-1 x86 BASE 0x53000000 SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
-    OBJECTS x86-chkstk OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES}
+mime_objects(x86-mvk-common x86 PCH ${MIME_GEN}/vulkan/mvk_protocol.h
+    SOURCES ${MIME_VULKAN_COMMON_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
+    OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES})
+mime_dll(vulkan-1 x86 BASE 0x53000000 SOURCES guest/vulkan-1/main.c
+    OBJECTS x86-mvk-common x86-chkstk OPTIONS ${MIME_VULKAN_OPTIONS} INCLUDES ${MIME_VULKAN_INCLUDES}
     IMPORTS ntdll kernel32 win32u user32)
 list(APPEND MIME_X86_DLLS dxgi:0x52000000:all_five d3d11:0x50000000:all_five
     d3d10core:0x4E000000:base d3d10_1core:0x4D000000:base d3d10:0x4C000000:all_five d3d10_1:0x4B000000:all_five
     d3d12:0x4A000000:all_five d3d9:0x49000000:all_five dcomp:0x13000000:all_five)
-mime_objects(x86-mvk-embedded x86 SOURCES ${MIME_VULKAN_SOURCES} ${MIME_VULKAN_GEN_SOURCES}
+mime_objects(x86-mvk-embedded x86 SOURCES guest/vulkan-1/main.c
     OPTIONS ${MIME_VULKAN_OPTIONS} -DMVK_EMBEDDED=1 INCLUDES ${MIME_VULKAN_INCLUDES})
-set(objects_dxgi x86-lib-privdata x86-mvk-embedded)
+set(objects_dxgi x86-lib-privdata x86-mvk-common x86-mvk-embedded)
 set(objects_d3d11 x86-lib-privdata x86-lib-dxbc)
 set(objects_d3d10 x86-lib-dxbc:guest/lib/dxbc/container.c)
 set(objects_d3d10_1 x86-d3d10:guest/d3d10/create.c)
@@ -1589,8 +1730,67 @@ mime_genuine(cryptsp_x86_genuine x86 cryptsp.dll)
 # the calls of windows' advapi32 end there: sechost asks the security authority, so both widths have one store. the
 # manager of guest/advapi32/sechost_credman.c is then for the guests whose sechost is mime's.
 mime_genuine(sechost_x86_genuine x86 sechost.dll)
-# SysWOW64/advapi32.dll is genuine Windows 11 26300.9457 in data/genuine-x64.manifest.
+if(sechost_x86_genuine)
+    list(APPEND advapi32_imports sechost)
+endif()
+set(sechost_credentials BackupCredentials DeleteA DeleteW EncryptAndMarshalBinaryBlob EnumerateA EnumerateW
+    FindBestCredentialA FindBestCredentialW Free GetSessionTypes GetTargetInfoA GetTargetInfoW IsMarshaledCredentialW
+    IsProtectedA IsProtectedW MarshalCredentialA MarshalCredentialW ParseUserNameWithType ProfileLoaded ProfileLoadedEx
+    ProfileUnloaded ProtectA ProtectEx ProtectW ReadA ReadByTokenHandle ReadDomainCredentialsA ReadDomainCredentialsW
+    ReadW RestoreCredentials UnmarshalCredentialA UnmarshalCredentialW UnprotectA UnprotectEx UnprotectW WriteA
+    WriteDomainCredentialsA WriteDomainCredentialsW WriteW)
+# the trace functions are sechost's too, the kernel's sessions behind them; guest/advapi32/x86/trace.c has the ones
+# windows' advapi32 keeps.
+set(sechost_traces StartTraceW StartTraceA ControlTraceW ControlTraceA StopTraceW QueryAllTracesW QueryAllTracesA
+    EnableTraceEx2 EnumerateTraceGuidsEx TraceSetInformation TraceQueryInformation TraceConfigureLastBranchRecord
+    EventAccessControl EventAccessQuery EventAccessRemove OpenTraceW ProcessTrace CloseTrace QueryTraceProcessingHandle
+    SetTraceCallback RemoveTraceCallback ProcessTraceAddBufferToBufferStream ProcessTraceBufferIncrementReference
+    ProcessTraceBufferDecrementReference)
 set(def_advapi32)
+if(cryptsp_x86_genuine OR sechost_x86_genuine)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MIME_GEN}/x86/advapi32.def)
+    file(STRINGS ${MIME_GEN}/x86/advapi32.def advapi32_lines)
+    set(advapi32_def "")
+    foreach(line IN LISTS advapi32_lines)
+        set(keep TRUE)
+        if(cryptsp_x86_genuine AND line MATCHES "^ +Crypt[A-Za-z]+=_Crypt")
+            set(keep FALSE)
+        elseif(sechost_x86_genuine AND line MATCHES "^ +Cred([A-Za-z]+)=_Cred" AND CMAKE_MATCH_1 IN_LIST sechost_credentials)
+            set(keep FALSE)
+        elseif(sechost_x86_genuine AND line MATCHES "^ +([A-Za-z0-9]+)=_" AND CMAKE_MATCH_1 IN_LIST sechost_traces)
+            set(keep FALSE)
+        endif()
+        if(keep)
+            string(APPEND advapi32_def "${line}\n")
+        endif()
+    endforeach()
+    if(sechost_x86_genuine)
+        foreach(export IN LISTS sechost_credentials)
+            string(APPEND advapi32_def "    Cred${export}=sechost.Cred${export}\n")
+        endforeach()
+        foreach(export IN LISTS sechost_traces)
+            string(APPEND advapi32_def "    ${export}=sechost.${export}\n")
+        endforeach()
+    endif()
+endif()
+if(cryptsp_x86_genuine)
+    foreach(export AcquireContextA AcquireContextW ContextAddRef CreateHash Decrypt DeriveKey DestroyHash DestroyKey
+            DuplicateHash DuplicateKey Encrypt EnumProviderTypesA EnumProviderTypesW EnumProvidersA EnumProvidersW
+            ExportKey GenKey GenRandom GetDefaultProviderA GetDefaultProviderW GetHashParam GetKeyParam GetProvParam
+            GetUserKey HashData HashSessionKey ImportKey ReleaseContext SetHashParam SetKeyParam SetProvParam
+            SetProviderA SetProviderExA SetProviderExW SetProviderW SignHashA SignHashW VerifySignatureA
+            VerifySignatureW)
+        string(APPEND advapi32_def "    Crypt${export}=cryptsp.Crypt${export}\n")
+    endforeach()
+    foreach(number 006 007 008 009 010 011 012 013 014 015 016 018 020 021 022 023 024 025 026 027 030 031 032 033)
+        string(APPEND advapi32_def "    SystemFunction${number}=cryptsp.SystemFunction${number}\n")
+    endforeach()
+    string(APPEND advapi32_def "    SystemFunction035=cryptsp.CheckSignatureInFile\n")
+endif()
+if(cryptsp_x86_genuine OR sechost_x86_genuine)
+    file(CONFIGURE OUTPUT ${MIME_BUILD_GEN}/x86/advapi32.def CONTENT "${advapi32_def}" @ONLY)
+    set(def_advapi32 DEF ${MIME_BUILD_GEN}/x86/advapi32.def IMPORTS_DEF ${MIME_GEN}/x86/advapi32.imports.def)
+endif()
 
 foreach(entry IN LISTS MIME_X86_DLLS)
     string(REPLACE ":" ";" entry ${entry})
@@ -1599,22 +1799,28 @@ foreach(entry IN LISTS MIME_X86_DLLS)
     list(GET entry 2 imports)
     mime_sources(sources ${name} x86)
     set(file ${name}.dll)
+    set(extra_objects)
+    set(extra_dll_flags)
     if(name STREQUAL "windows_storage")
         set(file windows.storage.dll)
     elseif(name STREQUAL "wshom")
         set(file wshom.ocx)
     elseif(name STREQUAL "windows.media.devices")
         set(file Windows.Media.Devices.dll)
-        list(APPEND sources guest/combase/mediadevice.c guest/combase/audioendpoint.c)
+        list(APPEND sources guest/combase/mediadevice.c)
+        list(APPEND extra_objects x86-combase-winrt:guest/combase/audioendpoint.c)
     elseif(name STREQUAL "windows.devices.enumeration")
         set(file Windows.Devices.Enumeration.dll)
-        list(APPEND sources guest/combase/devinfo.c guest/combase/audioendpoint.c)
+        list(APPEND sources guest/combase/devinfo.c)
+        list(APPEND extra_objects x86-combase-winrt:guest/combase/audioendpoint.c)
     elseif(name STREQUAL "windows.networking.connectivity")
         set(file Windows.Networking.Connectivity.dll)
-        list(APPEND sources guest/combase/netinfo.c guest/combase/async.c guest/combase/collections.c)
+        list(APPEND sources guest/combase/netinfo.c guest/combase/collections.c)
+        list(APPEND extra_objects x86-combase-winrt:guest/combase/async.c)
     elseif(name STREQUAL "cryptowinrt")
         set(file CryptoWinRT.dll)
-        list(APPEND sources guest/combase/keycred.c guest/combase/async.c)
+        list(APPEND sources guest/combase/keycred.c)
+        list(APPEND extra_objects x86-combase-winrt:guest/combase/async.c)
     elseif(name STREQUAL "windows.web")
         set(file Windows.Web.dll)
     elseif(name STREQUAL "windows.web.http")
@@ -1625,6 +1831,8 @@ foreach(entry IN LISTS MIME_X86_DLLS)
         set(file Windows.System.Diagnostics.dll)
     elseif(name STREQUAL "windows.web.diagnostics")
         set(file Windows.Web.Diagnostics.dll)
+    elseif(name STREQUAL "msimg32")
+        set(extra_dll_flags NO_PCH)
     endif()
     if(name STREQUAL "advapi32" AND cryptsp_x86_genuine)
         list(FILTER sources EXCLUDE REGEX "/advapi32/crypt\\.c$")
@@ -1636,8 +1844,9 @@ foreach(entry IN LISTS MIME_X86_DLLS)
             list(FILTER sources EXCLUDE REGEX "/advapi32/x86/trace\\.c$")
         endif()
     endif()
-    mime_dll(${name} x86 BASE ${address} FILE ${file} SOURCES ${sources} OBJECTS x86-chkstk ${objects_${name}}
-        INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} ${def_${name}})
+    mime_dll(${name} x86 BASE ${address} FILE ${file} SOURCES ${sources}
+        OBJECTS x86-chkstk ${objects_${name}} ${extra_objects}
+        INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} ${def_${name}} ${extra_dll_flags})
 endforeach()
 
 # Keyboard layout DLLs (System32/kbd*.dll & SysWOW64/kbd*.dll) are served from genuine Windows 11 26300.9457.
@@ -1787,23 +1996,47 @@ set(features_libs ${MIME_LIB_${features_arch}}/ntdll.lib ${MIME_LIB_${features_a
     ${MIME_LIB_${features_arch}}/comctl32.lib ${MIME_LIB_${features_arch}}/gdi32.lib ${MIME_LIB_${features_arch}}/winhttp.lib
     ${MIME_LIB_${features_arch}}/wintrust.lib ${MIME_LIB_${features_arch}}/crypt32.lib
     ${MIME_LIB_${features_arch}}/msi.lib)
-foreach(features_name OptionalFeatures dism fondue)
-    mime_link(${MIME_OUT_${features_arch}}/${features_name}.exe ${features_arch}
-        OBJECTS ${features_arch}-features ${features_arch}-toolutil ${features_arch}-chkstk ${features_arch}-lib-cbs ${features_arch}-lib-msdelta
-            ${features_arch}-lib-cabinet ${features_arch}-lib-png ${features_arch}-lib-lzms ${features_arch}-lib-wim ${features_arch}-lib-crypto:guest/lib/crypto/hash.c LIBS ${features_libs}
-        FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6AE000000 /highentropyva /dynamicbase
-            /stack:0x100000,0x4000
-        ROM ${MIME_ROM_${features_arch}}/${features_name}.exe GROUPS guest)
+mime_link(${MIME_OUT_${features_arch}}/OptionalFeatures.exe ${features_arch}
+    OBJECTS ${features_arch}-features ${features_arch}-toolutil ${features_arch}-chkstk ${features_arch}-lib-cbs ${features_arch}-lib-msdelta
+        ${features_arch}-lib-cabinet ${features_arch}-lib-png ${features_arch}-lib-lzms ${features_arch}-lib-wim ${features_arch}-lib-crypto:guest/lib/crypto/hash.c LIBS ${features_libs}
+    FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6AE000000 /highentropyva /dynamicbase
+        /stack:0x100000,0x4000
+    ROM ${MIME_ROM_${features_arch}}/OptionalFeatures.exe GROUPS guest)
+foreach(features_name dism fondue)
+    add_custom_command(OUTPUT ${MIME_ROM_${features_arch}}/${features_name}.exe
+        COMMAND ${CMAKE_COMMAND} -E copy ${MIME_ROM_${features_arch}}/OptionalFeatures.exe
+            ${MIME_ROM_${features_arch}}/${features_name}.exe
+        DEPENDS ${MIME_ROM_${features_arch}}/OptionalFeatures.exe VERBATIM)
+    set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${MIME_ROM_${features_arch}}/${features_name}.exe)
+    if(MIME_GUEST_DEBUG)
+        add_custom_command(OUTPUT ${MIME_OUT_${features_arch}}/${features_name}.exe
+            COMMAND ${CMAKE_COMMAND} -E copy ${MIME_OUT_${features_arch}}/OptionalFeatures.exe
+                ${MIME_OUT_${features_arch}}/${features_name}.exe
+            DEPENDS ${MIME_OUT_${features_arch}}/OptionalFeatures.exe VERBATIM)
+        set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_OUT_${features_arch}}/${features_name}.exe)
+    else()
+        set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_ROM_${features_arch}}/${features_name}.exe)
+    endif()
 endforeach()
 # fondue.exe and dism.exe of SysWOW64 start the ones of System32.
 mime_objects(x86-fondue32 x86 SOURCES guest/fondue32/main.c INCLUDES guest/toolutil)
-foreach(features_name dism fondue)
-    mime_link(${MIME_OUT_x86}/${features_name}.exe x86
-        OBJECTS x86-fondue32 x86-toolutil x86-chkstk x86-div
-        LIBS ${MIME_LIB_x86}/ntdll.lib ${MIME_LIB_x86}/kernel32.lib
-        FLAGS /subsystem:console,6.0 /entry:entry /base:0x00400000 /dynamicbase /stack:0x100000,0x4000
-        ROM ${MIME_ROM_x86}/${features_name}.exe GROUPS guest)
-endforeach()
+mime_link(${MIME_OUT_x86}/fondue.exe x86
+    OBJECTS x86-fondue32 x86-toolutil x86-chkstk x86-div
+    LIBS ${MIME_LIB_x86}/ntdll.lib ${MIME_LIB_x86}/kernel32.lib
+    FLAGS /subsystem:console,6.0 /entry:entry /base:0x00400000 /dynamicbase /stack:0x100000,0x4000
+    ROM ${MIME_ROM_x86}/fondue.exe GROUPS guest)
+add_custom_command(OUTPUT ${MIME_ROM_x86}/dism.exe
+    COMMAND ${CMAKE_COMMAND} -E copy ${MIME_ROM_x86}/fondue.exe ${MIME_ROM_x86}/dism.exe
+    DEPENDS ${MIME_ROM_x86}/fondue.exe VERBATIM)
+set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${MIME_ROM_x86}/dism.exe)
+if(MIME_GUEST_DEBUG)
+    add_custom_command(OUTPUT ${MIME_OUT_x86}/dism.exe
+        COMMAND ${CMAKE_COMMAND} -E copy ${MIME_OUT_x86}/fondue.exe ${MIME_OUT_x86}/dism.exe
+        DEPENDS ${MIME_OUT_x86}/fondue.exe VERBATIM)
+    set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_OUT_x86}/dism.exe)
+else()
+    set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_ROM_x86}/dism.exe)
+endif()
 
 # ===================================== cmd =====================================
 
@@ -1888,7 +2121,6 @@ mime_glob(registry_sources data/registry/*.reg)
 set(MIME_HIVES ${CMAKE_BINARY_DIR}/guest/hives)
 set(registry_hives ${MIME_HIVES}/SYSTEM ${MIME_HIVES}/SOFTWARE ${MIME_HIVES}/DEFAULT ${MIME_HIVES}/NTUSER.DAT)
 add_custom_command(OUTPUT ${registry_hives}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${MIME_HIVES}
     COMMAND regc -o ${MIME_HIVES} ${registry_sources}
     DEPENDS regc ${registry_sources} COMMENT "Compiling the registry hives" VERBATIM)
 set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${registry_hives})
@@ -1916,7 +2148,23 @@ set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${CMAKE_SOURCE_DIR}/data/vulk
 
 # ===================================== color =====================================
 
-# the sRGB profile of the color folder is windows' own, from the image through the genuine manifest.
+add_executable(iccc host/iccc/iccc.c guest/lib/icc/build.c guest/lib/icc/math.c guest/lib/icc/profile.c)
+target_include_directories(iccc PRIVATE guest/lib/icc)
+target_compile_options(iccc PRIVATE -Wall -Wextra)
+if(NOT APPLE)
+    target_link_libraries(iccc PRIVATE m)
+endif()
+set_target_properties(iccc PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+set(MIME_SRGB_PROFILE "${MIME_BUILD_GEN}/wincolor/sRGB Color Space Profile.icm")
+add_custom_command(OUTPUT "${MIME_SRGB_PROFILE}"
+    COMMAND iccc "${MIME_SRGB_PROFILE}"
+    DEPENDS iccc COMMENT "Building sRGB Color Space Profile.icm" VERBATIM)
+set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES "${MIME_SRGB_PROFILE}")
+
+# ===================================== media =====================================
+
+set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${CMAKE_SOURCE_DIR}/data/winmedia/Desktop.ini)
 
 # ===================================== theme =====================================
 
@@ -1927,6 +2175,7 @@ set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${CMAKE_SOURCE_DIR}/gen/theme
 # ===================================== host =====================================
 
 get_property(rom_files GLOBAL PROPERTY MIME_ROM_FILES)
+# the files of the genuine manifest are named in the rom with no bytes, see the genuine section and scripts/rom.cmake.
 add_custom_command(OUTPUT ${MIME_BUILD_GEN}/rom.S
     COMMAND ${CMAKE_COMMAND} -DOUTPUT=${MIME_BUILD_GEN}/rom.S -DSYSTEM=${CMAKE_SYSTEM_NAME} "-DFILES=${rom_files}"
         -DMANIFEST=${genuine_manifest} -DSYSX64=OFF "-DDUAL_ENTRY=${MIME_DUAL_ENTRY_X64}"
@@ -1936,17 +2185,20 @@ add_custom_target(rom DEPENDS ${MIME_BUILD_GEN}/rom.S)
 
 mime_group(guest ALL DEPENDS rom)
 
-set(host_warnings -Wall -Wextra -Wimplicit-fallthrough -Wno-unused-parameter)
+if(NOT MIME_BUILD_HOST)
+    return()
+endif()
 
-find_package(PkgConfig REQUIRED)
-find_package(Threads REQUIRED)
+set(host_warnings -Wall -Wextra -Wimplicit-fallthrough -Wno-unused-parameter)
+set(host_gnu ON)
+if(APPLE)
+    set(host_gnu OFF)
+endif()
+
 find_package(glslang REQUIRED)
-pkg_check_modules(HOST_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon)
 pkg_check_modules(SPIRV_CROSS REQUIRED IMPORTED_TARGET spirv-cross-c-shared)
 pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
-pkg_check_modules(HOST_SDBUS IMPORTED_TARGET libsystemd)
-pkg_check_modules(HOST_FFMPEG IMPORTED_TARGET libavcodec libavutil libswresample libswscale)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 if(NOT WAYLAND_PROTOCOLS_DIR)
     message(FATAL_ERROR "wayland-protocols pkgdatadir not found via pkg-config")
@@ -1956,9 +2208,10 @@ set(vulkan_gen ${MIME_GEN}/vulkan)
 add_library(mvk-host OBJECT ${vulkan_gen}/mvk_structs.c ${vulkan_gen}/mvk_host_commands.c)
 target_include_directories(mvk-host PRIVATE ${VULKAN_HEADERS_INCLUDE_DIR} ${vulkan_gen} host/vulkan include)
 target_compile_options(mvk-host PRIVATE ${host_warnings} -Wno-unused-variable -Wno-unused-function ${MIME_HOST_OPT_FLAGS})
-set_target_properties(mvk-host PROPERTIES C_STANDARD 23 C_EXTENSIONS ON)
-target_compile_definitions(mvk-host PRIVATE _GNU_SOURCE)
-
+set_target_properties(mvk-host PROPERTIES C_STANDARD 23 C_EXTENSIONS ${host_gnu})
+if(NOT APPLE)
+    target_compile_definitions(mvk-host PRIVATE _GNU_SOURCE)
+endif()
 mime_glob(vulkan_host_sources host/vulkan/*.c)
 set_source_files_properties(host/vulkan/vulkan.c host/vulkan/budget.c host/vulkan/vkshare.c host/vulkan/vkwsi.c
     host/vulkan/video.c host/vulkan/video_h264.c host/vulkan/video_h265.c host/vulkan/video_vp9.c
@@ -1966,81 +2219,143 @@ set_source_files_properties(host/vulkan/vulkan.c host/vulkan/budget.c host/vulka
     COMPILE_OPTIONS -Wno-missing-field-initializers
     INCLUDE_DIRECTORIES "${VULKAN_HEADERS_INCLUDE_DIR};${vulkan_gen}")
 
-mime_glob(host_sources host/*.c host/linux/*.c host/vmm/*.c host/camera/*.c guest/lib/png/*.c)
-list(APPEND host_sources host/gpu/shader.c host/gpu/glsl_compat.c host/ui/pe_icon.c)
+if(APPLE)
+    enable_language(OBJC)
+    mime_glob(host_sources host/*.c host/vmm/*.c host/ui/*.c host/ui/*.m host/gpu/*.c host/gpu/*.m
+        host/audio/*.c host/camera/*.c)
 
-find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-set(wayland_gen ${MIME_BUILD_GEN}/wayland)
-file(MAKE_DIRECTORY ${wayland_gen})
-set(wayland_protocol_specs
-    "xdg-shell:stable/xdg-shell/xdg-shell.xml"
-    "viewporter:stable/viewporter/viewporter.xml"
-    "tablet-v2:stable/tablet/tablet-v2.xml"
-    "linux-dmabuf-v1:stable/linux-dmabuf/linux-dmabuf-v1.xml"
-    "fractional-scale-v1:staging/fractional-scale/fractional-scale-v1.xml"
-    "cursor-shape-v1:staging/cursor-shape/cursor-shape-v1.xml"
-    "xdg-toplevel-icon-v1:staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml"
-    "ext-background-effect-v1:staging/ext-background-effect/ext-background-effect-v1.xml"
-    "linux-drm-syncobj-v1:staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
-    "tearing-control-v1:staging/tearing-control/tearing-control-v1.xml"
-    "color-management-v1:staging/color-management/color-management-v1.xml"
-    "text-input-unstable-v3:unstable/text-input/text-input-unstable-v3.xml"
-    "pointer-constraints-unstable-v1:unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
-    "relative-pointer-unstable-v1:unstable/relative-pointer/relative-pointer-unstable-v1.xml"
-    "xdg-output-unstable-v1:unstable/xdg-output/xdg-output-unstable-v1.xml")
-foreach(spec IN LISTS wayland_protocol_specs)
-    string(REPLACE ":" ";" pair "${spec}")
-    list(GET pair 0 protocol)
-    list(GET pair 1 rel_xml)
-    set(xml "${WAYLAND_PROTOCOLS_DIR}/${rel_xml}")
-    add_custom_command(OUTPUT ${wayland_gen}/${protocol}.h ${wayland_gen}/${protocol}.c
-        COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${wayland_gen}/${protocol}.h
-        COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${wayland_gen}/${protocol}.c
-        DEPENDS ${xml} VERBATIM)
-    list(APPEND host_sources ${wayland_gen}/${protocol}.c)
-    list(APPEND wayland_headers ${wayland_gen}/${protocol}.h)
-endforeach()
+    mime_glob(vkmetal_sources host/vkmetal/*.m host/vkmetal/*.cpp)
+    # the driver keeps its metal objects in vulkan's c objects, which own them by hand as gpu.m does.
+    set_source_files_properties(${vkmetal_sources} PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers;-fno-objc-arc"
+        INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/khronos;${CMAKE_SOURCE_DIR}/third_party/SPIRV-Cross")
+    set_source_files_properties(host/vkmetal/msl.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-Wno-missing-field-initializers")
 
-add_executable(mime ${host_sources} ${vulkan_host_sources} ${MIME_BUILD_GEN}/rom.S $<TARGET_OBJECTS:mvk-host>)
-set_source_files_properties(host/linux/gpu.c PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers
-    INCLUDE_DIRECTORIES "${VULKAN_HEADERS_INCLUDE_DIR};${vulkan_gen}")
-set_source_files_properties(host/linux/wayland.c host/vulkan/vkwsi.c PROPERTIES OBJECT_DEPENDS "${wayland_headers}")
-target_include_directories(mime PRIVATE ${wayland_gen} guest/lib include ${MIME_GEN})
-target_compile_definitions(mime PRIVATE _GNU_SOURCE)
-target_link_libraries(mime PRIVATE PkgConfig::HOST_LIBS PkgConfig::SPIRV_CROSS PkgConfig::LIBURING PkgConfig::LIBDRM
-    glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits Threads::Threads m ${CMAKE_DL_LIBS})
-target_link_options(mime PRIVATE -Wl,--build-id=sha1)
-if(HOST_SDBUS_FOUND)
-    target_compile_definitions(mime PRIVATE MIME_HAVE_SDBUS=1)
-    target_link_libraries(mime PRIVATE PkgConfig::HOST_SDBUS)
+    add_executable(mime ${host_sources} ${vulkan_host_sources} ${vkmetal_sources} ${MIME_BUILD_GEN}/rom.S
+        $<TARGET_OBJECTS:mvk-host> $<TARGET_OBJECTS:shaderc-glslang> $<TARGET_OBJECTS:shaderc-spirv-cross>)
+    set_source_files_properties(host/gpu/gpu.m host/gpu/shader.c PROPERTIES COMPILE_OPTIONS -fblocks
+        INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party;${CMAKE_SOURCE_DIR}/third_party/glslang")
+    # the replay keeps its metal objects in c tables it grows with realloc, which arc cannot own.
+    set_property(SOURCE host/gpu/gpu.m APPEND PROPERTY COMPILE_OPTIONS -fno-objc-arc)
+    target_link_libraries(mime PRIVATE "-framework Hypervisor" "-framework AppKit" "-framework QuartzCore"
+        "-framework CoreGraphics" "-framework ImageIO" "-framework Metal" "-framework MetalFX" "-framework IOSurface" "-framework Carbon"
+        "-framework AudioToolbox" "-framework CoreAudio" "-framework Security" objc)
+    set_target_properties(mime PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON LINKER_LANGUAGE CXX)
+    target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:C>:${host_warnings}> $<$<COMPILE_LANGUAGE:C,CXX>:${MIME_HOST_OPT_FLAGS}>)
+    add_custom_command(TARGET mime POST_BUILD
+        COMMAND codesign -s - -f --entitlements ${CMAKE_SOURCE_DIR}/host/mime.entitlements $<TARGET_FILE:mime>
+        VERBATIM)
 else()
-    message(STATUS "mime: no libsystemd, the host will not show the guest's notification icons")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(HOST_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon)
+    pkg_check_modules(HOST_SDBUS IMPORTED_TARGET libsystemd)
+    pkg_check_modules(HOST_FFMPEG IMPORTED_TARGET libavcodec libavutil libswresample libswscale)
+    pkg_check_modules(HOST_AVFORMAT IMPORTED_TARGET libavformat)
+    find_package(Threads REQUIRED)
+    mime_glob(host_sources host/*.c host/linux/*.c host/vmm/*.c host/camera/*.c guest/lib/png/*.c)
+    list(FILTER host_sources EXCLUDE REGEX "/host/vmm/(vm|vcpu|lazy|loader|window)[.]c$")
+    list(APPEND host_sources host/gpu/shader.c host/gpu/glsl_compat.c host/ui/pe_icon.c)
+
+    # the protocols of the compositor past the core one, from the descriptions kept in third_party/wayland-protocols.
+    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+    set(wayland_gen ${MIME_BUILD_GEN}/wayland)
+    file(MAKE_DIRECTORY ${wayland_gen})
+    set(wayland_protocol_specs
+        "xdg-shell:stable/xdg-shell/xdg-shell.xml"
+        "viewporter:stable/viewporter/viewporter.xml"
+        "tablet-v2:stable/tablet/tablet-v2.xml"
+        "linux-dmabuf-v1:stable/linux-dmabuf/linux-dmabuf-v1.xml"
+        "fractional-scale-v1:staging/fractional-scale/fractional-scale-v1.xml"
+        "cursor-shape-v1:staging/cursor-shape/cursor-shape-v1.xml"
+        "xdg-toplevel-icon-v1:staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml"
+        "ext-background-effect-v1:staging/ext-background-effect/ext-background-effect-v1.xml"
+        "linux-drm-syncobj-v1:staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
+        "tearing-control-v1:staging/tearing-control/tearing-control-v1.xml"
+        "text-input-unstable-v3:unstable/text-input/text-input-unstable-v3.xml"
+        "pointer-constraints-unstable-v1:unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
+        "relative-pointer-unstable-v1:unstable/relative-pointer/relative-pointer-unstable-v1.xml"
+        "xdg-output-unstable-v1:unstable/xdg-output/xdg-output-unstable-v1.xml")
+    foreach(spec IN LISTS wayland_protocol_specs)
+        string(REPLACE ":" ";" pair "${spec}")
+        list(GET pair 0 protocol)
+        list(GET pair 1 rel_xml)
+        set(xml "${WAYLAND_PROTOCOLS_DIR}/${rel_xml}")
+
+        add_custom_command(OUTPUT ${wayland_gen}/${protocol}.h ${wayland_gen}/${protocol}.c
+            COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${wayland_gen}/${protocol}.h
+            COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${wayland_gen}/${protocol}.c
+            DEPENDS ${xml} VERBATIM)
+        list(APPEND host_sources ${wayland_gen}/${protocol}.c)
+        list(APPEND wayland_headers ${wayland_gen}/${protocol}.h)
+    endforeach()
+
+    add_executable(mime ${host_sources} ${vulkan_host_sources} ${MIME_BUILD_GEN}/rom.S $<TARGET_OBJECTS:mvk-host>)
+        set_source_files_properties(host/linux/gpu.c PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers
+        INCLUDE_DIRECTORIES "${VULKAN_HEADERS_INCLUDE_DIR};${vulkan_gen}")
+    set_source_files_properties(host/linux/wayland.c PROPERTIES OBJECT_DEPENDS "${wayland_headers}")
+    target_include_directories(mime PRIVATE ${wayland_gen} guest/lib)
+    target_compile_definitions(mime PRIVATE _GNU_SOURCE)
+    target_link_libraries(mime PRIVATE PkgConfig::HOST_LIBS PkgConfig::SPIRV_CROSS PkgConfig::LIBURING PkgConfig::LIBDRM
+        glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits Threads::Threads m)
+    # the client tells a machine of another build by it, see host/build_id.c.
+    target_link_options(mime PRIVATE -Wl,--build-id=sha1)
+    find_program(MIME_LD_LLD ld.lld)
+    if(MIME_LD_LLD)
+        foreach(host_exe mime kimage regc iccc)
+            target_link_options(${host_exe} PRIVATE -fuse-ld=lld)
+        endforeach()
+    endif()
+    if(HOST_SDBUS_FOUND)
+        target_compile_definitions(mime PRIVATE MIME_HAVE_SDBUS=1)
+        target_link_libraries(mime PRIVATE PkgConfig::HOST_SDBUS)
+    else()
+        message(STATUS "mime: no libsystemd, the host will not show the guest's notification icons")
+    endif()
+    if(HOST_FFMPEG_FOUND)
+        target_compile_definitions(mime PRIVATE MIME_HAS_FFMPEG=1)
+        target_link_libraries(mime PRIVATE PkgConfig::HOST_FFMPEG)
+    endif()
+    if(HOST_AVFORMAT_FOUND)
+        target_compile_definitions(mime PRIVATE MIME_HAS_AVFORMAT=1)
+        target_link_libraries(mime PRIVATE PkgConfig::HOST_AVFORMAT)
+    endif()
+    # only the headers: the library is loaded at run time, so a host without PipeWire still starts, with no sound.
+    pkg_check_modules(HOST_PIPEWIRE REQUIRED libpipewire-0.3)
+    set(pipewire_includes "")
+    foreach(dir ${HOST_PIPEWIRE_INCLUDE_DIRS})
+        list(APPEND pipewire_includes "-isystem${dir}")
+    endforeach()
+    set_source_files_properties(host/linux/pipewire.c PROPERTIES COMPILE_OPTIONS "${pipewire_includes}")
+    target_link_libraries(mime PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(mime PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON LINKER_LANGUAGE CXX)
+    target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:C>:${host_warnings}> $<$<COMPILE_LANGUAGE:C,CXX>:${MIME_HOST_OPT_FLAGS}>)
 endif()
-if(HOST_FFMPEG_FOUND)
-    target_compile_definitions(mime PRIVATE MIME_HAS_FFMPEG=1)
-    target_link_libraries(mime PRIVATE PkgConfig::HOST_FFMPEG)
-endif()
-# only the headers: the library is loaded at run time, so a host without PipeWire still starts, with no sound.
-pkg_check_modules(HOST_PIPEWIRE REQUIRED libpipewire-0.3)
-set(pipewire_includes "")
-foreach(dir ${HOST_PIPEWIRE_INCLUDE_DIRS})
-    list(APPEND pipewire_includes "-isystem${dir}")
-endforeach()
-set_source_files_properties(host/linux/pipewire.c PROPERTIES COMPILE_OPTIONS "${pipewire_includes}")
-set_target_properties(mime PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON
-    LINKER_LANGUAGE CXX RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+target_include_directories(mime PRIVATE include ${MIME_GEN})
 set_source_files_properties(host/main.c PROPERTIES COMPILE_DEFINITIONS MIME_VERSION_STRING="${PROJECT_VERSION}")
 set_source_files_properties(host/paths.c PROPERTIES COMPILE_DEFINITIONS MIME_VERSION_MAJOR=${PROJECT_VERSION_MAJOR})
-target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:C>:${host_warnings}> $<$<COMPILE_LANGUAGE:C,CXX>:${MIME_HOST_OPT_FLAGS}>)
+target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:C,OBJC>:${host_warnings}>)
+target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
+set_target_properties(mime PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ${host_gnu}
+    OBJC_STANDARD 23 OBJC_STANDARD_REQUIRED ON OBJC_EXTENSIONS ${host_gnu}
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 set_source_files_properties(${MIME_BUILD_GEN}/rom.S PROPERTIES OBJECT_DEPENDS "${rom_files}")
+foreach(hdr stddef.h stdint.h stdbool.h stdio.h stdlib.h string.h errno.h unistd.h fcntl.h pthread.h)
+    target_precompile_headers(mime PRIVATE "$<$<COMPILE_LANGUAGE:C>:<${hdr}$<ANGLE-R>>")
+endforeach()
 add_dependencies(mime rom)
 
+# the manifest as a string of the host, which fetches the files it lists and checks each against its hash.
 add_custom_command(OUTPUT ${MIME_BUILD_GEN}/genuine_manifest.h
     COMMAND ${CMAKE_COMMAND} -DINPUT=${genuine_manifest} -DOUTPUT=${MIME_BUILD_GEN}/genuine_manifest.h
         -P ${CMAKE_SOURCE_DIR}/scripts/genuine.cmake
     DEPENDS scripts/genuine.cmake ${genuine_manifest} VERBATIM)
+# the reader of the windows image, the same as features.exe's, for the files of the manifest that come from it.
 target_sources(mime PRIVATE ${MIME_BUILD_GEN}/genuine_manifest.h guest/lib/wim/wim.c guest/lib/lzms/lzms.c)
 set_source_files_properties(host/genuine.c PROPERTIES INCLUDE_DIRECTORIES ${MIME_BUILD_GEN}
     OBJECT_DEPENDS ${MIME_BUILD_GEN}/genuine_manifest.h)
 find_package(CURL REQUIRED)
+# the sdk's usr/include as -isystem comes before libc++'s headers and breaks them, and the compiler searches it already.
+if(CURL_INCLUDE_DIR MATCHES "\\.sdk/usr/include$")
+    set_target_properties(CURL::libcurl PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "")
+endif()
 target_link_libraries(mime PRIVATE CURL::libcurl)

@@ -738,6 +738,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
     case MIME_HC_NET_IPC:
     case MIME_HC_NET_ECHO:
     case MIME_HC_NET_ECHO_REPLY:
+    case MIME_HC_NET_BIND_RESULT:
         status = mime_net_hcall(vm, nr, regs);
         value = regs[1];
         break;

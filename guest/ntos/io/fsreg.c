@@ -2,8 +2,8 @@
 
 /*
  * file systems drivers register, the routines that hear of them, the device a thread asks the file system to verify,
- * informational hard errors, and the dos name of a volume. mime's own file systems are built in and register with
- * nobody, so a routine hears of the file systems of drivers only, as a filter on windows hears of each that loads.
+ * informational hard errors, and the dos name of a volume. mimefs registers its \Ntfs control device at boot so filter
+ * drivers using IoRegisterFsRegistrationChange see it alongside any dynamically loaded file systems.
  */
 #define FILE_DEVICE_CD_ROM_FILE_SYSTEM_ 0x03
 #define FILE_DEVICE_DISK_FILE_SYSTEM_ 0x08
@@ -45,11 +45,30 @@ static void lock(void)
     ExAcquireFastMutex(&g_lock);
 }
 
-static void notify_all(PDEVICE_OBJECT device, BOOLEAN active)
+typedef struct _FS_SNAP {
+    PDRIVER_OBJECT Driver;
+    PDRIVER_FS_NOTIFICATION Routine;
+} FS_SNAP;
+
+/* snapshot listeners under lock, then call outside lock so callbacks can safely call Io* FS APIs. */
+static ULONG snapshot_changes(FS_SNAP *out, ULONG cap)
 {
-    for (PLIST_ENTRY l = g_changes.Flink; l != &g_changes; l = l->Flink) {
+    ULONG n = 0;
+    for (PLIST_ENTRY l = g_changes.Flink; l != &g_changes && n < cap; l = l->Flink) {
         FS_CHANGE *c = CONTAINING_RECORD(l, FS_CHANGE, Links);
-        c->Routine(device, active);
+        ObReferenceObject(c->Driver);
+        out[n].Driver = c->Driver;
+        out[n].Routine = c->Routine;
+        n++;
+    }
+    return n;
+}
+
+static void invoke_changes(FS_SNAP *snap, ULONG count, PDEVICE_OBJECT device, BOOLEAN active)
+{
+    for (ULONG i = 0; i < count; i++) {
+        snap[i].Routine(device, active);
+        ObDereferenceObject(snap[i].Driver);
     }
 }
 
@@ -64,30 +83,39 @@ void NTAPI IoRegisterFileSystem(PDEVICE_OBJECT device)
     if (type == FILE_DEVICE_DISK_FILE_SYSTEM_ || type == FILE_DEVICE_CD_ROM_FILE_SYSTEM_ ||
         type == FILE_DEVICE_TAPE_FILE_SYSTEM_)
         device->DriverObject->Flags |= DRVO_BASE_FILESYSTEM_DRIVER;
+    FS_SNAP snap[32];
     lock();
     if (device->Flags & DO_LOW_PRIORITY_FILESYSTEM)
         InsertTailList(&g_file_systems, &e->Links);
     else
         InsertHeadList(&g_file_systems, &e->Links);
     ObReferenceObject(device);
-    notify_all(device, TRUE);
+    ULONG count = snapshot_changes(snap, RTL_NUMBER_OF(snap));
     ExReleaseFastMutex(&g_lock);
+    invoke_changes(snap, count, device, TRUE);
 }
 
 void NTAPI IoUnregisterFileSystem(PDEVICE_OBJECT device)
 {
+    FS_SNAP snap[32];
+    ULONG count = 0;
+    BOOLEAN found = FALSE;
     lock();
     for (PLIST_ENTRY l = g_file_systems.Flink; l != &g_file_systems; l = l->Flink) {
         FS_ENTRY *e = CONTAINING_RECORD(l, FS_ENTRY, Links);
         if (e->Device != device)
             continue;
         RemoveEntryList(&e->Links);
-        notify_all(device, FALSE);
-        ObDereferenceObject(device);
+        count = snapshot_changes(snap, RTL_NUMBER_OF(snap));
         ExFreePoolWithTag(e, FS_TAG);
+        found = TRUE;
         break;
     }
     ExReleaseFastMutex(&g_lock);
+    if (found) {
+        invoke_changes(snap, count, device, FALSE);
+        ObDereferenceObject(device);
+    }
 }
 
 /* the routine hears at once of every file system registered so far, then of each that comes or goes. */
@@ -99,11 +127,20 @@ static NTSTATUS register_change(PDRIVER_OBJECT driver, PDRIVER_FS_NOTIFICATION r
     c->Driver = driver;
     c->Routine = routine;
     ObReferenceObject(driver);
+    PDEVICE_OBJECT devs[32];
+    ULONG count = 0;
     lock();
     InsertTailList(&g_changes, &c->Links);
-    for (PLIST_ENTRY l = g_file_systems.Flink; l != &g_file_systems; l = l->Flink)
-        routine(CONTAINING_RECORD(l, FS_ENTRY, Links)->Device, TRUE);
+    for (PLIST_ENTRY l = g_file_systems.Flink; l != &g_file_systems && count < RTL_NUMBER_OF(devs); l = l->Flink) {
+        PDEVICE_OBJECT d = CONTAINING_RECORD(l, FS_ENTRY, Links)->Device;
+        ObReferenceObject(d);
+        devs[count++] = d;
+    }
     ExReleaseFastMutex(&g_lock);
+    for (ULONG i = 0; i < count; i++) {
+        routine(devs[i], TRUE);
+        ObDereferenceObject(devs[i]);
+    }
     return STATUS_SUCCESS;
 }
 

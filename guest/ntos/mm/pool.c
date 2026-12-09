@@ -43,6 +43,7 @@ typedef struct POOL_TAG_USE {
 static POOL_TAG_USE g_tag_use[POOL_TAG_SLOTS];
 
 typedef struct POOL_BIG_BLOCK {
+    PVOID Address;
     SIZE_T Size;
     ULONG Tag;
     USHORT NextFree; /* 1 based, 0 ends the list */
@@ -88,7 +89,7 @@ static void count_free(ULONG tag, BOOLEAN paged, SIZE_T bytes)
 }
 
 /* the slot of a block of whole pages, 1 based, 0 when the table is full. */
-static USHORT big_take(SIZE_T size, ULONG tag, BOOLEAN paged)
+static USHORT big_take(PVOID address, SIZE_T size, ULONG tag, BOOLEAN paged)
 {
     if (!g_big)
         return 0;
@@ -99,7 +100,7 @@ static USHORT big_take(SIZE_T size, ULONG tag, BOOLEAN paged)
     else if (g_big_top < POOL_BIG_SLOTS)
         slot = ++g_big_top;
     if (slot)
-        g_big[slot - 1] = (POOL_BIG_BLOCK){size, tag, 0, TRUE, paged};
+        g_big[slot - 1] = (POOL_BIG_BLOCK){address, size, tag, 0, TRUE, paged};
     KiReleaseRawLock(&g_big_lock, state);
     return slot;
 }
@@ -109,6 +110,7 @@ static void big_give(USHORT slot)
     if (!slot || !g_big)
         return;
     ULONG64 state = KiAcquireRawLock(&g_big_lock);
+    g_big[slot - 1].Address = nullptr;
     g_big[slot - 1].Used = FALSE;
     g_big[slot - 1].NextFree = g_big_free;
     g_big_free = slot;
@@ -144,11 +146,13 @@ ULONG ExQueryPoolTags(PVOID out, ULONG room)
     return count;
 }
 
-/* SYSTEM_BIGPOOL_ENTRY for each block of whole pages: its address is kept, but for the bit that tells it is not paged. */
-ULONG ExQueryBigPool(PVOID out, ULONG room)
+/* SYSTEM_BIGPOOL_ENTRY for each block of whole pages: kernel and SeDebugPrivilege callers get VirtualAddress | NonPaged. */
+ULONG ExQueryBigPool(PVOID out, ULONG room, BOOLEAN include_va)
 {
+    if (!g_big)
+        return 0;
     struct {
-        ULONG_PTR NonPaged;
+        ULONG_PTR VirtualAddress;
         SIZE_T Size;
         ULONG Tag, Pad;
     } *entry = out;
@@ -160,7 +164,8 @@ ULONG ExQueryBigPool(PVOID out, ULONG room)
         if (!g_big[i].Used)
             continue;
         if (count < room) {
-            entry[count].NonPaged = !g_big[i].Paged;
+            ULONG_PTR va = include_va ? ((ULONG_PTR)g_big[i].Address & ~(ULONG_PTR)1) : 0;
+            entry[count].VirtualAddress = va | (ULONG_PTR)(!g_big[i].Paged);
             entry[count].Size = g_big[i].Size;
             entry[count].Tag = g_big[i].Tag;
             entry[count].Pad = 0;
@@ -242,12 +247,13 @@ static BOOLEAN refill(int cls)
         p->ShareCount = POOL_LARGE_MARK;
         p->Order = 0;
         p->Flags |= MM_PFN_POOL;
+        PVOID va = HalPhysmap(pa);
         /* the pfn list entry holds the page count, then the tag, whether it is paged and its slot among the big blocks. */
         p->ListEntry.Flink = (PLIST_ENTRY)(ULONG_PTR)pages;
-        p->ListEntry.Blink = (PLIST_ENTRY)((ULONG_PTR)tag | (ULONG_PTR)paged << 32 | (ULONG_PTR)big_take(size, tag, paged) << 40);
+        p->ListEntry.Blink = (PLIST_ENTRY)((ULONG_PTR)tag | (ULONG_PTR)paged << 32 | (ULONG_PTR)big_take(va, size, tag, paged) << 40);
         count_alloc(tag, paged, pages * PAGE_SIZE);
         __atomic_fetch_add(&g_pool_bytes, pages * PAGE_SIZE, __ATOMIC_RELAXED);
-        return HalPhysmap(pa);
+        return va;
     }
     POOL_FREE *f;
     for (;;) {
@@ -356,8 +362,10 @@ void MimeRtlFree(PVOID p)
 
 void ExInitializePool(void)
 {
-    SIZE_T pages = (POOL_BIG_SLOTS * sizeof(POOL_BIG_BLOCK) + PAGE_SIZE - 1) / PAGE_SIZE;
+    SIZE_T pages = BYTES_TO_PAGES(POOL_BIG_SLOTS * sizeof(POOL_BIG_BLOCK));
     ULONG64 pa = MmAllocateContiguous(pages);
-    if (pa)
+    if (pa) {
         g_big = HalPhysmap(pa);
+        memset(g_big, 0, pages * PAGE_SIZE);
+    }
 }

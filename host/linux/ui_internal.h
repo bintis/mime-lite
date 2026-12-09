@@ -35,6 +35,8 @@ uint8_t *mime_ui_request_guest(uint32_t event, uint32_t kind, int timeout_ms, si
 uint64_t mime_ui_shell_window(const void *command);
 /* dialog.c: a MimeShellDialog, shown by a helper of the desktop in a process of its own so no thread of mime waits. */
 uint64_t mime_ui_dialog(const MimeShellDialog *dialog);
+int mime_ui_ask(const char *title, const char *instruction, const char *content, const char *allow_label,
+                const char *deny_label);
 /* folder.c: the folder in the file manager of the desktop. */
 uint64_t mime_ui_folder(const MimeShellFolder *folder);
 /* url.c: a web address in the browser of the desktop, and the protocols of the guest it can open in return. */

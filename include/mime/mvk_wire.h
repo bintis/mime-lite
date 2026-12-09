@@ -212,11 +212,13 @@ typedef struct MvkDecoder {
 /* fixed sizes inline even where the runtime is built without builtins. */
 #if defined(__GNUC__) || defined(__clang__)
 #define MVK_COPY __builtin_memcpy
+#define MVK_NOINLINE __attribute__((noinline))
 #else
 #define MVK_COPY memcpy
+#define MVK_NOINLINE
 #endif
 
-static inline void mvk_align(MvkEncoder *e, size_t a)
+static inline MVK_NOINLINE void mvk_align(MvkEncoder *e, size_t a)
 {
     size_t pad = (size_t)(-(uintptr_t)(e->p - e->start)) & (a - 1);
     if ((size_t)(e->end - e->p) < pad && e->grow)
@@ -231,7 +233,7 @@ static inline void mvk_align(MvkEncoder *e, size_t a)
     e->p += pad;
 }
 
-static inline void *mvk_reserve(MvkEncoder *e, size_t n, size_t a)
+static inline MVK_NOINLINE void *mvk_reserve(MvkEncoder *e, size_t n, size_t a)
 {
     mvk_align(e, a);
     if ((size_t)(e->end - e->p) < n && e->grow)
@@ -245,35 +247,35 @@ static inline void *mvk_reserve(MvkEncoder *e, size_t n, size_t a)
     return at;
 }
 
-static inline void mvk_put_u8(MvkEncoder *e, uint8_t v)
+static inline MVK_NOINLINE void mvk_put_u8(MvkEncoder *e, uint8_t v)
 {
     uint8_t *at = mvk_reserve(e, 1, 1);
     if (at)
         *at = v;
 }
 
-static inline void mvk_put_u16(MvkEncoder *e, uint16_t v)
+static inline MVK_NOINLINE void mvk_put_u16(MvkEncoder *e, uint16_t v)
 {
     void *at = mvk_reserve(e, 2, 2);
     if (at)
         MVK_COPY(at, &v, 2);
 }
 
-static inline void mvk_put_u32(MvkEncoder *e, uint32_t v)
+static inline MVK_NOINLINE void mvk_put_u32(MvkEncoder *e, uint32_t v)
 {
     void *at = mvk_reserve(e, 4, 4);
     if (at)
         MVK_COPY(at, &v, 4);
 }
 
-static inline void mvk_put_u64(MvkEncoder *e, uint64_t v)
+static inline MVK_NOINLINE void mvk_put_u64(MvkEncoder *e, uint64_t v)
 {
     void *at = mvk_reserve(e, 8, 8);
     if (at)
         MVK_COPY(at, &v, 8);
 }
 
-static inline void mvk_put_bytes(MvkEncoder *e, const void *data, size_t n)
+static inline MVK_NOINLINE void mvk_put_bytes(MvkEncoder *e, const void *data, size_t n)
 {
     void *at = mvk_reserve(e, n, 4);
     if (at && n)
@@ -281,14 +283,14 @@ static inline void mvk_put_bytes(MvkEncoder *e, const void *data, size_t n)
 }
 
 /* bytes of a known length, NULL as an all ones length. */
-static inline void mvk_put_blob(MvkEncoder *e, const void *data, size_t n)
+static inline MVK_NOINLINE void mvk_put_blob(MvkEncoder *e, const void *data, size_t n)
 {
     mvk_put_u64(e, data ? (uint64_t)n : ~0ull);
     if (data)
         mvk_put_bytes(e, data, n);
 }
 
-static inline void mvk_put_string(MvkEncoder *e, const char *s)
+static inline MVK_NOINLINE void mvk_put_string(MvkEncoder *e, const char *s)
 {
     if (!s) {
         mvk_put_u32(e, 0xFFFFFFFFu);
@@ -333,7 +335,7 @@ static inline double mvk_bits_f64(uint64_t v)
     return f;
 }
 
-static inline const void *mvk_take(MvkDecoder *d, size_t n, size_t a)
+static inline MVK_NOINLINE const void *mvk_take(MvkDecoder *d, size_t n, size_t a)
 {
     size_t pad = (size_t)(-(uintptr_t)(d->p - d->start)) & (a - 1);
     size_t avail = (size_t)(d->end - d->p);
@@ -348,13 +350,13 @@ static inline const void *mvk_take(MvkDecoder *d, size_t n, size_t a)
     return at;
 }
 
-static inline uint8_t mvk_get_u8(MvkDecoder *d)
+static inline MVK_NOINLINE uint8_t mvk_get_u8(MvkDecoder *d)
 {
     const uint8_t *at = mvk_take(d, 1, 1);
     return at ? *at : 0;
 }
 
-static inline uint16_t mvk_get_u16(MvkDecoder *d)
+static inline MVK_NOINLINE uint16_t mvk_get_u16(MvkDecoder *d)
 {
     uint16_t v = 0;
     const void *at = mvk_take(d, 2, 2);
@@ -363,7 +365,7 @@ static inline uint16_t mvk_get_u16(MvkDecoder *d)
     return v;
 }
 
-static inline uint32_t mvk_get_u32(MvkDecoder *d)
+static inline MVK_NOINLINE uint32_t mvk_get_u32(MvkDecoder *d)
 {
     uint32_t v = 0;
     const void *at = mvk_take(d, 4, 4);
@@ -372,7 +374,7 @@ static inline uint32_t mvk_get_u32(MvkDecoder *d)
     return v;
 }
 
-static inline uint64_t mvk_get_u64(MvkDecoder *d)
+static inline MVK_NOINLINE uint64_t mvk_get_u64(MvkDecoder *d)
 {
     uint64_t v = 0;
     const void *at = mvk_take(d, 8, 8);
@@ -381,7 +383,7 @@ static inline uint64_t mvk_get_u64(MvkDecoder *d)
     return v;
 }
 
-static inline void mvk_get_bytes(MvkDecoder *d, void *out, size_t n)
+static inline MVK_NOINLINE void mvk_get_bytes(MvkDecoder *d, void *out, size_t n)
 {
     const void *at = mvk_take(d, n, 4);
     if (at && n)
@@ -412,7 +414,7 @@ static inline void mvk_decoder_destroy(MvkDecoder *d)
     mvk_decoder_reset(d);
 }
 
-static inline void *mvk_alloc(MvkDecoder *d, size_t n)
+static inline MVK_NOINLINE void *mvk_alloc(MvkDecoder *d, size_t n)
 {
     if (n > SIZE_MAX - 15 - sizeof(MvkOverflowBlock)) {
         d->error = 1;
@@ -443,7 +445,7 @@ static inline void *mvk_alloc(MvkDecoder *d, size_t n)
 }
 
 /* a string, pointing into the call itself. */
-static inline const char *mvk_get_string(MvkDecoder *d)
+static inline MVK_NOINLINE const char *mvk_get_string(MvkDecoder *d)
 {
     uint32_t n = mvk_get_u32(d);
     if (n == 0xFFFFFFFFu)
@@ -456,7 +458,7 @@ static inline const char *mvk_get_string(MvkDecoder *d)
     return s;
 }
 
-static inline const void *mvk_get_blob(MvkDecoder *d, size_t *size)
+static inline MVK_NOINLINE const void *mvk_get_blob(MvkDecoder *d, size_t *size)
 {
     uint64_t n = mvk_get_u64(d);
     if (n == ~0ull) {

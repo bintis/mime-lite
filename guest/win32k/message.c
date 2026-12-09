@@ -2148,6 +2148,7 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         RECT r;
         if (!read_lparam(&r, lparam, sizeof(r), user))
             return 0;
+        w->HasCaption = !(w->Style & WS_MINIMIZE) && (w->Style & WS_CAPTION) == WS_CAPTION;
         /* the menu bar sits under the caption, as wide as the window inside its borders and before the scroll bars. */
         RECT inner = r;
         FrameClientFromWindow(&inner, w->Style & ~(WS_VSCROLL | WS_HSCROLL), w->ExStyle, dpi);
@@ -2381,13 +2382,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_WINDOWPOSCHANGING: {
         WINDOWPOS pos;
         if (!read_lparam(&pos, lparam, sizeof(pos), user) || (pos.flags & SWP_NOSIZE) ||
-            (w->Style & WS_MINIMIZE) || (w->Flags & WNDF_FULLSCREEN) ||
-            !(w->Style & WS_THICKFRAME))
+            (w->Style & WS_MINIMIZE) || (w->Flags & WNDF_FULLSCREEN))
             return 0;
-        MINMAXINFO limits;
-        WndGetMinMaxInfo(w, &limits);
-        pos.cx = W32Max(limits.ptMinTrackSize.x, W32Min(limits.ptMaxTrackSize.x, pos.cx));
-        pos.cy = W32Max(limits.ptMinTrackSize.y, W32Min(limits.ptMaxTrackSize.y, pos.cy));
+        WndAdjustSize(w, &pos.cx, &pos.cy);
         write_lparam(lparam, &pos, sizeof(pos), user);
         return 0;
     }

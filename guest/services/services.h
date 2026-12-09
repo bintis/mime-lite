@@ -173,6 +173,8 @@ struct SERVICE {
     ULONGLONG LastFailureTick;
     PSECURITY_DESCRIPTOR Sd;
     NOTIFY *Notify;
+    WNF_STATE_NAME StatusWnf;
+    WNF_STATE_NAME ConfigWnf;
     ULONGLONG Stamp; /* when the state last changed, for notifications. */
 };
 
@@ -373,6 +375,9 @@ DWORD RunWaitState(SERVICE *s, DWORD wanted, DWORD timeout);
 void NotifyServiceChanged(SERVICE *s, DWORD old_state);
 void NotifyServiceDeleting(SERVICE *s, BOOL gone);
 void NotifyCreatedDeleted(const WCHAR *name, BOOL created);
+void NotifyServiceConfigChanged(SERVICE *s);
+void NotifyServiceFree(SERVICE *s);
+DWORD NotifyGetWnfName(SERVICE *s, DWORD level, WNF_STATE_NAME *out);
 DWORD NotifyRegister(CLIENT *client, SCHANDLE *handle, UINT64 block, DWORD mask, DWORD version, DWORD *status_out);
 void NotifyClientGone(CLIENT *client);
 DWORD NotifyAttach(CLIENT *client, HANDLE pipe);
@@ -424,6 +429,7 @@ typedef struct ELEVATE_RESULT {
     UINT64 Process, Thread; /* handles in the client's process. */
 } ELEVATE_RESULT;
 
+void ElevateInit(void);
 DWORD ElevateLaunch(HANDLE pipe, DWORD pid, const ELEVATE_REQUEST *request, ELEVATE_RESULT *result);
 DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *request, ELEVATE_RESULT *result);
 
@@ -443,6 +449,8 @@ void TimerInit(void);
 /* main.c */
 void MainWake(void);
 DWORD MainRpcRequest(DWORD pid, DWORD op, SCM_WRITER *request, SCM_WRITER *reply);
+DWORD MainQueryServiceConfig(DWORD pid, UINT64 id, DWORD level, WNF_STATE_NAME *wnf_out, WCHAR **display_out,
+                             WCHAR **desc_out, WCHAR **image_out);
 
 /* rpc.c: svcctl and the service channel over ncalrpc:[ntsvcs], as genuine sechost calls them. */
 void RpcStart(void);

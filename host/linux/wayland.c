@@ -247,6 +247,8 @@ static struct {
     struct wl_surface *cursor_surface;
     struct wp_viewport *cursor_viewport;
     struct wl_cursor_theme *theme;
+    char theme_name[128];
+    int theme_size;
     int theme_scale;
     MimeWlCursor *cursor;
     uint32_t shape;
@@ -1929,9 +1931,10 @@ static void theme_cursor(uint32_t shape)
     if (!g.theme || g.theme_scale != scale) {
         if (g.theme)
             wl_cursor_theme_destroy(g.theme);
+        const char *name = g.theme_name[0] ? g.theme_name : getenv("XCURSOR_THEME");
         const char *size_text = getenv("XCURSOR_SIZE");
-        int size = size_text ? atoi(size_text) : 0;
-        g.theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), (size > 0 ? size : 24) * scale, g.shm);
+        int size = g.theme_size > 0 ? g.theme_size : (size_text ? atoi(size_text) : 0);
+        g.theme = wl_cursor_theme_load(name, (size > 0 ? size : 24) * scale, g.shm);
         g.theme_scale = scale;
     }
     struct wl_cursor *cursor = nullptr;
@@ -2062,6 +2065,22 @@ void mime_wl_cursor_set(MimeWlCursor *cursor, uint32_t shape)
     g.cursor = cursor;
     g.shape = shape;
     apply_cursor();
+}
+
+void mime_wl_cursor_theme_changed(const char *theme, int size)
+{
+    if (theme && theme[0])
+        snprintf(g.theme_name, sizeof(g.theme_name), "%s", theme);
+    else
+        g.theme_name[0] = 0;
+    g.theme_size = size > 0 ? size : 0;
+    if (g.theme) {
+        wl_cursor_theme_destroy(g.theme);
+        g.theme = nullptr;
+    }
+    g.theme_scale = 0;
+    if (!g.cursor)
+        apply_cursor();
 }
 
 /* ------------------------------------------------------------------ pointer. */

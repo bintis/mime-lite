@@ -8,6 +8,7 @@
  * genuine_image.c. nothing goes on the guest drive and nothing of microsoft's is in the build: the rom names each file
  * with no bytes, see guest/ntos/io/mimefs.c and MimeRomEntry.genuine.
  */
+#include "cli_ui.h"
 #include "genuine.h"
 #include "mime_cli.h"
 #include "mime_host.h"
@@ -163,7 +164,7 @@ static uint32_t missing_from(bool image)
     return n;
 }
 
-static bool hash_is(const uint8_t *bytes, size_t length, const char *want_hex)
+bool genuine_hash_is(const uint8_t *bytes, size_t length, const char *want_hex)
 {
     uint8_t digest[32];
     char got[65];
@@ -186,16 +187,9 @@ bool genuine_make_parents(const char *path)
     return mime_mkdir_p(work, 0755);
 }
 
-/* checks the bytes against the manifest and puts them in the cache in one rename, so a reader never sees half a file. */
-bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const char *from, char *detail, size_t detail_size)
+bool genuine_write_atomic(const char *path, const uint8_t *bytes, size_t length, char *detail, size_t detail_size)
 {
-    const GenuineEntry *e = &g_genuine[index];
-    if (length != e->size || !hash_is(bytes, length, e->sha256)) {
-        snprintf(detail, detail_size, "the %s that %s gave is not the one of Windows build %s", e->name, from, g_genuine_build);
-        return false;
-    }
-    char path[MIME_PATH_MAX], part[MIME_PATH_MAX];
-    cache_path(index, path, sizeof(path));
+    char part[MIME_PATH_MAX];
     snprintf(part, sizeof(part), "%s.%d.part", path, (int)getpid());
     int fd = genuine_make_parents(path) ? open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
     if (fd < 0) {
@@ -218,6 +212,19 @@ bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const 
     snprintf(detail, detail_size, "cannot write %s: %s", path, strerror(errno));
     unlink(part);
     return false;
+}
+
+/* checks the bytes against the manifest and puts them in the cache in one rename, so a reader never sees half a file. */
+bool genuine_install(uint32_t index, const uint8_t *bytes, size_t length, const char *from, char *detail, size_t detail_size)
+{
+    const GenuineEntry *e = &g_genuine[index];
+    if (length != e->size || !genuine_hash_is(bytes, length, e->sha256)) {
+        snprintf(detail, detail_size, "the %s that %s gave is not the one of Windows build %s", e->name, from, g_genuine_build);
+        return false;
+    }
+    char path[MIME_PATH_MAX];
+    cache_path(index, path, sizeof(path));
+    return genuine_write_atomic(path, bytes, length, detail, detail_size);
 }
 
 void genuine_remove_tree(const char *path)
@@ -267,165 +274,226 @@ static void remove_old_sets(void)
 
 /* ------------------------------------------------------------------ getting them */
 
-static void progress(const char *what, uint32_t done, uint32_t total)
-{
-    if (!g_genuine_terminal)
-        return;
-    printf("\r%s: %u of %u", what, done, total);
-    if (done == total)
-        printf("\n");
-    fflush(stdout);
-}
-
 #define PARALLEL_DOWNLOADS 8
 
 typedef struct {
-    uint32_t index;
-    uint8_t *data;
-    size_t length, capacity;
-    bool overflow;
-    CURL *curl;
+  uint32_t index;
+  uint8_t *data;
+  size_t length, capacity;
+  bool overflow;
+  CURL *curl;
+  MimeProgress *prog;
+  uint64_t *bytes_done;
+  uint32_t *files_done;
 } Download;
 
 static size_t on_bytes(char *ptr, size_t size, size_t count, void *context)
 {
-    Download *d = context;
-    size_t add = size * count;
-    if (d->overflow || add > d->capacity - d->length) {
-        d->overflow = true;
-        return 0;
-    }
-    memcpy(d->data + d->length, ptr, add);
-    d->length += add;
-    return add;
+  Download *d = context;
+  size_t add = size * count;
+
+  if (d->overflow || add > d->capacity - d->length) {
+    d->overflow = true;
+    return 0;
+  }
+
+  memcpy(d->data + d->length, ptr, add);
+  d->length += add;
+  *d->bytes_done += add;
+  mime_progress_update(d->prog, *d->files_done, *d->bytes_done);
+  return add;
 }
 
-static CURL *start_download(CURLM *multi, Download *d, uint32_t index)
+static CURL *start_download(CURLM *multi, Download *d, uint32_t index,
+                            MimeProgress *prog, uint64_t *bytes_done,
+                            uint32_t *files_done)
 {
-    const GenuineEntry *e = &g_genuine[index];
-    d->index = index;
-    d->length = 0;
-    d->overflow = false;
-    d->capacity = (size_t)e->size;
-    d->data = malloc(d->capacity ? d->capacity : 1);
-    d->curl = d->data ? curl_easy_init() : nullptr;
-    if (!d->curl) {
-        free(d->data);
-        d->data = nullptr;
-        return nullptr;
-    }
-    char url[512];
-    snprintf(url, sizeof(url), SYMBOL_SERVER "/%s/%s/%s", e->name, e->key, e->name);
-    CURL *c = d->curl;
-    curl_easy_setopt(c, CURLOPT_URL, url);
-    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 300L);
-    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, "Microsoft-Symbol-Server/10.0");
-    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_bytes);
-    curl_easy_setopt(c, CURLOPT_WRITEDATA, d);
-    curl_easy_setopt(c, CURLOPT_PRIVATE, d);
-    curl_multi_add_handle(multi, c);
-    return c;
+  const GenuineEntry *e = &g_genuine[index];
+  d->index = index;
+  d->length = 0;
+  d->overflow = false;
+  d->capacity = (size_t)e->size;
+  d->data = malloc(d->capacity ? d->capacity : 1);
+  d->curl = d->data ? curl_easy_init() : nullptr;
+  d->prog = prog;
+  d->bytes_done = bytes_done;
+  d->files_done = files_done;
+
+  if (!d->curl) {
+    free(d->data);
+    d->data = nullptr;
+    return nullptr;
+  }
+
+  char url[512];
+  snprintf(url, sizeof(url), SYMBOL_SERVER "/%s/%s/%s", e->name, e->key,
+           e->name);
+  CURL *c = d->curl;
+  curl_easy_setopt(c, CURLOPT_URL, url);
+  curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+  curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
+  curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
+  curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+  curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
+  curl_easy_setopt(c, CURLOPT_TIMEOUT, 300L);
+  curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+  curl_easy_setopt(c, CURLOPT_USERAGENT, "Microsoft-Symbol-Server/10.0");
+  curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+  curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_bytes);
+  curl_easy_setopt(c, CURLOPT_WRITEDATA, d);
+  curl_easy_setopt(c, CURLOPT_PRIVATE, d);
+  curl_multi_add_handle(multi, c);
+  return c;
 }
 
 static void end_download(CURLM *multi, Download *d)
 {
-    curl_multi_remove_handle(multi, d->curl);
-    curl_easy_cleanup(d->curl);
-    free(d->data);
-    d->curl = nullptr;
-    d->data = nullptr;
+  curl_multi_remove_handle(multi, d->curl);
+  curl_easy_cleanup(d->curl);
+  free(d->data);
+  d->curl = nullptr;
+  d->data = nullptr;
 }
 
-/* a few at a time: each file costs the server's redirect and a connection more than its bytes. */
 static bool from_network(char *detail, size_t detail_size)
 {
-    static bool curl_ready;
-    if (!curl_ready) {
-        curl_global_init(CURL_GLOBAL_DEFAULT);
-        curl_ready = true;
+  static bool curl_ready;
+
+  if (!curl_ready) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    curl_ready = true;
+  }
+
+  CURLM *multi = curl_multi_init();
+  if (!multi) {
+    snprintf(detail, detail_size, "Could not start the download.");
+    return false;
+  }
+
+  uint32_t todo = missing_from(false), done = 0, next = 0;
+  uint64_t total_bytes = 0, bytes_done = 0;
+
+  for (uint32_t i = 0; i < g_genuine_count; i++) {
+    if (!g_genuine[i].image && !genuine_cached(i))
+      total_bytes += g_genuine[i].size;
+  }
+
+  MimeProgress prog = {};
+  mime_progress_begin(&prog, "Downloading Windows files", todo, "files", false);
+  mime_progress_set_bytes_total(&prog, total_bytes);
+  mime_progress_update(&prog, 0, 0);
+
+  Download slots[PARALLEL_DOWNLOADS] = {};
+  bool ok = true;
+  int running = 0;
+
+  for (;;) {
+    for (int k = 0; k < PARALLEL_DOWNLOADS && ok; k++) {
+      if (slots[k].curl)
+        continue;
+
+      while (next < g_genuine_count &&
+             (g_genuine[next].image || genuine_cached(next)))
+        next++;
+
+      if (next == g_genuine_count)
+        break;
+
+      if (!start_download(multi, &slots[k], next++, &prog, &bytes_done,
+                          &done)) {
+        snprintf(detail, detail_size, "Could not start the download.");
+        ok = false;
+      }
     }
-    CURLM *multi = curl_multi_init();
-    if (!multi) {
-        snprintf(detail, detail_size, "cannot start a download");
-        return false;
+
+    curl_multi_perform(multi, &running);
+    CURLMsg *message;
+    int left;
+
+    while ((message = curl_multi_info_read(multi, &left))) {
+      if (message->msg != CURLMSG_DONE)
+        continue;
+
+      Download *d = nullptr;
+      curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, (char **)&d);
+      CURLcode result = message->data.result;
+      const GenuineEntry *e = &g_genuine[d->index];
+
+      if (ok && result != CURLE_OK) {
+        long status = 0;
+        curl_easy_getinfo(d->curl, CURLINFO_RESPONSE_CODE, &status);
+
+        if (d->overflow) {
+          snprintf(detail, detail_size,
+                   "Microsoft's server sent a mismatched %s for Windows build "
+                   "%s.",
+                   e->name, g_genuine_build);
+        }
+        else if (status) {
+          snprintf(detail, detail_size,
+                   "Microsoft's server returned HTTP %ld for %s.", status,
+                   e->name);
+        }
+        else {
+          snprintf(detail, detail_size,
+                   "Could not download %s from Microsoft: %s. Check your "
+                   "internet connection and try again.",
+                   e->name, curl_easy_strerror(result));
+        }
+
+        ok = false;
+      }
+      else if (ok && !genuine_install(d->index, d->data, d->length,
+                                      "Microsoft's server", detail,
+                                      detail_size)) {
+        ok = false;
+      }
+      else if (ok) {
+        mime_progress_update(&prog, ++done, bytes_done);
+      }
+
+      end_download(multi, d);
     }
-    uint32_t todo = missing_from(false), done = 0, next = 0;
-    printf("Downloading %u Windows system files from Microsoft...\n", todo);
-    Download slots[PARALLEL_DOWNLOADS] = {};
-    bool ok = true;
-    int running = 0;
-    for (;;) {
-        for (int k = 0; k < PARALLEL_DOWNLOADS && ok; k++) {
-            if (slots[k].curl)
-                continue;
-            while (next < g_genuine_count && (g_genuine[next].image || genuine_cached(next)))
-                next++;
-            if (next == g_genuine_count)
-                break;
-            if (!start_download(multi, &slots[k], next++)) {
-                snprintf(detail, detail_size, "cannot start a download");
-                ok = false;
-            }
-        }
-        curl_multi_perform(multi, &running);
-        CURLMsg *message;
-        int left;
-        while ((message = curl_multi_info_read(multi, &left))) {
-            if (message->msg != CURLMSG_DONE)
-                continue;
-            Download *d = nullptr;
-            curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, (char **)&d);
-            CURLcode result = message->data.result;
-            const GenuineEntry *e = &g_genuine[d->index];
-            if (ok && result != CURLE_OK) {
-                long status = 0;
-                curl_easy_getinfo(d->curl, CURLINFO_RESPONSE_CODE, &status);
-                if (g_genuine_terminal && done)
-                    printf("\n");
-                if (d->overflow)
-                    snprintf(detail, detail_size, "Microsoft's server gave a %s larger than the one of build %s.",
-                             e->name, g_genuine_build);
-                else if (status)
-                    snprintf(detail, detail_size, "Microsoft's server did not give %s: %s, http %ld.", e->name,
-                             curl_easy_strerror(result), status);
-                else
-                    snprintf(detail, detail_size, "Cannot download %s from Microsoft: %s. Check the connection and "
-                             "try again.", e->name, curl_easy_strerror(result));
-                ok = false;
-            } else if (ok && !genuine_install(d->index, d->data, d->length, "Microsoft's server", detail, detail_size)) {
-                ok = false;
-            } else if (ok) {
-                progress("Downloaded", ++done, todo);
-            }
-            end_download(multi, d);
-        }
-        bool busy = false;
-        for (int k = 0; k < PARALLEL_DOWNLOADS; k++)
-            busy |= slots[k].curl != nullptr;
-        if (!busy && (!ok || next == g_genuine_count))
-            break;
-        if (!ok) {
-            /* the first failure says it all: the rest are dropped. */
-            for (int k = 0; k < PARALLEL_DOWNLOADS; k++)
-                if (slots[k].curl)
-                    end_download(multi, &slots[k]);
-            break;
-        }
-        curl_multi_poll(multi, nullptr, 0, 1000, nullptr);
+
+    bool busy = false;
+    for (int k = 0; k < PARALLEL_DOWNLOADS; k++)
+      busy |= slots[k].curl != nullptr;
+
+    if (!busy && (!ok || next == g_genuine_count))
+      break;
+
+    if (!ok) {
+      for (int k = 0; k < PARALLEL_DOWNLOADS; k++) {
+        if (slots[k].curl)
+          end_download(multi, &slots[k]);
+      }
+
+      break;
     }
-    curl_multi_cleanup(multi);
-    return ok;
+
+    curl_multi_poll(multi, nullptr, 0, 100, nullptr);
+    mime_progress_update(&prog, done, bytes_done);
+  }
+
+  curl_multi_cleanup(multi);
+
+  if (ok) {
+    char size_text[32], dur_text[32];
+    uint64_t elapsed_ms = (mime_now_ns() - prog.start_ns) / 1000000ull;
+    mime_ui_format_bytes(bytes_done, size_text, sizeof(size_text));
+    mime_ui_format_duration(elapsed_ms, dur_text, sizeof(dur_text));
+    mime_progress_done(&prog, "Downloaded %u Windows system files, %s in %s.",
+                       todo, size_text, dur_text);
+  }
+  else {
+    mime_progress_clear(&prog);
+  }
+
+  return ok;
 }
 
 /* a file whose bytes are not the manifest's any more, the disk's doing or a hand's, goes and comes again. */
-static bool hash_file_is(const char *path, const char *want_hex)
+bool genuine_hash_file_is(const char *path, const char *want_hex)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -448,17 +516,41 @@ static bool hash_file_is(const char *path, const char *want_hex)
 
 static uint32_t remove_damaged(void)
 {
-    uint32_t removed = 0;
-    for (uint32_t i = 0; i < g_genuine_count; i++) {
-        char path[MIME_PATH_MAX];
-        cache_path(i, path, sizeof(path));
-        if (genuine_cached(i) && !hash_file_is(path, g_genuine[i].sha256)) {
-            mime_warn("genuine: %s is not the file of the manifest, it is fetched again", g_genuine[i].path);
-            unlink(path);
-            removed++;
-        }
+  uint32_t cached = g_genuine_count - missing();
+  uint32_t checked = 0, removed = 0;
+  MimeProgress prog = {};
+
+  if (cached > 0)
+    mime_progress_begin(&prog, "Verifying system files", cached, "files", false);
+
+  for (uint32_t i = 0; i < g_genuine_count; i++) {
+    char path[MIME_PATH_MAX];
+    cache_path(i, path, sizeof(path));
+
+    if (!genuine_cached(i))
+      continue;
+
+    if (!genuine_hash_file_is(path, g_genuine[i].sha256)) {
+      unlink(path);
+      removed++;
     }
-    return removed;
+
+    mime_progress_update(&prog, ++checked, 0);
+  }
+
+  if (cached > 0) {
+    if (removed == 0) {
+      mime_progress_done(&prog, "Verified %u Windows system files, build %s.",
+                         checked, g_genuine_build);
+    }
+    else {
+      mime_progress_clear(&prog);
+      mime_ui_warn("%u damaged system files will be downloaded again.",
+                   removed);
+    }
+  }
+
+  return removed;
 }
 
 /* a file an earlier set has with the same bytes moves into this one, so a new manifest fetches only what is new. */
@@ -485,7 +577,7 @@ static void adopt_from_old_sets(void)
             snprintf(old, sizeof(old), "%s/%s/%s", base, d->d_name, g_genuine[i].path);
             cache_path(i, path, sizeof(path));
             struct stat st;
-            if (stat(old, &st) == 0 && (uint64_t)st.st_size == g_genuine[i].size && hash_file_is(old, g_genuine[i].sha256) &&
+            if (stat(old, &st) == 0 && (uint64_t)st.st_size == g_genuine[i].size && genuine_hash_file_is(old, g_genuine[i].sha256) &&
                 genuine_make_parents(path))
                 rename(old, path);
         }
@@ -495,49 +587,84 @@ static void adopt_from_old_sets(void)
 
 int mime_genuine_ensure(const MimePaths *paths, bool verify)
 {
-    if (!parse_manifest(paths))
-        return 0;
-    if (verify)
-        remove_damaged();
-    if (!missing()) {
-        remove_old_sets();
-        return 0;
-    }
+  if (!parse_manifest(paths))
+    return 0;
+
+  if (verify)
+    remove_damaged();
+
+  g_genuine_terminal = mime_ui_stdout_tty();
+  char detail[1024] = "";
+  bool ok = true;
+  bool downloaded_genuine = false;
+
+  if (missing()) {
     adopt_from_old_sets();
-    g_genuine_terminal = isatty(STDOUT_FILENO);
-    char detail[1024] = "";
-    bool ok = !missing_from(false) || from_network(detail, sizeof(detail));
-    if (ok && missing_from(true)) {
-        if (g_image[0])
-            ok = genuine_from_image(g_image, detail, sizeof(detail));
-        else {
-            snprintf(detail, sizeof(detail), "the manifest names files of a Windows image, and no image");
-            ok = false;
+
+    if (missing()) {
+      downloaded_genuine = true;
+      ok = !missing_from(false) || from_network(detail, sizeof(detail));
+
+      if (ok && missing_from(true)) {
+        if (g_image[0]) {
+          ok = genuine_from_image(g_image, detail, sizeof(detail));
         }
+        else {
+          snprintf(detail, sizeof(detail),
+                   "Manifest references a Windows image that is missing.");
+          ok = false;
+        }
+      }
     }
-    if (ok && !missing()) {
-        remove_old_sets();
-        printf("The Windows system files are ready.\n");
-        return 0;
-    }
-    if (!detail[0])
-        snprintf(detail, sizeof(detail), "%u Windows system files are still missing", missing());
-    if (detail[0] >= 'a' && detail[0] <= 'z')
-        detail[0] = (char)(detail[0] - 'a' + 'A');
-    fprintf(stderr, "mime: %s\n", detail);
-    /* started from the desktop, there is no terminal to read the error in. */
-    if (!isatty(STDERR_FILENO))
-        mime_ui_alert(detail);
-    return 1;
+  }
+
+  if (ok && !missing()) {
+    remove_old_sets();
+
+    if (downloaded_genuine)
+      mime_ui_ok("Windows system files ready, build %s.", g_genuine_build);
+
+    if (mime_catalogs_ensure(paths, g_image, verify, detail, sizeof(detail)))
+      return 0;
+
+    ok = false;
+  }
+
+  if (!detail[0]) {
+    snprintf(detail, sizeof(detail), "%u Windows system files are still missing.",
+             missing());
+  }
+
+  if (detail[0] >= 'a' && detail[0] <= 'z')
+    detail[0] = (char)(detail[0] - 'a' + 'A');
+
+  mime_ui_error("%s", detail);
+
+  if (!isatty(STDERR_FILENO))
+    mime_ui_alert(detail);
+
+  return 1;
+}
+
+bool mime_genuine_status(const MimePaths *paths, MimeGenuineStatus *out)
+{
+  if (!parse_manifest(paths))
+    return false;
+
+  out->total = g_genuine_count;
+  out->have = g_genuine_count - missing();
+  mime_strlcpy(out->build, g_genuine_build, sizeof(out->build));
+  return true;
 }
 
 void mime_genuine_print_status(const MimePaths *paths)
 {
-    if (!parse_manifest(paths))
-        return;
-    uint32_t have = g_genuine_count - missing();
-    printf("Windows system files: %u of %u, build %s%s\n", have, g_genuine_count, g_genuine_build,
-           have < g_genuine_count ? ", run mime setup for the rest" : "");
+  MimeGenuineStatus gs;
+  if (!mime_genuine_status(paths, &gs))
+    return;
+
+  printf("Windows system files: %u of %u, build %s%s\n", gs.have, gs.total,
+         gs.build, gs.have < gs.total ? ", run mime setup for the rest" : "");
 }
 
 /* ------------------------------------------------------------------ the running machine */

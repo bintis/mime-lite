@@ -13,9 +13,35 @@ static void ini_path(const MimePaths *paths, char *out, size_t size)
     snprintf(out, size, "%s/machine.ini", paths->data);
 }
 
-/* like Windows setup: DESKTOP- and 7 random letters or digits. */
+/* uses the host hostname sanitized to NetBIOS rules, falling back to Windows setup style only if absent. */
 static void make_computer_name(char *out, size_t size)
 {
+#ifdef __linux__
+    char host[64] = {};
+    if (gethostname(host, sizeof(host) - 1) == 0 && host[0]) {
+        char *dot = strchr(host, '.');
+        if (dot)
+            *dot = 0;
+        char clean[16] = {};
+        size_t n = 0;
+        for (const char *p = host; *p && n < 15 && n + 1 < size; p++) {
+            unsigned char c = (unsigned char)*p;
+            if (c >= 'a' && c <= 'z')
+                c = (unsigned char)(c - 'a' + 'A');
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')
+                clean[n++] = (char)c;
+        }
+        while (n && clean[n - 1] == '-')
+            clean[--n] = 0;
+        size_t lead = 0;
+        while (lead < n && clean[lead] == '-')
+            lead++;
+        if (n > lead && strcmp(clean + lead, "LOCALHOST") != 0) {
+            mime_strlcpy(out, clean + lead, size);
+            return;
+        }
+    }
+#endif
     static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     char suffix[8];
     for (int i = 0; i < 7; i++)
@@ -33,9 +59,27 @@ static void make_machine_serial(char *out, size_t size)
     out[size - 1] = 0;
 }
 
-/* random UUID version 4, the form Windows setup gives every machine. */
+/* prefers host /etc/machine-id formatted as a UUID, falling back to random UUIDv4. */
 static void make_machine_uuid(char *out, size_t size)
 {
+#ifdef __linux__
+    FILE *f = fopen("/etc/machine-id", "r");
+    if (f) {
+        char hex[40] = {};
+        if (fgets(hex, sizeof(hex), f)) {
+            hex[strcspn(hex, "\r\n")] = 0;
+            if (strlen(hex) == 32) {
+                for (int i = 0; i < 32; i++)
+                    if (hex[i] >= 'a' && hex[i] <= 'f')
+                        hex[i] = (char)(hex[i] - 'a' + 'A');
+                snprintf(out, size, "%.8s-%.4s-%.4s-%.4s-%.12s", hex, hex + 8, hex + 12, hex + 16, hex + 20);
+                fclose(f);
+                return;
+            }
+        }
+        fclose(f);
+    }
+#endif
     uint32_t r[4];
     for (int i = 0; i < 4; i++)
         r[i] = arc4random();

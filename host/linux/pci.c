@@ -23,13 +23,14 @@ static unsigned long read_hex(const char *device, const char *name)
     return strtoul(text, nullptr, 16);
 }
 
-/* the subsystem, revision and place of each gpu, from the display controllers with its vendor and device in turn. */
-void mime_host_gpu_pci(MimeBootGpu *gpus, uint32_t count)
+/* fills PCI metadata for Vulkan GPUs, or discovers real host PCI display controllers if Vulkan found none. */
+uint32_t mime_host_gpu_pci(MimeBootGpu *gpus, uint32_t count)
 {
     DIR *dir = opendir("/sys/bus/pci/devices");
     if (!dir)
-        return;
+        return count;
     bool taken[MIME_BOOT_GPUS] = {};
+    bool populate = count == 0;
     struct dirent *e;
     while ((e = readdir(dir))) {
         unsigned domain, bus, slot, function;
@@ -37,32 +38,49 @@ void mime_host_gpu_pci(MimeBootGpu *gpus, uint32_t count)
             read_hex(e->d_name, "class") >> 16 != 0x03)
             continue;
         uint32_t vendor = (uint32_t)read_hex(e->d_name, "vendor"), device = (uint32_t)read_hex(e->d_name, "device");
+        uint32_t subsys = (uint32_t)(read_hex(e->d_name, "subsystem_device") << 16 |
+                                     read_hex(e->d_name, "subsystem_vendor"));
+        uint32_t rev = (uint32_t)read_hex(e->d_name, "revision");
+        if (populate) {
+            if (count >= MIME_BOOT_GPUS)
+                break;
+            MimeBootGpu *g = &gpus[count++];
+            memset(g, 0, sizeof(*g));
+            g->vendor = vendor;
+            g->device = device;
+            g->subsystem = subsys;
+            g->revision = rev;
+            g->bus = bus;
+            g->slot = slot << 3 | function;
+            continue;
+        }
         for (uint32_t i = 0; i < count && i < MIME_BOOT_GPUS; i++) {
             if (taken[i] || gpus[i].vendor != vendor || gpus[i].device != device)
                 continue;
             taken[i] = true;
-            gpus[i].subsystem = (uint32_t)(read_hex(e->d_name, "subsystem_device") << 16 |
-                                           read_hex(e->d_name, "subsystem_vendor"));
-            gpus[i].revision = (uint32_t)read_hex(e->d_name, "revision");
+            gpus[i].subsystem = subsys;
+            gpus[i].revision = rev;
             gpus[i].bus = bus;
             gpus[i].slot = slot << 3 | function;
             break;
         }
     }
     closedir(dir);
+    return count;
 }
 
 static bool parse_address(const char *name, unsigned *domain, unsigned *bus, unsigned *devfn)
 {
     unsigned slot, function;
-    if (sscanf(name, "%x:%x:%x.%x", domain, bus, &slot, &function) != 4 || *bus > 255 || slot > 31 || function > 7)
+    if (sscanf(name, "%x:%x:%x.%x", domain, bus, &slot, &function) != 4 || *domain > 0xFFFFu || *bus > 255 ||
+        slot > 31 || function > 7)
         return false;
     *devfn = slot << 3 | function;
     return true;
 }
 
-/* the directory a function's sysfs entry sits in is the bridge above it, or a pci0000:00 host bridge. */
-static uint16_t parent_of(const char *name)
+/* the directory a function's sysfs entry sits in is the bridge above it, or a pciDDDD:BB host bridge. */
+static uint16_t parent_of(const char *name, unsigned expected_domain)
 {
     char path[512], target[512];
     snprintf(path, sizeof(path), PCI_DEVICES "/%s", name);
@@ -77,7 +95,8 @@ static uint16_t parent_of(const char *name)
     const char *above = strrchr(target, '/');
     above = above ? above + 1 : target;
     unsigned domain, bus, devfn;
-    return parse_address(above, &domain, &bus, &devfn) ? (uint16_t)(bus << 8 | devfn) : MIME_PCI_ROOT;
+    return parse_address(above, &domain, &bus, &devfn) && domain == expected_domain ? (uint16_t)(bus << 8 | devfn)
+                                                                                     : MIME_PCI_ROOT;
 }
 
 /* root reads the whole space, a user the 64 bytes of the header. */
@@ -118,6 +137,8 @@ static void read_sizes(const char *name, uint64_t sizes[7])
 static int by_address(const void *a, const void *b)
 {
     const MimePciHostFunction *x = a, *y = b;
+    if (x->domain != y->domain)
+        return (int)x->domain - (int)y->domain;
     return (x->bus << 8 | x->devfn) - (y->bus << 8 | y->devfn);
 }
 
@@ -130,7 +151,7 @@ bool mime_pci_capture(MimePciCapture **out, size_t *size)
     while (capture && (e = readdir(dir))) {
         unsigned domain, bus, devfn;
         char path[512];
-        if (!parse_address(e->d_name, &domain, &bus, &devfn) || domain != 0)
+        if (!parse_address(e->d_name, &domain, &bus, &devfn))
             continue;
         /* a virtual function answers no configuration cycle, its vendor reads all ones. */
         snprintf(path, sizeof(path), PCI_DEVICES "/%s/physfn", e->d_name);
@@ -148,9 +169,10 @@ bool mime_pci_capture(MimePciCapture **out, size_t *size)
         }
         MimePciHostFunction *f = &capture->functions[capture->count];
         memset(f, 0, sizeof(*f));
+        f->domain = (uint16_t)domain;
         f->bus = (uint8_t)bus;
         f->devfn = (uint8_t)devfn;
-        f->parent = parent_of(e->d_name);
+        f->parent = parent_of(e->d_name, domain);
         f->length = read_config(e->d_name, f->config);
         if (f->length < 64)
             continue;

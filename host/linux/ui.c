@@ -2929,6 +2929,32 @@ void mime_ui_set_cursor(uint32_t cursor)
     on_main(cursor_main, (void *)(uintptr_t)cursor);
 }
 
+typedef struct CursorThemeUpdate {
+  char theme[128];
+  int size;
+} CursorThemeUpdate;
+
+static void cursor_theme_main(void *arg) {
+  CursorThemeUpdate *u = arg;
+  mime_wl_cursor_theme_changed(u->theme, u->size);
+  free(u);
+}
+
+void mime_ui_cursor_theme_changed(const char *theme, int size) {
+  CursorThemeUpdate *u = calloc(1, sizeof(*u));
+
+  if (!u) {
+    return;
+  }
+
+  if (theme && theme[0]) {
+    mime_strlcpy(u->theme, theme, sizeof(u->theme));
+  }
+
+  u->size = size;
+  on_main(cursor_theme_main, u);
+}
+
 typedef struct CursorImage {
     uint32_t width, height, hot_x, hot_y, dpi;
     uint64_t hash;

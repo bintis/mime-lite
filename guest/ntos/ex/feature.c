@@ -73,18 +73,6 @@ static BOOLEAN powershell_present(void)
     return file_exists(L"\\??\\C:" POWERSHELL_PROGRAM);
 }
 
-#define CATALOG_STORE L"\\Windows\\System32\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\\"
-
-/* the catalog of the build's rollup, which names most of the system files. the catalogs are those of amd64 only. */
-static BOOLEAN catalogs_present(void)
-{
-#ifdef __x86_64__
-    return file_exists(L"\\??\\C:" CATALOG_STORE L"Package_for_RollupFix~31bf3856ad364e35~amd64~~26100.9457.1.0.cat");
-#else
-    return TRUE;
-#endif
-}
-
 #define SYSTEM_FOLDER L"\\Windows\\System32\\"
 
 /*
@@ -111,13 +99,12 @@ static BOOLEAN vcruntime_present(void)
     return TRUE;
 }
 
-enum { FEATURE_WEBVIEW2, FEATURE_NETFX, FEATURE_POWERSHELL, FEATURE_CATALOGS, FEATURE_VCRUNTIME };
+enum { FEATURE_WEBVIEW2, FEATURE_NETFX, FEATURE_POWERSHELL, FEATURE_VCRUNTIME };
 
 static const FEATURE g_features[] = {
     [FEATURE_WEBVIEW2] = {L"WebView2", webview2_present},
     [FEATURE_NETFX] = {L"NetFx4", netfx_present},
     [FEATURE_POWERSHELL] = {L"PowerShell", powershell_present},
-    [FEATURE_CATALOGS] = {L"SystemCatalogs", catalogs_present},
     [FEATURE_VCRUNTIME] = {L"VCRuntime.x64", vcruntime_present},
 };
 
@@ -128,7 +115,6 @@ static const FOLDER g_folders[] = {
     {L"\\Program Files (x86)\\Microsoft\\EdgeWebView\\", FEATURE_WEBVIEW2},
     {L"\\Windows\\Microsoft.NET\\", FEATURE_NETFX},
     {L"\\Windows\\assembly\\", FEATURE_NETFX},
-    {CATALOG_STORE, FEATURE_CATALOGS},
 };
 
 /* the programs a feature is started by: a search for one looks at its attributes and opens nothing. */
@@ -233,7 +219,7 @@ static BOOLEAN ask(ULONG index)
     PKTHREAD thread = KiCurrentThread();
     KPROCESSOR_MODE mode = thread->PreviousMode;
     thread->PreviousMode = KernelMode;
-    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (MIME_CONSOLE *)(LONG_PTR)-1, FALSE, &service);
+    NTSTATUS status = PsCreateUserProcess(&image, &command, nullptr, 0, (MIME_CONSOLE *)(LONG_PTR)-1, TRUE, &service);
     thread->PreviousMode = mode;
     if (NT_SUCCESS(status) && service) {
         KeWaitForSingleObject(service, UserRequest, UserMode, FALSE, nullptr);
@@ -281,6 +267,65 @@ BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look)
         if (starts_with(text, chars, g_folders[i].Path))
             return ask(g_folders[i].Feature);
     return FALSE;
+}
+
+/*
+ * shlwapi!PathFindOnPathExW searches PATH with FindFirstFileW on <name>.*,
+ * which KernelBase translates to <name>"* or <name>"<. Match only a program
+ * itself so browsing or listing the folder never asks.
+ */
+BOOLEAN ExFeatureDirectoryFault(PFILE_OBJECT dir, PCUNICODE_STRING pattern)
+{
+  ULONG volume;
+
+  if (!dir || !dir->FileName.Buffer || !pattern || !pattern->Buffer ||
+      !pattern->Length)
+    return FALSE;
+
+  if (!NT_SUCCESS(MimeFsDirectoryVolume(dir, &volume, nullptr)) ||
+      volume != MIME_FS_VOLUME_SYSTEM)
+    return FALSE;
+
+  PCWSTR d = dir->FileName.Buffer;
+  SIZE_T dchars = dir->FileName.Length / sizeof(WCHAR);
+
+  while (dchars > 1 && d[dchars - 1] == L'\\')
+    dchars--;
+
+  PCWSTR p = pattern->Buffer;
+  SIZE_T pchars = pattern->Length / sizeof(WCHAR);
+
+  for (ULONG i = 0; i < RTL_NUMBER_OF(g_programs); i++) {
+    PCWSTR full = g_programs[i].Path;
+    PCWSTR sep = wcsrchr(full, L'\\');
+
+    if (!sep)
+      continue;
+
+    SIZE_T folder_len = (SIZE_T)(sep - full);
+
+    if (dchars != folder_len || _wcsnicmp(d, full, folder_len) != 0)
+      continue;
+
+    PCWSTR file = sep + 1;
+    SIZE_T file_len = wcslen(file);
+
+    if (pchars == file_len && _wcsnicmp(p, file, file_len) == 0)
+      return ask(g_programs[i].Feature);
+
+    PCWSTR dot = wcsrchr(file, L'.');
+
+    if (dot) {
+      SIZE_T stem_len = (SIZE_T)(dot - file);
+
+      if (pchars == stem_len + 2 && _wcsnicmp(p, file, stem_len) == 0 &&
+          (p[stem_len] == L'.' || p[stem_len] == L'"') &&
+          (p[stem_len + 1] == L'*' || p[stem_len + 1] == L'<'))
+        return ask(g_programs[i].Feature);
+    }
+  }
+
+  return FALSE;
 }
 
 NTSTATUS NTAPI ZwQueryKey(HANDLE key, ULONG klass, PVOID info, ULONG length, PULONG returned);

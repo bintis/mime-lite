@@ -34,6 +34,7 @@ static DECLSPEC_ALIGN(16) UCHAR g_fault_stacks[MAXIMUM_PROCESSORS][8192];
 /* the stack of the debug trap: it can arrive on the first instruction of a kernel entry, see KiDebugTrap. */
 static DECLSPEC_ALIGN(16) UCHAR g_debug_stacks[MAXIMUM_PROCESSORS][1024];
 extern UCHAR KiDebugTrap[];
+extern UCHAR KiNmiInterrupt[];
 
 #define CR4_PGE (1ull << 7)
 #define CR4_OSFXSR (1ull << 9)
@@ -440,6 +441,7 @@ static void initialize_idt(void)
     set_gate(KI_VECTOR_FLUSH, KiFlushIpi, 0, 0);
     set_gate(KI_VECTOR_GENERIC, KiGenericIpi, 0, 0);
     set_gate(1, KiDebugTrap, 0, 2);
+    set_gate(2, KiNmiInterrupt, 0, 3);
 }
 
 static ULONG64 segment(ULONG64 access, ULONG64 flags)
@@ -841,6 +843,10 @@ void KiInitializeProcessorArch(void)
     memset(pcr->Tss, 0, sizeof(pcr->Tss));
     *(ULONG64 *)(pcr->Tss + 0x24) = (ULONG64)(g_fault_stacks[number] + sizeof(g_fault_stacks[number])); /* ist1 */
     *(ULONG64 *)(pcr->Tss + 0x2C) = (ULONG64)(g_debug_stacks[number] + sizeof(g_debug_stacks[number])); /* ist2 */
+    PVOID nmi_stack = number ? ExAllocatePool2(POOL_FLAG_NON_PAGED, 8192, KI_TAG('N', 'm', 'i', 'S')) : nullptr;
+    *(ULONG64 *)(pcr->Tss + 0x34) =
+        nmi_stack ? (((ULONG64)nmi_stack + 8192) & ~15ull)
+                  : (ULONG64)(g_fault_stacks[number] + sizeof(g_fault_stacks[number])); /* ist3 */
     *(USHORT *)(pcr->Tss + 0x66) = sizeof(pcr->Tss); /* no i/o permission bitmap */
     gdt[KGDT64_SYS_TSS / 8] = (sizeof(pcr->Tss) - 1) | (tss & 0xFFFFFF) << 16 | 0x89ull << 40 |
                               ((tss >> 24) & 0xFF) << 56;

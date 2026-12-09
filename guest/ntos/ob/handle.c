@@ -41,9 +41,10 @@ static NTSTATUS create_handle_seen(PEPROCESS process, PVOID object, ACCESS_MASK 
     if (!ObpObjectCallbacksPresent(object))
         return create_handle(process, object, access, attributes, handle);
     BOOLEAN kernel_handle = process == PsInitialSystemProcess && (attributes & OBJ_KERNEL_HANDLE);
-    access = ObpCallPreCallbacks(object, access, duplicate, kernel_handle, source, process);
+    OB_CALL_STATE state = {};
+    access = ObpCallPreCallbacks(object, access, duplicate, kernel_handle, source, process, &state);
     NTSTATUS status = create_handle(process, object, access, attributes, handle);
-    ObpCallPostCallbacks(object, access, status, duplicate, kernel_handle);
+    ObpCallPostCallbacks(object, access, status, duplicate, kernel_handle, &state);
     return status;
 }
 
@@ -661,12 +662,14 @@ NTSTATUS NTAPI ObOpenObjectByPointer(PVOID object, ULONG attributes, PVOID acces
 
 #define DUPLICATE_CLOSE_SOURCE 0x00000001
 #define DUPLICATE_SAME_ACCESS 0x00000002
+#define DUPLICATE_SAME_ATTRIBUTES 0x00000004
 
 NTSTATUS ObDuplicateHandle(PEPROCESS source_process, HANDLE source, PEPROCESS target_process, PHANDLE target,
                            ACCESS_MASK access, ULONG attributes, ULONG options)
 {
     PVOID object;
     ACCESS_MASK granted = access;
+    ULONG source_attributes = 0;
     NTSTATUS status;
     if (source == NtCurrentProcess() || source == NtCurrentThread()) {
         status = ObReferenceHandle(source, nullptr, KernelMode, &object, &granted);
@@ -680,12 +683,15 @@ NTSTATUS ObDuplicateHandle(PEPROCESS source_process, HANDLE source, PEPROCESS ta
         }
         object = table->Entries[index].Object;
         granted = table->Entries[index].GrantedAccess;
+        source_attributes = table->Entries[index].Attributes;
         ObReferenceObject(object);
         ObUnlockHandleTable(table, state);
         status = STATUS_SUCCESS;
     }
     if (!NT_SUCCESS(status))
         return status;
+    if (options & DUPLICATE_SAME_ATTRIBUTES)
+        attributes = source_attributes;
     if (!(options & DUPLICATE_SAME_ACCESS)) {
         ACCESS_MASK wanted = access;
         if (wanted & MAXIMUM_ALLOWED) {

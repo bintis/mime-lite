@@ -641,9 +641,10 @@ static NTSTATUS load_image(PCUNICODE_STRING path, ULONG depth, PKLDR_DATA_TABLE_
         }
         for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
             ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-            ULONG64 attrs = (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) ? MM_KERNEL_RX
-                          : (sec[i].Characteristics & IMAGE_SCN_MEM_WRITE) ? MM_KERNEL_RW
-                                                                            : MM_KERNEL_RO;
+            BOOLEAN exec = (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
+            BOOLEAN write = (sec[i].Characteristics & IMAGE_SCN_MEM_WRITE) != 0;
+            ULONG64 attrs = exec ? (write ? MM_KERNEL_RWX : MM_KERNEL_RX)
+                                 : (write ? MM_KERNEL_RW : MM_KERNEL_RO);
             ULONG first = sec[i].VirtualAddress >> PAGE_SHIFT;
             ULONG last = (ULONG)((sec[i].VirtualAddress + vsize + PAGE_SIZE - 1) >> PAGE_SHIFT);
             for (ULONG pg = first; pg < last; pg++) {

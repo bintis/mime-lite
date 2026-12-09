@@ -15,6 +15,7 @@
 #define MCFG 0x4746434Du
 
 typedef struct PciFunction {
+    uint16_t domain;
     uint8_t bus, devfn;
     int32_t parent; /* index of the bridge above it, -1 on a root bus. */
     uint64_t sizes[7];
@@ -23,13 +24,22 @@ typedef struct PciFunction {
     uint8_t clear[MIME_PCI_CONFIG];    /* bits a write of one clears. */
 } PciFunction;
 
+#define MIME_PCI_ECAMS 8
+
+typedef struct PciEcam {
+    uint16_t segment;
+    uint64_t base;  /* bus 0 of the mcfg window. */
+    uint64_t start; /* first mapped byte. */
+    uint64_t end;   /* exclusive end of mapped bytes. */
+} PciEcam;
+
 struct MimePciBus {
     pthread_mutex_t lock;
     uint32_t address;      /* 0xcf8 */
     uint32_t address_bits; /* those it keeps of a write. */
     uint8_t reset;         /* 0xcf9 */
-    uint64_t ecam;         /* bus 0 of the mcfg window, which spans ecam_start to ecam_end. */
-    uint64_t ecam_start, ecam_end;
+    uint32_t ecam_count;
+    PciEcam ecams[MIME_PCI_ECAMS];
     uint32_t count;
     PciFunction functions[];
 };
@@ -207,11 +217,11 @@ static uint32_t bus_of(const MimePciBus *b, const PciFunction *f)
 }
 
 /* bus numbers route through the bridges as they are programmed now, so renumbering a bridge moves what is behind it. */
-static PciFunction *find(MimePciBus *b, uint32_t bus, uint32_t devfn)
+static PciFunction *find(MimePciBus *b, uint16_t domain, uint32_t bus, uint32_t devfn)
 {
     for (uint32_t i = 0; i < b->count; i++) {
         PciFunction *f = &b->functions[i];
-        if (f->devfn != devfn || bus_of(b, f) != bus)
+        if (f->domain != domain || f->devfn != devfn || bus_of(b, f) != bus)
             continue;
         bool routed = true;
         uint32_t depth = 0;
@@ -223,9 +233,10 @@ static PciFunction *find(MimePciBus *b, uint32_t bus, uint32_t devfn)
     return nullptr;
 }
 
-static void access_byte(MimePciBus *b, uint32_t bus, uint32_t devfn, uint32_t offset, uint8_t *data, bool write)
+static void access_byte(MimePciBus *b, uint16_t domain, uint32_t bus, uint32_t devfn, uint32_t offset, uint8_t *data,
+                        bool write)
 {
-    PciFunction *f = find(b, bus, devfn);
+    PciFunction *f = find(b, domain, bus, devfn);
     if (!f) {
         if (!write)
             *data = 0xFF;
@@ -258,7 +269,7 @@ bool mime_pci_io(MimeVm *vm, uint16_t port, uint32_t size, bool write, uint8_t *
                     data[i] = 0xFF;
                 continue;
             }
-            access_byte(b, b->address >> 16 & 0xFF, b->address >> 8 & 0xFF, (b->address & 0xFC) + (at - PCI_DATA),
+            access_byte(b, 0, b->address >> 16 & 0xFF, b->address >> 8 & 0xFF, (b->address & 0xFC) + (at - PCI_DATA),
                         &data[i], write);
         }
     } else if (port == PCI_RESET && size == 1) {
@@ -321,18 +332,24 @@ bool mime_pci_mmio(MimeVm *vm, uint64_t address, uint32_t size, bool write, uint
     if (!b)
         return false;
     pthread_mutex_lock(&b->lock);
-    bool ours = address >= b->ecam_start && address < b->ecam_end;
+    const PciEcam *ecam = nullptr;
+    for (uint32_t i = 0; i < b->ecam_count; i++)
+        if (address >= b->ecams[i].start && address < b->ecams[i].end) {
+            ecam = &b->ecams[i];
+            break;
+        }
+    bool ours = ecam != nullptr;
     if (ours) {
         for (uint32_t i = 0; i < size; i++) {
             uint64_t at = address + i;
-            if (at >= b->ecam_end) {
+            if (at >= ecam->end) {
                 if (!write)
                     data[i] = 0xFF;
                 continue;
             }
-            at -= b->ecam;
-            access_byte(b, (uint32_t)(at >> 20) & 0xFF, (uint32_t)(at >> 12) & 0xFF, (uint32_t)at & 0xFFF, &data[i],
-                        write);
+            at -= ecam->base;
+            access_byte(b, ecam->segment, (uint32_t)(at >> 20) & 0xFF, (uint32_t)(at >> 12) & 0xFF, (uint32_t)at & 0xFFF,
+                        &data[i], write);
         }
     } else {
         for (uint32_t i = 0; i < b->count && !ours; i++)
@@ -404,19 +421,18 @@ static void find_ecam(MimeVm *vm, MimePciBus *b)
             const uint8_t *e = blob + t->offset + at;
             uint64_t base;
             memcpy(&base, e, sizeof(base));
-            if (get16(e + 8) != 0 || e[11] < e[10])
+            if (e[11] < e[10] || b->ecam_count >= MIME_PCI_ECAMS)
                 continue;
-            b->ecam = base;
-            b->ecam_start = base + ((uint64_t)e[10] << 20);
-            b->ecam_end = base + (((uint64_t)e[11] + 1) << 20);
+            uint64_t start = base + ((uint64_t)e[10] << 20);
+            uint64_t end = base + (((uint64_t)e[11] + 1) << 20);
+            bool ram = start < MIME_RAM_BASE + vm->ram_size && end > MIME_RAM_BASE;
+            bool windows = start < MIME_WINDOW_BASE + MIME_WINDOW_SIZE && end > MIME_WINDOW_BASE;
+            if (ram || windows) {
+                mime_warn("pci: the ecam window at %#llx falls on guest memory, skipped", (unsigned long long)start);
+                continue;
+            }
+            b->ecams[b->ecam_count++] = (PciEcam){get16(e + 8), base, start, end};
         }
-    }
-    bool ram = b->ecam_start < MIME_RAM_BASE + vm->ram_size && b->ecam_end > MIME_RAM_BASE;
-    bool windows = b->ecam_start < MIME_WINDOW_BASE + MIME_WINDOW_SIZE && b->ecam_end > MIME_WINDOW_BASE;
-    if (ram || windows) {
-        mime_warn("pci: the ecam window at %#llx falls on guest memory, only the ports answer",
-                  (unsigned long long)b->ecam_start);
-        b->ecam_start = b->ecam_end = 0;
     }
 }
 
@@ -437,6 +453,7 @@ bool mime_pci_init(MimeVm *vm)
     for (uint32_t i = 0; i < capture->count; i++) {
         const MimePciHostFunction *h = &capture->functions[i];
         PciFunction *f = &b->functions[b->count++];
+        f->domain = h->domain;
         f->bus = h->bus;
         f->devfn = h->devfn;
         f->parent = -1;
@@ -451,13 +468,14 @@ bool mime_pci_init(MimeVm *vm)
     for (uint32_t i = 0; i < b->count; i++) {
         uint16_t parent = capture->functions[i].parent;
         for (uint32_t j = 0; parent != MIME_PCI_ROOT && j < b->count; j++)
-            if (j != i && (b->functions[j].bus << 8 | b->functions[j].devfn) == parent && bridge(&b->functions[j]))
+            if (j != i && b->functions[j].domain == b->functions[i].domain &&
+                (b->functions[j].bus << 8 | b->functions[j].devfn) == parent && bridge(&b->functions[j]))
                 b->functions[i].parent = (int32_t)j;
         masks(&b->functions[i]);
     }
     free(capture);
     /* amd latches the extended register number in bits 24 to 27, intel keeps them zero. */
-    const PciFunction *host = find(b, 0, 0);
+    const PciFunction *host = find(b, 0, 0, 0);
     b->address_bits = host && get16(host->config) == 0x1022 ? 0x8FFFFFFCu : 0x80FFFFFCu;
     pthread_mutex_init(&b->lock, nullptr);
     find_ecam(vm, b);

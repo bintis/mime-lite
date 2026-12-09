@@ -187,14 +187,8 @@ static void ops_stage(void *context, const FEATURE_DEF *feature, FEATURE_STAGE s
     run->Done = run->Total = 0;
     run->Step[0] = 0;
     LeaveCriticalSection(&run->Lock);
-    if (run->Console) {
-        static const WCHAR *const texts[] = {L"Downloading the files", L"Downloading the files", L"Checking the files",
-                                             L"Installing", L"Removing"};
-        ConsoleProgressEnd(run);
-        tu_print(L"%ls...\n", stage == FEATURE_STAGE_COLLECTING && run->Source[0] ? L"Reading the file" : texts[stage]);
-        tu_flush();
-        ConsoleProgress(run, TRUE);
-    }
+    if (run->Console)
+      ConsoleProgress(run, TRUE);
     UiStage(run);
 }
 

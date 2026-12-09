@@ -426,8 +426,11 @@ typedef struct linger { u_short l_onoff; u_short l_linger; } LINGER, *PLINGER, *
 #define SIO_UDP_NETRESET _WSAIOW(IOC_VENDOR, 15)
 #define SIO_LOOPBACK_FAST_PATH _WSAIOW(IOC_VENDOR, 16)
 #define SIO_TCP_INITIAL_RTO _WSAIOW(IOC_VENDOR, 17)
+#define SIO_APPLY_TRANSPORT_SETTING _WSAIOW(IOC_VENDOR, 19)
+#define SIO_QUERY_TRANSPORT_SETTING _WSAIOW(IOC_VENDOR, 20)
 #define SIO_TCP_SET_ICW _WSAIOW(IOC_VENDOR, 22)
 #define SIO_TCP_SET_ACK_FREQUENCY _WSAIOW(IOC_VENDOR, 23)
+#define SIO_SET_PRIORITY_HINT _WSAIOW(IOC_VENDOR, 24)
 #define SIO_TCP_INFO _WSAIORW(IOC_VENDOR, 39)
 struct tcp_keepalive { ULONG onoff; ULONG keepalivetime; ULONG keepaliveinterval; }; typedef union sockaddr_gen { struct sockaddr Address; struct sockaddr_in AddressIn; struct sockaddr_in6 AddressIn6; } sockaddr_gen;
 typedef struct _INTERFACE_INFO { ULONG iiFlags; sockaddr_gen iiAddress; sockaddr_gen iiBroadcastAddress; sockaddr_gen iiNetmask; } INTERFACE_INFO, *LPINTERFACE_INFO;

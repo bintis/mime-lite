@@ -163,7 +163,7 @@ static LONG listen_on(USHORT family, USHORT port, ULONG *sock)
     g_addr.family = family;
     g_addr.data[0] = (UCHAR)(port >> 8);
     g_addr.data[1] = (UCHAR)port;
-    e = host(MIME_HC_NET_BIND, s, pa(&g_addr), 0, 0, 0, nullptr);
+    e = AfdHostBind(s, &g_addr);
     if (!e)
         e = host(MIME_HC_NET_LISTEN, s, 128, 0, 0, 0, nullptr);
     if (e) {

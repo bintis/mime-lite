@@ -90,6 +90,25 @@ typedef struct NetResolve {
 
 /* lightweight metadata lock: ONLY guards g_slots, g_ring, g_resolves, and watch startup/teardown; never held across syscalls. */
 static pthread_mutex_t g_table_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef __linux__
+typedef struct NetBind {
+    struct NetBind *next;
+    uint32_t id;
+    uint64_t sock_id;
+    int fd;
+    bool stream;
+    bool done;
+    int32_t error;
+    uint32_t pid;
+    struct sockaddr_storage ss;
+    socklen_t sl;
+    char process[256];
+} NetBind;
+#endif
+
+/* guards g_binds and the completion state of each NetBind; never held across syscalls. */
+static pthread_mutex_t g_bind_lock = PTHREAD_MUTEX_INITIALIZER;
 static MimeVm *g_vm;
 static _Atomic bool g_started;
 static int g_kq = -1; /* the kqueue, or the epoll instance on Linux. */
@@ -104,6 +123,10 @@ static uint32_t g_ring[NET_RING];
 static uint32_t g_ring_head, g_ring_tail;
 static NetResolve *g_resolves;
 static uint32_t g_next_resolve;
+#ifdef __linux__
+static NetBind *g_binds;
+static uint32_t g_next_bind;
+#endif
 static _Atomic bool g_offline;
 
 static int32_t wsa_error(int e)
@@ -1772,6 +1795,98 @@ out:
 
 /* ------------------------------------------------------------ dispatch. */
 
+#ifdef __linux__
+static bool privileged_port(const struct sockaddr_storage *ss)
+{
+    uint16_t port = 0;
+    if (ss->ss_family == AF_INET)
+        port = ntohs(((const struct sockaddr_in *)ss)->sin_port);
+    else if (ss->ss_family == AF_INET6)
+        port = ntohs(((const struct sockaddr_in6 *)ss)->sin6_port);
+    return port >= 1 && port < 1024;
+}
+
+static void *bind_thread(void *arg)
+{
+    NetBind *b = arg;
+    int err = mime_net_privileged_bind(b->fd, &b->ss, (uint32_t)b->sl, b->stream, b->pid, b->process);
+    close(b->fd);
+    pthread_mutex_lock(&g_bind_lock);
+    b->fd = -1;
+    {
+        NetSocket *owner = sock_get(b->sock_id);
+        b->error = err ? wsa_error(err) : (owner ? 0 : 10038);
+        sock_put(owner);
+    }
+    b->done = true;
+    pthread_mutex_unlock(&g_bind_lock);
+    mime_vm_raise_irq(g_vm, MIME_IRQ_NET);
+    return nullptr;
+}
+
+static uint64_t start_privileged_bind(MimeVm *vm, NetSocket *s, uint64_t sock_id, const struct sockaddr_storage *ss,
+                                      socklen_t sl, uint64_t pid, uint64_t name_pa, uint64_t name_len, uint64_t *value)
+{
+    int dup_fd = fcntl(s->fd, F_DUPFD_CLOEXEC, 0);
+    if (dup_fd < 0)
+        return fail(value, 10013);
+    NetBind *b = calloc(1, sizeof(*b));
+    if (!b) {
+        close(dup_fd);
+        return fail(value, 10055);
+    }
+    b->sock_id = sock_id;
+    b->fd = dup_fd;
+    b->stream = s->stream;
+    b->pid = (uint32_t)pid;
+    b->ss = *ss;
+    b->sl = sl;
+    if (name_pa && name_len) {
+        size_t copy = name_len < sizeof(b->process) - 1 ? (size_t)name_len : sizeof(b->process) - 1;
+        const char *name = mime_vm_phys(vm, name_pa, copy);
+        if (name) {
+            memcpy(b->process, name, copy);
+            b->process[copy] = 0;
+        }
+    }
+    if (!++g_next_bind)
+        g_next_bind = 1;
+    b->id = g_next_bind;
+    b->next = g_binds;
+    g_binds = b;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    if (pthread_create(&thread, &attr, bind_thread, b)) {
+        g_binds = b->next;
+        close(dup_fd);
+        free(b);
+        pthread_attr_destroy(&attr);
+        return fail(value, 10055);
+    }
+    pthread_attr_destroy(&attr);
+    *value = b->id;
+    return MIME_HC_STATUS_PENDING;
+}
+
+static uint64_t net_bind_result(uint64_t id, uint64_t *value)
+{
+    NetBind **p = &g_binds;
+    while (*p && (*p)->id != id)
+        p = &(*p)->next;
+    NetBind *b = *p;
+    if (!b)
+        return MIME_HC_STATUS_NOT_FOUND;
+    if (!b->done)
+        return MIME_HC_STATUS_PENDING;
+    *p = b->next;
+    int32_t error = b->error;
+    free(b);
+    return error ? fail(value, error) : MIME_HC_STATUS_OK;
+}
+#endif
+
 uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
 {
     uint64_t value = 0, status = MIME_HC_STATUS_OK;
@@ -1803,8 +1918,14 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
             status = fail(&value, 10047);
         else if (!unspecified(&ss) && !reachable(&ss))
             status = fail(&value, 10049); /* WSAEADDRNOTAVAIL, the addresses of the network went away. */
-        else if (bind(s->fd, (struct sockaddr *)&ss, sl) < 0)
-            status = fail_errno(&value);
+        else if (bind(s->fd, (struct sockaddr *)&ss, sl) < 0) {
+#ifdef __linux__
+            if (errno == EACCES && privileged_port(&ss))
+                status = start_privileged_bind(vm, s, regs[1], &ss, sl, regs[3], regs[4], regs[5], &value);
+            else
+#endif
+                status = fail_errno(&value);
+        }
         break;
     }
     case MIME_HC_NET_LISTEN:
@@ -1960,6 +2081,13 @@ uint64_t mime_net_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         s = sock_get(regs[1]);
         status = s ? net_echo_reply(vm, s, regs[2], regs[3], regs[4], &value) : fail(&value, 10038);
         break;
+    case MIME_HC_NET_BIND_RESULT:
+#ifdef __linux__
+        status = net_bind_result(regs[1], &value);
+#else
+        status = MIME_HC_STATUS_UNSUPPORTED;
+#endif
+        break;
     default:
         status = MIME_HC_STATUS_UNSUPPORTED;
         break;
@@ -2052,4 +2180,7 @@ void mime_net_close_all(void)
     g_stop_fd = -1;
 #endif
     pthread_mutex_unlock(&g_table_lock);
+#ifdef __linux__
+    mime_net_privileged_bind_shutdown();
+#endif
 }

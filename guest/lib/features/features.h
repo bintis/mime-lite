@@ -43,8 +43,6 @@ typedef enum FEATURE_HANDLER {
     FEATURE_HANDLER_FONTS,
     /* The x64 Visual C++ runtime, taken out of Microsoft's redistributable into SysX64 for the x64 programs. */
     FEATURE_HANDLER_VCRUNTIME,
-    /* Microsoft's signed catalogs of the system packages, into CatRoot. Each is checked against the hash the list names. */
-    FEATURE_HANDLER_CATALOGS,
 } FEATURE_HANDLER;
 
 /* What the file that is fetched for a feature is, and so how it is checked and read. */

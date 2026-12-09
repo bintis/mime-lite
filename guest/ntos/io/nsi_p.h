@@ -120,5 +120,6 @@ ULONG64 NsiNetConnectivity(const NSI_NET *net);
 
 /* netbt.c */
 void NetbtSync(const NSI_NET *net);
+void NdisSync(const NSI_NET *net);
 
 #endif

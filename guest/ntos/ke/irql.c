@@ -22,6 +22,10 @@ KIRQL NTAPI KfRaiseIrql(KIRQL irql)
     KIRQL old = pcr->Irql;
     if (irql < old)
         KeBugCheckEx(0x00000009, old, irql, 0, 0); /* IRQL_NOT_GREATER_OR_EQUAL. */
+#ifdef __x86_64__
+    if (irql >= DISPATCH_LEVEL && old < DISPATCH_LEVEL)
+        KiForeignRaiseIrql();
+#endif
     pcr->Irql = irql;
     if (irql > DISPATCH_LEVEL && old <= DISPATCH_LEVEL)
         pcr->SavedInterruptState = state;
@@ -50,6 +54,10 @@ void NTAPI KeLowerIrql(KIRQL irql)
     if (irql < DISPATCH_LEVEL && (pcr->CurrentPrcb->DpcPending || pcr->CurrentPrcb->DispatchPending) &&
         KiInterruptsEnabled())
         KiDispatchPendingWork();
+#ifdef __x86_64__
+    if (irql < DISPATCH_LEVEL)
+        KiForeignLowerIrql();
+#endif
 }
 
 /* spin locks: the kernel lock already excludes other processors, raising irql covers this one. */
@@ -249,19 +257,20 @@ void NTAPI KeReleaseInStackQueuedSpinLockForDpc(PKLOCK_QUEUE_HANDLE handle)
 
 static BOOLEAN ex_try_shared(volatile LONG *lock)
 {
-    LONG v = *lock;
-    if (v & EX_SPIN_EXCLUSIVE)
-        return FALSE;
-    *lock = v + 1;
-    return TRUE;
+    LONG v = __atomic_load_n(lock, __ATOMIC_RELAXED);
+    for (;;) {
+        if (v & EX_SPIN_EXCLUSIVE)
+            return FALSE;
+        if (__atomic_compare_exchange_n(lock, &v, v + 1, TRUE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return TRUE;
+    }
 }
 
 static BOOLEAN ex_try_exclusive(volatile LONG *lock)
 {
-    if (*lock)
-        return FALSE;
-    *lock = (LONG)EX_SPIN_EXCLUSIVE;
-    return TRUE;
+    LONG expected = 0;
+    return __atomic_compare_exchange_n(lock, &expected, (LONG)EX_SPIN_EXCLUSIVE, FALSE, __ATOMIC_ACQUIRE,
+                                       __ATOMIC_RELAXED);
 }
 
 static void ex_wait(volatile LONG *lock, BOOLEAN (*take)(volatile LONG *))
@@ -306,33 +315,32 @@ LOGICAL NTAPI ExTryAcquireSpinLockExclusiveAtDpcLevel(volatile LONG *lock)
 
 void NTAPI ExReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock)
 {
-    *lock -= 1;
+    __atomic_fetch_sub(lock, 1, __ATOMIC_RELEASE);
 }
 
 void NTAPI ExReleaseSpinLockShared(volatile LONG *lock, KIRQL irql)
 {
-    *lock -= 1;
+    __atomic_fetch_sub(lock, 1, __ATOMIC_RELEASE);
     KeLowerIrql(irql);
 }
 
 void NTAPI ExReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock)
 {
-    *lock = 0;
+    __atomic_store_n(lock, 0, __ATOMIC_RELEASE);
 }
 
 void NTAPI ExReleaseSpinLockExclusive(volatile LONG *lock, KIRQL irql)
 {
-    *lock = 0;
+    __atomic_store_n(lock, 0, __ATOMIC_RELEASE);
     KeLowerIrql(irql);
 }
 
 /* only the one shared owner can become the exclusive one. */
 LOGICAL NTAPI ExTryConvertSharedSpinLockExclusive(volatile LONG *lock)
 {
-    if (*lock != 1)
-        return FALSE;
-    *lock = (LONG)EX_SPIN_EXCLUSIVE;
-    return TRUE;
+    LONG expected = 1;
+    return __atomic_compare_exchange_n(lock, &expected, (LONG)EX_SPIN_EXCLUSIVE, FALSE, __ATOMIC_ACQ_REL,
+                                       __ATOMIC_RELAXED);
 }
 
 void NTAPI KeEnterCriticalRegion(void)

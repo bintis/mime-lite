@@ -97,7 +97,8 @@ static const GUID g_efi_hardware_error = {0x414e6bdd, 0xe47b, 0x47cc, {0xb2, 0x4
 /* the vendor of the kernel's own variables, which the system calls keep away from callers. */
 static const GUID g_secure_boot_vendor = {0x77fa9abd, 0x0359, 0x4d32, {0xbd, 0x60, 0x28, 0xf4, 0xe7, 0x8f, 0x78, 0x4b}};
 
-/* the firmware type of the machine, FirmwareTypeUefi. */
+/* the firmware type of the machine, set at boot from HalBootInfo->host_uefi. */
+#define FIRMWARE_TYPE_BIOS 1
 #define FIRMWARE_TYPE_UEFI 2
 ULONG ExpFirmwareType = FIRMWARE_TYPE_UEFI;
 
@@ -340,7 +341,15 @@ static void nv_parse(const UCHAR *p, ULONG length)
         if (!var)
             break;
         memcpy(var->Data, p + at + NV_RECORD_HEADER + align4(name_bytes), data_size);
-        InsertTailList(&g_variables, &var->Link);
+        BOOLEAN duplicate = FALSE;
+        for (PLIST_ENTRY e = g_variables.Flink; e != &g_variables && !duplicate; e = e->Flink) {
+            EFI_VAR *old = CONTAINING_RECORD(e, EFI_VAR, Link);
+            duplicate = !memcmp(&old->Guid, &guid, sizeof(GUID)) && name_equals(old->Name, name);
+        }
+        if (duplicate)
+            ExFreePool(var);
+        else
+            InsertTailList(&g_variables, &var->Link);
         at += NV_RECORD_HEADER + align4(name_bytes) + align4(data_size);
     }
 }
@@ -380,26 +389,53 @@ static void nv_load(void)
 
 /* ------------------------------------------------------------------ the variable services */
 
-/*
- * the variables of the firmware setup: secure boot is on, its keys enrolled and the setup mode closed, as the uefi
- * configuration of a surface leaves it. the firmware owns them and refuses writes.
- */
+/* firmware setup variables mirror the host's /sys/firmware/efi/efivars state; read-only to callers. */
 static const struct {
     PCWSTR Name;
-    UCHAR Value;
+    UCHAR Bit;
 } g_firmware_variables[] = {
-    {L"SecureBoot", 1}, {L"SetupMode", 0}, {L"AuditMode", 0}, {L"DeployedMode", 1}, {L"VendorKeys", 1},
+    {L"SecureBoot", 1u << 0}, {L"SetupMode", 1u << 1}, {L"AuditMode", 1u << 2},
+    {L"DeployedMode", 1u << 3}, {L"VendorKeys", 1u << 4},
 };
 
 static void store_populate(void)
 {
     InitializeListHead(&g_variables);
+    const UCHAR values[5] = {
+        HalBootInfo->sb_enabled, HalBootInfo->sb_setup_mode, HalBootInfo->sb_audit_mode,
+        HalBootInfo->sb_deployed_mode, HalBootInfo->sb_vendor_keys,
+    };
     for (ULONG i = 0; i < RTL_NUMBER_OF(g_firmware_variables); i++) {
-        EFI_VAR *var = variable_allocate(g_firmware_variables[i].Name, wide_length(g_firmware_variables[i].Name), &g_efi_global,
-                                         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS, 1);
+        if (!(HalBootInfo->sb_flags & g_firmware_variables[i].Bit))
+            continue;
+        EFI_VAR *var = variable_allocate(g_firmware_variables[i].Name, wide_length(g_firmware_variables[i].Name),
+                                         &g_efi_global, EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS, 1);
         if (!var)
             continue;
-        var->Data[0] = g_firmware_variables[i].Value;
+        var->Data[0] = values[i];
+        InsertTailList(&g_variables, &var->Link);
+    }
+    static const struct {
+        PCWSTR Name;
+        const GUID *Guid;
+    } keys[4] = {
+        {L"PK", &g_efi_global},
+        {L"KEK", &g_efi_global},
+        {L"db", &g_efi_security},
+        {L"dbx", &g_efi_security},
+    };
+    for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++) {
+        const MimeBootEfiVar *src = &HalBootInfo->sb_vars[i];
+        if (!src->phys || !src->size)
+            continue;
+        ULONG attrs = src->attributes
+                          ? src->attributes
+                          : (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS |
+                             EFI_VARIABLE_TIME_BASED_AUTHENTICATED_WRITE_ACCESS);
+        EFI_VAR *var = variable_allocate(keys[i].Name, wide_length(keys[i].Name), keys[i].Guid, attrs, src->size);
+        if (!var)
+            continue;
+        memcpy(var->Data, HalPhysmap(src->phys), src->size);
         InsertTailList(&g_variables, &var->Link);
     }
 }
@@ -734,6 +770,7 @@ static void unlock_store(void)
 
 void ExpInitializeFirmware(void)
 {
+    ExpFirmwareType = HalBootInfo->host_uefi ? FIRMWARE_TYPE_UEFI : FIRMWARE_TYPE_BIOS;
     KeInitializeMutex(&ExpEnvironmentLock, 0);
     store_populate();
 }

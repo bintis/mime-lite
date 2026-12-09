@@ -71,7 +71,15 @@ static void take_smbios(MimeFirmware *f, uint8_t *blob, size_t cap, size_t *at)
     *at += f->smbios_length;
 }
 
-/* the edid of a panel of this machine, which names the monitor of the guest as the host's. */
+static bool edid_block_valid(const uint8_t *block)
+{
+    uint8_t sum = 0;
+    for (uint32_t i = 0; i < 128; i++)
+        sum = (uint8_t)(sum + block[i]);
+    return sum == 0;
+}
+
+/* the edid of a connected panel of this machine (128 or 256 bytes), which names the monitor of the guest as the host's. */
 static void take_edid(MimeFirmware *f, uint8_t *blob, size_t cap, size_t *at)
 {
     if (*at + 128 > cap)
@@ -83,25 +91,29 @@ static void take_edid(MimeFirmware *f, uint8_t *blob, size_t cap, size_t *at)
     while ((entry = readdir(dir))) {
         if (strncmp(entry->d_name, "card", 4) != 0 || !strchr(entry->d_name, '-'))
             continue;
-        char path[96];
+        char path[128], status[32] = {};
+        snprintf(path, sizeof(path), "/sys/class/drm/%s/status", entry->d_name);
+        size_t slen = 0;
+        if (read_path(path, (uint8_t *)status, sizeof(status) - 1, &slen)) {
+            status[slen] = 0;
+            if (strncmp(status, "connected", 9) != 0)
+                continue;
+        }
         snprintf(path, sizeof(path), "/sys/class/drm/%s/edid", entry->d_name);
+        size_t max_len = MIME_MIN(cap - *at, (size_t)256);
         size_t length = 0;
-        if (!read_path(path, blob + *at, 128, &length) || length != 128)
+        if (!read_path(path, blob + *at, max_len, &length) || length < 128)
             continue;
         const uint8_t *edid = blob + *at;
         static const uint8_t head[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
-        if (memcmp(edid, head, sizeof(head)))
+        if (memcmp(edid, head, sizeof(head)) || !edid_block_valid(edid))
             continue;
-        uint8_t sum = 0;
-        for (uint32_t i = 0; i < 128; i++)
-            sum = (uint8_t)(sum + edid[i]);
-        if (sum) {
-            /* the checksum of the block, last byte included. */
-            continue;
-        }
+        uint32_t keep = 128;
+        if (length >= 256 && edid[126] >= 1 && edid_block_valid(edid + 128))
+            keep = 256;
         f->edid_offset = (uint32_t)*at;
-        f->edid_length = 128;
-        *at += 128;
+        f->edid_length = keep;
+        *at += keep;
         break;
     }
     closedir(dir);

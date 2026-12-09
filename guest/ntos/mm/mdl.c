@@ -21,7 +21,7 @@ PMDL NTAPI IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN char
     if (!length || (ULONG_PTR)va + length < (ULONG_PTR)va)
         return nullptr;
     SIZE_T pages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(va, length);
-    if (pages > 0x2000)
+    if (!pages || sizeof(MDL) + pages * sizeof(ULONG64) > 0xFFFFu)
         return nullptr;
     PMDL mdl = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MDL) + pages * sizeof(ULONG64), KI_TAG('I', 'o', 'M', 'd'));
     if (!mdl)
@@ -114,6 +114,8 @@ void NTAPI MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION op
         MmReferencePage(frame << PAGE_SHIFT);
         MDL_PFNS(mdl)[i] = frame;
     }
+    for (SIZE_T i = 0; i < pages; i++)
+        MmReferencePage(MDL_PFNS(mdl)[i] << PAGE_SHIFT);
     mdl->Process = process;
     mdl->MdlFlags |= MDL_PAGES_LOCKED;
 }
@@ -179,9 +181,16 @@ NTSTATUS NTAPI MmProtectMdlSystemAddress(PMDL mdl, ULONG protect)
 {
     if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
         return STATUS_INVALID_PARAMETER;
-    ULONG64 attrs = protect == PAGE_READONLY ? MM_KERNEL_RO : protect == PAGE_READWRITE ? MM_KERNEL_RW : 0;
+    ULONG base = protect & 0xFF;
+    ULONG64 attrs = base == PAGE_READONLY ? MM_KERNEL_RO
+                  : base == PAGE_READWRITE ? MM_KERNEL_RW
+                  : base == PAGE_EXECUTE_READ ? MM_KERNEL_RX
+                  : base == PAGE_EXECUTE_READWRITE ? MM_KERNEL_RWX
+                                                   : 0;
     if (!attrs)
         return STATUS_INVALID_PAGE_PROTECTION;
+    if (protect & (PAGE_NOCACHE | PAGE_WRITECOMBINE))
+        attrs |= MM_PTE_UNCACHED;
     PUCHAR va = PAGE_ALIGN(mdl->MappedSystemVa);
     for (SIZE_T i = 0; i < MDL_PAGES(mdl); i++)
         MiMapPage(MiKernelRoot(), (ULONG_PTR)va + i * PAGE_SIZE, MDL_PFNS(mdl)[i] << PAGE_SHIFT, attrs);

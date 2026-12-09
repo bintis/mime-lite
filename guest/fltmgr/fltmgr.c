@@ -113,6 +113,12 @@ typedef struct _FLT_FILE_NAME_INFORMATION {
 #define FLT_FILE_NAME_NORMALIZED 0x01
 #define FLT_FILE_NAME_OPENED 0x02
 
+typedef struct FLT_NAME_RECORD {
+    volatile LONG Refs;
+    ULONG Pad;
+    FLT_FILE_NAME_INFORMATION Info;
+} FLT_NAME_RECORD;
+
 /* the file's name as the object manager has it, \Device\<volume>\<path>, with the volume and parts parsed. */
 NTSTATUS NTAPI FltGetFileNameInformationUnsafe(PFILE_OBJECT file, PVOID instance, ULONG options,
                                                PFLT_FILE_NAME_INFORMATION *out)
@@ -123,20 +129,21 @@ NTSTATUS NTAPI FltGetFileNameInformationUnsafe(PFILE_OBJECT file, PVOID instance
     ObQueryNameString(file, nullptr, 0, &needed);
     if (needed <= sizeof(OBJECT_NAME_INFORMATION))
         return STATUS_FLT_INVALID_NAME_REQUEST;
-    PFLT_FILE_NAME_INFORMATION info = ExAllocatePool2(POOL_FLAG_PAGED, sizeof(*info) + needed, FLT_TAG);
-    if (!info)
+    FLT_NAME_RECORD *rec = ExAllocatePool2(POOL_FLAG_PAGED, sizeof(*rec) + needed, FLT_TAG);
+    if (!rec)
         return STATUS_INSUFFICIENT_RESOURCES;
-    memset(info, 0, sizeof(*info));
-    POBJECT_NAME_INFORMATION name = (POBJECT_NAME_INFORMATION)(info + 1);
+    memset(rec, 0, sizeof(*rec));
+    rec->Refs = 1;
+    POBJECT_NAME_INFORMATION name = (POBJECT_NAME_INFORMATION)(rec + 1);
     NTSTATUS status = ObQueryNameString(file, name, needed, &needed);
     if (!NT_SUCCESS(status)) {
-        ExFreePool(info);
+        ExFreePool(rec);
         return status;
     }
-    info->Size = sizeof(*info);
-    info->Format = options & 0xFF ? options & 0xFF : FLT_FILE_NAME_OPENED;
-    info->Name = name->Name;
-    *out = info;
+    rec->Info.Size = sizeof(rec->Info);
+    rec->Info.Format = options & 0xFF ? options & 0xFF : FLT_FILE_NAME_OPENED;
+    rec->Info.Name = name->Name;
+    *out = &rec->Info;
     return STATUS_SUCCESS;
 }
 
@@ -149,12 +156,19 @@ NTSTATUS NTAPI FltGetFileNameInformation(FLT_CALLBACK_DATA *data, ULONG options,
 
 void NTAPI FltReferenceFileNameInformation(PFLT_FILE_NAME_INFORMATION info)
 {
+    if (!info)
+        return;
+    FLT_NAME_RECORD *rec = CONTAINING_RECORD(info, FLT_NAME_RECORD, Info);
+    __atomic_add_fetch(&rec->Refs, 1, __ATOMIC_RELAXED);
 }
 
 void NTAPI FltReleaseFileNameInformation(PFLT_FILE_NAME_INFORMATION info)
 {
-    if (info)
-        ExFreePool(info);
+    if (!info)
+        return;
+    FLT_NAME_RECORD *rec = CONTAINING_RECORD(info, FLT_NAME_RECORD, Info);
+    if (__atomic_sub_fetch(&rec->Refs, 1, __ATOMIC_ACQ_REL) == 0)
+        ExFreePool(rec);
 }
 
 /* the volume share and the parts of the name: the final component, its extension and the parent directory. */

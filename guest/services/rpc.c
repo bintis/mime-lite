@@ -764,6 +764,56 @@ unsigned long WINAPI svcctl_RQueryServiceConfigEx_s(SC_RPC_HANDLE service, unsig
     return error;
 }
 
+static unsigned short *midl_dup_wstr(const WCHAR *s)
+{
+  if (!s)
+    return nullptr;
+  SIZE_T bytes = (wcslen(s) + 1) * sizeof(WCHAR);
+  unsigned short *copy = MIDL_user_allocate(bytes);
+  if (copy)
+    memcpy(copy, s, bytes);
+  return copy;
+}
+
+unsigned long WINAPI svcctl_RI_ScQueryServiceConfig_s(SC_RPC_HANDLE object, unsigned long level,
+                                                      SC_RPC_SERVICE_CONFIG *config)
+{
+  memset(config, 0, sizeof(*config));
+  if (level < 1 || level > 4)
+    return ERROR_INVALID_LEVEL;
+  SC_RPC_OBJECT *o = object_of(object);
+  if (!o || !o->Id)
+    return ERROR_INVALID_HANDLE;
+  WNF_STATE_NAME wnf = {};
+  WCHAR *display = nullptr, *desc = nullptr, *image = nullptr;
+  DWORD error = MainQueryServiceConfig(caller_pid(), o->Id, level, &wnf, &display, &desc, &image);
+  if (error)
+    return error;
+  if (level == 1) {
+    SC_RPC_RAW_SERVICE_CONFIG *raw = MIDL_user_allocate(sizeof(*raw));
+    if (!raw) {
+      SvcFree(display);
+      SvcFree(desc);
+      SvcFree(image);
+      return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    raw->lpDisplayName = midl_dup_wstr(display);
+    raw->lpDescription = midl_dup_wstr(desc);
+    raw->lpImagePath = midl_dup_wstr(image);
+    SvcFree(display);
+    SvcFree(desc);
+    SvcFree(image);
+    config->pRawConfig = raw;
+    return ERROR_SUCCESS;
+  }
+  long long *out = MIDL_user_allocate(sizeof(*out));
+  if (!out)
+    return ERROR_NOT_ENOUGH_MEMORY;
+  memcpy(out, &wnf, sizeof(*out));
+  config->pWnfStateName = out;
+  return ERROR_SUCCESS;
+}
+
 unsigned long WINAPI svcctl_RQueryServiceObjectSecurity_s(SC_RPC_HANDLE service, unsigned long information,
                                                           byte *buffer, unsigned long size, unsigned long *needed)
 {
@@ -1033,7 +1083,6 @@ NOT_SERVED(RControlServiceExA)
 NOT_SERVED(RControlServiceExW)
 NOT_SERVED(RI_ScSendPnPMessage)
 NOT_SERVED(RI_ScValidatePnPService)
-NOT_SERVED(RI_ScQueryServiceConfig)
 NOT_SERVED(RI_ScRegisterPreshutdownRestart)
 NOT_SERVED(RI_ScReparseServiceDatabase)
 NOT_SERVED(RQueryUserServiceName)

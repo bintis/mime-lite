@@ -871,7 +871,7 @@ int exec_node(NODE *n, BOOL top)
         return r;
     case N_OR:
         r = exec_node(n->a, FALSE);
-        if (r != 0 && !g.goto_pending) {
+        if (r != 0) {
             set_errorlevel((DWORD)r);
             r = exec_node(n->b, FALSE);
         }

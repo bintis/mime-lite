@@ -264,14 +264,139 @@ static BOOL os_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_str(o, L"Organization", org);
     wb_free(owner);
     wb_free(org);
-    ULONG needed = 0;
+    ULONG needed = 0, proc_count = 0;
     NtQuerySystemInformation(SystemProcessInformation, nullptr, 0, &needed);
-    put_uint(o, L"NumberOfProcesses", 0);
+    if (needed) {
+        ULONG cap = needed + 4096;
+        BYTE *buf = wb_alloc(cap);
+        if (buf) {
+            if (NtQuerySystemInformation(SystemProcessInformation, buf, cap, &needed) == 0) {
+                ULONG off = 0;
+                for (;;) {
+                    proc_count++;
+                    ULONG next = *(ULONG *)(buf + off);
+                    if (!next || off + next >= cap)
+                        break;
+                    off += next;
+                }
+            }
+            wb_free(buf);
+        }
+    }
+    put_uint(o, L"NumberOfProcesses", proc_count);
     BOOL more = emit(context, o);
     wo_free(o);
     wb_free(name);
     wb_free(product);
     return more;
+}
+
+/* ------------------------------------------------------------------ SMBIOS RSMB helper */
+
+typedef struct SMB_RAW {
+    BYTE *Buf;
+    ULONG Len;
+    BYTE Major;
+    BYTE Minor;
+} SMB_RAW;
+
+static BOOL rsmb_load(SMB_RAW *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct {
+        ULONG Provider;
+        ULONG Action;
+        ULONG TableId;
+        ULONG BufferLength;
+    } req = {0x52534D42u /* 'RSMB' */, 1, 0, 0};
+    ULONG need = 0;
+    NtQuerySystemInformation(SystemFirmwareTableInformation, &req, sizeof(req), &need);
+    if (need <= sizeof(req) + 8)
+        return FALSE;
+    BYTE *raw = wb_alloc(need);
+    if (!raw)
+        return FALSE;
+    memcpy(raw, &req, sizeof(req));
+    *(ULONG *)(raw + 12) = need - (ULONG)sizeof(req);
+    if (NtQuerySystemInformation(SystemFirmwareTableInformation, raw, need, &need) != 0 || need <= sizeof(req) + 8) {
+        wb_free(raw);
+        return FALSE;
+    }
+    const BYTE *hdr = raw + sizeof(req);
+    ULONG dmi_len = *(const ULONG *)(hdr + 4);
+    if (sizeof(req) + 8 + dmi_len > need)
+        dmi_len = need - (ULONG)sizeof(req) - 8;
+    BYTE *copy = wb_alloc(dmi_len ? dmi_len : 1);
+    if (!copy) {
+        wb_free(raw);
+        return FALSE;
+    }
+    memcpy(copy, hdr + 8, dmi_len);
+    out->Buf = copy;
+    out->Len = dmi_len;
+    out->Major = hdr[1];
+    out->Minor = hdr[2];
+    wb_free(raw);
+    return TRUE;
+}
+
+static void rsmb_free(SMB_RAW *raw)
+{
+    wb_free(raw->Buf);
+    memset(raw, 0, sizeof(*raw));
+}
+
+static const char *rsmb_str(const BYTE *strings, const BYTE *end, BYTE idx)
+{
+    if (!idx)
+        return nullptr;
+    const BYTE *p = strings;
+    for (BYTE cur = 1; p < end && *p; cur++) {
+        const BYTE *s = p;
+        while (p < end && *p)
+            p++;
+        if (p >= end)
+            return nullptr;
+        if (cur == idx)
+            return (const char *)s;
+        p++;
+    }
+    return nullptr;
+}
+
+static void rsmb_wstr(const BYTE *strings, const BYTE *end, BYTE idx, WCHAR *out, ULONG cap)
+{
+    out[0] = 0;
+    const char *s = rsmb_str(strings, end, idx);
+    if (!s)
+        return;
+    while (*s == ' ')
+        s++;
+    ULONG n = 0;
+    for (; s[n] && n + 1 < cap; n++)
+        out[n] = (UCHAR)s[n];
+    while (n && out[n - 1] == L' ')
+        n--;
+    out[n] = 0;
+}
+
+static const BYTE *rsmb_next(const BYTE *p, const BYTE *end, const BYTE **strings_out, const BYTE **str_end_out)
+{
+    if (p + 4 > end)
+        return nullptr;
+    BYTE len = p[1];
+    if (len < 4 || p + len > end)
+        return nullptr;
+    const BYTE *strings = p + len;
+    const BYTE *q = strings;
+    while (q + 1 < end && (q[0] != 0 || q[1] != 0))
+        q++;
+    const BYTE *str_end = q + 1 < end ? q + 2 : end;
+    if (strings_out)
+        *strings_out = strings;
+    if (str_end_out)
+        *str_end_out = str_end;
+    return str_end;
 }
 
 /* ------------------------------------------------------------------ Win32_ComputerSystem */
@@ -293,6 +418,14 @@ static BOOL computer_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     WCHAR *full = wb_format(L"%s\\%s", machine, user);
     WCHAR *vendor = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemManufacturer");
     WCHAR *model = registry_text(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemProductName");
+    DWORD enclosure = 0;
+    registry_dword(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"EnclosureType", &enclosure);
+    ULONG pc_type = (enclosure == 8 || enclosure == 9 || enclosure == 10 || enclosure == 11 || enclosure == 14 ||
+                     enclosure == 30 || enclosure == 31 || enclosure == 32)
+                        ? 2
+                        : 1;
+    TIME_ZONE_INFORMATION tzi = {};
+    DWORD tz_state = GetTimeZoneInformation(&tzi);
     put_str(o, L"Name", name);
     put_str(o, L"Caption", name);
     put_str(o, L"Description", L"AT/AT COMPATIBLE");
@@ -302,8 +435,8 @@ static BOOL computer_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_str(o, L"Workgroup", L"WORKGROUP");
     put_bool(o, L"PartOfDomain", FALSE);
     put_uint(o, L"DomainRole", 0);
-    put_str(o, L"Manufacturer", vendor ? vendor : L"Microsoft Corporation");
-    put_str(o, L"Model", model ? model : L"Microsoft Surface");
+    put_str(o, L"Manufacturer", vendor ? vendor : L"");
+    put_str(o, L"Model", model ? model : L"");
     put_str(o, L"UserName", full);
     put_str(o, L"SystemType", si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? L"x64-based PC" : L"X86-based PC");
     put_str(o, L"Status", L"OK");
@@ -319,7 +452,7 @@ static BOOL computer_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 #else
     put_bool(o, L"HypervisorPresent", TRUE);
 #endif
-    put_uint(o, L"PCSystemType", 1);
+    put_uint(o, L"PCSystemType", pc_type);
     put_uint(o, L"AdminPasswordStatus", 3);
     put_uint(o, L"KeyboardPasswordStatus", 3);
     put_uint(o, L"PowerOnPasswordStatus", 3);
@@ -331,7 +464,7 @@ static BOOL computer_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_bool(o, L"AutomaticResetBootOption", TRUE);
     put_bool(o, L"NetworkServerModeEnabled", TRUE);
     put_bool(o, L"InfraredSupported", FALSE);
-    put_bool(o, L"DaylightInEffect", FALSE);
+    put_bool(o, L"DaylightInEffect", tz_state == TIME_ZONE_ID_DAYLIGHT);
     put_bool(o, L"EnableDaylightSavingsTime", TRUE);
     put_int(o, L"CurrentTimeZone", time_bias());
     BOOL more = emit(context, o);
@@ -355,33 +488,90 @@ static BOOL processor_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     WCHAR *identifier = registry_text(HKEY_LOCAL_MACHINE, key, L"Identifier");
     DWORD mhz = 0;
     registry_dword(HKEY_LOCAL_MACHINE, key, L"~MHz", &mhz);
+    ULONG cores = 0, l2_kb = 0, l3_kb = 0;
+    DWORD topo_len = 0;
+    GetLogicalProcessorInformationEx(RelationAll, nullptr, &topo_len);
+    if (topo_len) {
+        BYTE *topo = wb_alloc(topo_len);
+        if (topo && GetLogicalProcessorInformationEx(RelationAll, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)topo, &topo_len)) {
+            for (DWORD off = 0; off + 8 <= topo_len;) {
+                SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *e = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *)(topo + off);
+                if (!e->Size)
+                    break;
+                if (e->Relationship == RelationProcessorCore)
+                    cores++;
+                else if (e->Relationship == RelationCache) {
+                    if (e->Cache.Level == 2)
+                        l2_kb += e->Cache.CacheSize / 1024;
+                    else if (e->Cache.Level == 3)
+                        l3_kb = e->Cache.CacheSize / 1024;
+                }
+                off += e->Size;
+            }
+        }
+        wb_free(topo);
+    }
+    if (!cores)
+        cores = si.dwNumberOfProcessors;
+    WCHAR socket[64] = L"CPU 0", proc_id[24] = {};
+    ULONG smbios_family = 2;
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 4 && p[1] >= 26) {
+                rsmb_wstr(strings, str_end, p[4], socket, RTL_NUMBER_OF(socket));
+                if (p[6] == 0xFE && p[1] >= 42)
+                    smbios_family = *(const USHORT *)(p + 40);
+                else if (p[6])
+                    smbios_family = p[6];
+                break;
+            }
+            if (p[0] == 127)
+                break;
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned int l1[4] = {};
+    __asm__ volatile("cpuid" : "=a"(l1[0]), "=b"(l1[1]), "=c"(l1[2]), "=d"(l1[3]) : "a"(1), "c"(0));
+    _snwprintf(proc_id, RTL_NUMBER_OF(proc_id) - 1, L"%08X%08X", l1[3], l1[0]);
+#endif
     put_str(o, L"DeviceID", L"CPU0");
-    put_str(o, L"Name", name ? name : L"Virtual CPU");
-    put_str(o, L"Caption", identifier ? identifier : L"x64 Family 6 Model 0 Stepping 0");
-    put_str(o, L"Description", identifier ? identifier : L"x64 Family 6 Model 0 Stepping 0");
-    put_str(o, L"Manufacturer", vendor ? vendor : L"GenuineIntel");
-    put_str(o, L"SocketDesignation", L"CPU 0");
+    put_str(o, L"Name", name ? name : L"");
+    put_str(o, L"Caption", identifier ? identifier : L"");
+    put_str(o, L"Description", identifier ? identifier : L"");
+    put_str(o, L"Manufacturer", vendor ? vendor : L"");
+    put_str(o, L"SocketDesignation", socket[0] ? socket : L"CPU 0");
+    if (proc_id[0])
+        put_str(o, L"ProcessorId", proc_id);
     put_str(o, L"Status", L"OK");
     put_str(o, L"SystemName", computer_name());
     put_str(o, L"SystemCreationClassName", L"Win32_ComputerSystem");
     put_str(o, L"CreationClassName", L"Win32_Processor");
     put_uint(o, L"MaxClockSpeed", mhz);
     put_uint(o, L"CurrentClockSpeed", mhz);
-    put_uint(o, L"NumberOfCores", si.dwNumberOfProcessors);
-    put_uint(o, L"NumberOfEnabledCore", si.dwNumberOfProcessors);
+    put_uint(o, L"NumberOfCores", cores);
+    put_uint(o, L"NumberOfEnabledCore", cores);
     put_uint(o, L"NumberOfLogicalProcessors", si.dwNumberOfProcessors);
     put_uint(o, L"ThreadCount", si.dwNumberOfProcessors);
+    put_uint(o, L"L2CacheSize", l2_kb);
+    put_uint(o, L"L3CacheSize", l3_kb);
     put_uint(o, L"AddressWidth", 64);
     put_uint(o, L"DataWidth", 64);
     put_uint(o, L"Architecture", si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? 9 : 0);
-    put_uint(o, L"Family", 2);
+    put_uint(o, L"Family", smbios_family);
     put_uint(o, L"Level", si.wProcessorLevel);
     put_uint(o, L"Revision", si.wProcessorRevision);
     put_uint(o, L"ProcessorType", 3);
     put_uint(o, L"CpuStatus", 1);
     put_uint(o, L"Availability", 3);
     put_uint(o, L"LoadPercentage", 0);
-    put_bool(o, L"VirtualizationFirmwareEnabled", TRUE);
+    put_bool(o, L"VirtualizationFirmwareEnabled", IsProcessorFeaturePresent(21));
     BOOL more = emit(context, o);
     wo_free(o);
     wb_free(name);
@@ -394,6 +584,71 @@ static BOOL processor_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 
 static BOOL memory_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 {
+    ULONG emitted = 0;
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 17 && p[1] >= 21) {
+                USHORT raw_sz = *(const USHORT *)(p + 12);
+                ULONGLONG cap = 0;
+                if (raw_sz == 0x7FFF && p[1] >= 32)
+                    cap = (ULONGLONG)(*(const ULONG *)(p + 28) & 0x7FFFFFFFu) * 1024ull * 1024ull;
+                else if (raw_sz && raw_sz != 0xFFFF)
+                    cap = (raw_sz & 0x8000u) ? (ULONGLONG)(raw_sz & 0x7FFFu) * 1024ull
+                                             : (ULONGLONG)raw_sz * 1024ull * 1024ull;
+                if (cap) {
+                    WObj *o = wo_spawn(c);
+                    WCHAR tag[32], devloc[64] = {}, bank[64] = {}, mfr[64] = {}, ser[64] = {}, part[64] = {};
+                    _snwprintf(tag, RTL_NUMBER_OF(tag) - 1, L"Physical Memory %lu", (unsigned long)emitted);
+                    rsmb_wstr(strings, str_end, p[16], devloc, RTL_NUMBER_OF(devloc));
+                    rsmb_wstr(strings, str_end, p[17], bank, RTL_NUMBER_OF(bank));
+                    if (p[1] >= 27) {
+                        rsmb_wstr(strings, str_end, p[23], mfr, RTL_NUMBER_OF(mfr));
+                        rsmb_wstr(strings, str_end, p[24], ser, RTL_NUMBER_OF(ser));
+                        rsmb_wstr(strings, str_end, p[26], part, RTL_NUMBER_OF(part));
+                    }
+                    ULONG speed = p[1] >= 23 ? *(const USHORT *)(p + 21) : 0;
+                    ULONG cfg_speed = p[1] >= 34 ? *(const USHORT *)(p + 32) : speed;
+                    put_str(o, L"Tag", tag);
+                    put_str(o, L"Name", L"Physical Memory");
+                    put_str(o, L"Caption", L"Physical Memory");
+                    put_str(o, L"Description", L"Physical Memory");
+                    put_str(o, L"BankLabel", bank);
+                    put_str(o, L"DeviceLocator", devloc);
+                    put_str(o, L"Manufacturer", mfr);
+                    put_str(o, L"SerialNumber", ser);
+                    put_str(o, L"PartNumber", part);
+                    put_str(o, L"CreationClassName", L"Win32_PhysicalMemory");
+                    put_uint(o, L"Capacity", cap);
+                    put_uint(o, L"FormFactor", p[14]);
+                    put_uint(o, L"MemoryType", p[18]);
+                    put_uint(o, L"SMBIOSMemoryType", p[18]);
+                    put_uint(o, L"TypeDetail", *(const USHORT *)(p + 19));
+                    put_uint(o, L"TotalWidth", *(const USHORT *)(p + 8));
+                    put_uint(o, L"DataWidth", *(const USHORT *)(p + 10));
+                    put_uint(o, L"Speed", speed);
+                    put_uint(o, L"ConfiguredClockSpeed", cfg_speed ? cfg_speed : speed);
+                    BOOL more = emit(context, o);
+                    wo_free(o);
+                    emitted++;
+                    if (!more) {
+                        rsmb_free(&smb);
+                        return FALSE;
+                    }
+                }
+            }
+            if (p[0] == 127)
+                break;
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+    if (emitted)
+        return TRUE;
     WObj *o = wo_spawn(c);
     MEMORYSTATUSEX memory;
     memory.dwLength = sizeof(memory);
@@ -405,7 +660,6 @@ static BOOL memory_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_str(o, L"Description", L"Physical Memory");
     put_str(o, L"BankLabel", L"BANK 0");
     put_str(o, L"DeviceLocator", L"DIMM 0");
-    put_str(o, L"Manufacturer", L"Microsoft Corporation");
     put_str(o, L"CreationClassName", L"Win32_PhysicalMemory");
     put_uint(o, L"Capacity", capacity);
     put_uint(o, L"FormFactor", 8);
@@ -422,8 +676,39 @@ static BOOL memory_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 
 static BOOL battery_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 {
-    SYSTEM_POWER_STATUS power = {};
-    GetSystemPowerStatus(&power);
+    struct {
+        BOOLEAN AcOnLine;
+        BOOLEAN BatteryPresent;
+        BOOLEAN Charging;
+        BOOLEAN Discharging;
+        BOOLEAN Spare1[3];
+        UCHAR Tag;
+        ULONG MaxCapacity;
+        ULONG RemainingCapacity;
+        ULONG Rate;
+        ULONG EstimatedTime;
+        ULONG DefaultAlert1;
+        ULONG DefaultAlert2;
+    } bs = {};
+    typedef NTSTATUS (NTAPI *PFN_NT_POWER_INFO)(ULONG, PVOID, ULONG, PVOID, ULONG);
+    PFN_NT_POWER_INFO power_info = (PFN_NT_POWER_INFO)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                             "NtPowerInformation");
+    if (power_info) {
+        if (power_info(5 /* SystemBatteryState */, nullptr, 0, &bs, sizeof(bs)) != 0 || !bs.BatteryPresent)
+            return TRUE;
+    } else {
+        SYSTEM_POWER_STATUS sps = {};
+        if (!GetSystemPowerStatus(&sps) || (sps.BatteryFlag & 128))
+            return TRUE;
+        bs.AcOnLine = sps.ACLineStatus == 1;
+        bs.BatteryPresent = TRUE;
+        bs.Charging = (sps.BatteryFlag & 8) != 0;
+        bs.MaxCapacity = 100;
+        bs.RemainingCapacity = sps.BatteryLifePercent <= 100 ? sps.BatteryLifePercent : 100;
+    }
+    ULONG pct = bs.MaxCapacity ? (ULONG)((ULONGLONG)bs.RemainingCapacity * 100ull / bs.MaxCapacity) : 100;
+    if (pct > 100)
+        pct = 100;
     WObj *o = wo_spawn(c);
     put_str(o, L"DeviceID", L"Battery 0");
     put_str(o, L"Name", L"Battery 0");
@@ -433,13 +718,12 @@ static BOOL battery_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     put_str(o, L"SystemName", computer_name());
     put_str(o, L"CreationClassName", L"Win32_Battery");
     put_str(o, L"SystemCreationClassName", L"Win32_ComputerSystem");
-    put_uint(o, L"BatteryStatus", power.ACLineStatus ? 2 : 1);
+    put_uint(o, L"BatteryStatus", bs.Charging ? 6 : bs.AcOnLine ? 2 : 1);
     put_uint(o, L"Chemistry", 6);
-    put_uint(o, L"DesignCapacity", 70000);
-    put_uint(o, L"DesignVoltage", 12000);
-    put_uint(o, L"EstimatedChargeRemaining", power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : 87);
-    put_uint(o, L"EstimatedRunTime", 71582788);
-    put_bool(o, L"PowerOnline", power.ACLineStatus != 0);
+    put_uint(o, L"DesignCapacity", bs.MaxCapacity);
+    put_uint(o, L"EstimatedChargeRemaining", pct);
+    put_uint(o, L"EstimatedRunTime", bs.EstimatedTime == 0xFFFFFFFFu ? 71582788u : bs.EstimatedTime / 60u);
+    put_bool(o, L"PowerOnline", bs.AcOnLine != 0);
     put_uint(o, L"TimeOnBattery", 0);
     put_uint(o, L"TimeToFullCharge", 0);
     BOOL more = emit(context, o);
@@ -860,35 +1144,133 @@ static ULONGLONG disk_bytes(void)
     return total;
 }
 
+static void widen_trim(WCHAR *dst, ULONG cap, const char *src)
+{
+    if (!src) {
+        dst[0] = 0;
+        return;
+    }
+    while (*src == ' ')
+        src++;
+    ULONG n = 0;
+    for (; src[n] && n + 1 < cap; n++)
+        dst[n] = (UCHAR)src[n];
+    while (n && dst[n - 1] == L' ')
+        n--;
+    dst[n] = 0;
+}
+
+static void find_disk_pnp_id(WCHAR *out, ULONG cap, const WCHAR *model)
+{
+    out[0] = 0;
+    HKEY scsi = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\SCSI", 0, KEY_READ, &scsi) != 0)
+        return;
+    for (DWORD di = 0;; di++) {
+        WCHAR dev[128] = {};
+        DWORD dev_len = RTL_NUMBER_OF(dev);
+        if (RegEnumKeyExW(scsi, di, dev, &dev_len, nullptr, nullptr, nullptr, nullptr) != 0)
+            break;
+        HKEY sub = nullptr;
+        if (RegOpenKeyExW(scsi, dev, 0, KEY_READ, &sub) != 0)
+            continue;
+        WCHAR inst[128] = {};
+        DWORD inst_len = RTL_NUMBER_OF(inst);
+        if (RegEnumKeyExW(sub, 0, inst, &inst_len, nullptr, nullptr, nullptr, nullptr) == 0) {
+            WCHAR full[256] = {};
+            _snwprintf(full, RTL_NUMBER_OF(full) - 1, L"SCSI\\%ls\\%ls", dev, inst);
+            if (!out[0])
+                _snwprintf(out, cap - 1, L"%ls", full);
+            if (model && model[0]) {
+                HKEY ik = nullptr;
+                if (RegOpenKeyExW(sub, inst, 0, KEY_READ, &ik) == 0) {
+                    WCHAR fn[128] = {};
+                    DWORD fn_sz = sizeof(fn);
+                    if (RegQueryValueExW(ik, L"FriendlyName", nullptr, nullptr, (BYTE *)fn, &fn_sz) == 0 &&
+                        !_wcsicmp(fn, model)) {
+                        _snwprintf(out, cap - 1, L"%ls", full);
+                        RegCloseKey(ik);
+                        RegCloseKey(sub);
+                        break;
+                    }
+                    RegCloseKey(ik);
+                }
+            }
+        }
+        RegCloseKey(sub);
+    }
+    RegCloseKey(scsi);
+}
+
 static BOOL diskdrive_enum(WNs *ns, WObj *c, WEmit emit, void *context)
 {
     ULONGLONG bytes = disk_bytes();
+    WCHAR model[64] = {}, serial[64] = {}, fw[32] = {}, pnp[256] = {};
+    ULONG bps = 512, spt = 63, tpc = 255;
+    HANDLE h = CreateFileW(L"\\\\.\\PHYSICALDRIVE0", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0,
+                           nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        ULONG q[3] = {0, 0, 0}; /* StorageDeviceProperty, PropertyStandardQuery */
+        UCHAR desc[512] = {};
+        DWORD got = 0;
+        if (DeviceIoControl(h, 0x002D1400, q, sizeof(q), desc, sizeof(desc), &got, nullptr) && got >= 36) {
+            ULONG prod_off = *(ULONG *)(desc + 16);
+            ULONG rev_off = *(ULONG *)(desc + 20);
+            ULONG ser_off = *(ULONG *)(desc + 24);
+            if (prod_off && prod_off < got)
+                widen_trim(model, RTL_NUMBER_OF(model), (const char *)(desc + prod_off));
+            if (rev_off && rev_off < got)
+                widen_trim(fw, RTL_NUMBER_OF(fw), (const char *)(desc + rev_off));
+            if (ser_off && ser_off < got)
+                widen_trim(serial, RTL_NUMBER_OF(serial), (const char *)(desc + ser_off));
+        }
+        struct {
+            LONGLONG Cylinders;
+            ULONG MediaType;
+            ULONG TracksPerCylinder;
+            ULONG SectorsPerTrack;
+            ULONG BytesPerSector;
+            LONGLONG DiskSize;
+        } geom = {};
+        if (DeviceIoControl(h, 0x000700A0, nullptr, 0, &geom, sizeof(geom), &got, nullptr) && got >= sizeof(geom)) {
+            if (geom.BytesPerSector)
+                bps = geom.BytesPerSector;
+            if (geom.SectorsPerTrack)
+                spt = geom.SectorsPerTrack;
+            if (geom.TracksPerCylinder)
+                tpc = geom.TracksPerCylinder;
+            if (geom.DiskSize > 0)
+                bytes = (ULONGLONG)geom.DiskSize;
+        }
+        CloseHandle(h);
+    }
+    find_disk_pnp_id(pnp, RTL_NUMBER_OF(pnp), model);
     WObj *o = wo_spawn(c);
     put_str(o, L"DeviceID", L"\\\\.\\PHYSICALDRIVE0");
     put_str(o, L"Name", L"\\\\.\\PHYSICALDRIVE0");
-    put_str(o, L"Caption", L"SAMSUNG MZVL21T0HCLR-00BL2");
+    put_str(o, L"Caption", model);
     put_str(o, L"Description", L"Disk drive");
-    put_str(o, L"Model", L"SAMSUNG MZVL21T0HCLR-00BL2");
+    put_str(o, L"Model", model);
     put_str(o, L"Manufacturer", L"(Standard disk drives)");
     put_str(o, L"InterfaceType", L"SCSI");
     put_str(o, L"MediaType", L"Fixed hard disk media");
-    put_str(o, L"PNPDeviceID", L"SCSI\\DISK&VEN_NVME&PROD_SAMSUNG_MZVL21T0\\5&2A9C1B3F&0&000000");
-    put_str(o, L"SerialNumber", L"0025_38B1_81A3_5C2F.");
-    put_str(o, L"FirmwareRevision", L"AGXA0101");
-    put_uint(o, L"Signature", 0x4c3a91b7);
+    put_str(o, L"PNPDeviceID", pnp);
+    put_str(o, L"SerialNumber", serial);
+    put_str(o, L"FirmwareRevision", fw);
+    put_uint(o, L"Signature", 0);
     put_str(o, L"Status", L"OK");
     put_str(o, L"CreationClassName", L"Win32_DiskDrive");
     put_str(o, L"SystemName", computer_name());
     put_str(o, L"SystemCreationClassName", L"Win32_ComputerSystem");
     put_uint(o, L"Index", 0);
     put_uint(o, L"Partitions", 4);
-    put_uint(o, L"BytesPerSector", 512);
-    put_uint(o, L"SectorsPerTrack", 63);
-    put_uint(o, L"TracksPerCylinder", 255);
-    put_uint(o, L"TotalSectors", bytes / 512);
-    put_uint(o, L"TotalCylinders", bytes / 512 / (63 * 255));
-    put_uint(o, L"TotalHeads", 255);
-    put_uint(o, L"TotalTracks", bytes / 512 / 63);
+    put_uint(o, L"BytesPerSector", bps);
+    put_uint(o, L"SectorsPerTrack", spt);
+    put_uint(o, L"TracksPerCylinder", tpc);
+    put_uint(o, L"TotalSectors", bytes / bps);
+    put_uint(o, L"TotalCylinders", bytes / bps / ((ULONGLONG)spt * tpc));
+    put_uint(o, L"TotalHeads", tpc);
+    put_uint(o, L"TotalTracks", bytes / bps / spt);
     put_uint(o, L"Size", bytes);
     put_uint(o, L"ConfigManagerErrorCode", 0);
     put_bool(o, L"ConfigManagerUserConfig", FALSE);
@@ -948,6 +1330,285 @@ static BOOL partition_enum(WNs *ns, WObj *c, WEmit emit, void *context)
     return TRUE;
 }
 
+/* ------------------------------------------------------------------ Win32_BaseBoard / BIOS / CSP / Enclosure / NIC */
+
+static BOOL baseboard_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    WCHAR mfr[64] = {}, prod[64] = {}, ver[64] = {}, ser[64] = {};
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 2 && p[1] >= 8) {
+                rsmb_wstr(strings, str_end, p[4], mfr, RTL_NUMBER_OF(mfr));
+                rsmb_wstr(strings, str_end, p[5], prod, RTL_NUMBER_OF(prod));
+                rsmb_wstr(strings, str_end, p[6], ver, RTL_NUMBER_OF(ver));
+                rsmb_wstr(strings, str_end, p[7], ser, RTL_NUMBER_OF(ser));
+                break;
+            }
+            if (p[0] == 127)
+                break;
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+    WObj *o = wo_spawn(c);
+    put_str(o, L"Tag", L"Base Board");
+    put_str(o, L"Name", L"Base Board");
+    put_str(o, L"Caption", L"Base Board");
+    put_str(o, L"Description", L"Base Board");
+    put_str(o, L"CreationClassName", L"Win32_BaseBoard");
+    put_str(o, L"Manufacturer", mfr);
+    put_str(o, L"Product", prod);
+    put_str(o, L"Version", ver);
+    put_str(o, L"SerialNumber", ser);
+    put_str(o, L"Status", L"OK");
+    put_bool(o, L"HostingBoard", TRUE);
+    put_bool(o, L"PoweredOn", TRUE);
+    put_bool(o, L"Removable", FALSE);
+    put_bool(o, L"Replaceable", TRUE);
+    put_bool(o, L"RequiresDaughterBoard", FALSE);
+    BOOL more = emit(context, o);
+    wo_free(o);
+    return more;
+}
+
+static BOOL bios_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    WCHAR mfr[64] = {}, ver[64] = {}, date[32] = {}, ser[64] = {};
+    ULONG maj = 0, min = 0;
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        maj = smb.Major;
+        min = smb.Minor;
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 0 && p[1] >= 9) {
+                rsmb_wstr(strings, str_end, p[4], mfr, RTL_NUMBER_OF(mfr));
+                rsmb_wstr(strings, str_end, p[5], ver, RTL_NUMBER_OF(ver));
+                rsmb_wstr(strings, str_end, p[8], date, RTL_NUMBER_OF(date));
+            } else if (p[0] == 1 && p[1] >= 8) {
+                rsmb_wstr(strings, str_end, p[7], ser, RTL_NUMBER_OF(ser));
+            } else if (p[0] == 127) {
+                break;
+            }
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+    WObj *o = wo_spawn(c);
+    put_str(o, L"Name", ver[0] ? ver : L"BIOS");
+    put_str(o, L"Caption", ver[0] ? ver : L"BIOS");
+    put_str(o, L"Description", ver[0] ? ver : L"BIOS");
+    put_str(o, L"Manufacturer", mfr);
+    put_str(o, L"SMBIOSBIOSVersion", ver);
+    put_str(o, L"Version", ver);
+    put_str(o, L"SerialNumber", ser);
+    put_str(o, L"ReleaseDate", date);
+    put_str(o, L"SoftwareElementID", ver[0] ? ver : L"BIOS");
+    put_uint(o, L"SoftwareElementState", 3);
+    put_uint(o, L"TargetOperatingSystem", 0);
+    put_uint(o, L"SMBIOSMajorVersion", maj);
+    put_uint(o, L"SMBIOSMinorVersion", min);
+    put_bool(o, L"SMBIOSPresent", maj != 0);
+    put_bool(o, L"PrimaryBIOS", TRUE);
+    put_str(o, L"Status", L"OK");
+    BOOL more = emit(context, o);
+    wo_free(o);
+    return more;
+}
+
+static BOOL csproduct_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    WCHAR vendor[64] = {}, name[64] = {}, ver[64] = {}, ser[64] = {}, sku[64] = {}, uuid[40] = {};
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 1 && p[1] >= 24) {
+                rsmb_wstr(strings, str_end, p[4], vendor, RTL_NUMBER_OF(vendor));
+                rsmb_wstr(strings, str_end, p[5], name, RTL_NUMBER_OF(name));
+                rsmb_wstr(strings, str_end, p[6], ver, RTL_NUMBER_OF(ver));
+                rsmb_wstr(strings, str_end, p[7], ser, RTL_NUMBER_OF(ser));
+                if (p[1] >= 27)
+                    rsmb_wstr(strings, str_end, p[25], sku, RTL_NUMBER_OF(sku));
+                const BYTE *u = p + 8;
+                _snwprintf(uuid, RTL_NUMBER_OF(uuid) - 1,
+                           L"%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X", u[3], u[2], u[1],
+                           u[0], u[5], u[4], u[7], u[6], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+                break;
+            }
+            if (p[0] == 127)
+                break;
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+    WObj *o = wo_spawn(c);
+    put_str(o, L"Caption", L"Computer System Product");
+    put_str(o, L"Description", L"Computer System Product");
+    put_str(o, L"Vendor", vendor);
+    put_str(o, L"Name", name);
+    put_str(o, L"Version", ver);
+    put_str(o, L"IdentifyingNumber", ser);
+    put_str(o, L"SKUNumber", sku);
+    put_str(o, L"UUID", uuid);
+    BOOL more = emit(context, o);
+    wo_free(o);
+    return more;
+}
+
+static BOOL enclosure_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    WCHAR mfr[64] = {}, ver[64] = {}, ser[64] = {}, asset[64] = {};
+    ULONG chassis = 2;
+    SMB_RAW smb;
+    if (rsmb_load(&smb)) {
+        const BYTE *p = smb.Buf, *end = smb.Buf + smb.Len, *strings, *str_end;
+        while (p < end) {
+            const BYTE *next = rsmb_next(p, end, &strings, &str_end);
+            if (!next)
+                break;
+            if (p[0] == 3 && p[1] >= 9) {
+                rsmb_wstr(strings, str_end, p[4], mfr, RTL_NUMBER_OF(mfr));
+                chassis = p[5] & 0x7Fu;
+                rsmb_wstr(strings, str_end, p[6], ver, RTL_NUMBER_OF(ver));
+                rsmb_wstr(strings, str_end, p[7], ser, RTL_NUMBER_OF(ser));
+                rsmb_wstr(strings, str_end, p[8], asset, RTL_NUMBER_OF(asset));
+                break;
+            }
+            if (p[0] == 127)
+                break;
+            p = next;
+        }
+        rsmb_free(&smb);
+    }
+    WObj *o = wo_spawn(c);
+    put_str(o, L"Tag", L"System Enclosure 0");
+    put_str(o, L"Name", L"System Enclosure");
+    put_str(o, L"Caption", L"System Enclosure");
+    put_str(o, L"Description", L"System Enclosure");
+    put_str(o, L"CreationClassName", L"Win32_SystemEnclosure");
+    put_str(o, L"Manufacturer", mfr);
+    put_str(o, L"Version", ver);
+    put_str(o, L"SerialNumber", ser);
+    put_str(o, L"SMBIOSAssetTag", asset);
+    put_str(o, L"Status", L"OK");
+    SAFEARRAYBOUND bound = {1, 0};
+    SAFEARRAY *arr = SafeArrayCreate(VT_I4, 1, &bound);
+    if (arr) {
+        LONG idx = 0, val = (LONG)chassis;
+        SafeArrayPutElement(arr, &idx, &val);
+        VARIANT v;
+        VariantInit(&v);
+        v.vt = VT_ARRAY | VT_I4;
+        v.parray = arr;
+        put_raw(o, L"ChassisTypes", &v);
+        VariantClear(&v);
+    }
+    BOOL more = emit(context, o);
+    wo_free(o);
+    return more;
+}
+
+static BOOL netadapter_enum(WNs *ns, WObj *c, WEmit emit, void *context)
+{
+    typedef ULONG(WINAPI *GET_AA_FN)(ULONG, ULONG, PVOID, PVOID, PULONG);
+    HMODULE iph = LoadLibraryW(L"iphlpapi.dll");
+    if (!iph)
+        return TRUE;
+    GET_AA_FN get_aa = (GET_AA_FN)GetProcAddress(iph, "GetAdaptersAddresses");
+    if (!get_aa)
+        return TRUE;
+    ULONG size = 16384;
+    BYTE *buf = wb_alloc(size);
+    if (!buf)
+        return TRUE;
+    if (get_aa(0, 0x0010, nullptr, buf, &size) == 111 /* ERROR_BUFFER_OVERFLOW */) {
+        wb_free(buf);
+        buf = wb_alloc(size);
+    }
+    if (!buf || get_aa(0, 0x0010, nullptr, buf, &size) != 0) {
+        wb_free(buf);
+        return TRUE;
+    }
+    /* walk IP_ADAPTER_ADDRESSES_LH header fields by standard Windows x64/x86 layout. */
+    typedef struct AA_MIN {
+        ULONG Length;
+        ULONG IfIndex;
+        struct AA_MIN *Next;
+        char *AdapterName;
+        PVOID FirstUnicast;
+        PVOID FirstAnycast;
+        PVOID FirstMulticast;
+        PVOID FirstDns;
+        WCHAR *DnsSuffix;
+        WCHAR *Description;
+        WCHAR *FriendlyName;
+        BYTE PhysicalAddress[8];
+        ULONG PhysicalAddressLength;
+        ULONG Flags;
+        ULONG Mtu;
+        ULONG IfType;
+        ULONG OperStatus;
+        ULONG Ipv6IfIndex;
+        ULONG ZoneIndices[16];
+        PVOID FirstPrefix;
+        ULONGLONG TransmitLinkSpeed;
+        ULONGLONG ReceiveLinkSpeed;
+    } AA_MIN;
+    ULONG idx = 0;
+    for (const AA_MIN *a = (const AA_MIN *)buf; a; a = a->Next, idx++) {
+        WObj *o = wo_spawn(c);
+        WCHAR devid[16], guid[64] = {}, mac[32] = {};
+        _snwprintf(devid, RTL_NUMBER_OF(devid) - 1, L"%lu", (unsigned long)idx);
+        widen_trim(guid, RTL_NUMBER_OF(guid), a->AdapterName);
+        if (a->PhysicalAddressLength == 6) {
+            _snwprintf(mac, RTL_NUMBER_OF(mac) - 1, L"%02X:%02X:%02X:%02X:%02X:%02X", a->PhysicalAddress[0],
+                       a->PhysicalAddress[1], a->PhysicalAddress[2], a->PhysicalAddress[3], a->PhysicalAddress[4],
+                       a->PhysicalAddress[5]);
+        }
+        put_str(o, L"DeviceID", devid);
+        put_uint(o, L"Index", idx);
+        put_uint(o, L"InterfaceIndex", a->IfIndex);
+        put_str(o, L"Name", a->Description ? a->Description : L"");
+        put_str(o, L"ProductName", a->Description ? a->Description : L"");
+        put_str(o, L"Caption", a->Description ? a->Description : L"");
+        put_str(o, L"Description", a->Description ? a->Description : L"");
+        put_str(o, L"GUID", guid);
+        put_str(o, L"NetConnectionID", a->FriendlyName ? a->FriendlyName : L"");
+        if (mac[0])
+            put_str(o, L"MACAddress", mac);
+        put_str(o, L"AdapterType", a->IfType == 71 ? L"Wireless" : L"Ethernet 802.3");
+        put_uint(o, L"AdapterTypeID", a->IfType == 71 ? 9 : 0);
+        put_bool(o, L"PhysicalAdapter", a->PhysicalAddressLength == 6 && a->IfType != 24);
+        put_bool(o, L"NetEnabled", a->OperStatus == 1);
+        put_uint(o, L"NetConnectionStatus", a->OperStatus == 1 ? 2 : 7);
+        put_uint(o, L"Speed", a->TransmitLinkSpeed);
+        put_str(o, L"Status", L"OK");
+        put_str(o, L"SystemName", computer_name());
+        put_str(o, L"CreationClassName", L"Win32_NetworkAdapter");
+        put_str(o, L"SystemCreationClassName", L"Win32_ComputerSystem");
+        BOOL more = emit(context, o);
+        wo_free(o);
+        if (!more) {
+            wb_free(buf);
+            return FALSE;
+        }
+    }
+    wb_free(buf);
+    return TRUE;
+}
+
 /* ------------------------------------------------------------------ the table */
 
 typedef struct Native {
@@ -960,8 +1621,12 @@ static const Native NATIVES[] = {
     {L"Win32_OperatingSystem", os_enum, nullptr}, {L"Win32_ComputerSystem", computer_enum, nullptr},
     {L"Win32_Processor", processor_enum, nullptr}, {L"Win32_PhysicalMemory", memory_enum, nullptr},
     {L"Win32_LogicalDisk", disk_enum, nullptr},    {L"Win32_VideoController", video_enum, nullptr},
-    {L"Win32_Battery", battery_enum, nullptr},    {L"Win32_DiskDrive", diskdrive_enum, nullptr},
+    {L"Win32_Battery", battery_enum, nullptr},     {L"Win32_DiskDrive", diskdrive_enum, nullptr},
     {L"Win32_DiskPartition", partition_enum, nullptr},
+    {L"Win32_BaseBoard", baseboard_enum, nullptr}, {L"Win32_BIOS", bios_enum, nullptr},
+    {L"Win32_ComputerSystemProduct", csproduct_enum, nullptr},
+    {L"Win32_SystemEnclosure", enclosure_enum, nullptr},
+    {L"Win32_NetworkAdapter", netadapter_enum, nullptr},
     {L"Win32_Service", service_enum, service_method},
 };
 

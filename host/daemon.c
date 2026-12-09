@@ -28,6 +28,7 @@
 extern char **environ;
 #endif
 #ifdef __linux__
+#include "linux/host_assets.h"
 #include <sys/prctl.h>
 #include <ucontext.h>
 #endif
@@ -829,6 +830,9 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     if (!mime_vm_create(&g_vm, paths, mime_vm_default_ram()))
         return 1;
     g_vm.tpm_fd = mime_instance_take_tpm_fd();
+#ifdef __linux__
+    mime_net_set_bind_fd(mime_instance_take_bind_fd());
+#endif
     pthread_mutex_init(&g_vm.tpm_lock, nullptr);
     if (g_vm.tpm_fd >= 0)
         mime_info("hardware TPM 2.0 passthrough enabled");
@@ -852,6 +856,9 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
      */
     mime_ui_init(on_input, nullptr);
     mime_ui_desktop_start(g_paths);
+#ifdef __linux__
+    mime_host_assets_watch_start(g_paths);
+#endif
     /*
      * overlaps the driver's roughly 200 ms startup with guest boot and application startup. begin after loading
      * desktop libraries to avoid the driver's 15 ms loader lock delay.
@@ -867,19 +874,35 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     pthread_detach(t);
 
     mime_ui_run();
+#ifdef __linux__
+    mime_host_assets_watch_stop();
+#endif
     int restart_tpm_fd = g_vm.tpm_fd;
     g_vm.tpm_fd = -1;
+#ifdef __linux__
+    int restart_bind_fd = g_vm.restart ? mime_net_take_bind_fd() : -1;
+#endif
     mime_vm_shutdown(&g_vm);
     if (g_vm.restart) {
         /* the files of the new machine are not this one's to remove on exit. */
         g_paths = nullptr;
         setenv(RESTARTED_ENV, g_vm.restart_by, 1);
         mime_instance_set_tpm_fd(restart_tpm_fd);
+#ifdef __linux__
+        mime_instance_set_bind_fd(restart_bind_fd);
+#endif
         if (mime_instance_launch(paths, lock_fd) < 0)
             mime_error("the machine did not start again");
         mime_instance_set_tpm_fd(-1);
+#ifdef __linux__
+        mime_instance_set_bind_fd(-1);
+#endif
     }
     if (restart_tpm_fd >= 0)
         close(restart_tpm_fd);
+#ifdef __linux__
+    if (restart_bind_fd >= 0)
+        close(restart_bind_fd);
+#endif
     return g_vm.exit_code;
 }

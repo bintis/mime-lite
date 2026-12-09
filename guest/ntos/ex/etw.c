@@ -2275,6 +2275,76 @@ void EtwpWakeLogger(void)
     KeSetEvent(&g_wake, 0, FALSE);
 }
 
+/* enables, disables, or captures state for a provider on a logger session from kernel mode (EtwEnableTrace). */
+NTSTATUS EtwpEnableProvider(USHORT logger, const GUID *provider, ULONG control, UCHAR level, ULONG64 match_any,
+                            ULONG64 match_all, ULONG property)
+{
+    if (!provider || control > 2)
+        return STATUS_INVALID_PARAMETER;
+    if (logger & 0x8000)
+        return STATUS_NOT_SUPPORTED;
+    NTSTATUS status = STATUS_SUCCESS;
+    ETW_ENABLE wanted = {
+        .Logger = logger,
+        .Level = level,
+        .Property = property,
+        .Any = match_any,
+        .All = match_all,
+    };
+    lock();
+    if (!session_by_id(logger)) {
+        status = STATUS_WMI_INSTANCE_NOT_FOUND_;
+    } else {
+        ETW_GUID_ENTRY *g = find_guid(provider, control == 1);
+        ETW_ENABLE *current = nullptr;
+        for (LIST_ENTRY *e = g ? g->Enables.Flink : nullptr; g && e != &g->Enables && !current; e = e->Flink)
+            if (CONTAINING_RECORD(e, ETW_ENABLE, Link)->Logger == logger)
+                current = CONTAINING_RECORD(e, ETW_ENABLE, Link);
+        if (control == 1 && g) {
+            if (!current && (current = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*current), ETW_TAG)))
+                InsertTailList(&g->Enables, &current->Link);
+            if (current) {
+                LIST_ENTRY link = current->Link;
+                *current = wanted;
+                current->Link = link;
+                notify_guid(g, logger, 1, provider, current);
+            } else {
+                status = STATUS_NO_MEMORY;
+            }
+        } else if (control == 0 && current) {
+            ETW_ENABLE gone = *current;
+            RemoveEntryList(&current->Link);
+            ExFreePool(current);
+            notify_guid(g, logger, 0, provider, &gone);
+            drop_guid_if_unused(g);
+        } else if (control == 2 && current) {
+            notify_guid(g, logger, 2, provider, current);
+        }
+    }
+    unlock();
+    return status;
+}
+
+BOOLEAN EtwpHasSession(USHORT logger)
+{
+    return logger && logger < ETW_SESSION_SLOTS &&
+           __atomic_load_n(&g_sessions[logger], __ATOMIC_ACQUIRE) != nullptr;
+}
+
+/* routes a trace message record directly to a specific logger session (WmiTraceMessageVa). */
+NTSTATUS EtwpLogSessionEvent(USHORT logger, const UCHAR *record)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    lock();
+    ETW_SESSION *s = session_by_id(logger);
+    if (!s)
+        status = STATUS_INVALID_HANDLE;
+    else
+        append(s, record, get16(record, 0));
+    unlock();
+    return status;
+}
+
 /* ------------------------------------------------------------------ */
 
 void ExpInitializeEtw(void)

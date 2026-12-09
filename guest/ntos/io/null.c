@@ -263,6 +263,9 @@ void IopInitializeNull(void)
 #define IOCTL_TPM_GET_STATUS     0x0022C0C4u
 #define IOCTL_TPM_SUBMIT_WIN_EX  0x0022C194u
 
+/* the interface a tpm is reached through: a machine's own chip is discrete. tbs.dll names the same value. */
+#define TPM_IFACE_DISCRETE 1
+
 static NTSTATUS NTAPI tpm_request(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
@@ -302,13 +305,17 @@ static NTSTATUS NTAPI tpm_request(PDEVICE_OBJECT device, PIRP irp)
             } else {
                 ULONG64 present = 0;
                 HalHypercall(MIME_HC_TPM, MIME_TPM_OP_PRESENT, 0, 0, 0, 0, 0, &present);
-                ULONG info[4] = {1, present ? 2u : 0u, present ? 1u : 0u, 0};
+                ULONG ver = HalBootInfo->host_tpm_version ? (ULONG)HalBootInfo->host_tpm_version : 2u;
+                ULONG iface = HalBootInfo->host_tpm_interface ? (ULONG)HalBootInfo->host_tpm_interface : TPM_IFACE_DISCRETE;
+                ULONG info[4] = {1, present ? ver : 0u, present ? iface : 0u, 0};
                 memcpy(buf, info, sizeof(info));
                 information = sizeof(info);
             }
         } else if (code == IOCTL_MIME_TPM_SUBMIT || code == IOCTL_TPM_SUBMIT_WIN || code == IOCTL_TPM_SUBMIT_WIN_EX ||
                    code == IOCTL_TPM_SUBMIT_RAW) {
-            if (!buf || !in_len || in_len > PAGE_SIZE || !out_len) {
+            BOOLEAN tbs_frame = code == IOCTL_TPM_SUBMIT_WIN || code == IOCTL_TPM_SUBMIT_WIN_EX;
+            ULONG min_len = tbs_frame ? 10 : 1;
+            if (!buf || in_len < min_len || in_len > PAGE_SIZE || out_len < min_len) {
                 status = STATUS_INVALID_PARAMETER;
             } else {
                 ULONG64 in_page = MmAllocatePage();
@@ -316,7 +323,11 @@ static NTSTATUS NTAPI tpm_request(PDEVICE_OBJECT device, PIRP irp)
                 if (!in_page || !out_page) {
                     status = STATUS_INSUFFICIENT_RESOURCES;
                 } else {
-                    memcpy(HalPhysmap(in_page), buf, in_len);
+                    PUCHAR cmd = HalPhysmap(in_page);
+                    memcpy(cmd, buf, in_len);
+                    /* tbs.sys places the command priority in byte 0; tpm.sys restores 0x80 before hardware submit. */
+                    if (tbs_frame)
+                        cmd[0] = 0x80;
                     ULONG cap = out_len < PAGE_SIZE ? out_len : PAGE_SIZE;
                     ULONG64 got = 0;
                     ULONG64 hc = HalHypercall(MIME_HC_TPM, MIME_TPM_OP_SUBMIT, in_page, in_len, out_page, cap, 0, &got);
@@ -370,6 +381,10 @@ static NTSTATUS NTAPI TpmDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING regi
 
 void IopInitializeTpm(void)
 {
+    ULONG64 present = 0;
+    HalHypercall(MIME_HC_TPM, MIME_TPM_OP_PRESENT, 0, 0, 0, 0, 0, &present);
+    if (!present)
+        return;
     NTSTATUS status = IoCreateDriver(L"\\Driver\\tpm", TpmDriverEntry, nullptr);
     if (!NT_SUCCESS(status)) {
         KiLogPrintf("tpm device failed to start: %08x", status);

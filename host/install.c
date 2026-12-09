@@ -5,6 +5,9 @@
 #include "identity.h"
 #include "mime_cli.h"
 #include "rom.h"
+#ifdef __linux__
+#include "linux/host_assets.h"
+#endif
 
 #include <dirent.h>
 #include <errno.h>
@@ -282,7 +285,7 @@ static bool create_skeleton(const MimePaths *paths)
         "Windows/System32/Microsoft/Protect/S-1-5-18/User",
         /* the color directory, whose srgb profile comes from the ROM and where programs install theirs. */
         "Windows/System32/spool/drivers/color",
-        "Windows/Media", "Windows/SystemResources", "Windows/Fonts", "Windows/Temp", "Program Files",
+        "Windows/Cursors", "Windows/Media", "Windows/SystemResources", "Windows/Fonts", "Windows/Temp", "Program Files",
         "Program Files (x86)",
 #ifdef __aarch64__
         "Program Files (Arm)", /* arm64 windows only. */
@@ -306,6 +309,10 @@ static bool create_skeleton(const MimePaths *paths)
         "Windows/Microsoft.NET/Assembly/GAC_MSIL", "Windows/assembly/GAC_32", "Windows/assembly/GAC_64",
         "Windows/assembly/GAC_MSIL", "Windows/assembly/NativeImages_v4.0.30319_32",
         "Windows/assembly/NativeImages_v4.0.30319_64", "Program Files (x86)/Microsoft/EdgeWebView/Application",
+        "Windows/System32/CatRoot/{F750E6C3-38EE-11D1-85E5-00C04FC295EE}",
+        "Windows/System32/CatRoot/{127D0A1D-4EF2-11D1-8608-00C04FC295EE}",
+        "Windows/System32/CatRoot2/{F750E6C3-38EE-11D1-85E5-00C04FC295EE}",
+        "Windows/System32/CatRoot2/{127D0A1D-4EF2-11D1-8608-00C04FC295EE}",
     };
     return make_dirs_nocase(paths, feature_folders, MIME_ARRAY_COUNT(feature_folders));
 }
@@ -389,6 +396,9 @@ bool mime_prepare_drive(const MimePaths *paths)
         return false;
 #ifdef __APPLE__
     export_roots(paths);
+#endif
+#ifdef __linux__
+    mime_host_assets_sync(paths);
 #endif
     return create_profile(paths);
 }

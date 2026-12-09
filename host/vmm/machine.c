@@ -152,10 +152,91 @@ static void parse_uuid(const char *text, uint8_t out[16])
             out[6 + i] = (uint8_t)(words[2] >> (8 - 8 * i));
         for (int i = 0; i < 2; i++)
             out[8 + i] = (uint8_t)(words[3] >> (8 - 8 * i));
+        for (int i = 0; i < 2; i++)
+            out[10 + i] = (uint8_t)(words[4] >> (8 - 8 * i));
         for (int i = 0; i < 4; i++)
-            out[10 + i] = (uint8_t)(words[4] >> (24 - 8 * i));
-        for (int i = 0; i < 4; i++)
-            out[14 + i] = (uint8_t)(words[5] >> (24 - 8 * i));
+            out[12 + i] = (uint8_t)(words[5] >> (24 - 8 * i));
+    }
+}
+
+static bool smbios_uuid_valid(const uint8_t raw[16])
+{
+    bool all_zero = true, all_ff = true;
+    for (int i = 0; i < 16; i++) {
+        if (raw[i] != 0x00)
+            all_zero = false;
+        if (raw[i] != 0xFF)
+            all_ff = false;
+    }
+    return !all_zero && !all_ff;
+}
+
+static const char *smbios_str(const uint8_t *strings, const uint8_t *end, uint8_t idx)
+{
+    if (!idx)
+        return nullptr;
+    const uint8_t *p = strings;
+    for (uint8_t cur = 1; p < end && *p; cur++) {
+        const uint8_t *s = p;
+        while (p < end && *p)
+            p++;
+        if (p >= end)
+            return nullptr;
+        if (cur == idx)
+            return (const char *)s;
+        p++;
+    }
+    return nullptr;
+}
+
+/* extracts real host Type 1 UUID (in text byte order) and serial from captured SMBIOS DMI. */
+static void smbios_type1_identity(const MimeFirmware *fw, uint8_t uuid_out[16], bool *has_uuid, char *serial_out,
+                                  size_t serial_size)
+{
+    *has_uuid = false;
+    if (!fw || fw->magic != MIME_FIRMWARE_MAGIC || fw->smbios_length <= sizeof(MimeFirmwareSmbios))
+        return;
+    const uint8_t *raw = (const uint8_t *)fw + fw->smbios_offset;
+    const MimeFirmwareSmbios *hdr = (const MimeFirmwareSmbios *)raw;
+    const uint8_t *p = raw + sizeof(*hdr);
+    uint32_t dmi_len = hdr->length;
+    if (sizeof(*hdr) + dmi_len > fw->smbios_length)
+        dmi_len = fw->smbios_length - (uint32_t)sizeof(*hdr);
+    const uint8_t *end = p + dmi_len;
+    while (p + 4 <= end) {
+        uint8_t type = p[0], len = p[1];
+        if (len < 4 || p + len > end)
+            break;
+        const uint8_t *strings = p + len;
+        const uint8_t *next = strings;
+        while (next + 1 < end && (next[0] != 0 || next[1] != 0))
+            next++;
+        const uint8_t *str_end = next + 1 < end ? next + 2 : end;
+        if (type == 1) {
+            if (len >= 24 && smbios_uuid_valid(p + 8)) {
+                const uint8_t *u = p + 8;
+                /* SMBIOS 2.6+ stores time_low/mid/hi little-endian; boot->system_uuid is text order. */
+                uuid_out[0] = u[3];
+                uuid_out[1] = u[2];
+                uuid_out[2] = u[1];
+                uuid_out[3] = u[0];
+                uuid_out[4] = u[5];
+                uuid_out[5] = u[4];
+                uuid_out[6] = u[7];
+                uuid_out[7] = u[6];
+                memcpy(uuid_out + 8, u + 8, 8);
+                *has_uuid = true;
+            }
+            if (len >= 8) {
+                const char *ser = smbios_str(strings, str_end, p[7]);
+                if (ser && ser[0])
+                    mime_strlcpy(serial_out, ser, serial_size);
+            }
+            break;
+        }
+        if (type == 127)
+            break;
+        p = str_end;
     }
 }
 
@@ -240,11 +321,24 @@ static void fill_identity(MimeVm *vm)
     mime_strlcpy(boot->bios_date, hw->bios_date, sizeof(boot->bios_date));
     mime_strlcpy(boot->system_serial, id.machine_serial, sizeof(boot->system_serial));
     parse_uuid(id.machine_uuid, boot->system_uuid);
+#if defined(__x86_64__)
+    if (boot->firmware_phys) {
+        uint8_t smbios_uuid[16] = {};
+        bool has_uuid = false;
+        smbios_type1_identity((const MimeFirmware *)(vm->ram + MIME_LAYOUT_FIRMWARE), smbios_uuid, &has_uuid,
+                              boot->system_serial, sizeof(boot->system_serial));
+        if (has_uuid)
+            memcpy(boot->system_uuid, smbios_uuid, 16);
+    }
+#endif
     mime_host_volume_label(boot->host_volume_label, sizeof(boot->host_volume_label));
+    mime_host_drive_info(vm->paths->drive_c, &boot->drive);
+    mime_host_sb_vars(vm->ram, MIME_RAM_BASE, boot->sb_vars);
+    mime_host_uefi_state(boot);
 #if defined(__x86_64__)
     /* an arm64 machine shows the reference machine's adreno instead. */
     boot->gpu_count = mime_vk_gpus(vm->paths, boot->gpus, MIME_BOOT_GPUS);
-    mime_host_gpu_pci(boot->gpus, boot->gpu_count);
+    boot->gpu_count = mime_host_gpu_pci(boot->gpus, boot->gpu_count);
 #endif
 
     /* MIME_LOCALE overrides the installation language for one run. */
@@ -290,9 +384,10 @@ bool mime_vm_init_boot(MimeVm *vm)
     boot->firmware_phys = MIME_RAM_BASE + MIME_LAYOUT_FIRMWARE;
     boot->firmware_size = (uint32_t)vm->firmware_size;
     const MimeFirmware *firmware = (const MimeFirmware *)(vm->ram + MIME_LAYOUT_FIRMWARE);
-    if (firmware->edid_length == sizeof(boot->monitor_edid)) {
-        memcpy(boot->monitor_edid, (const uint8_t *)firmware + firmware->edid_offset, sizeof(boot->monitor_edid));
-        boot->monitor_edid_size = sizeof(boot->monitor_edid);
+    if (firmware->edid_length >= 128 && firmware->edid_length <= sizeof(boot->monitor_edid) &&
+        (firmware->edid_length % 128) == 0) {
+        memcpy(boot->monitor_edid, (const uint8_t *)firmware + firmware->edid_offset, firmware->edid_length);
+        boot->monitor_edid_size = firmware->edid_length;
     }
 #endif
     mime_strlcpy(boot->system_root, "C:\\Windows", sizeof(boot->system_root));

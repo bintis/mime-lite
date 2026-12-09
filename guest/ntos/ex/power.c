@@ -116,10 +116,6 @@ void PopClosePowerRequest(PVOID request)
     KeReleaseSpinLock(&g_power_lock, irql);
 }
 
-/*
- * measured on windows 11 without a battery: on the mains, every other field zero, so GetSystemPowerStatus of the
- * genuine kernel32 reports no system battery. an input needs the shutdown privilege, as for most levels.
- */
 static NTSTATUS battery_state(PVOID input, PVOID output, ULONG output_length)
 {
     struct {
@@ -135,7 +131,23 @@ static NTSTATUS battery_state(PVOID input, PVOID output, ULONG output_length)
         ULONG EstimatedTime;
         ULONG DefaultAlert1;
         ULONG DefaultAlert2;
-    } state = {.AcOnLine = TRUE};
+    } state = {};
+    state.AcOnLine = HalBootInfo->host_ac_online ? TRUE : FALSE;
+    state.BatteryPresent = HalBootInfo->host_battery_present ? TRUE : FALSE;
+    if (state.BatteryPresent) {
+        state.Charging = HalBootInfo->host_battery_charging ? TRUE : FALSE;
+        state.Discharging = (!state.AcOnLine && !state.Charging) ? TRUE : FALSE;
+        state.Tag = 1;
+        state.MaxCapacity = HalBootInfo->host_battery_full_mwh ? HalBootInfo->host_battery_full_mwh
+                                                               : HalBootInfo->host_battery_design_mwh;
+        state.RemainingCapacity = HalBootInfo->host_battery_now_mwh;
+        state.Rate = HalBootInfo->host_battery_rate_mw;
+        state.EstimatedTime = (state.Discharging && state.Rate)
+                                  ? (ULONG)((ULONG64)state.RemainingCapacity * 3600ull / state.Rate)
+                                  : 0xFFFFFFFFu;
+        state.DefaultAlert1 = state.MaxCapacity / 20;
+        state.DefaultAlert2 = state.MaxCapacity / 10;
+    }
     if (input && !SepSinglePrivilegeCheck(SHUTDOWN_PRIVILEGE, KeGetPreviousMode()))
         return STATUS_PRIVILEGE_NOT_HELD;
     if (!output || !output_length)

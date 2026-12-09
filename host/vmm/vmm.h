@@ -21,6 +21,8 @@
 /* physical layout used by the loader at the start of guest ram. */
 #define MIME_LAYOUT_SHARED 0x0000ull
 #define MIME_LAYOUT_BOOT_INFO 0x1000ull
+#define MIME_LAYOUT_SBKEYS 0x10000ull
+#define MIME_LAYOUT_SBKEYS_MAX 0x40000ull
 #define MIME_LAYOUT_BOOT_STACK 0x100000ull
 #define MIME_LAYOUT_BOOT_STACK_SIZE 0x10000ull
 /* the host's firmware, in the gap between the boot stack and the kernel at 0x200000. */
@@ -223,8 +225,11 @@ void mime_vm_boot_status(MimeVm *vm, uint64_t what, const char *key, size_t leng
 
 /* vm.c on macOS, linux/kvm.c on linux. */
 void mime_host_volume_label(char *out, size_t size);
+void mime_host_drive_info(const char *path, MimeBootDrive *out);
+void mime_host_sb_vars(uint8_t *ram, uint64_t ram_base, MimeBootEfiVar out[4]);
+void mime_host_uefi_state(MimeBootInfo *boot);
 /* linux/pci.c fills in what the pci configuration space holds of each gpu, vm.c has no pci to read. */
-void mime_host_gpu_pci(MimeBootGpu *gpus, uint32_t count);
+uint32_t mime_host_gpu_pci(MimeBootGpu *gpus, uint32_t count);
 /* sleeps while the guest word at host address word holds value, at most timeout_ns; wakes every sleeper. */
 void mime_host_wait_word(uint32_t *word, uint32_t value, uint64_t timeout_ns);
 void mime_host_wake_word(uint32_t *word);
@@ -412,6 +417,15 @@ void mime_net_close_all(void);
 /* offline, the guest reaches loopback alone and its connections to other hosts are aborted. */
 void mime_net_set_offline(bool offline);
 bool mime_net_offline(void);
+#ifdef __linux__
+int mime_net_bind_helper(int argc, char **argv);
+int mime_net_bind_spawn_root(uid_t uid, gid_t gid);
+void mime_net_set_bind_fd(int fd);
+int mime_net_take_bind_fd(void);
+int mime_net_privileged_bind(int fd, const void *addr, uint32_t addrlen, bool stream, uint32_t pid,
+                             const char *process);
+void mime_net_privileged_bind_shutdown(void);
+#endif
 
 /* lazy.c */
 bool mime_lazy_init(MimeLazyRegion *r, uint64_t ipa, uint64_t size, int fd, const void *src, uint64_t src_size);

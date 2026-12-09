@@ -113,6 +113,7 @@ DWORD DbWriteDword(HKEY key, const WCHAR *value, DWORD data)
 
 static void free_record(SERVICE *s)
 {
+    NotifyServiceFree(s);
     SvcFree(s->DisplayName);
     SvcFree(s->Group);
     SvcFree(s->DepServices);

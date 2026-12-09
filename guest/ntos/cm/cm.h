@@ -198,4 +198,119 @@ void CmpImportHostRoots(void);
 
 void CmpDropObjectContexts(PVOID object);
 
+/* ------------------------------------------------------------------ drvcallback.c */
+
+#define REG_NT_PRE_DELETE_KEY 0u
+#define REG_NT_PRE_SET_VALUE_KEY 1u
+#define REG_NT_PRE_DELETE_VALUE_KEY 2u
+#define REG_NT_PRE_QUERY_KEY 4u
+#define REG_NT_PRE_QUERY_VALUE_KEY 5u
+#define REG_NT_KEY_HANDLE_CLOSE 15u
+#define REG_NT_POST_DELETE_KEY 16u
+#define REG_NT_POST_SET_VALUE_KEY 17u
+#define REG_NT_POST_DELETE_VALUE_KEY 18u
+#define REG_NT_POST_QUERY_KEY 20u
+#define REG_NT_POST_QUERY_VALUE_KEY 21u
+#define REG_NT_POST_KEY_HANDLE_CLOSE 31u
+#define REG_NT_PRE_CREATE_KEY_EX 36u
+#define REG_NT_PRE_OPEN_KEY_EX 37u
+#define REG_NT_POST_CREATE_KEY_EX 41u
+#define REG_NT_POST_OPEN_KEY_EX 42u
+#define STATUS_CALLBACK_BYPASS_ ((NTSTATUS)0xC0000503L)
+
+#define CM_MAX_CALL_CONTEXTS 16
+typedef struct CM_CALL_STATE {
+    ULONG Count;
+    LONG64 Cookies[CM_MAX_CALL_CONTEXTS];
+    PVOID Contexts[CM_MAX_CALL_CONTEXTS];
+} CM_CALL_STATE;
+
+typedef struct REG_DELETE_KEY_INFO {
+    PVOID Object;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_DELETE_KEY_INFO;
+
+typedef struct REG_SET_VALUE_KEY_INFO {
+    PVOID Object;
+    PUNICODE_STRING ValueName;
+    ULONG TitleIndex;
+    ULONG Type;
+    PVOID Data;
+    ULONG DataSize;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_SET_VALUE_KEY_INFO;
+
+typedef struct REG_DELETE_VALUE_KEY_INFO {
+    PVOID Object;
+    PUNICODE_STRING ValueName;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_DELETE_VALUE_KEY_INFO;
+
+typedef struct REG_QUERY_KEY_INFO {
+    PVOID Object;
+    ULONG KeyInformationClass;
+    PVOID KeyInformation;
+    ULONG Length;
+    PULONG ResultLength;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_QUERY_KEY_INFO;
+
+typedef struct REG_QUERY_VALUE_KEY_INFO {
+    PVOID Object;
+    PUNICODE_STRING ValueName;
+    ULONG KeyValueInformationClass;
+    PVOID KeyValueInformation;
+    ULONG Length;
+    PULONG ResultLength;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_QUERY_VALUE_KEY_INFO;
+
+typedef struct REG_CREATE_KEY_INFO_V1 {
+    PUNICODE_STRING CompleteName;
+    PVOID RootObject;
+    PVOID ObjectType;
+    ULONG Options;
+    PUNICODE_STRING Class;
+    PVOID SecurityDescriptor;
+    PVOID SecurityQualityOfService;
+    ACCESS_MASK DesiredAccess;
+    ACCESS_MASK GrantedAccess;
+    PULONG Disposition;
+    PVOID *ResultObject;
+    PVOID CallContext;
+    PVOID RootObjectContext;
+    PVOID Transaction;
+    ULONG_PTR Version;
+    PUNICODE_STRING RemainingName;
+    ULONG Wow64Flags;
+    ULONG Attributes;
+    KPROCESSOR_MODE CheckAccessMode;
+} REG_CREATE_KEY_INFO_V1;
+
+typedef struct REG_POST_OPERATION_INFO {
+    PVOID Object;
+    NTSTATUS Status;
+    PVOID PreInformation;
+    NTSTATUS ReturnStatus;
+    PVOID CallContext;
+    PVOID ObjectContext;
+    PVOID Reserved;
+} REG_POST_OPERATION_INFO;
+
+BOOLEAN CmpCallbacksPresent(void);
+NTSTATUS CmpCallPreCallback(ULONG notify_class, PVOID info, PVOID *call_ctx_slot, PVOID object, PVOID *obj_ctx_slot,
+                            CM_CALL_STATE *state);
+NTSTATUS CmpCallPostCallback(ULONG notify_class, PVOID object, NTSTATUS op_status, PVOID pre_info,
+                             const CM_CALL_STATE *state);
+
 #endif

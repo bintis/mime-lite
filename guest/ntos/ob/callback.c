@@ -182,10 +182,12 @@ BOOLEAN ObpObjectCallbacksPresent(PVOID object)
 
 /* the access a handle gets after the pre operation callbacks took what they would from it. */
 ACCESS_MASK ObpCallPreCallbacks(PVOID object, ACCESS_MASK access, BOOLEAN duplicate, BOOLEAN kernel_handle,
-                                PEPROCESS source, PEPROCESS target)
+                                PEPROCESS source, PEPROCESS target, OB_CALL_STATE *state)
 {
     POBJECT_TYPE type = OBJECT_TO_HEADER(object)->Type;
     ULONG operation = duplicate ? OB_OPERATION_HANDLE_DUPLICATE : OB_OPERATION_HANDLE_CREATE;
+    if (state)
+        state->Count = 0;
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(&g_resource, TRUE);
     for (OB_CALLBACK_ENTRY *e = g_callbacks; e; e = e->Next) {
@@ -196,6 +198,11 @@ ACCESS_MASK ObpCallPreCallbacks(PVOID object, ACCESS_MASK access, BOOLEAN duplic
             OB_PRE_PARAMETERS parameters = {access, access, source, target};
             OB_PRE_OPERATION_INFORMATION info = {operation, kernel_handle ? 1u : 0u, object, type, nullptr, &parameters};
             op->PreOperation(e->Context, &info);
+            if (state && info.CallContext && state->Count < OB_MAX_CALL_CONTEXTS) {
+                state->Entries[state->Count] = op;
+                state->Contexts[state->Count] = info.CallContext;
+                state->Count++;
+            }
             /* a callback only takes rights away. */
             access &= parameters.DesiredAccess | ~parameters.OriginalDesiredAccess;
         }
@@ -205,7 +212,8 @@ ACCESS_MASK ObpCallPreCallbacks(PVOID object, ACCESS_MASK access, BOOLEAN duplic
     return access;
 }
 
-void ObpCallPostCallbacks(PVOID object, ACCESS_MASK granted, NTSTATUS result, BOOLEAN duplicate, BOOLEAN kernel_handle)
+void ObpCallPostCallbacks(PVOID object, ACCESS_MASK granted, NTSTATUS result, BOOLEAN duplicate, BOOLEAN kernel_handle,
+                          const OB_CALL_STATE *state)
 {
     POBJECT_TYPE type = OBJECT_TO_HEADER(object)->Type;
     ULONG operation = duplicate ? OB_OPERATION_HANDLE_DUPLICATE : OB_OPERATION_HANDLE_CREATE;
@@ -216,8 +224,17 @@ void ObpCallPostCallbacks(PVOID object, ACCESS_MASK granted, NTSTATUS result, BO
             OB_OPERATION_REGISTRATION *op = &e->Operations[i];
             if (*op->ObjectType != type || !(op->Operations & operation) || !op->PostOperation)
                 continue;
+            PVOID call_ctx = nullptr;
+            if (state) {
+                for (ULONG j = 0; j < state->Count; j++) {
+                    if (state->Entries[j] == op) {
+                        call_ctx = state->Contexts[j];
+                        break;
+                    }
+                }
+            }
             OB_POST_PARAMETERS parameters = {granted};
-            OB_POST_OPERATION_INFORMATION info = {operation, kernel_handle ? 1u : 0u, object, type, nullptr, result,
+            OB_POST_OPERATION_INFORMATION info = {operation, kernel_handle ? 1u : 0u, object, type, call_ctx, result,
                                                   &parameters};
             op->PostOperation(e->Context, &info);
         }

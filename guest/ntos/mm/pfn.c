@@ -498,6 +498,9 @@ static ULONG allocate_pages(ULONG count, ULONG64 *pages, BOOLEAN *zero)
             __atomic_store_n(&p->RefCount, 1, __ATOMIC_RELEASE);
         pages[got] = pa;
         zero[got] = (entry & CACHE_ZERO) != 0;
+        PMMPFN pfn = MiGetPfn(pages[got]);
+        if (pfn)
+            __atomic_store_n(&pfn->RefCount, 1, __ATOMIC_RELAXED);
         got++;
     }
     cache_unlock(c);
@@ -548,13 +551,15 @@ static void free_pages(const ULONG64 *pages, ULONG count, BOOLEAN zero)
             KiLogPrintf("MmFreePage: bad page %llx", pages[i]);
             continue;
         }
-        LONG refs = __atomic_sub_fetch(&p->RefCount, 1, __ATOMIC_ACQ_REL);
-        if (refs > 0)
-            continue;
-        if (refs < 0) {
-            __atomic_store_n(&p->RefCount, 0, __ATOMIC_RELAXED);
-            KiLogPrintf("MmFreePage: double free %llx", pages[i]);
-            continue;
+        if ((p->Flags & MM_PFN_ALLOCATED)) {
+            LONG refs = __atomic_sub_fetch(&p->RefCount, 1, __ATOMIC_ACQ_REL);
+            if (refs > 0)
+                continue;
+            if (refs < 0) {
+                __atomic_store_n(&p->RefCount, 0, __ATOMIC_RELAXED);
+                KiLogPrintf("MmFreePage: double free %llx", pages[i]);
+                continue;
+            }
         }
         if (c->Count == CACHE_MAX) {
             ULONG64 lock = pfn_lock();
@@ -642,6 +647,20 @@ void MmFreePages(const ULONG64 *pages, ULONG count)
 void MmFreePage(ULONG64 pa)
 {
     MmFreePages(&pa, 1);
+}
+
+void MmReferencePage(ULONG64 pa)
+{
+    PMMPFN p = MiGetPfn(pa);
+    if (p && (p->Flags & MM_PFN_ALLOCATED) && !(p->Flags & MM_PFN_FREE))
+        __atomic_add_fetch(&p->RefCount, 1, __ATOMIC_RELAXED);
+}
+
+void MmDereferencePage(ULONG64 pa)
+{
+    PMMPFN p = MiGetPfn(pa);
+    if (p && (p->Flags & MM_PFN_ALLOCATED) && !(p->Flags & MM_PFN_FREE))
+        MmFreePage(pa);
 }
 
 static ULONG64 allocate_contiguous(SIZE_T pages, BOOLEAN unlocked)

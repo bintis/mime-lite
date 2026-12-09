@@ -1146,18 +1146,17 @@ static MIME_PARAMETERS32 *parameters32(PEPROCESS process)
 }
 
 /*
- * PS_STD_HANDLE_INFO. on request, for a program of the subsystem it names that inherits nothing, the child gets a copy
- * of each standard handle of its creator. always, as with a parent process attribute, the handles kernelbase put in the
- * parameters are copied from that parent. a handle the mask calls a console pseudo handle stays as it is, one that
- * cannot be copied becomes empty.
+ * PS_STD_HANDLE_INFO. Windows PspSetupUserProcessAddressSpace duplicates
+ * the creator's standard handles on PsRequestDuplicate whenever the child
+ * matches StdHandleSubsystem, even with INHERIT_HANDLES set, using
+ * DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES.
  */
-static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCESS parent, const PSP_ATTRIBUTES *a,
-                                  BOOLEAN inherit)
+static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCESS parent, const PSP_ATTRIBUTES *a)
 {
     ULONG state = a->StdHandleFlags & 3;
     if (!state || state == 3)
         return;
-    if (state == 1 && (inherit || process->Subsystem != a->StdHandleSubsystem))
+    if (state == 1 && process->Subsystem != a->StdHandleSubsystem)
         return;
     HANDLE values[3] = {};
     PEPROCESS source = state == 1 ? creator : parent;
@@ -1172,7 +1171,7 @@ static void duplicate_std_handles(PEPROCESS process, PEPROCESS creator, PEPROCES
         if (!values[i] || ((a->StdHandleFlags & (4u << i)) && ((ULONG_PTR)values[i] & 3) == 3))
             continue;
         HANDLE copy = nullptr;
-        if (!NT_SUCCESS(ObDuplicateHandle(source, values[i], process, &copy, 0, 0, 2 /* DUPLICATE_SAME_ACCESS */)))
+        if (!NT_SUCCESS(ObDuplicateHandle(source, values[i], process, &copy, 0, 0, 6)))
             copy = nullptr;
         values[i] = copy;
     }
@@ -1352,7 +1351,7 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
             status = attrs.HasHandleList ? ObInheritHandleList(parent, process, attrs.HandleList, attrs.HandleCount)
                                          : ObInheritHandles(parent, process);
         if (NT_SUCCESS(status))
-            duplicate_std_handles(process, creator, parent, &attrs, (process_flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES) != 0);
+            duplicate_std_handles(process, creator, parent, &attrs);
         /* a program that shares its creator's console gets its own handle to it, after the inherited ones. */
         if (NT_SUCCESS(status) && process->ConsoleShared)
             status = give_console_reference(process);
@@ -1386,32 +1385,14 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
         free_attributes(&attrs);
         return status;
     }
-    HANDLE ph = nullptr, th = nullptr;
-    /* kernelbase asks for MAXIMUM_ALLOWED, which is everything for the creator of the process. */
-    if (process_access & MAXIMUM_ALLOWED)
-        process_access = (process_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | PROCESS_ALL_ACCESS;
-    if (thread_access & MAXIMUM_ALLOWED)
-        thread_access = (thread_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | THREAD_ALL_ACCESS;
-    ObReferenceObject(process);
-    status = ObCreateHandle(creator, process, process_access, 0, &ph);
-    if (!NT_SUCCESS(status))
-        ObDereferenceObject(process);
-    if (NT_SUCCESS(status)) {
-        ObReferenceObject(thread);
-        status = ObCreateHandle(creator, thread, thread_access, 0, &th);
-        if (!NT_SUCCESS(status))
-            ObDereferenceObject(thread);
-    }
     /*
-     * like PspInsertProcess and PspInsertThread of windows 26300, the creator's handles are created before the process
-     * and initial-thread notification callbacks run.
+     * like PspInsertThread and NtCreateUserProcess of windows 26300, the process and initial-thread notification
+     * callbacks run before the creator's thread and process handles are created.
      */
-    if (NT_SUCCESS(status)) {
-        status = PspNotifyProcessCreate(process, &params.Image, &params.CommandLine);
-        if (!NT_SUCCESS(status))
-            KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
-                        &params.Image, status);
-    }
+    status = PspNotifyProcessCreate(process, &params.Image, &params.CommandLine);
+    if (!NT_SUCCESS(status))
+        KiLogPrintf("a driver refused process %u (%wZ): %08x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
+                    &params.Image, status);
     if (NT_SUCCESS(status)) {
         PspNotifyThread(thread, TRUE);
         UNICODE_STRING shown = params.CommandLine;
@@ -1420,6 +1401,24 @@ NTSTATUS NTAPI NtCreateUserProcess(PHANDLE process_handle, PHANDLE thread_handle
         KiLogPrintf("created process %u (%wZ) %wZ", (ULONG)(ULONG_PTR)process->UniqueProcessId, &params.Image, &shown);
     }
     free_params(&params);
+    HANDLE ph = nullptr, th = nullptr;
+    /* kernelbase asks for MAXIMUM_ALLOWED, which is everything for the creator of the process. */
+    if (process_access & MAXIMUM_ALLOWED)
+        process_access = (process_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | PROCESS_ALL_ACCESS;
+    if (thread_access & MAXIMUM_ALLOWED)
+        thread_access = (thread_access & ~(ACCESS_MASK)MAXIMUM_ALLOWED) | THREAD_ALL_ACCESS;
+    if (NT_SUCCESS(status)) {
+        ObReferenceObject(thread);
+        status = ObCreateHandle(creator, thread, thread_access, 0, &th);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(thread);
+    }
+    if (NT_SUCCESS(status)) {
+        ObReferenceObject(process);
+        status = ObCreateHandle(creator, process, process_access, 0, &ph);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(process);
+    }
     if (NT_SUCCESS(status))
         status = KiCopyToUser(process_handle, &ph, sizeof(ph));
     if (NT_SUCCESS(status))

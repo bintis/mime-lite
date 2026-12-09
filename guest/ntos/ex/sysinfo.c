@@ -536,6 +536,15 @@ const UCHAR *KiFirmwareAcpi(ULONG index, PULONG signature, PULONG size)
 }
 #endif
 
+void KiBootIdentifier(GUID *out)
+{
+    memcpy(out, HalBootInfo->system_uuid, sizeof(*out));
+    out->Data1 ^= 0x2C419486;
+    out->Data2 ^= 0xE063;
+    out->Data3 = (USHORT)((out->Data3 & 0x0FFF) | 0x1000);
+    out->Data4[0] = (UCHAR)((out->Data4[0] & 0x3F) | 0x80);
+}
+
 /* what a provider refuses: the length that comes back is the header's. */
 static NTSTATUS firmware_refused(NTSTATUS status, ULONG header_size, PULONG returned)
 {
@@ -1312,7 +1321,8 @@ static NTSTATUS query_counted_list(ULONG klass, PVOID info, ULONG length, PULONG
        otherwise: they are counted with its own, as windows would list them. */
     extern POBJECT_TYPE SeTokenObjectType;
     ULONG resources = ExQueryResourceCount() + (ULONG)SeTokenObjectType->TotalObjects + 2 * (ULONG)IoFileObjectTypeObject->TotalObjects;
-    ULONG count = which == 0 ? resources : which == 1 ? ExQueryPoolTags(nullptr, 0) : ExQueryBigPool(nullptr, 0);
+    BOOLEAN include_va = KeGetPreviousMode() == KernelMode || SeThreadHasPrivilege(SE_DEBUG_PRIVILEGE);
+    ULONG count = which == 0 ? resources : which == 1 ? ExQueryPoolTags(nullptr, 0) : ExQueryBigPool(nullptr, 0, include_va);
     ULONG room = count + 64;
     PUCHAR list = ExAllocatePool2(POOL_FLAG_PAGED, (SIZE_T)room * entry, KI_TAG('S', 'y', 'L', 's'));
     if (!list)
@@ -1322,7 +1332,7 @@ static NTSTATUS query_counted_list(ULONG klass, PVOID info, ULONG length, PULONG
         for (ULONG i = 0; i < count; i++)
             *(PUSHORT)(list + i * entry + 8) = 1;
     } else {
-        ULONG found = which == 1 ? ExQueryPoolTags(list, room) : ExQueryBigPool(list, room);
+        ULONG found = which == 1 ? ExQueryPoolTags(list, room) : ExQueryBigPool(list, room, include_va);
         count = found < room ? found : room;
     }
     need = 8 + count * entry;
@@ -1588,13 +1598,16 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
         b.Quads[3] = MmGetPeakCommittedPages();
         size = 0x20;
         break;
-    case 126: /* SystemBootGraphicsInformation: the frame buffer address is kept from user mode, 1920 by 1080, bgra. */
-        b.Longs[2] = 1920;
-        b.Longs[3] = 1080;
-        b.Longs[4] = 1920;
+    case 126: { /* SystemBootGraphicsInformation: real display dimensions, bgra. */
+        ULONG w = HalBootInfo->display.width ? HalBootInfo->display.width : 1920;
+        ULONG h = HalBootInfo->display.height ? HalBootInfo->display.height : 1080;
+        b.Longs[2] = w;
+        b.Longs[3] = h;
+        b.Longs[4] = w;
         b.Longs[6] = 4;
         size = 0x20;
         break;
+    }
     case 134: { /* SystemPolicyInformation: a request and the room of its answer, at its one length. */
         struct {
             PVOID InputData, OutputData;
@@ -1657,7 +1670,10 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
         return TRUE;
     case 147: /* SystemPortableWorkspaceEfiLauncherInformation: not a portable workspace. */
     case 163: /* a zero byte on the reference machine. */
-    case 202: /* SystemDmaGuardPolicyInformation: off. */
+        size = 1;
+        break;
+    case 202: /* SystemDmaGuardPolicyInformation: reflects host IOMMU presence. */
+        b.Bytes[0] = HalBootInfo->host_iommu ? 1 : 0;
         size = 1;
         break;
     case 149: /* SystemKernelDebuggerInformationEx: not allowed, not enabled, not present. */
@@ -1666,8 +1682,8 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
     case 153: /* a block of zeros on the reference machine. */
         size = 0x20;
         break;
-    case 154: /* SystemProcessorFeaturesInformation: the feature bits of class 1, then those of the reference processor. */
-        b.Quads[0] = KiProcessorFeatureBits() | 0x024FE07Full << 32;
+    case 154: /* SystemProcessorFeaturesInformation: 64-bit KeFeatureBits from live host CPUID. */
+        b.Quads[0] = (ULONG64)KiProcessorFeatureBits() | ((ULONG64)KiProcessorFeatureBitsHigh() << 32);
         size = 0x20;
         break;
     case 156: /* a block of zeros on the reference machine. */
@@ -1737,7 +1753,7 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
         KiSpeculationControlFlags(b.Longs);
         size = 8;
         break;
-    case 206: /* a set dword and a zero one on the reference machine. */
+    case 206: /* SystemLeapSecondInformation: leap seconds enabled, flags zero. */
         b.Longs[0] = 1;
         size = 8;
         break;
@@ -1902,8 +1918,8 @@ static NTSTATUS query_late_class(ULONG klass, PVOID info, ULONG length, PULONG r
         size = 0x20;
         answer = STATUS_UNSUCCESSFUL;
         break;
-    case 0xdd: /* SystemShadowStackInformation: 3 on the reference machine. */
-        b.Longs[0] = 3;
+    case 0xdd: /* SystemShadowStackInformation: reflects host CPUID CET_SS support. */
+        b.Longs[0] = KiHasCetShadowStack() ? 1 : 0;
         size = 4;
         break;
     case 0xe3: /* SystemPoolZeroingInformation: on. */
@@ -2577,13 +2593,7 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
             ULONG64 BootFlags;
         } boot = {};
         boot.FirmwareType = ExpFirmwareType;
-        /* the identifier of the boot entry, which windows keeps from one start to the next: a time based guid, made
-           here from the machine's firmware uuid so it is stable and its own. */
-        memcpy(&boot.BootIdentifier, HalBootInfo->system_uuid, sizeof(boot.BootIdentifier));
-        boot.BootIdentifier.Data1 ^= 0x2C419486;
-        boot.BootIdentifier.Data2 ^= 0xE063;
-        boot.BootIdentifier.Data3 = (USHORT)((boot.BootIdentifier.Data3 & 0x0FFF) | 0x1000);
-        boot.BootIdentifier.Data4[0] = (UCHAR)((boot.BootIdentifier.Data4[0] & 0x3F) | 0x80);
+        KiBootIdentifier(&boot.BootIdentifier);
         ULONG need = sizeof(boot);
         if (returned)
             KiCopyToUser(returned, &need, sizeof(need));
@@ -2628,8 +2638,11 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         return copy_info(info, &policy, sizeof(policy), length, returned);
     }
     case SystemSecureBootInformation: {
-        /* SecureBootEnabled and SecureBootCapable. */
-        UCHAR secure[2] = {1, 1};
+        /* SecureBootEnabled and SecureBootCapable from host UEFI runtime state. */
+        UCHAR secure[2] = {
+            HalBootInfo->sb_enabled ? 1 : 0,
+            (HalBootInfo->host_uefi && (HalBootInfo->sb_flags & 1u)) ? 1 : 0,
+        };
         return copy_info(info, secure, sizeof(secure), length, returned);
     }
     case 44: /* SystemCurrentTimeZoneInformation */
@@ -2714,10 +2727,9 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         /* windows takes this block at its exact size only. */
         return copy_info(info, state, sizeof(state), length == sizeof(state) ? length : 0, returned);
     }
-    case 165: {
-        /* SystemLeapSecondInformation on 26300: a 16-byte block whose first dword is its own size, leap seconds off. */
+    case SystemIsolatedUserModeInformation: {
+        /* 16-byte SYSTEM_ISOLATED_USER_MODE_INFORMATION: VBS, SecureKernel and HVCI are not running. */
         UCHAR data[16] = {};
-        *(ULONG *)data = sizeof(data);
         return copy_info(info, data, sizeof(data), length, returned);
     }
     case SystemHypervisorInformation: {

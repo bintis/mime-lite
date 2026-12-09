@@ -1273,6 +1273,13 @@ NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE
     lock_file(file);
     status = IopSynchronousRequest(file, IRP_MJ_DIRECTORY_CONTROL, IRP_MN_QUERY_DIRECTORY, buf, length, &params, &io);
     unlock_file(file);
+    if (status == STATUS_NO_SUCH_FILE && KeGetPreviousMode() == UserMode && pattern &&
+        ExFeatureDirectoryFault(file, &pat)) {
+        params.Flags |= SL_RESTART_SCAN;
+        lock_file(file);
+        status = IopSynchronousRequest(file, IRP_MJ_DIRECTORY_CONTROL, IRP_MN_QUERY_DIRECTORY, buf, length, &params, &io);
+        unlock_file(file);
+    }
     if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) {
         NTSTATUS st = KeGetPreviousMode() == UserMode ? KiCopyToUser(info, buf, (ULONG)io.Information)
                                                       : (memcpy(info, buf, io.Information), STATUS_SUCCESS);
