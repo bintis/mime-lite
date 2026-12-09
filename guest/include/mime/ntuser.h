@@ -103,6 +103,8 @@ MIME_ONEPARAM_GETPROCESSDPIAWARENESS, MIME_ONEPARAM_REPLYMESSAGE,
     MIME_ONEPARAM_SETTHREADDPIHOSTING,  /* 0 default or 1 mixed -> the behavior before, -1 when it is none. */
 MIME_ONEPARAM_GETTHREADDPIHOSTING,
     MIME_ONEPARAM_GETKEYBOARDLAYOUT,    /* a MimeKeyboardLayout pointer -> its generation, 0 for the US layout. */
+    MIME_ONEPARAM_RESOLVECALLPROC = 0x100,
+    MIME_ONEPARAM_GETLAYOUTID,
 }; enum {
     MIME_TWOPARAM_GETSYSTEMMETRICS = 1, /* index, dpi */
 MIME_TWOPARAM_SETCURSORPOS,
@@ -259,7 +261,7 @@ enum { MIME_POLY_POLYGON = 1, MIME_POLY_POLYLINE = 2, MIME_POLY_BEZIER = 3, MIME
  */
 typedef struct MIME_FONT_ENUM_RECORD { ENUMLOGFONTEXW Font; NEWTEXTMETRICEXW Metrics; DWORD Type; DWORD Pad; } MIME_FONT_ENUM_RECORD;
 /* NtGdiGetDCPoint indices, as win32kbase's GreGetDCPoint takes them. 0x40 with the origin adds the window's place. */
-enum { MIME_DCPT_VIEWPORTEXT = 1, MIME_DCPT_WINDOWEXT = 2, MIME_DCPT_VIEWPORTORG = 4, MIME_DCPT_WINDOWORG = 8, MIME_DCPT_ASPECTFILTER = 0x10, MIME_DCPT_DCORG = 0x20, MIME_DCPT_SCREEN = 0x40, };
+enum { MIME_DCPT_VIEWPORTEXT = 1, MIME_DCPT_WINDOWEXT = 2, MIME_DCPT_VIEWPORTORG = 4, MIME_DCPT_WINDOWORG = 8, MIME_DCPT_ASPECTFILTER = 0x10, MIME_DCPT_DCORG = 0x20, MIME_DCPT_SCREEN = 0x40, MIME_DCPT_BRUSHORG = 0x80, };
 /*
  * what user32 hands NtUserSetCursorIconDataEx, read from the pinned user32 of 26300 and the win32kfull of 26100.
  * an animated cursor sets CURSORF_ACON and points Frames at one buffer: the handles of its frames, then at
@@ -492,7 +494,7 @@ W32KAPI ULONG NTAPI NtUserMimeIme(ULONG op, ULONG_PTR a, ULONG_PTR b, PUCHAR buf
  * returns 1. MIME_TRAYOP_MENU_RESULT then returns 0 while the choice is pending, 1 for none, else 0x80000000 with
  * the item id. handles are 32 bits, as on windows.
  */
-enum { MIME_TRAYOP_ADD = 1, MIME_TRAYOP_MODIFY, MIME_TRAYOP_DELETE, MIME_TRAYOP_MENU, MIME_TRAYOP_MENU_RESULT, }; typedef struct MIME_TRAY_REQUEST { ULONG Window;
+enum { MIME_TRAYOP_ADD = 1, MIME_TRAYOP_MODIFY, MIME_TRAYOP_DELETE, MIME_TRAYOP_MENU, MIME_TRAYOP_MENU_RESULT, MIME_TRAYOP_GET_RECT, }; typedef struct MIME_TRAY_REQUEST { ULONG Window;
     ULONG Key; /* shell32's number for the icon, which the window and uID or GUID identify. */
     ULONG Id;  /* uID, the icon's number in its callback. */
     ULONG Flags; /* NIF_* */

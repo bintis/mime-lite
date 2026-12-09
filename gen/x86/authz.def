@@ -15,4 +15,3 @@ EXPORTS
     AuthzReportSecurityEventFromParams=_AuthzReportSecurityEventFromParams@20 @31
     AuthzUninstallSecurityEventSource=_AuthzUninstallSecurityEventSource@8 @34
     AuthzUnregisterSecurityEventSource=_AuthzUnregisterSecurityEventSource@8 @36
-    AuthzCachedAccessCheck=_AuthzCachedAccessCheck@20 @3

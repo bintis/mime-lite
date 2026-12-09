@@ -92,6 +92,12 @@ typedef struct NetResolve {
     char name[256];
 } NetResolve;
 
+typedef struct NetNegEntry {
+    char name[256];
+    int family;
+    int64_t expires_ns;
+} NetNegEntry;
+
 /* lightweight metadata lock: ONLY guards g_slots, g_ring, g_resolves, and watch startup/teardown; never held across syscalls. */
 static pthread_mutex_t g_table_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -132,6 +138,9 @@ static NetBind *g_binds;
 static uint32_t g_next_bind;
 #endif
 static _Atomic bool g_offline;
+static NetNegEntry g_neg_cache[NET_NEG_CACHE];
+static uint32_t g_neg_next;
+static uint64_t g_neg_gen;
 
 static int32_t wsa_error(int e)
 {
@@ -1129,21 +1138,12 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
 #ifdef __APPLE__
     struct kevent changes[2 * NET_MAX_POLL];
     int nchanges = 0;
-#else
-    uint16_t arm_events[NET_MAX_POLL];
-    if (arm && count)
-        memset(arm_events, 0, count * sizeof(arm_events[0]));
 #endif
     for (uint64_t i = 0; i < count; i++) {
         MimeNetPoll *e = &entries[i];
-        if (socks[i] && socks[i]->polled_at != i) {
-            e->revents = entries[socks[i]->polled_at].revents;
-            e->error = entries[socks[i]->polled_at].error;
-        } else {
-            int32_t error = 0;
-            e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
-            e->error = error;
-        }
+        int32_t error = 0;
+        e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
+        e->error = error;
         bool read_done = e->revents & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
         bool write_done = e->revents & (MIME_NET_WRITE | MIME_NET_ERROR | MIME_NET_INVALID);
         bool hup_done = e->revents & (MIME_NET_RDHUP | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
@@ -1313,13 +1313,15 @@ static void *resolve_thread(void *arg)
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_ADDRCONFIG;
     /* offline, there is no server to ask: addresses and localhost alone resolve. */
-    if (atomic_load_explicit(&g_offline, memory_order_acquire) && !localhost(r->name))
+    bool offline = atomic_load_explicit(&g_offline, memory_order_acquire);
+    if (offline && !localhost(r->name))
         hints.ai_flags |= AI_NUMERICHOST;
     int e = getaddrinfo(r->name, nullptr, &hints, &list);
     pthread_mutex_lock(&g_table_lock);
     if (e) {
         r->error = resolve_error(e);
-        if (e == EAI_NONAME && !offline && !g_offline && r->neg_gen == g_neg_gen)
+        if (e == EAI_NONAME && !offline && !atomic_load_explicit(&g_offline, memory_order_acquire) &&
+            r->neg_gen == g_neg_gen)
             neg_cache_store(r->name, r->family);
     } else {
         for (struct addrinfo *ai = list; ai && r->count < NET_MAX_ANSWERS; ai = ai->ai_next) {
@@ -1378,6 +1380,7 @@ static uint64_t net_resolve(MimeVm *vm, uint64_t pa, uint64_t len, uint64_t fami
     g_next_resolve = (g_next_resolve + 1) & ~MIME_NET_RESOLVED;
     if (!g_next_resolve)
         g_next_resolve = 1;
+    r->neg_gen = g_neg_gen;
     r->id = g_next_resolve;
     r->next = g_resolves;
     g_resolves = r;
@@ -2189,6 +2192,7 @@ void mime_net_set_offline(bool offline)
 
     pthread_mutex_lock(&g_table_lock);
     MimeVm *vm = g_vm;
+    neg_cache_clear();
     for (uint32_t i = 0; offline && g_kq >= 0 && i < NET_SLOTS; i++) {
         NetSocket *s = g_slots[i].sock;
         if (!s || !s->stream || !atomic_load_explicit(&s->remote, memory_order_acquire) ||
@@ -2217,6 +2221,7 @@ void mime_net_close_all(void)
     NetSocket *to_close[NET_SLOTS];
     uint32_t close_count = 0;
     pthread_mutex_lock(&g_table_lock);
+    neg_cache_clear();
     if (g_kq < 0) {
         pthread_mutex_unlock(&g_table_lock);
         return;

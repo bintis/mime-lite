@@ -18,6 +18,7 @@ HRESULT ItemDialogCreate(BOOL save, IUnknown *outer, REFIID riid, void **object)
 
 void DlgProcessAttach(void);
 void DlgProcessFree(void);
+void FdProcessFree(void);
 void DlgSetError(DWORD error);
 ULONG_PTR DlgActivateControls(void);
 void DlgDeactivateControls(ULONG_PTR cookie);

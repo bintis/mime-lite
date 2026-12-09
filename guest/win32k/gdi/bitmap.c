@@ -350,8 +350,6 @@ void SurfaceDestroy(SURFACE *s)
 {
     if (!s)
         return;
-    if (s->Waits.Flink)
-        RemoveEntryList(&s->Waits);
     if (s->Header.Handle)
         GdiFreeHandle(&s->Header);
     if (s->Waits.Flink)
@@ -1073,7 +1071,6 @@ ULONG GdiDibColorTable(HDC hdc, WORD start, WORD count, PVOID user_entries, BOOL
 {
     if (!user_entries || !count)
         return 0;
-    BOOLEAN set = function == MIME_PAL_SETDIBCOLORTABLE;
     RGBQUAD entries[256];
     ULONG n = 0;
     BOOLEAN table = FALSE;

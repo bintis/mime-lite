@@ -333,7 +333,5 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
         CloseHandle(pi.hProcess);
     }
     CloseHandle(client);
-    AccessReleasePrivilege(quota);
-    AccessReleasePrivilege(assign);
     return error;
 }

@@ -15,19 +15,6 @@ typedef struct _SP_CLASSIMAGELIST_DATA_LOCAL {
     ULONG_PTR Reserved;
 } SP_CLASSIMAGELIST_DATA_LOCAL, *PSP_CLASSIMAGELIST_DATA_LOCAL;
 
-WINSETUPAPI BOOL WINAPI SetupDiGetClassDescriptionA(const GUID *guid, PSTR description, DWORD size, PDWORD required)
-{
-    (void)guid;
-    if (required)
-        *required = 0;
-    if (!description || !size) {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    description[0] = 0;
-    return TRUE;
-}
-
 WINSETUPAPI BOOL WINAPI SetupDiGetClassImageList(PSP_CLASSIMAGELIST_DATA_LOCAL data)
 {
     if (!data)

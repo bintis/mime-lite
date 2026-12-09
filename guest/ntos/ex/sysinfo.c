@@ -770,28 +770,6 @@ typedef struct VM_FILL {
     PEPROCESS Process;
 } VM_FILL;
 
-/*
- * fills a kernel buffer under the dispatcher lock, which guards the process and
- * thread lists. returns the size needed, which may exceed capacity; nothing is
- * written past capacity.
- */
-#define VM_FILL_MAX 2048
-
-static ULONG64 processor_idle_time(PKPRCB prcb);
-
-/* the cycles of a time in 100 ns, at the rate the processor counts, as the cycle time classes give them. */
-static ULONG64 time_cycles(ULONG64 time)
-{
-    ULONG64 hz = KiProcessorMhz() ? (ULONG64)KiProcessorMhz() * 1000000 : 3000000000ull;
-    return time / 10000000 * hz + time % 10000000 * hz / 10000000;
-}
-
-/* the memory counters of the processes listed, which the address spaces give outside the dispatcher lock. */
-typedef struct VM_FILL {
-    SYSTEM_PROCESS_INFORMATION *Info;
-    PEPROCESS Process;
-} VM_FILL;
-
 static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOOLEAN extended)
 {
     ULONG used = 0;
@@ -814,10 +792,11 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
         info->CreateTime.QuadPart = (LONGLONG)KeBootFiletime;
         PUCHAR t = (PUCHAR)(info + 1);
         ULONG64 idle = 0;
+        ULONG64 now = KiQueryInterruptTime();
         for (ULONG i = 0; i < HalBootInfo->cpu_count; i++, t += thread_size) {
             ((SYSTEM_THREAD_INFORMATION *)t)->Priority = 1;
             ((SYSTEM_THREAD_INFORMATION *)t)->ThreadState = Running;
-            ULONG64 time = KiProcessorBlock[i] ? processor_idle_time(KiProcessorBlock[i]) : 0;
+            ULONG64 time = KiProcessorBlock[i] ? processor_idle_time(KiProcessorBlock[i], now) : 0;
             ((SYSTEM_THREAD_INFORMATION *)t)->KernelTime.QuadPart = (LONGLONG)(time - time % KI_CLOCK_TICK_HNS);
             idle += time - time % KI_CLOCK_TICK_HNS;
         }
@@ -1406,13 +1385,6 @@ static ULONG highest_physical_page(void)
     return pages > 0x80000 ? pages + 0x80000 - 1 : pages - 1;
 }
 
-/* 100ns a processor has not run a thread for. */
-static ULONG64 processor_idle_time(PKPRCB prcb)
-{
-    ULONG64 now = KiQueryInterruptTime(), busy = prcb->KernelTime + prcb->UserTime;
-    return now > busy ? now - busy : 0;
-}
-
 /*
  * the small blocks of NtQuerySystemInformation, each as windows 11 26300 lays it out. a caller that sweeps the
  * classes asks each of them with no room and then with the room it was told, so every one of these answers its
@@ -1521,11 +1493,12 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
             ULONG64 IdleTime, C1Time, C2Time, C3Time;
             ULONG C1Transitions, C2Transitions, C3Transitions, Padding;
         } p[MAXIMUM_PROCESSORS] = {};
+        ULONG64 now = KiQueryInterruptTime();
         for (ULONG i = 0; i < count; i++) {
             PKPRCB prcb = KiProcessorBlock[i];
             if (!prcb)
                 continue;
-            p[i].IdleTime = p[i].C1Time = processor_idle_time(prcb);
+            p[i].IdleTime = p[i].C1Time = processor_idle_time(prcb, now);
             p[i].C1Transitions = (ULONG)prcb->IdleTicks;
         }
         *status = copy_info(info, p, count * sizeof(p[0]), length, returned);
@@ -1832,7 +1805,7 @@ static BOOLEAN query_small_block(ULONG klass, PVOID info, ULONG length, PULONG r
         ULONG64 hz = KiProcessorMhz() ? (ULONG64)KiProcessorMhz() * 1000000 : 3000000000ull;
         for (ULONG i = 0; i < count && i < RTL_NUMBER_OF(b.Quads); i++) {
             PKPRCB prcb = KiProcessorBlock[i];
-            ULONG64 time = !prcb ? 0 : klass == 83 ? processor_idle_time(prcb) : KiQueryInterruptTime();
+            ULONG64 time = !prcb ? 0 : klass == 83 ? processor_idle_time(prcb, KiQueryInterruptTime()) : KiQueryInterruptTime();
             b.Quads[i] = time / 10000000 * hz + time % 10000000 * hz / 10000000;
         }
         size = count * sizeof(ULONG64);
@@ -2275,8 +2248,8 @@ static NTSTATUS query_processor_power(PVOID info, ULONG length, PULONG returned)
     for (ULONG i = 0; i < count; i++) {
         if (!KiProcessorBlock[i])
             continue;
-        power[i][5] = KiQueryInterruptTime();                    /* CurrentProcessorTime */
-        power[i][6] = processor_idle_time(KiProcessorBlock[i]);  /* CurrentProcessorIdleTime */
+        power[i][5] = KiQueryInterruptTime();                              /* CurrentProcessorTime */
+        power[i][6] = processor_idle_time(KiProcessorBlock[i], power[i][5]); /* CurrentProcessorIdleTime */
     }
     return copy_info(info, power, count * sizeof(power[0]), length, returned);
 }
@@ -2426,8 +2399,6 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
             return STATUS_NOT_SUPPORTED;
         return copy_info(info, out, size, length, returned);
     }
-    case 73: /* SystemLogicalProcessorInformation */
-        return ExQueryLogicalProcessors(info, length, returned);
     case SystemHandleInformation:
         return query_handles(FALSE, info, length, returned);
     case SystemExtendedHandleInformation:
@@ -2574,10 +2545,11 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         /* no paging file: the host swaps guest memory, so the limit is ram plus the host's swap. */
         ULONG64 free = MmGetAvailablePages();
         ULONG64 idle = 0, switches = 0;
+        ULONG64 now = KiQueryInterruptTime();
         for (ULONG i = 0; i < HalBootInfo->cpu_count; i++) {
             if (!KiProcessorBlock[i])
                 continue;
-            idle += processor_idle_time(KiProcessorBlock[i]);
+            idle += processor_idle_time(KiProcessorBlock[i], now);
             switches += KiProcessorBlock[i]->ContextSwitches;
         }
         *(PULONG64)perf = idle;                                     /* IdleProcessTime */
@@ -2702,8 +2674,6 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         return query_processor_power(info, length, returned);
     case 88: /* SystemProcessIdInformation */
         return query_process_id(info, length, returned);
-    case 102: /* SystemDynamicTimeZoneInformation */
-        return ExQueryDynamicTimeZoneInformation(info, length, returned);
     case 103: { /* SystemCodeIntegrityInformation */
         /* like ci.dll: the caller sets the length, the options are code integrity on, no test or debug signing. measured on windows. */
         ULONG ci[2];
@@ -3617,40 +3587,4 @@ NTSTATUS NTAPI NtSetDebugFilterState(ULONG component, ULONG level, BOOLEAN state
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS klass, PVOID input, ULONG input_length,
-                                          PVOID info, ULONG length, PULONG returned)
-{
-    if (klass == 107) {
-        ULONG relationship;
-        if (!input || input_length != sizeof(relationship))
-            return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = KiCopyFromUser(&relationship, input, sizeof(relationship));
-        return NT_SUCCESS(status) ? ExQueryLogicalProcessorsEx(relationship, info, length, returned) : status;
-    }
-    if (klass == 73) {
-        USHORT group;
-        if (!input || input_length != sizeof(group))
-            return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = KiCopyFromUser(&group, input, sizeof(group));
-        if (!NT_SUCCESS(status))
-            return status;
-        return group ? STATUS_INVALID_PARAMETER : ExQueryLogicalProcessors(info, length, returned);
-    }
-    if (klass == 175) {
-        HANDLE process;
-        if (!input || input_length != sizeof(process))
-            return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = KiCopyFromUser(&process, input, sizeof(process));
-        if (!NT_SUCCESS(status))
-            return status;
-        if (process) {
-            PEPROCESS object;
-            status = PsReferenceProcessHandle(process, PROCESS_QUERY_LIMITED_INFORMATION, &object);
-            if (!NT_SUCCESS(status))
-                return status;
-            ObDereferenceObject(object);
-        }
-        return ExQueryCpuSets(info, length, returned);
-    }
-    return STATUS_INVALID_INFO_CLASS;
-}
+

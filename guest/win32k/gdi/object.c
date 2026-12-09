@@ -252,14 +252,14 @@ BRUSH *GdiCreateGrayBrush(void)
     return b;
 }
 
-static PEN *new_pen(UINT style, LONG width, COLORREF color, UCHAR type)
+static PEN *new_pen(UINT style, LONG width, COLORREF color, UCHAR type, ULONG count)
 {
     PEN *p = W32Alloc(sizeof(PEN) + count * sizeof(DWORD));
     if (!p)
         return nullptr;
     p->Style = style;
     p->Width = width;
-    p->Color = color & 0x03FFFFFF;
+    p->Color = color & 0xFFFFFF;
     p->BrushStyle = style == PS_NULL ? BS_NULL : BS_SOLID;
     if (!GdiCreateHandle(&p->Header, type)) {
         W32Free(p);
@@ -443,13 +443,6 @@ SURFACE *GdiStockBitmap(void)
     return g_stock_bitmap;
 }
 
-static SURFACE *g_stock_bitmap;
-
-SURFACE *GdiStockBitmap(void)
-{
-    return g_stock_bitmap;
-}
-
 void GdiInitializeStockObjects(void)
 {
     make_stock(WHITE_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
@@ -462,7 +455,7 @@ void GdiInitializeStockObjects(void)
     make_stock(BLACK_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN, 0)->Header);
     make_stock(NULL_PEN, &new_pen(PS_NULL, 0, 0, GDI_TYPE_PEN, 0)->Header);
     make_stock(DC_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
-    make_stock(DC_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN)->Header);
+    make_stock(DC_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN, 0)->Header);
     PALETTE *palette = PaletteCreateStock();
     make_stock(DEFAULT_PALETTE, palette ? &palette->Header : nullptr);
     /* the bitmap of one monochrome pixel at index 21, which gdi32 gives for CreateBitmap of size 0. */
@@ -574,16 +567,6 @@ HBRUSH NTAPI NtGdiCreateSolidBrush(COLORREF color, HBRUSH reuse)
 }
 
 /* gdi32full passes the style, the colour and whether a pen asks for it. windows knows six hatches. */
-HBRUSH NTAPI NtGdiCreateHatchBrushInternal(ULONG style, COLORREF color, BOOL pen)
-{
-    if (style > 5)
-        return nullptr;
-    UserEnter();
-    BRUSH *b = new_brush(BS_HATCHED, color, style);
-    UserLeave();
-    return b ? (HBRUSH)b->Header.Handle : nullptr;
-}
-
 HBRUSH NTAPI NtGdiCreateHatchBrushInternal(ULONG style, COLORREF color, BOOL pen)
 {
     (void)pen;
@@ -742,10 +725,6 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
             }
             break;
         }
-        case GDI_TYPE_COLORSPACE:
-            out.space = *ColorSpaceLog(o);
-            needed = buffer && size >= (int)sizeof(LOGCOLORSPACEW) ? sizeof(LOGCOLORSPACEW) : 0;
-            break;
         case GDI_TYPE_REGION:
             needed = 0;
             break;

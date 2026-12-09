@@ -874,78 +874,6 @@ static ULONG pin_user_iov(AFD_SOCKET *s, AFD_REQUEST *r, ULONG offset, ULONG max
 }
 
 /* a WSACMSGHDR: the length, the level and the type, the data aligned to a pointer, the padding zeroed. */
-static ULONG put_record(PUCHAR out, ULONG at, BOOLEAN narrow, INT level, INT type, const void *data, ULONG size)
-{
-    ULONG header = narrow ? 12 : 16, align = narrow ? 4 : 8;
-    ULONG length = header + size, space = (length + align - 1) & ~(align - 1);
-    memset(out + at, 0, space);
-    ULONG64 wide = length;
-    memcpy(out + at, narrow ? (const void *)&length : &wide, narrow ? sizeof(length) : sizeof(wide));
-    memcpy(out + at + header - 8, &level, sizeof(level));
-    memcpy(out + at + header - 4, &type, sizeof(type));
-    memcpy(out + at + header, data, size);
-    return at + space;
-}
-
-/*
- * the control data of WSARecvMsg, measured on windows 11 26100: a record for each receive option the socket asked
- * of the datagram's family, packet information, ecn, hop limit then type of service, each value an INT. what does
- * not fit is cut, at the byte for a 64-bit program and for a 32-bit one after the last header or value that fits
- * whole, the length is what all of it takes and MSG_CTRUNC tells, and the receive fails with WSAEMSGSIZE though the
- * datagram is taken.
- */
-static NTSTATUS write_control(AFD_REQUEST *r, const MimeNetRecvInfo *info)
-{
-    /* Up to a 40-byte packet info record and three 24-byte scalar records. */
-    UCHAR out[40 + 3 * 24];
-    ULONG at = 0;
-    BOOLEAN v6 = (info->present & MIME_NET_RECV_V6) != 0;
-    INT level = v6 ? 41 : 0;
-    if (info->present & MIME_NET_RECV_PKTINFO) {
-        UCHAR p[20];
-        ULONG addr = v6 ? 16 : 4;
-        memcpy(p, info->to, addr);
-        memcpy(p + addr, &info->ifindex, sizeof(info->ifindex));
-        at = put_record(out, at, r->Narrow, level, 19, p, addr + 4);
-    }
-    if (info->present & MIME_NET_RECV_ECN) {
-        INT v = info->tos & 3;
-        at = put_record(out, at, r->Narrow, level, 50, &v, sizeof(v));
-    }
-    if (info->present & MIME_NET_RECV_TTL) {
-        INT v = info->ttl;
-        at = put_record(out, at, r->Narrow, level, v6 ? 21 : 4, &v, sizeof(v));
-    }
-    if (info->present & MIME_NET_RECV_TOS) {
-        INT v = info->tos;
-        at = put_record(out, at, r->Narrow, level, v6 ? 39 : 3, &v, sizeof(v));
-    }
-    ULONG flags = (info->present & MIME_NET_RECV_TRUNC) ? MSG_TRUNC : 0;
-    if (at > r->ControlCapacity || (info->present & MIME_NET_RECV_CTRUNC))
-        flags |= MSG_CTRUNC;
-    ULONG copy = at < r->ControlCapacity ? at : r->ControlCapacity;
-    if (copy < at && r->Narrow) {
-        /* The x86 records here all have a 12-byte header and a payload sized in multiples of 4. */
-        ULONG whole = 0;
-        while (copy - whole >= 12) {
-            ULONG length;
-            memcpy(&length, out + whole, sizeof(length));
-            if (length > copy - whole) {
-                whole += 12;
-                break;
-            }
-            whole += length;
-        }
-        copy = whole;
-    }
-    NTSTATUS status = copy ? attach_copy(r->Process, r->Control, out, copy, TRUE) : STATUS_SUCCESS;
-    if (NT_SUCCESS(status))
-        status = attach_copy(r->Process, r->ControlLength, &at, sizeof(at), TRUE);
-    if (NT_SUCCESS(status))
-        status = attach_copy(r->Process, r->MessageFlags, &flags, sizeof(flags), TRUE);
-    return NT_SUCCESS(status) && flags ? STATUS_BUFFER_OVERFLOW : status;
-}
-
 static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
 {
     BOOLEAN stream = s->Type == SOCK_STREAM;
@@ -2056,14 +1984,14 @@ static NTSTATUS transfer_captured(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send
         r->FromLength = (PVOID)(ULONG_PTR)t->AddressLength;
         r->FromCapacity = capacity;
     }
-    if (!send && t.ControlLength && s->Type == SOCK_DGRAM) {
+    if (!send && t->ControlLength && s->Type == SOCK_DGRAM) {
         ULONG capacity;
-        status = KiCopyFromUser(&capacity, (PVOID)(ULONG_PTR)t.ControlLength, sizeof(capacity));
+        status = KiCopyFromUser(&capacity, (PVOID)(ULONG_PTR)t->ControlLength, sizeof(capacity));
         if (!NT_SUCCESS(status))
             return immediate(r, status, 0);
-        r->Control = (PVOID)(ULONG_PTR)t.Control;
-        r->ControlLength = (PVOID)(ULONG_PTR)t.ControlLength;
-        r->MessageFlags = (PVOID)(ULONG_PTR)t.MessageFlags;
+        r->Control = (PVOID)(ULONG_PTR)t->Control;
+        r->ControlLength = (PVOID)(ULONG_PTR)t->ControlLength;
+        r->MessageFlags = (PVOID)(ULONG_PTR)t->MessageFlags;
         r->ControlCapacity = r->Control ? capacity : 0;
         r->Narrow = PsCurrentProcess()->Machine == IMAGE_FILE_MACHINE_I386;
     }
@@ -2092,6 +2020,62 @@ static NTSTATUS transfer_captured(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send
         s->Enabled |= FD_READ | FD_OOB;
     BOOLEAN may_pend = (t->AfdFlags & MIME_AFD_OVERLAPPED) || !s->NonBlocking;
     return start_request(s, r, send ? &s->Senders : &s->Receivers, may_pend);
+}
+
+static NTSTATUS transfer(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send, HANDLE event, PVOID apc, PVOID context,
+                         PIO_STATUS_BLOCK iosb, PVOID input, ULONG in_len)
+{
+    MIME_AFD_TRANSFER t;
+    NTSTATUS status = capture(&t, input, sizeof(t), in_len);
+    if (!NT_SUCCESS(status))
+        return status;
+    return transfer_captured(file, s, send, event, apc, context, iosb, &t, FALSE);
+}
+
+/* Native Windows AFD_RECV_INFO / AFD_RECV_DATAGRAM_INFO used directly by libuv's uv_wsarecv_workaround. */
+static NTSTATUS native_recv(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN datagram, HANDLE event, PVOID apc, PVOID context,
+                            PIO_STATUS_BLOCK iosb, PVOID input, ULONG in_len)
+{
+    BOOLEAN narrow = PsCurrentProcess()->Machine == IMAGE_FILE_MACHINE_I386;
+    ULONG need = narrow ? (datagram ? 24 : 16) : (datagram ? 40 : 24);
+    UCHAR raw[40];
+    NTSTATUS status = capture(raw, input, need, in_len);
+    if (!NT_SUCCESS(status))
+        return status;
+    MIME_AFD_TRANSFER t;
+    memset(&t, 0, sizeof(t));
+    ULONG afd_flags = 0, tdi_flags = 0;
+    if (narrow) {
+        ULONG ptr = 0;
+        memcpy(&ptr, raw + 0, 4);
+        t.Buffers = ptr;
+        memcpy(&t.BufferCount, raw + 4, 4);
+        memcpy(&afd_flags, raw + 8, 4);
+        memcpy(&tdi_flags, raw + 12, 4);
+        if (datagram) {
+            ULONG addr = 0, addrlen = 0;
+            memcpy(&addr, raw + 16, 4);
+            memcpy(&addrlen, raw + 20, 4);
+            t.Address = addr;
+            t.AddressLength = addrlen;
+        }
+    } else {
+        memcpy(&t.Buffers, raw + 0, 8);
+        memcpy(&t.BufferCount, raw + 8, 4);
+        memcpy(&afd_flags, raw + 12, 4);
+        memcpy(&tdi_flags, raw + 16, 4);
+        if (datagram) {
+            memcpy(&t.Address, raw + 24, 8);
+            memcpy(&t.AddressLength, raw + 32, 8);
+        }
+    }
+    if (tdi_flags & TDI_RECEIVE_PEEK)
+        t.Flags |= MSG_PEEK;
+    if (tdi_flags & TDI_RECEIVE_EXPEDITED)
+        t.Flags |= MSG_OOB;
+    if ((afd_flags & AFD_NATIVE_OVERLAPPED) || event || apc || context)
+        t.AfdFlags |= MIME_AFD_OVERLAPPED;
+    return transfer_captured(file, s, FALSE, event, apc, context, iosb, &t, narrow);
 }
 
 /*
@@ -2432,7 +2416,7 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
             status = STATUS_USER_APC;
             break;
         }
-        if (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT)
+        if (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT) {
             status = wait;
             break;
         }
@@ -3042,7 +3026,6 @@ static NTSTATUS NTAPI afd_create(PDEVICE_OBJECT device, PIRP irp)
     InitializeListHead(&s->Accepters);
     s->UdpConnReset = TRUE;
     s->Enabled = FD_ALL;
-    s->UdpConnReset = TRUE;
     s->ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
     lock();
     InsertTailList(&g_sockets, &s->Links);

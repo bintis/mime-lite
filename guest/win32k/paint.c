@@ -849,24 +849,6 @@ int NTAPI NtUserReleaseDC(HDC hdc)
 
 /* the paint cycle. */
 
-/* Draw a newly exposed background/frame synchronously without consuming WM_PAINT. */
-void PaintSync(WND *w)
-{
-    if(!w || w->Header.Destroyed || (w->Flags&WNDF_DESTROYING)) return;
-    if(w->Thread!=W32GetThread()) { MsgSendEvent(w,WM_SYNCPAINT,0,0);return; }
-    UserReference(&w->Header);
-    if(w->Flags&WNDF_FRAME_DIRTY) {w->Flags&=~WNDF_FRAME_DIRTY;PaintSendNcPaint(w);}
-    if(!w->Header.Destroyed && (w->Flags&WNDF_ERASE_PENDING) && !RgnIsEmpty(&w->Update)) {
-        HDC hdc=app_dc(w,PaintGetDC(w,nullptr,DCX_INTERSECTUPDATE|DCX_USESTYLE));
-        if(hdc) {
-            w->Flags&=~WNDF_ERASE_PENDING;
-            if(MsgSend(w,WM_ERASEBKGND,(WPARAM)hdc,0)) w->Flags&=~WNDF_NEEDS_ERASE;
-            DC *dc=DcLookup(hdc);if(dc) PaintReleaseDC(dc);
-        }
-    }
-    UserDereference(&w->Header);
-}
-
 HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
 {
     memset(ps, 0, sizeof(*ps));

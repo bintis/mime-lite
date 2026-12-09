@@ -106,37 +106,3 @@ BOOL SecurityRpcLocalName(const WCHAR *name)
     return GetComputerNameW(computer, &chars) && !_wcsicmp(name, computer);
 }
 
-/* Same ProfileList identity as the existing account and LSA implementations; never a fallback account. */
-BOOL LsaMachineUser(BYTE sid[68], WCHAR name[64])
-{
-    HKEY list;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList", 0,
-                      KEY_READ, &list))
-        return FALSE;
-    BOOL found = FALSE;
-    WCHAR key[96], path[MAX_PATH];
-    for (DWORD i = 0; !found; i++) {
-        DWORD chars = RTL_NUMBER_OF(key);
-        if (RegEnumKeyExW(list, i, key, &chars, nullptr, nullptr, nullptr, nullptr))
-            break;
-        if (wcsncmp(key, L"S-1-5-21-", 9))
-            continue;
-        DWORD size = 68;
-        if (RegGetValueW(list, key, L"Sid", RRF_RT_REG_BINARY, nullptr, sid, &size) || size < 12 || sid[0] != 1 ||
-            sid[1] < 2 || sid[1] > 15 || size < 8 + sid[1] * sizeof(DWORD))
-            continue;
-        size = sizeof(path) - sizeof(WCHAR);
-        if (RegGetValueW(list, key, L"ProfileImagePath", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
-                         nullptr, path, &size))
-            continue;
-        path[size / sizeof(WCHAR)] = 0;
-        const WCHAR *leaf = wcsrchr(path, L'\\');
-        leaf = leaf ? leaf + 1 : path;
-        if (!*leaf || wcslen(leaf) >= 64)
-            continue;
-        wcscpy(name, leaf);
-        found = TRUE;
-    }
-    RegCloseKey(list);
-    return found;
-}

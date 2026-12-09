@@ -99,7 +99,7 @@ static Process *find_process(uint32_t pid, bool create)
     return nullptr;
 }
 
-/* derives a per-executable fallback AUMID ("exe.<name>") so unrelated programs do not collapse onto "mime". */
+/* derives a per-executable fallback AUMID ("exe.<name>") so unrelated programs do not collapse onto the default id. */
 static void image_fallback_id(const uint16_t *image, uint32_t chars, char *out, size_t size)
 {
     if (!image || !chars || chars > 512 || size < 6) {
@@ -134,11 +134,11 @@ static void image_fallback_id(const uint16_t *image, uint32_t chars, char *out, 
 static void refresh_app_id(Tracked *w, char *changed, size_t size)
 {
     Process *p = w->pid ? find_process(w->pid, false) : nullptr;
-    const char *aumid = w->aumid[0]                  ? w->aumid
-                      : (p && p->aumid[0])           ? p->aumid
-                      : w->fallback_id[0]            ? w->fallback_id
-                      : (p && p->fallback_id[0])     ? p->fallback_id
-                                                     : "";
+    const char *aumid = w->aumid[0]              ? w->aumid
+                      : (p && p->aumid[0])       ? p->aumid
+                      : w->fallback_id[0]        ? w->fallback_id
+                      : (p && p->fallback_id[0]) ? p->fallback_id
+                                                 : "";
     char id[200];
     mime_app_id_for(aumid, id, sizeof(id));
     if (strcmp(id, w->app_id)) {
@@ -167,7 +167,7 @@ void mime_launcher_window_seen(uint32_t id, uint32_t pid, const uint16_t *image,
         refresh_app_id(w, changed, sizeof(changed));
     }
     pthread_mutex_unlock(&g_lock);
-    if (changed[0] && strcmp(changed, "mime"))
+    if (changed[0] && strcmp(changed, MIME_APP_ID))
         mime_ui_window_app_id(id, changed);
 }
 

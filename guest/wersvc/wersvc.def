@@ -1,3 +1,4 @@
 LIBRARY WerSvc.dll
 EXPORTS
-    KeyIsoServiceMain
+    ServiceMain @1
+    SvchostPushServiceGlobals @2

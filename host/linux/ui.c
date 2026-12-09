@@ -1331,7 +1331,8 @@ static void draw(UiWindow *w)
     if (!w->gdi_valid && !w->pixels) {
         pthread_mutex_unlock(&w->lock);
         /* a window the guest draws nothing in, such as a popup its GPU process fills, is clear, not black. */
-        if (!mime_wl_window_attached(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
+        if (!mime_wl_window_attached(w->window) && !mime_wl_window_commit_clear(w->window) &&
+            mime_wl_window_frame(w->window, nullptr, &frame)) {
             memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
             mime_wl_window_opaque(w->window, &frame, nullptr, nullptr, 0);
             mime_wl_window_commit(w->window, &frame, nullptr);
@@ -1721,8 +1722,6 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
         else if (cfg->flags & MIME_WIN_ACTIVATE)
             raise_window(w);
         w->shown = true;
-        if ((opening || was_minimized) && w->vk)
-            mime_vk_window_shown(w->id);
     } else if (prepare_popup) {
         mime_wl_window_prepare(w->window);
     } else {
@@ -3432,9 +3431,6 @@ static void on_resized(MimeWlWindow *window, bool sized)
     }
     if (w->shown)
         draw(w);
-        if (w->vk)
-            mime_vk_window_shown(w->id);
-    }
 }
 
 static void on_redraw(MimeWlWindow *window)

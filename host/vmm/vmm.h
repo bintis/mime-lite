@@ -145,9 +145,6 @@ struct MimeVm {
     MimeSharedPage *shared;
     uint64_t kernel_entry;
     uint64_t boot_stack_top;
-    void *firmware;
-    size_t firmware_size;
-    MimePciBus *pci;
     uint32_t irq_intid;
     uint32_t vcpu_count;
     MimeVcpu vcpus[MIME_VMM_MAX_VCPUS];

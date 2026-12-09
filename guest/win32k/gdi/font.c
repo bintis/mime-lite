@@ -6,19 +6,11 @@
  * is loaded whole the first time one of its faces is realized.
  */
 #include "font_private.h"
-#include <mime/win32/winbase.h>
 
 #define MAX_FACES 1024
-#define FACES_PER_BLOCK 16
 #define FONT_TAG W32_TAG('W', 'f', 'n', 't')
 
-/* Allocate the face records as needed while keeping realized face pointers stable. */
-static FONT_FACE *g_faces[MAX_FACES / FACES_PER_BLOCK];
-
-static FONT_FACE *face_at(ULONG index)
-{
-    return &g_faces[index / FACES_PER_BLOCK][index % FACES_PER_BLOCK];
-}
+static FONT_FACE *g_faces;
 static ULONG g_face_count;
 /* set once the kernel thread scanning the fonts directory is done. */
 static KEVENT g_scanned;
@@ -286,6 +278,16 @@ static void register_instances(FONT_FACE *base, const FONT_SOURCE *src, const TA
         wcscpy(face->Family, family);
         wcscpy(face->FullName, family);
         append_word(face->FullName, LF_FULLFACESIZE, style, (ULONG)wcslen(style));
+        /* Instance names are local to the face; never reuse the base full name
+         * as an alias for every weight. Static CJK font aliases remain intact. */
+        face->AltFullName[0] = 0;
+        if (model.AltFamily[0]) {
+            WCHAR localized_style[LF_FACESIZE];
+            if (!name_record_ex(names, names_size, be16(rec), TRUE, localized_style, LF_FACESIZE))
+                wcscpy(localized_style, style);
+            wcscpy(face->AltFullName, model.AltFamily);
+            append_word(face->AltFullName, LF_FULLFACESIZE, localized_style, (ULONG)wcslen(localized_style));
+        }
         face->Italic = FALSE;
         for (PCWSTR word = style; *word;) {
             ULONG n = 0;
@@ -294,8 +296,11 @@ static void register_instances(FONT_FACE *base, const FONT_SOURCE *src, const TA
             BOOLEAN italic = n == 6 && !_wcsnicmp(word, L"Italic", 6);
             if (italic)
                 face->Italic = TRUE;
-            else if (!(n == 4 && !_wcsnicmp(word, L"Bold", 4)) && !(n == 7 && !_wcsnicmp(word, L"Regular", 7)))
+            else if (!(n == 4 && !_wcsnicmp(word, L"Bold", 4)) && !(n == 7 && !_wcsnicmp(word, L"Regular", 7))) {
                 append_word(face->Family, LF_FACESIZE, word, n);
+                if (face->AltFamily[0])
+                    append_word(face->AltFamily, LF_FACESIZE, word, n);
+            }
             word += n;
             while (*word == L' ')
                 word++;
@@ -348,15 +353,6 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         case 0x706F7374: /* post */
             post = ref;
             break;
-        case 0x44534947: /* DSIG */
-            dsig = TRUE;
-            break;
-        case 0x66766172: /* fvar */
-            fvar = ref;
-            break;
-        case 0x43464620: /* CFF */
-            cff = TRUE;
-            break;
         case 0x676C7966: /* glyf */
             glyf = TRUE;
             break;
@@ -379,18 +375,8 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
     UCHAR *names = ExAllocatePool2(POOL_FLAG_NON_PAGED, name.Length, FONT_TAG);
     if (!names)
         return;
-    FONT_FACE **block = &g_faces[g_face_count / FACES_PER_BLOCK];
-    if (!*block) {
-        *block = W32Alloc(FACES_PER_BLOCK * sizeof(FONT_FACE));
-        if (!*block) {
-            ExFreePool(names);
-            return;
-        }
-    }
-    FONT_FACE *face = face_at(g_face_count);
+    FONT_FACE *face = &g_faces[g_face_count];
     memset(face, 0, sizeof(*face));
-    face->Signed = dsig;
-    face->Postscript = cff && !glyf;
     if (source_read(src, name.Offset, names, name.Length) &&
         name_record(names, name.Length, 1, face->Family, LF_FACESIZE)) {
         if (name_record_ex(names, name.Length, 1, TRUE, face->AltFamily, LF_FACESIZE) &&
@@ -455,7 +441,6 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         }
         face->WinAscent = ascender;
         face->WinDescent = -descender;
-        BOOLEAN family_known = FALSE;
         UCHAR o[96];
         BOOLEAN family_known = FALSE;
         memset(o, 0, sizeof(o));
@@ -493,8 +478,6 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
                 face->Signature.fsCsb[1] = be32(o + 82);
             }
         }
-        if (face->Postscript && face->Fixed)
-            face->PitchFamily = FF_MODERN;
         if (!face->Signature.fsCsb[0])
             face->Signature.fsCsb[0] = 1; /* latin 1 */
         UCHAR pp[16];
@@ -613,7 +596,7 @@ static void wait_scanned(void)
 /* returns the number of faces added. */
 static ULONG register_file(PCWSTR path, HANDLE owner, BOOLEAN hidden)
 {
-    if (wcslen(path) >= MAX_PATH)
+    if (!g_faces || wcslen(path) >= MAX_PATH)
         return 0;
     HANDLE h = open_font_file(path);
     if (!h)
@@ -655,7 +638,7 @@ ULONG FontRegisterMemory(PVOID data, SIZE_T size, HANDLE owner, FONT_FILE **out)
 {
     *out = nullptr;
     wait_scanned();
-    if (!size)
+    if (!g_faces || !size)
         return 0;
     FONT_FILE *file = W32Alloc(sizeof(FONT_FILE));
     if (!file)
@@ -690,7 +673,7 @@ ULONG FontFaceCount(void)
 FONT_FACE *FontFaceAt(ULONG index)
 {
     wait_scanned();
-    return index < g_face_count ? face_at(index) : nullptr;
+    return index < g_face_count ? &g_faces[index] : nullptr;
 }
 
 BOOLEAN FontFaceVisible(FONT_FACE *f)
@@ -707,7 +690,7 @@ void FontReleaseProcess(HANDLE pid)
     if (g_scanning && !KeReadStateEvent(&g_scanned))
         return;
     for (ULONG i = 0; i < g_face_count; i++) {
-        FONT_FILE *f = face_at(i)->File;
+        FONT_FILE *f = g_faces[i].File;
         if (f->OwnerPid == pid)
             f->Removed = TRUE;
     }
@@ -805,6 +788,9 @@ static void NTAPI scan_thread(PVOID context)
  */
 void FontInitialize(void)
 {
+    g_faces = W32Alloc(MAX_FACES * sizeof(FONT_FACE));
+    if (!g_faces)
+        return;
     KeInitializeEvent(&g_scanned, NotificationEvent, FALSE);
     HANDLE thread;
     g_scanning = TRUE;
@@ -1092,7 +1078,6 @@ static FONT_FACE *raster_best(PCWSTR family, const LOGFONTW *lf)
             best_penalty = fit.Penalty;
             best = f;
         }
-        if (!name) break;
     }
     return best;
 }
@@ -1183,8 +1168,13 @@ static FONT_FACE *match_family(PCWSTR name, LONG weight, BOOLEAN italic)
             if (!name) {
                 if (!f->File->OwnerPid || f->File->Hidden || f->Symbol)
                     continue;
-            } else if (typographic ? _wcsicmp(f->TypoFamily, name) != 0
-                                   : _wcsicmp(f->Family, name) && _wcsicmp(f->FullName, name)) {
+            } else if (typographic ?
+                       _wcsicmp(f->TypoFamily, name) != 0 && (!f->AltTypoFamily[0] || _wcsicmp(f->AltTypoFamily, name) != 0)
+                       : _wcsicmp(f->Family, name) && _wcsicmp(f->FullName, name) &&
+                         !(f->Instance && (!_wcsicmp(f->TypoFamily, name) ||
+                           (f->AltTypoFamily[0] && !_wcsicmp(f->AltTypoFamily, name)))) &&
+                         (!f->AltFamily[0] || _wcsicmp(f->AltFamily, name) != 0) &&
+                         (!f->AltFullName[0] || _wcsicmp(f->AltFullName, name) != 0)) {
                 continue;
             }
             LONG score = f->Weight - weight;
@@ -1266,8 +1256,8 @@ FONT_FACE *FontMatchFace(const LOGFONTW *lf)
     if (!best)
         best = match_family(nullptr, weight, italic);
     for (ULONG i = 0; !best && i < g_face_count; i++)
-        if (FontFaceVisible(face_at(i)))
-            best = face_at(i);
+        if (FontFaceVisible(&g_faces[i]))
+            best = &g_faces[i];
     return best;
 }
 
@@ -1577,75 +1567,6 @@ static FONT_INSTANCE *realize_raster(FONT_FACE *face, const LOGFONTW *lf)
 }
 
 /* how text of a logical font is smoothed: the quality asks for it, or the settings of the system decide. */
-static void raster_metrics(FONT_INSTANCE *fi)
-{
-    const FNT_INFO *fnt = &fi->Face->Fnt;
-    LONG kx = (LONG)fi->ScaleX, ky = (LONG)fi->ScaleY, bold = fi->SimBold ? 1 : 0;
-    TEXTMETRICW *tm = &fi->Metrics;
-    memset(tm, 0, sizeof(*tm));
-    tm->tmHeight = fnt->PixHeight * ky;
-    tm->tmAscent = fnt->Ascent * ky;
-    tm->tmDescent = tm->tmHeight - tm->tmAscent;
-    tm->tmInternalLeading = fnt->InternalLeading * ky;
-    tm->tmExternalLeading = fnt->ExternalLeading * ky;
-    /* a bold face leaning is a pixel wider on average as well, as System is on windows 11. */
-    LONG lean_bold = fi->SimItalic && fi->Face->Weight >= FW_SEMIBOLD ? 1 : 0;
-    /* measured on windows 11: the pixel a bold or a leaning bold face adds is stretched with the face. */
-    tm->tmAveCharWidth = (fnt->AvgWidth + bold + lean_bold) * kx;
-    tm->tmMaxCharWidth = (fnt->MaxWidth + bold + lean_bold) * kx;
-    tm->tmWeight = fi->SimBold ? FW_BOLD : fi->Face->Weight;
-    tm->tmOverhang = bold + (fi->SimItalic ? (tm->tmHeight - 1) / 2 : 0);
-    tm->tmDigitizedAspectX = fnt->HorizRes;
-    tm->tmDigitizedAspectY = fnt->VertRes;
-    tm->tmFirstChar = FntToUnicode(1252,fnt->FirstChar);
-    tm->tmLastChar = FntToUnicode(1252,fnt->LastChar);
-    tm->tmDefaultChar = FntToUnicode(1252,fnt->FirstChar+fnt->DefaultChar);
-    tm->tmBreakChar = FntToUnicode(1252,fnt->FirstChar+fnt->BreakChar);
-    tm->tmItalic = fi->Italic ? 255 : 0;
-    tm->tmUnderlined = fi->Underline ? 255 : 0;
-    tm->tmStruckOut = fi->StrikeOut ? 255 : 0;
-    tm->tmPitchAndFamily = fnt->PitchAndFamily;
-    tm->tmCharSet = fnt->CharSet;
-    fi->UnderlinePos = ky;
-    fi->UnderlineSize = ky;
-    fi->StrikeoutPos = tm->tmAscent / 3;
-}
-
-static FONT_INSTANCE *realize_raster(FONT_FACE *face, const LOGFONTW *lf)
-{
-    RASTER_FIT fit = {.Kx = 1, .Ky = 1};
-    if (!raster_fit(face, lf, &fit))
-        fit.Kx = fit.Ky = 1;
-    LONG kx = fit.Kx, ky = fit.Ky;
-    LONG weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
-    LONG em = face->Fnt.PixHeight * ky;
-    for (PLIST_ENTRY e = g_instances.Flink; e != &g_instances; e = e->Flink) {
-        FONT_INSTANCE *fi = CONTAINING_RECORD(e, FONT_INSTANCE, Links);
-        if (fi->Face == face && fi->EmPixels == em && fi->ScaleX == (float)kx && fi->Weight == weight &&
-            fi->Italic == !!lf->lfItalic && fi->Underline == !!lf->lfUnderline && fi->StrikeOut == !!lf->lfStrikeOut)
-            return fi;
-    }
-    FONT_INSTANCE *fi = W32Alloc(sizeof(FONT_INSTANCE));
-    if (!fi)
-        return nullptr;
-    fi->Face = face;
-    fi->EmPixels = em;
-    fi->GlyphPixels = em;
-    fi->Smooth = FONT_SMOOTH_ALIASED;
-    fi->Width = lf->lfWidth;
-    fi->Weight = weight;
-    fi->Italic = lf->lfItalic != 0;
-    fi->Underline = lf->lfUnderline != 0;
-    fi->StrikeOut = lf->lfStrikeOut != 0;
-    fi->SimBold = fit.SimBold;
-    fi->SimItalic = lf->lfItalic && !face->Italic;
-    fi->ScaleX = (float)kx;
-    fi->ScaleY = (float)ky;
-    raster_metrics(fi);
-    InsertTailList(&g_instances, &fi->Links);
-    return fi;
-}
-
 static UCHAR smooth_of(const LOGFONTW *lf)
 {
     switch (lf->lfQuality) {
@@ -1797,7 +1718,6 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
         return nullptr;
     fi->Face = face;
     fi->EmPixels = em;
-    fi->GlyphPixels = em;
     fi->Smooth = smooth;
     fi->Width = lf->lfWidth;
     fi->Weight = weight;
@@ -1805,7 +1725,6 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     fi->Underline = lf->lfUnderline != 0;
     fi->StrikeOut = lf->lfStrikeOut != 0;
     fi->SimBold = sim_bold;
-    fi->GlyphPixels = sim_bold ? FontBoldSize(em,&fi->BoldX,&fi->BoldY) : em;
     fi->SimItalic = sim_italic;
     fi->CharSet = charset;
     fi->GlyphPixels = sim_bold ? FontBoldSize(em, &fi->BoldX, &fi->BoldY) : em;
@@ -1828,22 +1747,7 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
 
 FONT_INSTANCE *FontRealize(const LOGFONTW *lf, UINT dpi)
 {
-    /* Common UI faces are requested for every measurement. Keep complete requests,
-     * invalidated by the installed/private-font generation and smoothing policy.
-     * Substituted names deliberately remain uncached: registry aliases can change. */
-    typedef struct REALIZED {LOGFONTW Font;UINT Dpi;ULONG Generation;HANDLE Pid;UCHAR Smooth;FONT_INSTANCE *Instance;} REALIZED;
-    static REALIZED cache[32];static ULONG next;
-    HANDLE pid=PsGetCurrentProcessId();UCHAR smooth=smooth_of(lf);
-    for(ULONG i=0;i<RTL_NUMBER_OF(cache);i++){
-        REALIZED*c=&cache[i];
-        if(c->Instance&&FontFaceVisible(c->Instance->Face)&&c->Pid==pid&&c->Dpi==dpi&&c->Generation==g_font_generation&&c->Smooth==smooth&&
-           !memcmp(&c->Font,lf,sizeof(*lf)))return c->Instance;
-    }
-    FONT_FACE*face=FontMatchFace(lf);FONT_INSTANCE*fi=realize_face(face,lf,dpi);
-    PCWSTR name=lf->lfFaceName[0]=='@'?lf->lfFaceName+1:lf->lfFaceName;
-    if(fi&&name[0]&&(!_wcsicmp(name,face->Family)||!_wcsicmp(name,face->FullName)))
-        cache[next++%RTL_NUMBER_OF(cache)]=(REALIZED){*lf,dpi,g_font_generation,pid,smooth,fi};
-    return fi;
+    return realize_face(FontMatchFace(lf), lf, dpi);
 }
 
 /*
@@ -2065,10 +1969,10 @@ MimeTtfHinter *FontHinterAliased(FONT_INSTANCE *fi)
 static BOOLEAN smooths_down(FONT_INSTANCE *fi)
 {
     const MimeTtfFont *ttf = &fi->Face->Ttf;
-    unsigned gasp = mime_ttf_gasp(ttf, fi->GlyphPixels);
+    unsigned gasp = mime_ttf_gasp(ttf, fi->EmPixels);
     if (gasp != 0xffff)
         return (gasp & 8) != 0;
-    return fi->GlyphPixels > 20 || ttf->fpgm.size + ttf->prep.size + ttf->cvt.size == 0;
+    return fi->EmPixels > 20 || ttf->fpgm.size + ttf->prep.size + ttf->cvt.size == 0;
 }
 
 /* the interpreter for ClearType text, null when the size is drawn unhinted. */
@@ -2311,8 +2215,7 @@ static BOOLEAN render_raster(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
     g->Top = (SHORT)-(fnt->Ascent * ky);
     g->Width = (USHORT)out_w;
     g->Height = (USHORT)h;
-    g->Coverage = levels;
-    g->Gray = 1;g->CoverageReady=1;
+    g->Coverage = cov;
     return TRUE;
 }
 

@@ -90,8 +90,3 @@ EXPORTS
     ColorProfileGetDisplayDefault @234
     ColorProfileGetDisplayUserScope @235
     ColorProfileGetDeviceCapabilities @236
-    InternalSetDeviceGammaRamp @203
-    InternalGetAppliedGammaRamp @205
-    InternalGetDeviceGammaCapability @206
-    InternalGetAppliedGDIGammaRamp @207
-    InternalSetDeviceGDIGammaRamp @208

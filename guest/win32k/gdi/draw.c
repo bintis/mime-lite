@@ -1196,8 +1196,40 @@ BOOL NTAPI NtGdiGradientFill(HDC hdc, PVOID user_vertices, ULONG vertices, PVOID
     return ok;
 }
 
-/* bresenham in surface coordinates, last point excluded like gdi. */
-void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty)
+static BOOLEAN pen_step_on(const PEN *pen, ULONG step)
+{
+    UINT style = PenStyle(pen);
+    switch (style) {
+    case PS_DASH:
+        return (step % 24) < 18;
+    case PS_DOT:
+    case PS_ALTERNATE:
+        return (step & 1) == 0;
+    case PS_DASHDOT: {
+        ULONG p = step % 24;
+        return p < 12 || (p >= 16 && p < 19);
+    }
+    case PS_DASHDOTDOT: {
+        ULONG p = step % 24;
+        return p < 10 || (p >= 13 && p < 15) || (p >= 18 && p < 20);
+    }
+    case PS_USERSTYLE:
+        if (pen->StyleCount && pen->StyleTotal) {
+            ULONG p = step % pen->StyleTotal;
+            for (ULONG i = 0; i < pen->StyleCount; i++) {
+                if (p < pen->Styles[i])
+                    return (i & 1) == 0;
+                p -= pen->Styles[i];
+            }
+        }
+        return TRUE;
+    default:
+        return TRUE;
+    }
+}
+
+/* bresenham in surface coordinates, last point excluded like gdi; step_io preserves dash phase across segments. */
+void DrawLineStep(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty, ULONG *step_io)
 {
     PEN *pen = dc->State.Pen;
     UINT style = PenStyle(pen);
@@ -2041,4 +2073,10 @@ BOOL NTAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, int width, int heig
 BOOL NTAPI NtGdiInvertRgn(HDC hdc, HRGN region)
 {
     return fill_region(hdc, region, nullptr, 0, 0, TRUE);
+}
+
+/* the fill of a shape's interior with a brush, shared by the shape draws. */
+void DrawShapeBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop)
+{
+    brush_rect(dc, clip, rect, brush, rop, TRUE);
 }

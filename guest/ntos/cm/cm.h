@@ -124,7 +124,6 @@ typedef struct CM_NOTIFY CM_NOTIFY;
 typedef struct CM_KEY_BODY {
     CM_NODE *Node;
     CM_NOTIFY *Notify;
-    USHORT HandleTags;
     UCHAR RegistryView;
     BOOLEAN PhysicalView;
     USHORT HandleTags; /* the KEY_WOW64 bits the handle was opened with, as KeyHandleTagsInformation tells them. */

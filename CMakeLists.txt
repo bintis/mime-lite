@@ -957,32 +957,8 @@ list(APPEND MIME_EXTRA_DLLS windows.system.diagnostics:0x7FEA60000000 windows.we
 
 list(APPEND MIME_EXTRA_DLLS msdelta:0x7FEB3000000 qwave:0x7FEB2000000 wintypes:0x7FEB1000000)
 
-list(APPEND MIME_EXTRA_DLLS iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000 windows.system.diagnostics:0x7FEA60000000 actxprxy:0x7FEA30000000)
-list(APPEND MIME_EXTRA_DLLS wersvc:0x7FEA20000000)
-list(APPEND MIME_EXTRA_DLLS vaultsvc:0x7FEA30000000)
-list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000 windows.web.diagnostics:0x7FEA40000000
-    msmpeg2vdec:0x7FEA10000000 msauddecmft:0x7FEA00000000)
-list(APPEND MIME_EXTRA_DLLS samlib:0x7FE9F0000000 netprofmsvc:0x7FE9E0000000 netprofm:0x7FE9D0000000 dnsrslvr:0x7FE9C0000000)
+list(APPEND MIME_EXTRA_DLLS samlib:0x7FE9F0000000 netprofm:0x7FE9D0000000)
 
-list(APPEND MIME_EXTRA_DLLS windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000
-    windows.networking.connectivity:0x7FEB40000000 cryptowinrt:0x7FEB30000000)
-function(mime_runtime_sources out name)
-    set(items ${ARGN})
-    if(name STREQUAL "combase")
-        list(FILTER items EXCLUDE REGEX "/guest/combase/(mediadevice|devinfo|netinfo|keycred|audioendpoint)\.c$")
-    elseif(name STREQUAL "windows.media.devices")
-        list(APPEND items guest/combase/mediadevice.c guest/combase/audioendpoint.c)
-    elseif(name STREQUAL "windows.devices.enumeration")
-        list(APPEND items guest/combase/devinfo.c guest/combase/audioendpoint.c)
-    elseif(name STREQUAL "windows.networking.connectivity")
-        list(APPEND items guest/combase/netinfo.c guest/combase/async.c guest/combase/collections.c)
-    elseif(name STREQUAL "cryptowinrt")
-        list(APPEND items guest/combase/keycred.c guest/combase/async.c)
-    elseif(name STREQUAL "dnsrslvr")
-        list(APPEND items guest/dnsapi/dnsclient.c guest/dnsapi/dnswire.c guest/dnsapi/dnsrecord.c)
-    endif()
-    set(${out} ${items} PARENT_SCOPE)
-endfunction()
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msdelta ${arch}-lib-msdelta ${arch}-lib-crypto:guest/lib/crypto/hash.c)
     set(includes_msdelta guest/lib)
@@ -1228,8 +1204,9 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/winhttp.lib ${MIME_LIB_${arch}}/crypt32.lib
         ${MIME_LIB_${arch}}/kernelbase.lib)
     set(libs_netprofmsvc ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/iphlpapi.lib)
+    set(libs_wlanapi ${MIME_LIB_${arch}}/iphlpapi.lib)
     set(libs_nlansp_c ${MIME_LIB_${arch}}/ws2_32.lib ${MIME_LIB_${arch}}/iphlpapi.lib)
-    set(libs_wbemcore ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/oleaut32.lib)
+    set(libs_wbemcore ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/oleaut32.lib ${MIME_LIB_${arch}}/crypt32.lib)
     set(libs_loadperf ${MIME_LIB_${arch}}/advapi32.lib)
     set(libs_webservices ${MIME_LIB_${arch}}/xmllite.lib ${MIME_LIB_${arch}}/shcore.lib)
     set(libs_bthprops ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/ole32.lib)
@@ -1331,12 +1308,6 @@ mime_link(${MIME_OUT_${services_arch}}/services.exe ${services_arch}
         ${MIME_LIB_${services_arch}}/win32u.lib
     FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6A8000000 /highentropyva /dynamicbase /stack:0x100000,0x4000
     RESOURCE services.exe ROM ${MIME_ROM_${services_arch}}/services.exe GROUPS guest)
-
-mime_objects(${MIME_GUEST_ARCH}-lsass ${MIME_GUEST_ARCH} SOURCES guest/lsass/main.c)
-mime_link(${MIME_OUT_${MIME_GUEST_ARCH}}/lsass.exe ${MIME_GUEST_ARCH} OBJECTS ${MIME_GUEST_ARCH}-lsass ${MIME_GUEST_ARCH}-chkstk
-    LIBS ${MIME_LIB_${MIME_GUEST_ARCH}}/ntdll.lib ${MIME_LIB_${MIME_GUEST_ARCH}}/kernel32.lib ${MIME_LIB_${MIME_GUEST_ARCH}}/advapi32.lib
-    FLAGS /subsystem:console,10.0 /entry:entry /base:0x7FF6A7000000 /highentropyva /dynamicbase /stack:0x100000,0x4000
-    RESOURCE lsass.exe ROM ${MIME_ROM_${MIME_GUEST_ARCH}}/lsass.exe GROUPS guest)
 
 mime_glob(svchost_sources guest/svchost/*.c)
 foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
@@ -1552,21 +1523,6 @@ foreach(arch ${MIME_GUEST_ARCH} x86)
         ROM ${MIME_ROM_${arch}}/notepad.exe GROUPS guest)
 endforeach()
 
-# ===================================== dllhost =====================================
-
-# DllHost.exe, the default surrogate of a class whose AppID names DllSurrogate, in the system folder and of x86.
-foreach(arch ${MIME_GUEST_ARCH} x86)
-    mime_objects(${arch}-dllhost ${arch} SOURCES guest/dllhost/main.c)
-    set(dllhost_libs ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib ${MIME_LIB_${arch}}/ole32.lib)
-    set(dllhost_flags /subsystem:windows,10.0 /entry:mainCRTStartup /base:0x7FF6C8000000 /highentropyva /dynamicbase
-        /stack:0x100000,0x4000)
-    if(arch STREQUAL "x86")
-        set(dllhost_flags /subsystem:windows,6.0 /entry:mainCRTStartup /base:0x00400000 /dynamicbase /stack:0x100000,0x4000)
-    endif()
-    mime_link(${MIME_OUT_${arch}}/DllHost.exe ${arch} OBJECTS ${arch}-dllhost ${arch}-chkstk LIBS ${dllhost_libs}
-        FLAGS ${dllhost_flags} ROM ${MIME_ROM_${arch}}/DllHost.exe GROUPS guest)
-endforeach()
-
 # ===================================== x86 =====================================
 
 set(gen86 ${MIME_GEN}/x86)
@@ -1609,15 +1565,17 @@ set(MIME_X86_DLLS
     dnsapi:0x04000000:dnsapi_imports msxml3:0x06000000:msxml_imports msxml6:0x05000000:msxml_imports windowscodecs:0x5A000000:wic_imports
     onecorecommonproxystub:0x02000000:proxy_imports onecoreuapcommonproxystub:0x01000000:proxy_imports
     actxprxy:0x55C00000:proxy_imports
-    feclient:0x03000000:base wkscli:0x55600000:wkscli_imports zipfldr:0x15800000:explorerframe_imports mstask:0x31D00000:mstask_imports msado15:0x31C00000:msado15_imports vbscript:0x30900000:vbscript_imports jscript:0x30A00000:jscript_imports scrrun:0x31B00000:scrrun_imports wshom:0x31A00000:wshom_imports avifil32:0x16800000:avifil32_imports glu32:0x16C00000:base dbghelp:0x32D00000:base odbccp32:0x55500000:base mscms:0x55400000:mscms_imports mapi32:0x55300000:mapi32_imports hlink:0x55200000:hlink_imports atl:0x55800000:base authz:0x55100000:authz_imports wldap32:0x55000000:base ntdsapi:0x32C00000:base mlang:0x32E00000:mlang_imports query:0x32B00000:all_five fontsub:0x32A00000:base tdh:0x32900000:base windows.networking:0x32800000:base dbgeng:0x32700000:base wmvcore:0x32600000:base atmlib:0x32500000:base avicap32:0x32400000:all_five rstrtmgr:0x32300000:base wlanapi:0x32200000:base snmpapi:0x32100000:base ktmw32:0x32000000:base httpapi:0x31F00000:base wbemcore:0x31E00000:wbem_imports loadperf:0x1E800000:loadperf_imports xmllite:0x1E700000:xmllite_imports security:0x1E600000:base sspicli:0x1E300000:base rsaenh:0x1E200000:mscms_imports msvfw32:0x1FC00000:msvfw32_imports normaliz:0x1F800000:base cryptsp:0x1F400000:base sensapi:0x55900000:base verifier:0x55A00000:base shfolder:0x1F000000:base msdmo:0x32F00000:mstask_imports dxva2:0x32F80000:dxva2_imports srvcli:0x1E900000:base netutils:0x1EA00000:base winbrand:0x55B00000:all_five)
+    feclient:0x03000000:base wkscli:0x55600000:wkscli_imports zipfldr:0x15800000:explorerframe_imports mstask:0x31D00000:mstask_imports msado15:0x31C00000:msado15_imports vbscript:0x30900000:vbscript_imports jscript:0x30A00000:jscript_imports scrrun:0x31B00000:scrrun_imports wshom:0x31A00000:wshom_imports avifil32:0x16800000:avifil32_imports glu32:0x16C00000:base dbghelp:0x32D00000:base odbccp32:0x55500000:base mscms:0x55400000:mscms_imports mapi32:0x55300000:mapi32_imports hlink:0x55200000:hlink_imports atl:0x55800000:base authz:0x55100000:authz_imports wldap32:0x55000000:base ntdsapi:0x32C00000:base mlang:0x32E00000:mlang_imports query:0x32B00000:all_five fontsub:0x32A00000:base tdh:0x32900000:base windows.networking:0x32800000:base dbgeng:0x32700000:base wmvcore:0x32600000:base atmlib:0x32500000:base avicap32:0x32400000:all_five rstrtmgr:0x32300000:base wlanapi:0x32200000:wlanapi_imports snmpapi:0x32100000:base ktmw32:0x32000000:base httpapi:0x31F00000:base wbemcore:0x31E00000:wbem_imports loadperf:0x1E800000:loadperf_imports xmllite:0x1E700000:xmllite_imports security:0x1E600000:base sspicli:0x1E300000:base rsaenh:0x1E200000:mscms_imports msvfw32:0x1FC00000:msvfw32_imports normaliz:0x1F800000:base cryptsp:0x1F400000:base sensapi:0x55900000:base verifier:0x55A00000:base shfolder:0x1F000000:base msdmo:0x32F00000:mstask_imports dxva2:0x32F80000:dxva2_imports srvcli:0x1E900000:base netutils:0x1EA00000:base winbrand:0x55B00000:all_five)
 set(base ntdll kernel32)
 set(mscms_imports ntdll kernel32 advapi32 gdi32 win32u)
-set(wbem_imports ntdll kernel32 advapi32 ole32 oleaut32)
+set(wbem_imports ntdll kernel32 advapi32 ole32 oleaut32 crypt32)
 set(loadperf_imports ntdll kernel32 advapi32)
 set(xmllite_imports ntdll kernel32)
 set(webservices_imports ntdll kernel32 xmllite shcore)
 list(APPEND MIME_X86_DLLS webservices:0x6a380000:webservices_imports)
-set(qmgr_imports ntdll kernel32 ole32 winhttp)
+set(qmgr_imports ntdll kernel32 advapi32 ole32 oleaut32 rpcrt4 winhttp crypt32 kernelbase)
+set(objects_qmgr x86-lib-transfer x86-div)
+set(includes_qmgr guest/lib)
 list(APPEND MIME_X86_DLLS qmgr:0x6a300000:qmgr_imports)
 set(sppc_imports ntdll kernel32 advapi32 ws2_32)
 set(objects_sppc x86-lib-crypto:guest/lib/crypto/hash.c x86-lib-crypto:guest/lib/crypto/hmac.c x86-div)
@@ -1907,7 +1865,6 @@ foreach(entry IN LISTS MIME_X86_DLLS)
     list(GET entry 1 address)
     list(GET entry 2 imports)
     mime_sources(sources ${name} x86)
-    mime_runtime_sources(sources ${name} ${sources})
     set(file ${name}.dll)
     set(extra_objects)
     set(extra_dll_flags)
@@ -2181,26 +2138,6 @@ foreach(features_name dism fondue)
         set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_ROM_${features_arch}}/${features_name}.exe)
     endif()
 endforeach()
-# fondue.exe and dism.exe of SysWOW64 start the ones of System32.
-mime_objects(x86-fondue32 x86 SOURCES guest/fondue32/main.c INCLUDES guest/toolutil)
-mime_link(${MIME_OUT_x86}/fondue.exe x86
-    OBJECTS x86-fondue32 x86-toolutil x86-chkstk x86-div
-    LIBS ${MIME_LIB_x86}/ntdll.lib ${MIME_LIB_x86}/kernel32.lib
-    FLAGS /subsystem:console,6.0 /entry:entry /base:0x00400000 /dynamicbase /stack:0x100000,0x4000
-    ROM ${MIME_ROM_x86}/fondue.exe GROUPS guest)
-add_custom_command(OUTPUT ${MIME_ROM_x86}/dism.exe
-    COMMAND ${CMAKE_COMMAND} -E copy ${MIME_ROM_x86}/fondue.exe ${MIME_ROM_x86}/dism.exe
-    DEPENDS ${MIME_ROM_x86}/fondue.exe VERBATIM)
-set_property(GLOBAL APPEND PROPERTY MIME_ROM_FILES ${MIME_ROM_x86}/dism.exe)
-if(MIME_GUEST_DEBUG)
-    add_custom_command(OUTPUT ${MIME_OUT_x86}/dism.exe
-        COMMAND ${CMAKE_COMMAND} -E copy ${MIME_OUT_x86}/fondue.exe ${MIME_OUT_x86}/dism.exe
-        DEPENDS ${MIME_OUT_x86}/fondue.exe VERBATIM)
-    set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_OUT_x86}/dism.exe)
-else()
-    set_property(GLOBAL APPEND PROPERTY MIME_GROUP_guest ${MIME_ROM_x86}/dism.exe)
-endif()
-
 # SysWOW64 feature entrypoints forward to the native System32 implementation.
 if(NOT MIME_GUEST_ARCH STREQUAL "x86")
     mime_objects(x86-fondue32 x86 SOURCES guest/fondue32/main.c INCLUDES guest/toolutil)
@@ -2487,12 +2424,25 @@ else()
         message(STATUS "mime: no libsystemd, the host will not show the guest's notification icons")
     endif()
     if(HOST_FFMPEG_FOUND)
-        target_compile_definitions(mime PRIVATE MIME_HAS_FFMPEG=1)
+        # host_assets links the libraries already for its media probe, so the lazy dlopen of codec.c
+        # cannot keep them out of the dependencies; the link stays for the probe's direct symbols.
         target_link_libraries(mime PRIVATE PkgConfig::HOST_FFMPEG)
+        set(ffmpeg_includes "")
+        foreach(dir ${HOST_FFMPEG_INCLUDE_DIRS})
+            list(APPEND ffmpeg_includes "-isystem${dir}")
+        endforeach()
+        set_source_files_properties(host/codec.c PROPERTIES
+            COMPILE_DEFINITIONS MIME_HAS_FFMPEG=1
+            COMPILE_OPTIONS "${ffmpeg_includes}")
     endif()
     if(HOST_AVFORMAT_FOUND)
         target_compile_definitions(mime PRIVATE MIME_HAS_AVFORMAT=1)
         target_link_libraries(mime PRIVATE PkgConfig::HOST_AVFORMAT)
+    endif()
+    # the media probe of host_assets decodes directly, so it keeps the real avcodec/avformat link;
+    # it shares the codec define with codec.c, which loads the same libraries lazily.
+    if(HOST_FFMPEG_FOUND AND HOST_AVFORMAT_FOUND)
+        set_source_files_properties(host/linux/host_assets.c PROPERTIES COMPILE_DEFINITIONS MIME_HAS_FFMPEG=1)
     endif()
     # only the headers: the library is loaded at run time, so a host without PipeWire still starts, with no sound.
     pkg_check_modules(HOST_PIPEWIRE REQUIRED libpipewire-0.3)
@@ -2533,3 +2483,4 @@ find_package(CURL REQUIRED)
 if(CURL_INCLUDE_DIR AND NOT CURL_INCLUDE_DIR MATCHES "\\.sdk/usr/include$")
     set_property(SOURCE host/genuine.c APPEND PROPERTY INCLUDE_DIRECTORIES ${CURL_INCLUDE_DIR})
 endif()
+target_link_libraries(mime PRIVATE CURL::libcurl)

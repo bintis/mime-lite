@@ -44,6 +44,7 @@ typedef struct MimeTtfFont {
     bool cmap_symbol;
     bool cmap_cp936;
     bool has_outlines;
+    bool has_cff;
     bool postscript;
     uint16_t num_glyphs;
     uint16_t num_hmetrics;

@@ -22,8 +22,6 @@ uint32_t mime_ui_modifiers(void);
  * belongs to a visible window.
  */
 bool mime_ui_surface_point(void *wl_surface, double x, double y, uint32_t *window, int32_t *gx, int32_t *gy);
-/* Maps an SNI host's logical desktop point to the corresponding guest display's physical pixels. */
-bool mime_ui_desktop_point(int32_t x, int32_t y, int32_t *gx, int32_t *gy);
 /* the host surface of a guest window, null when it has none. */
 void *mime_ui_window_surface(uint32_t window);
 
@@ -56,6 +54,7 @@ void mime_launcher_process_gone(uint32_t process_id);
 void mime_presence_window(uint32_t id, uint32_t process_id, const uint16_t *image, uint32_t chars);
 void mime_presence_window_gone(uint32_t id);
 void mime_presence_process_gone(uint32_t process_id);
+bool mime_ui_desktop_point(int32_t x, int32_t y, int32_t *gx, int32_t *gy);
 void mime_presence_shutdown(void);
 /* sets a toplevel application id or flashes it: 0 stops, 1 briefly, 2 until raised. */
 void mime_ui_window_app_id(uint32_t window, const char *app_id);

@@ -1,0 +1,3 @@
+LIBRARY keyiso.dll
+EXPORTS
+    KeyIsoServiceMain

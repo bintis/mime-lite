@@ -690,7 +690,6 @@ BOOLEAN TimerGetMessage(W32THREAD *t, HWND hwnd, UINT min, UINT max, BOOLEAN rem
         if (remove) {
             g_timer_serial++;
             tm->Due = now + tm->Elapse;
-            t->TimerDueValid = FALSE;
             /* rotate so timers with equal periods take turns. */
             RemoveEntryList(&tm->Links);
             InsertTailList(&g_timers, &tm->Links);

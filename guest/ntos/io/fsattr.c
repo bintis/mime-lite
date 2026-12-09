@@ -337,11 +337,9 @@ BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, BOOLEAN promote, PLONG 
     ULONG chars = name->Length / sizeof(WCHAR);
     *token = 0;
     /* a trailing backslash asks for a directory, which the answer for the plain name does not tell. */
-    if (g_disabled || !chars || chars > 400 || (chars > 1 && name->Buffer[chars - 1] == '\\'))
-        return FALSE;
     /* A separator can require a directory: keep this query distinct from a
        regular-file leaf probe, without storing separator aliases in the cache. */
-    if (chars > 1 && name->Buffer[chars - 1] == '\\')
+    if (g_disabled || !chars || chars > 400 || (chars > 1 && name->Buffer[chars - 1] == '\\'))
         return FALSE;
     if (!promote && !__atomic_load_n(&g_watch_count, __ATOMIC_ACQUIRE))
         return FALSE;

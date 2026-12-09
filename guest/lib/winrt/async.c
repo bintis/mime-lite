@@ -222,7 +222,6 @@ static HRESULT get_completed(ASYNC *a, IAsyncCompletedHandler **handler)
     *handler = SUCCEEDED(hr) ? (IAsyncCompletedHandler *)resolve_handler((IUnknown *)a->Handler, a->Type->CompletedIid)
                              : nullptr;
     ReleaseSRWLockShared(&a->Lock);
-    *handler = stored ? (IAsyncCompletedHandler *)resolve_handler(stored, a->Type->CompletedIid) : nullptr;
     return hr;
 }
 
@@ -332,7 +331,6 @@ static HRESULT STDMETHODCALLTYPE progress_get_progress(IWrtAsyncProgress *This, 
     HRESULT hr = live(a);
     *handler = SUCCEEDED(hr) ? resolve_handler(a->Progress, a->Type->ProgressIid) : nullptr;
     ReleaseSRWLockShared(&a->Lock);
-    *handler = iid ? resolve_handler(stored, iid) : stored;
     return hr;
 }
 

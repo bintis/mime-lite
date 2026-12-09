@@ -3141,11 +3141,6 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         fs_handle_put(vm, fh);
         break;
     }
-    case MIME_HC_FS_SPARSE: {
-        MimeFsHandle *fh = get_handle(vm, a[1]);
-        status = fh ? fs_sparse(vm, fh, a[2], a[3], a[4], a[5], a[6], &regs[1]) : MIME_HC_STATUS_INVALID;
-        break;
-    }
     case MIME_HC_FS_SET_BASIC: {
         MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         status = fh ? fs_set_basic(vm, fh, a[2]) : MIME_HC_STATUS_INVALID;

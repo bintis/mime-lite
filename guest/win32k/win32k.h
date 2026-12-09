@@ -512,7 +512,6 @@ typedef struct GLYPH {
     SHORT Top;       /* bitmap offset from the baseline, negative is above. */
     USHORT Width;
     USHORT Height;
-    UCHAR Gray;
     UCHAR Ready;     /* rendered. */
     UCHAR Gray;      /* the coverage holds the gray levels of GDI, 0 to 15, not 0 to 255. */
     UCHAR CoverageReady;
@@ -541,8 +540,6 @@ typedef struct FONT_INSTANCE {
     struct FONT_FACE *Face;
     struct MimeTtfHinter *WidthHinter;
     BOOLEAN WidthHinterTried;
-    LONG GlyphPixels; /* actual outline size after bold compensation */
-    int BoldX, BoldY;
     LONG EmPixels;   /* requested character height. */
     LONG GlyphPixels; /* the size the outlines are drawn at, smaller for a simulated bold. */
     int BoldX, BoldY; /* the strengths of a simulated bold in pixels, across and up. */
@@ -667,7 +664,6 @@ USER_OBJECT *UserNextLive(USER_OBJECT *previous, UCHAR type);
 /* threads, processes, queues. */
 
 typedef struct W32PROCESS {
-    UCHAR MouseInPointer;
     BOOLEAN TimerExceptionsEnabled; /* inverse of UOI_TIMERPROC_EXCEPTION_SUPPRESSION; default suppressed. */
     DWORD ClipboardSequence;
     PEPROCESS Process;
@@ -840,6 +836,7 @@ typedef struct W32THREAD {
     LIST_ENTRY Input;
     LIST_ENTRY Sent;        /* messages sent to this thread by others. */
     LIST_ENTRY Presents;    /* the surfaces of its windows that have something to present. */
+    struct WND *UpdatingTop; /* top-level window currently inside update_now(). */
     ULONG DeskInfo;         /* its CLIENTTHREADINFO in the desktop heap, see deskheap.c. */
     ULONG NoPaintSerial;    /* the state of DeskCleanSerial in which no window of the thread needed painting. */
     ULONG TimerSerial;      /* the state of DeskCleanSerial in which TimerDue was found. */
@@ -917,8 +914,6 @@ typedef struct W32THREAD {
     } KeyChars[8];
     ULONG KeyCharsNext;
     ULONG DpiOverride;     /* the awareness set for the thread plus one, 0 to follow the process. */
-    KEYBOARD_LAYOUT *Layout;
-    WCHAR DeadChar;
     ULONG DpiHosting;      /* the DPI hosting behavior of the thread, 0 default and 1 mixed. */
     KEYBOARD_LAYOUT *Layout; /* the keyboard layout that is active in the thread, null for the one of the host. */
     WCHAR DeadChar;          /* the dead key typed last under a layout with tables, which waits for its letter. */
@@ -1102,7 +1097,6 @@ typedef struct WND_CLASS {
     LIST_ENTRY DeskLink;            /* among the classes to write again. */
 } WND_CLASS;
 BOOLEAN CallProcResolve(ULONG_PTR value, WNDPROC *proc, BOOLEAN *ansi);
-ULONG_PTR CallProcShown(WND_CLASS *cls, WNDPROC proc, BOOLEAN proc_ansi, BOOLEAN caller_ansi);
 
 #define WNDF_DESTROYING 0x0001
 #define WNDF_NEEDS_ERASE 0x0002
@@ -1229,7 +1223,6 @@ typedef struct WND {
     UCHAR CaptionHot;
     UCHAR CaptionPressed;
     UCHAR CaptionTracking; /* button pressed at mouse-down. */
-    struct MENU *HeldMenu;
     DWORD ContextHelpId;
     HMENU SystemMenu;
     HMENU SystemMenuHolder; /* spmenuSys: a menu whose one item is the system menu, as user32 reads it. */
@@ -1322,8 +1315,6 @@ void WndEnsureSurfaceShown(WND *w); /* the same, starting over after a hide. */
 BOOLEAN WndLayerRects(WND *w, const POINT *pos, const SIZE *size);
 extern BOOLEAN WndUpdateLockActive;
 void WndClipUpdateLocked(DC *dc, REGION *out);
-void WndUpdateLockThreadGone(W32THREAD *thread);
-void WndDeferThreadGone(W32THREAD *thread);
 void WndComputeVisRgn(WND *w, BOOLEAN client, ULONG dcx_flags, REGION *out);
 extern ULONG WndVisSerial;
 void WndBumpVisSerial(void);

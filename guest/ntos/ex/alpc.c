@@ -2069,3 +2069,17 @@ NTSTATUS NTAPI NtAlpcSetInformation(HANDLE port_handle, ULONG klass, PVOID info,
     ObDereferenceObject(port);
     return status;
 }
+
+void ExAlpcProcessExit(PEPROCESS process)
+{
+    LIST_ENTRY *entry = g_views.Flink;
+    while (entry != &g_views) {
+        ALPC_VIEW *view = CONTAINING_RECORD(entry, ALPC_VIEW, Links);
+        entry = entry->Flink;
+        if (view->Process != process) continue;
+        RemoveEntryList(&view->Links);
+        MiUnmapViewOfSection(process, view->Base);
+        ObDereferenceObject(view->Section);
+        ExFreePool(view);
+    }
+}

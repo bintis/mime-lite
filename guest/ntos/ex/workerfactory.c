@@ -552,3 +552,12 @@ NTSTATUS NTAPI NtWaitForWorkViaWorkerFactory(HANDLE handle, PVOID packets, ULONG
     ObDereferenceObject(factory);
     return status;
 }
+
+/* Returning from the routine retains the measured counts, but never a dangling object pointer. */
+void ExWorkerFactoryThreadExit(PETHREAD thread)
+{
+    PVOID factory = thread->WorkerFactory;
+    thread->WorkerFactory = nullptr;
+    if (factory)
+        ObDereferenceObject(factory);
+}

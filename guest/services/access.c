@@ -17,6 +17,12 @@ static BOOL impersonate(HANDLE pipe)
     return status == RPC_S_OK;
 }
 
+/* the revert that matches impersonate(): the rpc call reverts through the rpc runtime. */
+static BOOL revert(HANDLE pipe)
+{
+    return pipe == SCM_RPC_CALLER ? RpcRevertToSelf() == RPC_S_OK : RevertToSelf();
+}
+
 PSECURITY_DESCRIPTOR g_manager_sd;
 /* windows' generic mappings for the manager and for services. */
 GENERIC_MAPPING g_manager_mapping = {0x20014, 0x20022, 0x20009, 0xF003F};
@@ -194,62 +200,9 @@ DWORD AccessWriteSd(SERVICE *s)
     return error;
 }
 
-/* Audit decisions use the same caller token as access checking and go to the persistent VM security trace. */
-static void audit_access(HANDLE token, PSECURITY_DESCRIPTOR descriptor, DWORD desired, DWORD granted,
-                          BOOL allowed, const WCHAR *object)
-{
-    PVOID sacl = nullptr;
-    BOOL present, defaulted;
-    if (!GetSecurityDescriptorSacl(descriptor, &present, &sacl, &defaulted) || !present || !sacl)
-        return;
-    BYTE user[256];
-    DWORD needed = 0;
-    if (!GetTokenInformation(token, TokenUser, user, sizeof(user), &needed))
-        return;
-    typedef struct { DWORD Count; struct { PSID Sid; DWORD Attributes; } Groups[1]; } GROUPS;
-    GetTokenInformation(token, 2, nullptr, 0, &needed);
-    GROUPS *groups = needed ? SvcAlloc(needed) : nullptr;
-    if (groups && !GetTokenInformation(token, 2, groups, needed, &needed)) {
-        SvcFree(groups);
-        groups = nullptr;
-    }
-    const BYTE *acl = (const BYTE *)sacl;
-    MimeAclView view;
-    if (!mime_acl_open(sacl, mime_acl_u16(acl + 2), &view)) {
-        SvcFree(groups);
-        return;
-    }
-    BOOL record = FALSE;
-    const uint8_t *ace;
-    uint32_t size;
-    while (mime_acl_next(&view, &ace, &size) > 0) {
-        if (ace[0] == 2 && !(ace[1] & 8) && (ace[1] & (allowed ? 0x40 : 0x80)) &&
-            mime_acl_sid_ace(ace, size) && (*(const DWORD *)(ace + 4) & desired)) {
-            PSID sid = (PSID)(ace + 8);
-            BOOL match = EqualSid(*(PSID *)user, sid);
-            for (DWORD j = 0; !match && groups && j < groups->Count; j++) {
-                DWORD attributes = groups->Groups[j].Attributes;
-                if ((attributes & (allowed ? 4u : 0x14u)) &&
-                    !(allowed && (attributes & 0x10u)) && EqualSid(groups->Groups[j].Sid, sid))
-                    match = TRUE;
-            }
-            record |= match;
-        }
-    }
-    SvcFree(groups);
-    if (record) {
-        WCHAR *sid = nullptr;
-        if (ConvertSidToStringSidW(*(PSID *)user, &sid)) {
-            SvcLog("scm-audit: object=%ls sid=%ls desired=0x%08lx granted=0x%08lx result=%s",
-                    object, sid, desired, granted, allowed ? "success" : "failure");
-            LocalFree(sid);
-        }
-    }
-}
-
 /* what the client is granted of the rights it asks for; ERROR_ACCESS_DENIED when it gets none. */
 DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, const GENERIC_MAPPING *mapping,
-                        DWORD *granted, const WCHAR *object)
+                        DWORD *granted)
 {
     if (!sd)
         return ERROR_INVALID_SECURITY_DESCR_;
@@ -258,11 +211,7 @@ DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, con
     HANDLE token;
     BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
     DWORD error = ok ? 0 : GetLastError();
-    if (!revert(pipe)) {
-        if (ok)
-            CloseHandle(token);
-        return ERROR_ACCESS_DENIED;
-    }
+    revert(pipe);
     if (!ok)
         return error;
     GENERIC_MAPPING map = *mapping;
@@ -290,11 +239,7 @@ DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars)
     HANDLE token;
     BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
     DWORD error = ok ? 0 : GetLastError();
-    if (!revert(pipe)) {
-        if (ok)
-            CloseHandle(token);
-        return ERROR_ACCESS_DENIED;
-    }
+    revert(pipe);
     if (!ok)
         return error;
     BYTE buffer[256];
@@ -884,6 +829,6 @@ DWORD AccessClientToken(HANDLE pipe, HANDLE *token)
         return GetLastError();
     BOOL ok = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, token);
     DWORD error = ok ? 0 : GetLastError();
-    RevertToSelf();
+    revert(pipe);
     return error;
 }

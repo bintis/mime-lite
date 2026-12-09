@@ -125,11 +125,6 @@ BOOLEAN FrameLeftScrollBar(DWORD ex_style)
     return ((ex_style & WS_EX_LEFTSCROLLBAR) != 0) != ((ex_style & WS_EX_LAYOUTRTL) != 0);
 }
 
-BOOLEAN FrameLeftScrollBar(DWORD ex_style)
-{
-    return ((ex_style & WS_EX_LEFTSCROLLBAR) != 0) != ((ex_style & WS_EX_LAYOUTRTL) != 0);
-}
-
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi)
 {
     FRAME_METRICS m;

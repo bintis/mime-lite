@@ -729,7 +729,7 @@ static NTSTATUS store_sd(CM_NODE *node, SD_BLOB *sd)
  * follows links. path is a writable buffer of cap characters; if a link needs more room it spills to a MAX_PATH_CHARS heap buffer. lock held.
  */
 static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
-                          CM_NODE **out, PWCHAR *heap_out)
+                          CM_NODE **out, BOOLEAN *followed_link, PWCHAR *heap_out)
 {
     /* creating a key directly under a handle's key depends on the handle's access. */
     CM_NODE *node = start;
@@ -858,10 +858,10 @@ static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULO
 }
 
 static NTSTATUS walk(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULONG attributes, CM_PARSE_CONTEXT *create,
-                     CM_NODE **out)
+                     CM_NODE **out, BOOLEAN *followed_link)
 {
     PWCHAR heap = nullptr;
-    NTSTATUS status = walk_impl(start, path, cap, len, attributes, create, out, &heap);
+    NTSTATUS status = walk_impl(start, path, cap, len, attributes, create, out, followed_link, &heap);
     if (heap)
         ExFreePool(heap);
     return status;
@@ -887,7 +887,7 @@ CM_NODE *CmpOpenPath(PCWSTR path, BOOLEAN create)
     buffer[sub_len] = 0;
     CM_PARSE_CONTEXT ctx = {create, TRUE, 0, 0};
     CM_NODE *node = nullptr;
-    if (!NT_SUCCESS(walk(CmpRoot, buffer, cap, sub_len, 0, &ctx, &node)))
+    if (!NT_SUCCESS(walk(CmpRoot, buffer, cap, sub_len, 0, &ctx, &node, nullptr)))
         node = nullptr;
     if (buffer != local)
         ExFreePool(buffer);
@@ -953,7 +953,7 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
         status = CmpMapRegistryView(root, view, path, &len, path_cap, &start, &physical, &ctx->ViewContainer);
     }
     if (NT_SUCCESS(status))
-        status = walk(start, path, path_cap, len, attributes, context, &node);
+        status = walk(start, path, path_cap, len, attributes, context, &node, nullptr);
     /*
      * an existing key is checked against its descriptor; a key the program just made is its own. one opened for backup
      * or restore gets what the privileges held give whatever is asked and whatever the descriptor says, and is refused
@@ -1603,35 +1603,6 @@ NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG le
     return status;
 }
 
-NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG length)
-{
-    if (klass > 5)
-        return STATUS_INVALID_INFO_CLASS;
-    if (length != (klass ? 4u : 8u))
-        return STATUS_INFO_LENGTH_MISMATCH;
-    UCHAR data[8];
-    NTSTATUS status = KiCopyFromUser(data, info, length);
-    if (!NT_SUCCESS(status))
-        return status;
-    CM_KEY_BODY *body;
-    CM_NODE *node;
-    status = lock_key(key, klass == 5 ? 0 : KEY_SET_VALUE, &body, &node);
-    if (!NT_SUCCESS(status))
-        return status;
-    if (klass == 5) {
-        ULONG tags;
-        memcpy(&tags, data, 4);
-        body->HandleTags = (USHORT)tags;
-        body->RegistryView = tags & KEY_WOW64_32KEY_ ? 32 : tags & KEY_WOW64_64KEY_ ? 64 : 0;
-    } else if (klass == 0) {
-        memcpy(&node->LastWrite, data, 8);
-    } else if (klass == 1) {
-        status = STATUS_INVALID_PARAMETER;
-    }
-    unlock_key(body);
-    return status;
-}
-
 NTSTATUS NTAPI NtEnumerateKey(HANDLE key, ULONG index, ULONG klass, PVOID info, ULONG length, PULONG returned)
 {
     CM_KEY_BODY *body;
@@ -2017,24 +1988,36 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload, 
         previous->Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'J', 'p'));
     if (!previous->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
-    ULONG prefix = 9;
-    ULONG chars = record->path_bytes / sizeof(WCHAR) - prefix;
-    memcpy(path, payload + prefix * sizeof(WCHAR), chars * sizeof(WCHAR));
-    CM_PARSE_CONTEXT create = {TRUE, TRUE, 0, 0, TRUE};
-    if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
-        create.Options = REG_OPTION_CREATE_LINK;
-    BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
-                       record->operation == CM_JOURNAL_SET_SECURITY;
-    CM_NODE *node;
-    NTSTATUS status = walk(CmpRoot, path, MAX_PATH_CHARS, chars, OBJ_OPENLINK, deleting ? nullptr : &create, &node);
-    if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
-        return STATUS_SUCCESS;
-    /* Records under a volatile parent (for example an old user SID after machine.ini is recreated) cannot be replayed;
-     * skip them instead of discarding the entire journal. */
-    if (status == STATUS_CHILD_MUST_BE_VOLATILE)
-        return STATUS_SUCCESS;
-    if (!NT_SUCCESS(status))
-        return status;
+    const ULONG prefix = 9 * sizeof(WCHAR);
+    ULONG bytes = record->path_bytes - prefix;
+    ULONG chars = bytes / sizeof(WCHAR);
+    CM_NODE *node = previous->Node;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!node || chars != previous->Chars || memcmp(previous->Buffer, payload + prefix, bytes)) {
+        BOOLEAN deleting = record->operation == CM_JOURNAL_DELETE_KEY || record->operation == CM_JOURNAL_DELETE_VALUE ||
+                           record->operation == CM_JOURNAL_SET_SECURITY;
+        CM_PARSE_CONTEXT create = {!deleting, TRUE, 0, 0, TRUE};
+        if (record->operation == CM_JOURNAL_CREATE_KEY && (record->type & CM_JOURNAL_LINK))
+            create.Options = REG_OPTION_CREATE_LINK;
+        BOOLEAN followed_link;
+        previous->Node = nullptr;
+        memcpy(previous->Buffer, payload + prefix, bytes);
+        status = walk(CmpRoot, previous->Buffer, MAX_PATH_CHARS, chars, OBJ_OPENLINK, deleting ? nullptr : &create,
+                      &node, &followed_link);
+        if (deleting && status == STATUS_OBJECT_NAME_NOT_FOUND)
+            return STATUS_SUCCESS;
+        /* Records under a volatile parent (for example an old user SID after machine.ini is recreated) cannot be
+         * replayed; skip them instead of discarding the entire journal. */
+        if (status == STATUS_CHILD_MUST_BE_VOLATILE)
+            return STATUS_SUCCESS;
+        if (!NT_SUCCESS(status))
+            return status;
+        /* without a reparse the buffer still holds the requested path. */
+        if (!followed_link) {
+            previous->Node = node;
+            previous->Chars = chars;
+        }
+    }
     if (node->Flags & CM_NODE_VOLATILE)
         return STATUS_REGISTRY_CORRUPT;
     const WCHAR *name = (const WCHAR *)(payload + record->path_bytes);

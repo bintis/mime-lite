@@ -403,7 +403,7 @@ PSECURITY_DESCRIPTOR AccessDefaultServiceSd(void);
 extern PSECURITY_DESCRIPTOR g_manager_sd;
 extern GENERIC_MAPPING g_manager_mapping, g_service_mapping;
 DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, const GENERIC_MAPPING *mapping,
-                        DWORD *granted, const WCHAR *object);
+                        DWORD *granted);
 DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars);
 BOOL AccessClientIsAdmin(HANDLE pipe);
 DWORD AccessReadSd(SERVICE *s);
@@ -468,6 +468,13 @@ BOOL LsaMachineUser(BYTE sid[68], WCHAR name[64]);
 void LsaPolicyStart(void);
 /* sspirpc.c: the sspi interface over ncalrpc:[lsasspirpc] and \SECURITY\LSA_AUTHENTICATION_INITIALIZED. */
 void SspiRpcStart(void);
+/* security_rpc.c: the caller and endpoint security checks of the security rpc servers. */
+DWORD SecurityRpcCaller(HANDLE *token, DWORD *pid);
+RPC_STATUS RPC_ENTRY SecurityRpcAuthorize(RPC_IF_HANDLE interface, void *context);
+DWORD SecurityRpcIdentity(BYTE sid[68], DWORD *pid, ULONGLONG *logon, DWORD *session);
+BOOL SecurityRpcSameCaller(const BYTE sid[68], DWORD pid, ULONGLONG logon, DWORD session);
+BOOL SecurityRpcLocalName(const WCHAR *name);
+PSECURITY_DESCRIPTOR SecurityRpcEndpointSd(void);
 void DpapiStart(void);
 /* dpapi.c: blobs of the data protection service for the security authority itself, in memory of MIDL_user_allocate. */
 DWORD DpapiProtect(DWORD flags, const WCHAR *description, const BYTE *in, DWORD in_size, const BYTE *entropy,

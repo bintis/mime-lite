@@ -689,6 +689,109 @@ void DnsCacheList(void (*each)(const char *name, WORD type, void *context), void
     ReleaseSRWLockExclusive(&cache_lock);
 }
 
+/* ------------------------------------------------------------------ concurrent in-flight deduplication */
+
+typedef struct INFLIGHT {
+    struct INFLIGHT *next;
+    char *name;
+    WORD type;
+    BOOL done;
+    LONG refs;
+    DNS_STATUS status;
+    DNS_RR *records;
+} INFLIGHT;
+
+static SRWLOCK inflight_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE inflight_cv = CONDITION_VARIABLE_INIT;
+static INFLIGHT *inflight_head;
+
+static void inflight_release(INFLIGHT *q)
+{
+    BOOL free_it = FALSE;
+    AcquireSRWLockExclusive(&inflight_lock);
+    if (--q->refs == 0)
+        free_it = TRUE;
+    ReleaseSRWLockExclusive(&inflight_lock);
+    if (free_it) {
+        DnsRrFree(q->records);
+        DnsRelease(q->name);
+        DnsRelease(q);
+    }
+}
+
+static DNS_STATUS dedup_wire_query(const DNS_CONFIG *config, const char *name, WORD type, ULONGLONG options,
+                                   volatile LONG *cancelled, DNS_ANSWER *answer)
+{
+    INFLIGHT *found = nullptr;
+    AcquireSRWLockExclusive(&inflight_lock);
+    for (INFLIGHT *it = inflight_head; it; it = it->next) {
+        if (!it->done && it->type == type && DnsNameEqual(it->name, name)) {
+            found = it;
+            found->refs++;
+            break;
+        }
+    }
+    if (found) {
+        while (!found->done) {
+            if (cancelled && *cancelled) {
+                ReleaseSRWLockExclusive(&inflight_lock);
+                inflight_release(found);
+                return ERROR_CANCELLED;
+            }
+            SleepConditionVariableSRW(&inflight_cv, &inflight_lock, cancelled ? 50 : INFINITE, 0);
+        }
+        DNS_STATUS st = found->status;
+        DNS_RR *clone = found->records ? DnsRrClone(found->records) : nullptr;
+        BOOL oom = found->records && !clone;
+        ReleaseSRWLockExclusive(&inflight_lock);
+        inflight_release(found);
+        if (oom)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        answer->records = clone;
+        answer->status = st;
+        return st;
+    }
+
+    INFLIGHT *mine = DnsAllocate(sizeof(*mine));
+    if (mine) {
+        mine->name = DnsDuplicate(name);
+        if (!mine->name) {
+            DnsRelease(mine);
+            mine = nullptr;
+        }
+    }
+    if (mine) {
+        mine->type = type;
+        mine->refs = 1;
+        mine->done = FALSE;
+        mine->next = inflight_head;
+        inflight_head = mine;
+    }
+    ReleaseSRWLockExclusive(&inflight_lock);
+
+    DNS_STATUS status = wire_query(config, name, type, options, cancelled, answer);
+    answer->status = status;
+    cache_put(name, type, answer);
+
+    if (mine) {
+        DNS_RR *shared_copy = (status == ERROR_SUCCESS && answer->records) ? DnsRrClone(answer->records) : nullptr;
+        AcquireSRWLockExclusive(&inflight_lock);
+        for (INFLIGHT **link = &inflight_head; *link; link = &(*link)->next) {
+            if (*link == mine) {
+                *link = mine->next;
+                break;
+            }
+        }
+        mine->status = status;
+        mine->records = shared_copy;
+        mine->done = TRUE;
+        WakeAllConditionVariable(&inflight_cv);
+        ReleaseSRWLockExclusive(&inflight_lock);
+        inflight_release(mine);
+    }
+    return status;
+}
+
 /* ------------------------------------------------------------------ the hosts file */
 
 static char *read_hosts(void)

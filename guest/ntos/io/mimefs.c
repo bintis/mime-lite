@@ -28,13 +28,9 @@ typedef struct MIMEFS_COUNTERS {
 #define FILE_REMOVABLE_MEDIA 0x00000001
 #define FILE_READ_ONLY_DEVICE 0x00000002
 #define FILE_READ_ONLY_VOLUME 0x00080000
-#define FILE_SUPPORTS_SPARSE_FILES 0x00000040
-#define FILE_ATTRIBUTE_SPARSE_FILE 0x00000200
 
 typedef struct MIMEFS_VOLUME {
     ULONG HostVolume;
-    ULONG DeviceNumber;
-    ULONG PartitionNumber;
     ULONG Serial;
     BOOLEAN Raw;     /* the disk device, \\.\PhysicalDrive0, which has the volume's drive behind it. */
     BOOLEAN Control; /* the \Ntfs file system control device registered with IoRegisterFileSystem. */
@@ -1769,7 +1765,7 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
                 goto have_opened;
             }
         } else {
-            keep = FsAttrBegin(vol->HostVolume, &file->FileName, &keep_token);
+            keep = FsAttrBegin(vol->HostVolume, &file->FileName, stat_only || deferred, &keep_token);
         }
     }
 
@@ -1792,39 +1788,6 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
             if (missing) {
                 ExFreePool(req);
                 return complete(irp, host_status(MIME_HC_STATUS_NOT_FOUND, FALSE), 0);
-            /* an open of the wrong kind is the host's to refuse. a checked one needs the stored descriptors known too. */
-            BOOLEAN kind = (known.attributes & FILE_ATTRIBUTE_DIRECTORY) ? !(options & FILE_NON_DIRECTORY_FILE)
-                                                                         : !(options & FILE_DIRECTORY_FILE);
-            /* a reparse point needs the host to follow the link or open the link handle itself. */
-            BOOLEAN reparse_ok =
-                !(known.attributes & FILE_ATTRIBUTE_REPARSE_POINT) || (stat_only && (options & FILE_OPEN_REPARSE_POINT));
-            if ((stat_only || deferred) && kind && reparse_ok && (!check || stored.Status == MIME_HC_STATUS_OK)) {
-                BOOLEAN cache_ok = TRUE;
-                if (check) {
-                    NTSTATUS allowed = MimeFsCheckOpen(vol->HostVolume, 0, &file->FileName,
-                                                       (known.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0, access, options,
-                                                       disposition, FALSE, &stored, &granted);
-                    if (allowed == STATUS_MORE_PROCESSING_REQUIRED) {
-                        /* needs the parent directory from the host: fall through and open with a host handle. */
-                        flags &= ~(ULONG)MIME_FS_OPEN_STAT_ONLY;
-                        deferred = FALSE;
-                        cache_ok = FALSE;
-                    } else if (!NT_SUCCESS(allowed)) {
-                        SeTraceDenial("file", &file->FileName, access, allowed);
-                        return complete(irp, allowed, 0);
-                    } else {
-                        checked = TRUE;
-                    }
-                }
-                if (cache_ok) {
-                    opened = known;
-                    directory = (opened.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-                    req_flags = flags;
-                    goto have_opened;
-                }
-            } else if (check && (stat_only || deferred) && kind && reparse_ok) {
-                /* the answer of the host with what is stored replaces the one kept without it. */
-                keep = FsAttrBegin(vol->HostVolume, &file->FileName, TRUE, &keep_token);
             }
             /* an open of the wrong kind is the host's to refuse. a checked one needs the stored descriptors known too. */
             BOOLEAN kind = (known.attributes & FILE_ATTRIBUTE_DIRECTORY) ? !(options & FILE_NON_DIRECTORY_FILE)
@@ -1841,23 +1804,11 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
             }
             /* the answer of the host with what is stored replaces the one kept without it. */
             if ((stat_only || deferred) && kind)
-                keep = FsAttrBegin(vol->HostVolume, &file->FileName, &keep_token);
+                keep = FsAttrBegin(vol->HostVolume, &file->FileName, stat_only || deferred, &keep_token);
         } else {
-            keep = FsAttrBegin(vol->HostVolume, &file->FileName, &keep_token);
+            keep = FsAttrBegin(vol->HostVolume, &file->FileName, stat_only || deferred, &keep_token);
         }
     }
-
-    MimeFsOpen *req = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(MimeFsOpen), KI_TAG('M', 'f', 'O', 'p'));
-    if (!req) {
-        if (keep)
-            FsAttrKeep(vol->HostVolume, &file->FileName, ATTR_KEEP_NOTHING, nullptr, keep_token, nullptr, 0);
-        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
-    }
-    memcpy(req->path, name, chars * sizeof(WCHAR));
-    req->path_chars = chars;
-    req->volume = vol->HostVolume;
-    req->flags = flags;
-    req->disposition = host_disposition;
     /* buffered writes for this name are flushed before the host looks at its size, time, or truncates it. */
     if (!by_id)
         FsWbSyncPath(vol->HostVolume, &file->FileName, FALSE);
@@ -1935,6 +1886,7 @@ static NTSTATUS NTAPI mimefs_create(PDEVICE_OBJECT device, PIRP irp)
                    FsAttrWatched(vol->HostVolume, &file->FileName, &info_token);
 reopen:
     hs = HalHypercallUnlocked(MIME_HC_FS_OPEN, HalPhysicalOf(req), 0, 0, 0, 0, 0, nullptr);
+opened:
     if (keep) {
         BOOLEAN found = hs == MIME_HC_STATUS_OK && !req->handle_out;
         BOOLEAN missing = hs == MIME_HC_STATUS_NOT_FOUND && req->action_out == 0;
@@ -1991,7 +1943,6 @@ reopen:
         if (allowed == STATUS_MORE_PROCESSING_REQUIRED && !host) {
             /* a query by name that needs the parent directory: reopen with a handle so the host can be asked more. */
             req->flags &= ~(ULONG)MIME_FS_OPEN_STAT_ONLY;
-            deferred = FALSE;
             goto reopen;
         }
         if (!NT_SUCCESS(allowed)) {
@@ -2251,56 +2202,23 @@ static NTSTATUS mimefs_append(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_FCB *fc
 /* -------------------------------------------------- the first sectors of the drive */
 
 /*
- * A virtual GPT disk view of the existing host-backed volume, not the host's physical partition table.
- * There is one data partition, with primary and backup GPT metadata outside its filesystem capacity.
- * No EFI/recovery/MSR partitions or host disk identities are invented. This is a read-only metadata view.
+ * \\.\PhysicalDrive0 reads the sector table of the reference machine's disk: a protective mbr, as a gpt disk of the
+ * uefi firmware has, and its header and partition table. the table is a windows 11 layout: recovery, efi system,
+ * microsoft reserved and the windows partition, which is the volume of C:. the drive has no sectors of its own, so
+ * they are made at each read from the size of the volume and the uuid of the machine.
  */
 #define GPT_ENTRIES 128
 #define GPT_AREA (GPT_ENTRIES * 128)
-#define GPT_FIRST 34ull
-#define GPT_OVERHEAD ((GPT_FIRST + 33ull) * 512ull)
+#define GPT_FIRST 34ull /* the header at 1 and the table at 2..33 come before the first usable sector. */
 
+static const UCHAR gpt_recovery[16] = {0xA4, 0xBB, 0x94, 0xDE, 0xD1, 0x06, 0x40, 0x4D,
+                                       0xA1, 0x6A, 0xBF, 0xD5, 0x01, 0x79, 0xD6, 0xAC};
+static const UCHAR gpt_esp[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
+                                  0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B};
+static const UCHAR gpt_msr[16] = {0x16, 0xE3, 0xC9, 0xE3, 0x5C, 0x0B, 0xB8, 0x4D,
+                                  0x81, 0x7D, 0xF9, 0x2D, 0xF0, 0x02, 0x15, 0xAE};
 static const UCHAR gpt_basic[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
-                                  0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
-
-static ULONG volume_disk_number(const MIMEFS_VOLUME *vol)
-{
-    return vol->HostVolume >= MIME_FS_VOLUME_DRIVE ? vol->HostVolume - MIME_FS_VOLUME_DRIVE : vol->HostVolume;
-}
-
-static ULONG volume_partition_number(const MIMEFS_VOLUME *vol)
-{
-    return vol->HostVolume >= MIME_FS_VOLUME_DRIVE ? 1 : vol->HostVolume + 1;
-}
-
-static void volume_numbers(MIMEFS_VOLUME *vol)
-{
-    vol->DeviceNumber = volume_disk_number(vol);
-    vol->PartitionNumber = vol->Raw ? 0 : volume_partition_number(vol);
-}
-
-static void partition_guid(const MIMEFS_VOLUME *vol, PUCHAR out)
-{
-    /* Keep the existing C: partition fingerprint (legacy gpt_guid(..., 4)). Mount-manager volume GUIDs are
-     * independent aliases; do not replace the partition GUID with the letter-derived volume name. */
-    UCHAR index = (UCHAR)(4 + volume_disk_number(vol));
-    memcpy(out, HalBootInfo->system_uuid, 16);
-    out[0] ^= (UCHAR)(index * 0x5B);
-    out[8] += index;
-    out[6] = (UCHAR)((out[6] & 0x0F) | 0x40);
-    out[8] = (UCHAR)((out[8] & 0x3F) | 0x80);
-}
-
-static NTSTATUS disk_bytes(MIMEFS_VOLUME *vol, ULONGLONG *bytes)
-{
-    NTSTATUS status = volume_bytes(vol, bytes);
-    if (NT_SUCCESS(status)) {
-        if (*bytes > INT64_MAX - GPT_OVERHEAD)
-            return STATUS_INTEGER_OVERFLOW;
-        *bytes += GPT_OVERHEAD;
-    }
-    return status;
-}
+                                    0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
 
 static ULONG gpt_crc(const UCHAR *data, ULONG length)
 {
@@ -2323,52 +2241,25 @@ static void put64(UCHAR *at, ULONG64 value)
     memcpy(at, &value, sizeof(value));
 }
 
-static void gpt_guid(const MIMEFS_VOLUME *vol, PUCHAR out)
+static void gpt_guid(UCHAR *out, UCHAR index)
 {
     memcpy(out, HalBootInfo->system_uuid, 16);
-    ULONG number = volume_disk_number(vol);
-    for (ULONG i = 0; i < sizeof(number); i++)
-        out[i] ^= (UCHAR)(number >> (i * 8));
-    out[6] = (UCHAR)((out[6] & 0x0F) | 0x40);
-    out[8] = (UCHAR)((out[8] & 0x3F) | 0x80);
+    out[0] ^= (UCHAR)(index * 0x5B);
+    out[8] += index;
+    out[6] = (UCHAR)((out[6] & 0x0F) | 0x40); /* version 4 */
+    out[8] = (UCHAR)((out[8] & 0x3F) | 0x80); /* the rfc 4122 variant */
 }
 
-static ULONGLONG gpt_attributes(const MIMEFS_VOLUME *vol)
+static void gpt_entry(UCHAR *entry, UCHAR index, const UCHAR *type, ULONG first, ULONG last, ULONG64 attributes,
+                      const WCHAR *name)
 {
-    return (vol->DriveFlags & MIME_FS_DRIVE_READ_ONLY) ? 0x1000000000000000ull : 0;
-}
-
-/* PARTITION_INFORMATION_EX: padding and BOOLEAN fields are zero, not an invented ordinal at byte 4. */
-static void partition_info(MIMEFS_VOLUME *vol, PUCHAR out, ULONGLONG bytes)
-{
-    memset(out, 0, 144);
-    put32(out, 1);
-    put64(out + 8, GPT_FIRST * 512);
-    put64(out + 16, bytes);
-    put32(out + 24, volume_partition_number(vol));
-    memcpy(out + 32, gpt_basic, 16);
-    partition_guid(vol, out + 48);
-    put64(out + 64, gpt_attributes(vol));
-    static const WCHAR name[] = L"Mime data volume";
-    memcpy(out + 72, name, sizeof(name));
-}
-
-static void gpt_header(MIMEFS_VOLUME *vol, PUCHAR header, ULONG64 total, ULONG crc, BOOLEAN backup)
-{
-    memset(header, 0, 512);
-    memcpy(header, "EFI PART", 8);
-    put32(header + 8, 0x00010000);
-    put32(header + 12, 92);
-    put64(header + 24, backup ? total - 1 : 1);
-    put64(header + 32, backup ? 1 : total - 1);
-    put64(header + 40, GPT_FIRST);
-    put64(header + 48, total - 34);
-    gpt_guid(vol, header + 56);
-    put64(header + 72, backup ? total - 33 : 2);
-    put32(header + 80, GPT_ENTRIES);
-    put32(header + 84, 128);
-    put32(header + 88, crc);
-    put32(header + 16, gpt_crc(header, 92));
+    memcpy(entry, type, 16);
+    gpt_guid(entry + 16, index);
+    put64(entry + 32, first);
+    put64(entry + 40, last);
+    put64(entry + 48, attributes);
+    for (ULONG i = 0; name[i] && i < 36; i++)
+        entry[56 + i * 2] = (UCHAR)name[i];
 }
 
 static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol)
@@ -2376,7 +2267,7 @@ static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol
     ULONG length = stack->Parameters.Read.Length;
     ULONG64 offset = (ULONG64)stack->Parameters.Read.ByteOffset.QuadPart;
     ULONGLONG bytes;
-    NTSTATUS status = disk_bytes(vol, &bytes);
+    NTSTATUS status = volume_bytes(vol, &bytes);
     if (!NT_SUCCESS(status))
         return complete(irp, status, 0);
     if (offset >= bytes)
@@ -2387,11 +2278,12 @@ static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol
         return complete(irp, STATUS_SUCCESS, 0);
 
     ULONG64 total = bytes / 512;
-    UCHAR *area = ExAllocatePool2(POOL_FLAG_NON_PAGED, 512 + 512 + GPT_AREA + 512, KI_TAG('D', 's', 'k', 'S'));
+    ULONG64 last = total > GPT_FIRST + 1 ? total - GPT_FIRST : GPT_FIRST + 1;
+    UCHAR *area = ExAllocatePool2(POOL_FLAG_NON_PAGED, 512 + 512 + GPT_AREA, KI_TAG('D', 's', 'k', 'S'));
     if (!area)
         return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
     UCHAR *mbr = area, *header = area + 512, *entries = area + 1024;
-    memset(area, 0, 512 + 512 + GPT_AREA + 512);
+    memset(area, 0, 512 + 512 + GPT_AREA);
 
     /* the protective mbr covers the disk with a single type 0xee partition. */
     UCHAR *entry = mbr + 446;
@@ -2435,8 +2327,7 @@ static NTSTATUS disk_read(PIRP irp, PIO_STACK_LOCATION stack, MIMEFS_VOLUME *vol
         ULONG64 At;
         ULONG Length;
         PUCHAR Data;
-    } parts[] = {{0, 512, mbr}, {512, 512, header}, {1024, GPT_AREA, entries},
-                 {(total - 33) * 512, GPT_AREA, entries}, {(total - 1) * 512, 512, backup}};
+    } parts[] = {{0, 512, mbr}, {512, 512, header}, {1024, GPT_AREA, entries}};
     PUCHAR out = irp->UserBuffer;
     NTSTATUS copy_status = STATUS_SUCCESS;
     if (irp->RequestorMode == UserMode) {
@@ -3779,10 +3670,6 @@ static NTSTATUS NTAPI mimefs_query_volume(PDEVICE_OBJECT device, PIRP irp)
         ((PULONG)out)[0] = 0x00000003 | 0x00000004 | 0x00000002 | 0x00000040; /* case preserved, unicode names, sparse files. */
         if (vol->DriveFlags & MIME_FS_DRIVE_READ_ONLY)
             ((PULONG)out)[0] |= FILE_READ_ONLY_VOLUME;
-#if defined(__x86_64__)
-        else
-            ((PULONG)out)[0] |= FILE_SUPPORTS_SPARSE_FILES;
-#endif
         ((PULONG)out)[1] = 255;
         ((PULONG)out)[2] = sizeof(fs) - sizeof(WCHAR);
         ULONG copy = length - 12 < sizeof(fs) - sizeof(WCHAR) ? length - 12 : (ULONG)(sizeof(fs) - sizeof(WCHAR));
@@ -3907,10 +3794,6 @@ static NTSTATUS NTAPI mimefs_set_security(PDEVICE_OBJECT device, PIRP irp)
 #define IOCTL_STORAGE_QUERY_PROPERTY 0x002D1400u
 #define IOCTL_STORAGE_GET_DEVICE_NUMBER 0x002D1080u
 #define IOCTL_STORAGE_CHECK_VERIFY 0x002D4800u
-#define IOCTL_DISK_GET_DRIVE_GEOMETRY 0x00070000u
-#define IOCTL_DISK_GET_DRIVE_LAYOUT_EX 0x00070050u
-#define IOCTL_VOLUME_QUERY_VOLUME_NUMBER 0x0056001Cu
-#define IOCTL_VOLUME_GET_GPT_ATTRIBUTES 0x00560038u
 #define IOCTL_DISK_GET_DRIVE_GEOMETRY_EX 0x000700A0u
 #define IOCTL_DISK_GET_DRIVE_LAYOUT_EX 0x00070050u
 #define IOCTL_DISK_GET_LENGTH_INFO 0x0007405Cu
@@ -4746,7 +4629,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         return complete(irp, STATUS_SUCCESS, 0);
     case IOCTL_DISK_GET_LENGTH_INFO: {
         ULONGLONG bytes;
-        NTSTATUS status = vol->Raw ? disk_bytes(vol, &bytes) : volume_bytes(vol, &bytes);
+        NTSTATUS status = volume_bytes(vol, &bytes);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
         if (length < sizeof(bytes))
@@ -4754,12 +4637,11 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         *(ULONGLONG *)irp->AssociatedIrp.SystemBuffer = bytes;
         return complete(irp, STATUS_SUCCESS, sizeof(bytes));
     }
-    case IOCTL_DISK_GET_PARTITION_INFO_EX:
-    case IOCTL_DISK_GET_DRIVE_LAYOUT_EX: {
-        BOOLEAN layout = code == IOCTL_DISK_GET_DRIVE_LAYOUT_EX;
-        ULONG need = layout ? 192 : 144;
-        if (length < need)
-            return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
+    case IOCTL_DISK_GET_PARTITION_INFO_EX: {
+        /*
+         * the data partition of the layout, the volume: style, ordinal, offset, length, number, the two flags, then
+         * the gpt part as its type, id, attributes and name.
+         */
         ULONGLONG bytes;
         NTSTATUS status = volume_bytes(vol, &bytes);
         if (!NT_SUCCESS(status))
@@ -4814,7 +4696,7 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
     case 0x70000: /* IOCTL_DISK_GET_DRIVE_GEOMETRY: the geometry without the size after it. */
     case IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: {
         ULONGLONG bytes;
-        NTSTATUS status = vol->Raw ? disk_bytes(vol, &bytes) : volume_bytes(vol, &bytes);
+        NTSTATUS status = volume_bytes(vol, &bytes);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
         BOOLEAN ex = code == IOCTL_DISK_GET_DRIVE_GEOMETRY_EX;
@@ -4846,18 +4728,6 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         NTSTATUS status = volume_bytes(vol, (ULONGLONG *)&extent[3]);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
-        *out = (typeof(*out)){.Count = 1, .DiskNumber = volume_disk_number(vol),
-                              .StartingOffset = GPT_FIRST * 512, .ExtentLength = bytes};
-        return complete(irp, STATUS_SUCCESS, sizeof(*out));
-    }
-    case IOCTL_VOLUME_QUERY_VOLUME_NUMBER: {
-        const ULONG need = sizeof(ULONG) + 8 * sizeof(WCHAR);
-        if (length < need)
-            return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        PUCHAR out = irp->AssociatedIrp.SystemBuffer;
-        put32(out, volume_disk_number(vol));
-        static const WCHAR manager[8] = {L'V', L'O', L'L', L'M', L'G', L'R', L' ', L' '};
-        memcpy(out + sizeof(ULONG), manager, sizeof(manager));
         return complete(irp, STATUS_SUCCESS, need);
     }
     case IOCTL_VOLUME_QUERY_VOLUME_NUMBER: {
@@ -4901,49 +4771,6 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
          * file or directory gets STATUS_INVALID_PARAMETER. */
         return complete(irp, of_file ? STATUS_INVALID_PARAMETER : STATUS_INVALID_DEVICE_REQUEST, 0);
     }
-}
-
-static __attribute__((noinline)) NTSTATUS NTAPI mimefs_device_control_error(PIRP irp, NTSTATUS status, ULONG_PTR info)
-{
-    irp->IoStatus.Status = status;
-    irp->IoStatus.Information = info;
-    IofCompleteRequest(irp, IO_NO_INCREMENT);
-    return status;
-}
-
-static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
-{
-    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
-    MIMEFS_VOLUME *vol = device->DeviceExtension;
-    ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
-
-    /*
-     * Device-number queries are the hottest storage control path. Keep this branch independent of the much larger
-     * metadata dispatcher so its register set, instruction footprint and completion path stay small.
-     */
-    if (__builtin_expect(code == IOCTL_STORAGE_GET_DEVICE_NUMBER, 1)) {
-        ULONG length = stack->Parameters.DeviceIoControl.OutputBufferLength;
-        if (__builtin_expect(stack->FileObject && stack->FileObject->FileName.Length, 0))
-            return mimefs_device_control_error(irp, STATUS_INVALID_PARAMETER, 0);
-        MIMEFS_DEVICE_NUMBER *number = (MIMEFS_DEVICE_NUMBER *)irp->AssociatedIrp.SystemBuffer;
-        if (__builtin_expect((ULONG)vol->Gone | (length < sizeof(*number)) | (!number), 0)) {
-            if (vol->Gone)
-                return mimefs_device_control_error(irp, STATUS_DEVICE_NOT_READY, 0);
-            if (length < sizeof(*number))
-                return mimefs_device_control_error(irp, STATUS_BUFFER_TOO_SMALL, sizeof(*number));
-            return mimefs_device_control_error(irp, STATUS_INVALID_PARAMETER, 0);
-        }
-        number->DeviceType = FILE_DEVICE_DISK;
-        /* a host drive is a disk of its own with one partition. */
-        number->DeviceNumber = vol->DeviceNumber;
-        number->PartitionNumber = vol->PartitionNumber;
-        irp->IoStatus.Status = STATUS_SUCCESS;
-        irp->IoStatus.Information = sizeof(*number);
-        IofCompleteRequest(irp, IO_NO_INCREMENT);
-        return STATUS_SUCCESS;
-    }
-
-    return mimefs_device_control_general(irp, stack, vol, stack->Parameters.DeviceIoControl.OutputBufferLength, code);
 }
 
 /*
@@ -5655,18 +5482,6 @@ static NTSTATUS NTAPI mimefs_fs_control(PDEVICE_OBJECT device, PIRP irp)
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     ULONG length = stack->Parameters.DeviceIoControl.OutputBufferLength;
     ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
-    if (code == FSCTL_SET_SPARSE_ || code == FSCTL_SET_ZERO_DATA_ || code == FSCTL_QUERY_ALLOCATED_RANGES_) {
-        PFILE_OBJECT file = stack->FileObject;
-        MIMEFS_FCB *fcb = file->FsContext;
-        if (!fcb)
-            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-        ULONG input = stack->Parameters.DeviceIoControl.InputBufferLength;
-        if (code == FSCTL_QUERY_ALLOCATED_RANGES_)
-            return query_allocated_ranges(irp, fcb, input, length);
-        if (code == FSCTL_SET_SPARSE_)
-            return complete(irp, set_sparse(irp, file, fcb, input), 0);
-        return complete(irp, set_zero_data(irp, file, fcb, input), 0);
-    }
     if (code == FSCTL_SET_REPARSE_POINT || code == FSCTL_GET_REPARSE_POINT || code == FSCTL_DELETE_REPARSE_POINT) {
         PFILE_OBJECT file = stack->FileObject;
         MIMEFS_FCB *fcb = file->FsContext;
@@ -5746,7 +5561,6 @@ static NTSTATUS create_volume(PDRIVER_OBJECT driver, PCWSTR name, ULONG host_vol
         return status;
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     vol->HostVolume = host_volume;
-    volume_numbers(vol);
     vol->Serial = serial;
     for (ULONG i = 0; label[i] && i + 1 < RTL_NUMBER_OF(vol->Label); i++)
         vol->Label[i] = (UCHAR)label[i];
@@ -5793,7 +5607,6 @@ NTSTATUS MimeFsDriveVolume(const MimeFsDrive *drive, BOOLEAN gone, PDEVICE_OBJEC
     }
     MIMEFS_VOLUME *vol = device->DeviceExtension;
     vol->HostVolume = drive->volume;
-    volume_numbers(vol);
     vol->Serial = drive->serial;
     vol->DriveFlags = drive->flags;
     char label[sizeof(drive->label) + 1] = {};
@@ -5819,7 +5632,6 @@ static NTSTATUS create_disk(PDRIVER_OBJECT driver, ULONG serial)
     vol->HostVolume = MIME_FS_VOLUME_SYSTEM;
     vol->Serial = serial;
     vol->Raw = TRUE;
-    volume_numbers(vol);
     device->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }

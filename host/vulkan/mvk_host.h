@@ -204,7 +204,6 @@ void mvk_instance_presented(MvkConnection *c);
 void mvk_wsi_drain(MvkConnection *c);
 /* every guest process's calls posted so far run and their presents shown or kept, for a read of what a window presented. */
 void mime_vk_sync(void);
-void mvk_wsi_drain_until(MvkConnection *c, uint64_t deadline);
 
 /*
  * presents a bottom-first host-rendered image on a guest window, like a single-image swapchain. presentation

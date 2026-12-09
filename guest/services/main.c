@@ -265,8 +265,7 @@ static DWORD op_open_manager(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
         return ERROR_NOT_ENOUGH_MEMORY;
     memcpy(sd, g_manager_sd, sd_length);
     LeaveCriticalSection(&g_lock);
-    DWORD error = AccessCheckClient(c->Pipe, sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted,
-                                     L"Service Control Manager");
+    DWORD error = AccessCheckClient(c->Pipe, sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted);
     SvcFree(sd);
     EnterCriticalSection(&g_lock);
     if (error)
@@ -318,7 +317,7 @@ static DWORD op_open_service(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     memcpy(sd, s->Sd, sd_length);
     DWORD granted = 0;
     LeaveCriticalSection(&g_lock);
-    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted, s->Name);
+    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted);
     SvcFree(sd);
     EnterCriticalSection(&g_lock);
     s->OpenHandles--;

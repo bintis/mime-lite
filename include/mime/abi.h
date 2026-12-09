@@ -559,14 +559,36 @@ enum {
 };
 
 enum {
+    MIME_CODEC_CAP_H264 = 1u << 0,
+    MIME_CODEC_CAP_AAC = 1u << 1,
+};
+
+enum {
+    MIME_CODEC_OUT_DEFAULT = 0,     /* video: NV12, audio: PCM16 */
+    MIME_CODEC_OUT_AUDIO_FLOAT = 1, /* audio: 32-bit IEEE float */
+    MIME_CODEC_OUT_VIDEO_I420 = 2,  /* video: planar YUV420P (I420/IYUV) */
+};
+
+enum {
+    MIME_CODEC_SEND_HAS_PTS = 1u << 0,
+};
+
+enum {
+    MIME_CODEC_FRAME_HAS_PTS = 1u << 0,
+    MIME_CODEC_FRAME_KEYFRAME = 1u << 1,
+};
+
+enum {
     MIME_CODEC_OP_OPEN = 0,        /* (op, cfg_pa, cfg_len, 0, 0, 0) -> handle */
     MIME_CODEC_OP_CLOSE = 1,       /* (op, handle, 0, 0, 0, 0) */
     MIME_CODEC_OP_FLUSH = 2,       /* (op, handle, 0, 0, 0, 0) */
     MIME_CODEC_OP_DRAIN = 3,       /* (op, handle, 0, 0, 0, 0) */
     MIME_CODEC_OP_SEND_CHUNK = 4,  /* (op, handle, data_pa, len, reset, 0) -> buffered bytes */
-    MIME_CODEC_OP_SEND_COMMIT = 5, /* (op, handle, pts, duration, 0, 0) -> 0 ok / 1 again */
+    MIME_CODEC_OP_SEND_COMMIT = 5, /* (op, handle, pts, duration, flags, 0) -> 0 ok / 1 again */
     MIME_CODEC_OP_RECV = 6,        /* (op, handle, info_pa, 0, 0, 0) -> 0 ready / 1 need_more / 2 eof */
     MIME_CODEC_OP_READ_CHUNK = 7,  /* (op, handle, offset, out_pa, len, 0) -> bytes read */
+    MIME_CODEC_OP_QUERY_CAPS = 8,  /* (op, 0, 0, 0, 0, 0) -> MIME_CODEC_CAP_* bitmask */
+    MIME_CODEC_OP_SET_OUTPUT = 9,  /* (op, handle, out_format, 0, 0, 0) -> output bytes available */
 };
 
 typedef struct MimeCodecConfig {
@@ -575,7 +597,7 @@ typedef struct MimeCodecConfig {
     uint32_t height;
     uint32_t sample_rate;
     uint32_t channels;
-    uint32_t out_float;
+    uint32_t out_format; /* MIME_CODEC_OUT_* */
     uint32_t extradata_len;
     uint32_t reserved;
 } MimeCodecConfig;
@@ -590,7 +612,7 @@ typedef struct MimeCodecFrameInfo {
     uint32_t channels;
     uint32_t data_size;
     uint32_t format_changed;
-    uint32_t reserved;
+    uint32_t flags; /* MIME_CODEC_FRAME_* */
 } MimeCodecFrameInfo;
 
 /* MIME_HC_BOOT_STATUS */
@@ -980,6 +1002,8 @@ enum {
     MIME_NET_RECV_TTL = 1u << 2,
     MIME_NET_RECV_TOS = 1u << 3,
     MIME_NET_RECV_V6 = 1u << 4, /* an IPv6 datagram, not one of IPv4 a dual stack socket took. */
+    MIME_NET_RECV_TRUNC = 1u << 5,  /* output byte count is the copied prefix of the datagram. */
+    MIME_NET_RECV_CTRUNC = 1u << 6, /* host ancillary data itself was truncated. */
 };
 
 /* what a datagram carried beside its data, for the MIME_NET_OPT_RECV_* its socket asked. */

@@ -321,6 +321,10 @@ struct D3dResource {
     UINT eviction_priority;
     /* the submission after which the gpu no longer reads or writes it. */
     UINT64 last_use;
+    /* the last recording command list to note its use, so each list notes it once. */
+    UINT64 list_mark;
+    /* incremented whenever CPU or GPU commands modify a non-shared texture, queried by d2d1.dll. */
+    volatile LONG64 write_serial;
     /* buffer bytes live in a buffer block, or in the ring once renamed. */
     struct {
         UINT size, stride;

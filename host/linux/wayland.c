@@ -564,7 +564,27 @@ static void buffer_free(Buffer *b)
         wl_buffer_destroy(b->buffer);
     if (b->pool)
         wl_shm_pool_destroy(b->pool);
-    if (b->pixels)
+    if (b->fd >= 0 && b->pixels) {
+        int slot = -1, smallest = 0;
+        for (int i = 0; i < SHM_CACHE_SLOTS; i++) {
+            if (!g.shm_cache[i].pixels) {
+                slot = i;
+                break;
+            }
+            if (g.shm_cache[i].capacity < g.shm_cache[smallest].capacity)
+                smallest = i;
+        }
+        if (slot >= 0) {
+            g.shm_cache[slot] = (ShmSlab){b->fd, b->pixels, b->capacity};
+        } else if (g.shm_cache[smallest].capacity < b->capacity) {
+            munmap(g.shm_cache[smallest].pixels, g.shm_cache[smallest].capacity);
+            close(g.shm_cache[smallest].fd);
+            g.shm_cache[smallest] = (ShmSlab){b->fd, b->pixels, b->capacity};
+        } else {
+            munmap(b->pixels, b->capacity);
+            close(b->fd);
+        }
+    } else if (b->pixels) {
         munmap(b->pixels, b->size);
     }
     free(b);
@@ -671,7 +691,12 @@ static Buffer *buffer_new(MimeWlWindow *w, int width, int height)
     Buffer *b = calloc(1, sizeof(*b));
     if (!b)
         return nullptr;
-    b->buffer = shm_buffer(width, height, &b->pixels, &b->size, &b->pool);
+    b->fd = -1;
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    if ((w->kind == MIME_WL_POPUP || w->kind == MIME_WL_TOOLTIP) && bytes <= SHM_CACHE_MAX_BYTES)
+        b->buffer = shm_buffer_pooled(width, height, &b->pixels, &b->size, &b->capacity, &b->fd);
+    else
+        b->buffer = shm_buffer(width, height, &b->pixels, &b->size, &b->pool);
     if (!b->buffer) {
         free(b);
         return nullptr;
@@ -752,6 +777,16 @@ static void drop_buffers(MimeWlWindow *w)
     w->gdi_opaque_known = false;
     w->starved = false;
     w->attached_w = w->attached_h = 0;
+}
+
+static void trim_idle_buffers(MimeWlWindow *w)
+{
+    for (int i = 0; i < MAX_BUFFERS; i++) {
+        if (w->buffers[i] && !w->buffers[i]->busy) {
+            buffer_free(w->buffers[i]);
+            w->buffers[i] = nullptr;
+        }
+    }
 }
 
 static int drawn_w(const MimeWlWindow *w)
@@ -946,6 +981,35 @@ void mime_wl_window_commit_state(MimeWlWindow *w)
     }
     wl_surface_commit(w->surface);
     wl_display_flush(g.display);
+}
+
+bool mime_wl_window_commit_clear(MimeWlWindow *w)
+{
+    if (w->shown && !w->xdg && w->kind != MIME_WL_BARE)
+        map(w);
+    if (!w->shown || !w->configured || !w->surface || !w->viewport)
+        return false;
+    if (!g.clear_buffer) {
+        uint8_t *map_ptr = nullptr;
+        size_t size = 0;
+        struct wl_shm_pool *kept = nullptr;
+        g.clear_buffer = shm_buffer(1, 1, &map_ptr, &size, &kept);
+        if (!g.clear_buffer)
+            return false;
+        memset(map_ptr, 0, size);
+        munmap(map_ptr, size);
+        wl_shm_pool_destroy(kept);
+    }
+    int width, height;
+    mime_wl_window_get_pixels(w, &width, &height);
+    wl_surface_attach(w->surface, g.clear_buffer, 0, 0);
+    w->attached_w = width;
+    w->attached_h = height;
+    wl_surface_damage_buffer(w->surface, 0, 0, 1, 1);
+    wp_viewport_set_destination(w->viewport, w->width, w->height);
+    wl_surface_commit(w->surface);
+    wl_display_flush(g.display);
+    return true;
 }
 
 /* ------------------------------------------------------------------ zero-copy GDI wl_shm_pool. */
@@ -3123,6 +3187,13 @@ void mime_wl_quit(void)
         return;
     while (g.windows)
         mime_wl_window_destroy(g.windows);
+    for (int i = 0; i < SHM_CACHE_SLOTS; i++) {
+        if (g.shm_cache[i].pixels) {
+            munmap(g.shm_cache[i].pixels, g.shm_cache[i].capacity);
+            close(g.shm_cache[i].fd);
+            g.shm_cache[i] = (ShmSlab){.fd = -1};
+        }
+    }
     if (g.gdi_pool) {
         wl_shm_pool_destroy(g.gdi_pool);
         g.gdi_pool = nullptr;

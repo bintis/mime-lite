@@ -507,6 +507,8 @@ BOOLEAN DcGetClip(DC *dc, REGION *out)
         return FALSE;
     if (!RgnCopy(out, &dc->VisRgn))
         return FALSE;
+    if (WndUpdateLockActive)
+        WndClipUpdateLocked(dc, out);
     if (!dc->State.HasClip && !dc->State.HasMeta &&
         out->Extents.left >= 0 && out->Extents.top >= 0 &&
         out->Extents.right <= dc->Surface->Width && out->Extents.bottom <= dc->Surface->Height)
@@ -1326,7 +1328,7 @@ BOOL NTAPI NtGdiGetDCPoint(HDC hdc, UINT index, POINT *point)
         case MIME_DCPT_ASPECTFILTER:
             break;
         case MIME_DCPT_BRUSHORG:
-            p = dc->State.BrushOrigin;
+            p = dc->State.BrushOrg;
             break;
         case MIME_DCPT_DCORG:
             /* the surface is a top level window's: 0x40 asks for the place of the origin on the screen. */
@@ -1426,21 +1428,6 @@ BOOL NTAPI NtGdiSetWindowOrgEx(HDC hdc, int x, int y, LPPOINT old)
     UserLeave();
     if (dc && old)
         MimeCopyToUser(old, &prev, sizeof(prev));
-    return dc != nullptr;
-}
-
-BOOL NTAPI NtGdiSetBrushOrg(HDC hdc, int x, int y, LPPOINT old)
-{
-    UserEnter();
-    DC *dc = DcLookup(hdc);
-    POINT prev = {0, 0};
-    if (dc) {
-        prev = dc->State.BrushOrigin;
-        dc->State.BrushOrigin = (POINT){x, y};
-    }
-    UserLeave();
-    if (dc && old && !NT_SUCCESS(MimeCopyToUser(old, &prev, sizeof(prev))))
-        return FALSE;
     return dc != nullptr;
 }
 

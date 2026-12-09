@@ -957,16 +957,14 @@ void D3dCtxResolveSubresource(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, 
     D3dSubresourceDecompose(s, src_sub, &sm, &sl);
     VkImageResolve resolve = {{VK_IMAGE_ASPECT_COLOR_BIT, sm, sl, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, dm, dl, 1},
                               {0, 0, 0}, D3dMipExtent(d, dm)};
-    if (s->tex.samples > 1) {
+    if (s->tex.samples > 1)
         c->child.device->vk.vkCmdResolveImage(cmd, s->tex.image, VK_IMAGE_LAYOUT_GENERAL, d->tex.image,
                                               VK_IMAGE_LAYOUT_GENERAL, 1, &resolve);
-        D3dResourceMarkWritten(d);
-    } else {
+    else
         copy_texture(c, d, dst_sub, 0, 0, 0, s, src_sub, nullptr);
     D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     D3dContextUse(c, s);
     D3dContextUse(c, d);
-    D3dResourceMarkWritten(d);
 }
 
 /*

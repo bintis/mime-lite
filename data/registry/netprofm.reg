@@ -230,3 +230,31 @@
 [HKCR\Interface\{DCB00007-570F-4A9B-8D69-199FDBA5723B}\TypeLib]
 @="{DCB00D01-570F-4A9B-8D69-199FDBA5723B}"
 "Version"="1.0"
+
+[HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles]
+#security O:SYG:SYD:AI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KA;;;NS)(A;CI;KR;;;BU)(A;CI;KR;;;AC)
+[HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures\Unmanaged]
+
+[HKCR\CLSID\{A47979D2-C419-11D9-A5B4-001185AD2B89}]
+@="Network List Manager"
+"AppID"="{C96887DA-A652-4426-905E-4A37546F847C}"
+
+[HKCR\AppID\{C96887DA-A652-4426-905E-4A37546F847C}]
+@="netprofm"
+"LaunchPermission"=hex:01,00,14,80,64,00,00,00,74,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,11,00,14,00,04,00,00,00,01,01,00,00,00,00,00,10,00,10,00,00,02,00,34,00,02,00,00,00,00,00,14,00,0b,00,00,00,01,01,00,00,00,00,00,01,00,00,00,00,00,00,18,00,0b,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
+"LocalService"="netprofm"
+"LocalServiceHttp"="netprofm"
+
+[HKCR\CLSID\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}]
+@="NetworkListManager"
+
+[HKCR\CLSID\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}\InProcServer32]
+@=expand:"%SystemRoot%\\System32\\netprofm.dll"
+"ThreadingModel"="Both"
+
+[HKCR\Wow6432Node\CLSID\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}]
+@="NetworkListManager"
+
+[HKCR\Wow6432Node\CLSID\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}\InProcServer32]
+@=expand:"%SystemRoot%\\System32\\netprofm.dll"
+"ThreadingModel"="Both"

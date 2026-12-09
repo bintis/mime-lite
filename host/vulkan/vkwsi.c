@@ -148,7 +148,6 @@ struct Presenter {
     MimeRect last_client, info_client;
     uint64_t last_serial, info_serial, readback_serial;
     VkQueue last_queue;
-    uint32_t last_family;
     VkBuffer readback;
     VkDeviceMemory readback_memory;
     uint8_t *readback_map;
@@ -768,40 +767,8 @@ void mvk_wsi_hdr_metadata(MvkCall *call)
 
 /* ------------------------------------------------------------------ presenters & window lifecycle. */
 
-static uint64_t time_left(uint64_t deadline)
-{
-    uint64_t now = mime_now_ns();
-    return deadline > now ? deadline - now : 0;
-}
-
-static bool lock_until(pthread_mutex_t *lock, uint64_t deadline)
-{
-    int status;
-    while ((status = pthread_mutex_trylock(lock)) == EBUSY && time_left(deadline)) {
-        const struct timespec pause = {0, 100000};
-        nanosleep(&pause, nullptr);
-    }
-    return status == 0;
-}
-
-/* Keep a timed-out copy's resources alive until the GPU is done with them. */
-static bool finish_copy(MvkConnection *c, Presenter *p, uint64_t timeout)
-{
-    if (!p->pending_copy_fence)
-        return true;
-    VkResult result = c->fn.vkWaitForFences(c->device, 1, &p->pending_copy_fence, VK_TRUE, timeout);
-    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
-        return false;
-    c->fn.vkDestroyFence(c->device, p->pending_copy_fence, nullptr);
-    c->fn.vkFreeCommandBuffers(c->device, p->pool, 1, &p->pending_copy);
-    p->pending_copy = VK_NULL_HANDLE;
-    p->pending_copy_fence = VK_NULL_HANDLE;
-    return result == VK_SUCCESS;
-}
-
 static void wait_frames(MvkConnection *c, Presenter *p)
 {
-    finish_copy(c, p, UINT64_MAX);
     for (uint32_t i = 0; i < FRAMES; i++)
         if (p->frames[i].fence)
             c->fn.vkWaitForFences(c->device, 1, &p->frames[i].fence, VK_TRUE, UINT64_MAX);
@@ -938,14 +905,10 @@ static void presenter_put(MvkConnection *c, Presenter *p)
         return;
     pthread_mutex_lock(&g_presenters_lock);
     bool last = --p->refs == 0;
-    if (last) {
+    if (last)
         for (int i = 0; i < MAX_PRESENTERS; i++)
             if (g_presenters[i] == p)
                 g_presenters[i] = nullptr;
-        /* Let the owner release GPU resources after capture, never on the capture's caller. */
-        while (p->captures)
-            pthread_cond_wait(&g_capture_done, &g_presenters_lock);
-    }
     pthread_mutex_unlock(&g_presenters_lock);
     if (!last)
         return;
@@ -983,8 +946,6 @@ static void unblock_presenter_swapchains(MvkConnection *c, Presenter *p)
     pthread_mutex_unlock(&w->swapchains_lock);
 }
 
-static void presenter_try_reshow(Presenter *p);
-
 void mime_vk_window_lost(uint32_t id)
 {
     pthread_mutex_lock(&g_presenters_lock);
@@ -1010,9 +971,6 @@ void mime_vk_window_lost(uint32_t id)
 
 void mime_vk_window_hidden(uint32_t id)
 {
-    Presenter *to_hide[MAX_PRESENTERS];
-    int count = 0;
-    uint64_t until = mime_now_ns() + HIDE_NS;
     pthread_mutex_lock(&g_presenters_lock);
     for (int i = 0; i < MAX_PRESENTERS; i++) {
         Presenter *p = g_presenters[i];
@@ -1031,32 +989,6 @@ void mime_vk_window_hidden(uint32_t id)
         pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_presenters_lock);
-    for (int i = 0; i < count; i++)
-        presenter_hide_park(to_hide[i]->conn, to_hide[i]);
-}
-
-void mime_vk_window_shown(uint32_t id)
-{
-    Presenter *to_show[MAX_PRESENTERS];
-    int count = 0;
-    pthread_mutex_lock(&g_presenters_lock);
-    for (int i = 0; i < MAX_PRESENTERS; i++) {
-        Presenter *p = g_presenters[i];
-        if (!p || p->window != id)
-            continue;
-        pthread_mutex_lock(&p->lock);
-        p->hidden = false;
-        if (p->needs_reshow && p->shown_from && p->last_queue) {
-            p->refs++;
-            to_show[count++] = p;
-        }
-        pthread_mutex_unlock(&p->lock);
-    }
-    pthread_mutex_unlock(&g_presenters_lock);
-    for (int i = 0; i < count; i++) {
-        presenter_try_reshow(to_show[i]);
-        presenter_put(to_show[i]->conn, to_show[i]);
-    }
 }
 
 static void presenter_attach(Presenter *p, MimeRect area, uint32_t order)
@@ -1733,6 +1665,7 @@ void mvk_wsi_close(MvkConnection *c)
         close(w->drm_fd);
     pthread_mutex_destroy(&w->swapchains_lock);
     free(w);
+    c->wsi = nullptr;
 }
 
 MvkImageChain *mvk_wsi_chain_create(MvkConnection *c, VkImage image, VkFormat format, VkExtent2D extent)
@@ -1895,18 +1828,13 @@ bool mvk_wsi_readback(uint32_t window, uint32_t source, void *pixels, uint32_t c
     bool layers = mime_ui_vk_layers();
     if (pixels)
         mime_vk_sync();
-    if (pixels) {
-        if (!lock_until(&g_presenters_lock, deadline))
-            return false;
-    } else {
-        pthread_mutex_lock(&g_presenters_lock);
-    }
+    pthread_mutex_lock(&g_presenters_lock);
     Presenter *p = nullptr;
     for (int i = 0; i < MAX_PRESENTERS; i++) {
         Presenter *q = g_presenters[i];
         if (q && q->window == window && (layers ? q->source == source : (!source || q->last_source == source))) {
             p = q;
-            p->captures++;
+            p->refs++;
             break;
         }
     }
@@ -2003,21 +1931,9 @@ void mime_vk_layer(const MimeWinLayer *layer)
         if (g_presenters[i] && g_presenters[i]->window == layer->window_id && g_presenters[i]->source == layer->source)
             p = g_presenters[i];
     MvkTarget t = {layer->window_id, layer->source, layer->order, layer->client, layer->visible, layer->stamp};
-    MimeRect area = shown_area(&t);
-    bool visible = area.right > area.left;
     if (p) {
         p->refs++;
         p->placed = t;
-        pthread_mutex_lock(&p->lock);
-        if (!visible) {
-            p->needs_reshow = true;
-        } else if (p->shown_from) {
-            MimeRect last = shown_area(&p->last_target);
-            if (last.right <= last.left || memcmp(&area, &last, sizeof(area)) != 0 ||
-                memcmp(&t.client, &p->last_target.client, sizeof(t.client)) != 0)
-                p->needs_reshow = true;
-        }
-        pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_presenters_lock);
     if (!p)
@@ -2028,7 +1944,5 @@ void mime_vk_layer(const MimeWinLayer *layer)
         .hidden_count = MIME_MIN(layer->hidden_count, MIME_LAYER_HIDDEN_MAX),
     };
     mime_ui_vk_place(t.window, t.source, &place);
-    if (visible)
-        presenter_try_reshow(p);
     presenter_put(p->conn, p);
 }

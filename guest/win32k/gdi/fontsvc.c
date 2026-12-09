@@ -323,15 +323,6 @@ static BOOLEAN raster_has(const FONT_FACE *f, WCHAR c)
 
 static BOOLEAN build_ranges(FONT_FACE *f)
 {
-    if(f->Raster) {
-        if(!f->Ranges) {
-            f->Ranges=W32Alloc(sizeof(WCRANGE));if(!f->Ranges) return FALSE;
-            f->Ranges[0]=(WCRANGE){f->Fnt.FirstChar,f->Fnt.LastChar-f->Fnt.FirstChar+1};
-            f->RangeCount=1;f->GlyphsSupported=f->Ranges[0].cGlyphs;
-        }
-        return TRUE;
-    }
-
     if (f->Ranges)
         return TRUE;
     ULONG count = 0, total = 0;
@@ -902,15 +893,6 @@ static void bold_scaled(const FONT_INSTANCE *fi, float scale, MimeTtfRenderParam
  * renders a glyph through the 2x2 part of a world transform, which maps y down logical pixels to y down device
  * pixels. returns pool coverage and its offset from the glyph origin, or NULL for an empty glyph.
  */
-static void bold_scaled(const FONT_INSTANCE *fi, float scale, MimeTtfRenderParams *p)
-{
-    LONG em=(LONG)((float)fi->EmPixels*scale+0.5f);
-    p->embolden=0;
-    if(!fi->SimBold || em<=0)return;
-    float shrink=(float)FontBoldSize(em,&p->bold_x,&p->bold_y)/em;
-    p->scale_x*=shrink;p->scale_y*=shrink;p->bold_alloc=&FontAllocator;
-}
-
 UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG *left, LONG *top, LONG *width,
                              LONG *height)
 {
@@ -966,67 +948,6 @@ UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LO
     }
     outline_free(&o);
     return cov;
-}
-
-BOOLEAN FontRecordGlyphPath(DC *dc, FONT_INSTANCE *fi, USHORT index, const XFORM *m, LONG gx, LONG gy)
-{
-    float a11 = m->eM11, a12 = -m->eM12, a21 = -m->eM21, a22 = m->eM22;
-    float sx = fi->ScaleX, sy = fi->ScaleY, shear = fi->SimItalic ? 0.2f : 0.0f;
-    OUTLINE o;
-    if (!outline_load(fi, index, &o))
-        return TRUE;
-    if (!o.Count || !o.Contours) {
-        outline_free(&o);
-        return TRUE;
-    }
-    GLYPH_XFORM t = {sx * a11, sx * a12, shear * sy * a11 + sy * a21, shear * sy * a12 + sy * a22};
-    SEGMENT *segs = W32Alloc((o.Count * 2 + 4) * sizeof(SEGMENT));
-    BOOLEAN ok = segs != nullptr;
-    ULONG first = 0;
-    for (ULONG c = 0; ok && c < o.Contours; c++) {
-        float start_x, start_y;
-        ULONG n = contour_segments(&o, first, o.Ends[c], &start_x, &start_y, segs);
-        first = o.Ends[c];
-        if (!n)
-            continue;
-        float tx, ty;
-        xform_apply(&t, start_x, start_y, &tx, &ty);
-        if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), PT_MOVETO)) {
-            ok = FALSE;
-            break;
-        }
-        float cx = start_x, cy = start_y;
-        for (ULONG k = 0; k < n; k++) {
-            const SEGMENT *s = &segs[k];
-            BYTE close_bit = (k + 1 == n) ? PT_CLOSEFIGURE : 0;
-            if (!s->Curve) {
-                xform_apply(&t, s->X, s->Y, &tx, &ty);
-                if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), PT_LINETO | close_bit)) {
-                    ok = FALSE;
-                    break;
-                }
-            } else {
-                float c1x = cx + 2.0f / 3.0f * (s->Cx - cx), c1y = cy + 2.0f / 3.0f * (s->Cy - cy);
-                float c2x = s->X + 2.0f / 3.0f * (s->Cx - s->X), c2y = s->Y + 2.0f / 3.0f * (s->Cy - s->Y);
-                float pts[3][2] = {{c1x, c1y}, {c2x, c2y}, {s->X, s->Y}};
-                for (int q = 0; q < 3; q++) {
-                    xform_apply(&t, pts[q][0], pts[q][1], &tx, &ty);
-                    BYTE pt_type = PT_BEZIERTO | (q == 2 ? close_bit : 0);
-                    if (!PathAddDevice(dc, gx + round_f(tx), gy - round_f(ty), pt_type)) {
-                        ok = FALSE;
-                        break;
-                    }
-                }
-                if (!ok)
-                    break;
-            }
-            cx = s->X;
-            cy = s->Y;
-        }
-    }
-    W32Free(segs);
-    outline_free(&o);
-    return ok;
 }
 
 static float fixed_to_float(FIXED f)
@@ -1446,10 +1367,8 @@ static void enum_record(FONT_FACE *f, const CHARSET_INFO *cs, MIME_FONT_ENUM_REC
     lf->lfClipPrecision = 2; /* CLIP_STROKE_PRECIS */
     lf->lfQuality = DRAFT_QUALITY;
     lf->lfPitchAndFamily = (f->Fixed ? FIXED_PITCH : VARIABLE_PITCH) | f->PitchFamily;
-    PCWSTR fam = use_alt && f->AltFamily[0] ? f->AltFamily : f->Family;
-    PCWSTR full = use_alt && f->AltFullName[0] ? f->AltFullName : f->FullName;
-    copy_prefixed(lf->lfFaceName, LF_FACESIZE, fam, at_prefix);
-    copy_prefixed(r->Font.elfFullName, LF_FULLFACESIZE, full, at_prefix);
+    wcscpy(lf->lfFaceName, f->Family);
+    wcscpy(r->Font.elfFullName, f->FullName);
     wcscpy(r->Font.elfStyle, f->Style);
     wcscpy(r->Font.elfScript, cs->Script);
     r->Type = f->Postscript ? DEVICE_FONTTYPE : TRUETYPE_FONTTYPE;
@@ -1604,8 +1523,6 @@ ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, L
     if (face_chars && (!user_face || !NT_SUCCESS(MimeCopyFromUser(face, user_face, face_chars * sizeof(WCHAR)))))
         return 0;
     face[face_chars] = 0;
-    BOOLEAN want_at = face[0] == L'@';
-    PCWSTR query = want_at ? face + 1 : face;
     UserEnter();
     ENUM_LIST list = {};
     ULONG total = FontFaceCount();
@@ -1793,11 +1710,4 @@ BOOL NTAPI NtGdiRemoveFontMemResourceEx(HANDLE handle)
     }
     UserLeave();
     return ok;
-}
-
-BOOL NTAPI NtGdiGetRasterizerCaps(PVOID user_status, ULONG size)
-{
-    const USHORT status[3] = {6, 3, 0x0409};
-    if (!size) return FALSE;
-    return NT_SUCCESS(MimeCopyToUser(user_status, status, size < sizeof(status) ? size : sizeof(status)));
 }

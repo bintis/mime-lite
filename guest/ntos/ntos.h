@@ -1054,6 +1054,7 @@ typedef struct _MMADDRESS_SPACE {
     SIZE_T PeakVirtualSize;
     SIZE_T PageFaults;
     ULONG_PTR AllocationLimit;
+    ULONG_PTR NextTebLimit;      /* exclusive top-down limit for the next native TEB, under Lock. */
     /* where a search from below starts and where stacks, the peb and the tebs go, see MiRandomizeAddressSpace. zero: the bottom. */
     ULONG_PTR BottomUpBase;
     ULONG_PTR StackBase;
@@ -1193,7 +1194,6 @@ void MmMappedFileWritten(ULONG volume, ULONG64 file_id, ULONG64 offset, const vo
 BOOLEAN IoFileIdentity(PFILE_OBJECT file, PULONG volume, PULONG64 file_id);
 
 ULONG64 MiSectionPage(PSECTION s, ULONG index);
-NTSTATUS MiExtendSectionForView(PSECTION s, ULONG64 needed_size);
 /* what the first touch of a view page maps. shared says the page belongs to the section. */
 BOOLEAN MiSectionFaultPage(PMMVAD vad, ULONG_PTR page, ULONG protect, ULONG64 *pa, BOOLEAN *shared);
 /* the page a view would map without building or copying anything, or 0. */
@@ -1305,6 +1305,7 @@ SIZE_T ExQueryPoolUsage(void);
 ULONG ExQueryPoolTags(PVOID out, ULONG room);
 ULONG ExQueryBigPool(PVOID out, ULONG room, BOOLEAN include_va);
 ULONG ExQueryResourceCount(void);
+void ExAlpcProcessExit(PEPROCESS process);
 
 BOOLEAN MiIsCodeAddress(ULONG_PTR address);
 void MiDescribeCodeAddress(ULONG_PTR address, char *out, SIZE_T size);
@@ -2266,6 +2267,7 @@ void IopBindCompletionFactory(PVOID port, PVOID factory, BOOLEAN bind);
 PVOID ExWorkerFactoryPacketQueued(PVOID factory);
 void ExWorkerFactoryCheck(PVOID factory);
 void ExInitializeWorkerFactory(void);
+void ExWorkerFactoryThreadExit(PETHREAD thread);
 void IopInitializeWaitPackets(void);
 void IopInitializeNull(void);
 void IopInitializeTpm(void);
@@ -2385,7 +2387,7 @@ void FsNotifyInitialize(void);
 /* io/fsattr.c: a short-lived cache of name attributes. */
 void FsAttrInitialize(void);
 void FsAttrChanged(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN tree);
-BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token);
+BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, BOOLEAN promote, PLONG token);
 BOOLEAN FsAttrLookup(ULONG volume, PCUNICODE_STRING name, PBOOLEAN missing, MimeFsInfo *info, MIMEFS_STORED *stored, PUCHAR data);
 #define ATTR_KEEP_NOTHING 0
 #define ATTR_KEEP_FILE 1
@@ -2518,6 +2520,17 @@ extern POBJECT_TYPE ExTimerType;
 extern POBJECT_TYPE MmSectionType;
 extern KUSER_SHARED_DATA *SharedUserData;
 extern ULONG64 KeBootFiletime;
+
+/* Preserve a relative timeout's original deadline across retries. */
+static inline PLARGE_INTEGER KiWaitDeadline(PLARGE_INTEGER timeout, PLARGE_INTEGER absolute)
+{
+    if (!timeout || timeout->QuadPart >= 0)
+        return timeout;
+    ULONG64 now = KeBootFiletime + KiQueryInterruptTime();
+    ULONG64 interval = 0ull - (ULONG64)timeout->QuadPart;
+    absolute->QuadPart = interval > (ULONG64)0x7fffffffffffffffULL - now ? 0x7fffffffffffffffULL : (LONGLONG)(now + interval);
+    return absolute;
+}
 extern ULONG64 KiWaitNever, KiWaitAlways;
 /* ke/debugger.c: the debugger data block, encoded as windows keeps it when it boots without a debugger. */
 void KdInitializeDataBlock(void);
@@ -2611,6 +2624,7 @@ void MimeSendConsole(ULONG type, ULONG64 request, ULONG value, const void *data,
 /* io/console.c: the console driver. */
 void IopInitializeConsole(void);
 void IopInitializeKsec(void);
+void IopInitializeCodec(void);
 /* io/mountmgr.c: the mount manager, and the names of a volume of a letter it hands out. */
 void IopInitializeMountManager(void);
 void MountVolumeGuid(WCHAR letter, GUID *guid);

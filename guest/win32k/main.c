@@ -428,12 +428,6 @@ static void detach(W32THREAD *t)
     InputKeysChanged();
 }
 
-W32THREAD *W32NextThread(W32THREAD *after)
-{
-    PLIST_ENTRY e = after ? after->Links.Flink : g_threads.Flink;
-    return e != &g_threads ? CONTAINING_RECORD(e, W32THREAD, Links) : nullptr;
-}
-
 BOOLEAN W32InputAttached(void)
 {
     return g_attached != 0;
@@ -443,6 +437,7 @@ BOOLEAN W32InputAttached(void)
  * attached threads share one input state, as windows shares their queue: the key state lives in the thread the group is
  * attached to, and the focus, active window and capture read as the group's.
  */
+
 BOOL W32AttachInput(W32THREAD *a, W32THREAD *b, BOOL attach)
 {
     W32THREAD *ra = W32InputOwner(a), *rb = W32InputOwner(b);
@@ -544,8 +539,6 @@ static NTSTATUS NTAPI thread_callout(PETHREAD thread, BOOLEAN initialize)
         GdiThreadExitBatch();
     UserEnter();
     t->Destroying = TRUE;
-    WndUpdateLockThreadGone(t);
-    WndDeferThreadGone(t);
     WndDestroyThreadWindows(t);
     ClipboardThreadDestroyed(t);
     InputBlockThreadGone(t);

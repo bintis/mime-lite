@@ -1,189 +1,12 @@
 /* NUL is a file object, so access, duplication, closing and inheritance use the ordinary handle table. */
 #include "../ntos.h"
 
-#define IOCTL_MIME_CODEC_OPEN  0x00222100u
-#define IOCTL_MIME_CODEC_CLOSE 0x00222104u
-#define IOCTL_MIME_CODEC_FLUSH 0x00222108u
-#define IOCTL_MIME_CODEC_DRAIN 0x0022210Cu
-#define IOCTL_MIME_CODEC_SEND  0x00222110u
-#define IOCTL_MIME_CODEC_RECV  0x00222114u
-#define IOCTL_MIME_CODEC_READ  0x00222118u
-
-typedef struct MIME_CODEC_SEND_IN {
-    ULONG Handle;
-    ULONG Reserved;
-    LONGLONG Pts;
-    LONGLONG Duration;
-} MIME_CODEC_SEND_IN;
-
-typedef struct MIME_CODEC_RECV_OUT {
-    ULONG Status; /* 0 = ready, 1 = need_more, 2 = eof, 3 = buffer_too_small */
-    ULONG Reserved;
-    MimeCodecFrameInfo Info;
-} MIME_CODEC_RECV_OUT;
-
-static NTSTATUS codec_ioctl(ULONG code, PUCHAR buf, ULONG in_len, ULONG out_len, PULONG_PTR info_out)
-{
-    const ULONG chunk_pages = 16;
-    const ULONG chunk_bytes = chunk_pages * PAGE_SIZE;
-
-    if (code == IOCTL_MIME_CODEC_OPEN) {
-        if (!buf || in_len < sizeof(MimeCodecConfig) || in_len > chunk_bytes || out_len < sizeof(ULONG))
-            return STATUS_INVALID_PARAMETER;
-        ULONG64 pa = MmAllocateContiguous(chunk_pages);
-        if (!pa)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        memcpy(HalPhysmap(pa), buf, in_len);
-        ULONG64 handle = 0;
-        ULONG64 hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_OPEN, pa, in_len, 0, 0, 0, &handle);
-        MmFreeContiguous(pa, chunk_pages);
-        if (hc != MIME_HC_STATUS_OK || !handle)
-            return hc == MIME_HC_STATUS_UNSUPPORTED ? STATUS_NOT_SUPPORTED : STATUS_IO_DEVICE_ERROR;
-        *(PULONG)buf = (ULONG)handle;
-        *info_out = sizeof(ULONG);
-        return STATUS_SUCCESS;
-    }
-
-    if (code == IOCTL_MIME_CODEC_CLOSE || code == IOCTL_MIME_CODEC_FLUSH || code == IOCTL_MIME_CODEC_DRAIN) {
-        if (!buf || in_len < sizeof(ULONG))
-            return STATUS_INVALID_PARAMETER;
-        ULONG handle = *(PULONG)buf;
-        ULONG op = code == IOCTL_MIME_CODEC_CLOSE   ? MIME_CODEC_OP_CLOSE
-                   : code == IOCTL_MIME_CODEC_FLUSH ? MIME_CODEC_OP_FLUSH
-                                                    : MIME_CODEC_OP_DRAIN;
-        ULONG64 val = 0;
-        ULONG64 hc = HalHypercall(MIME_HC_CODEC, op, handle, 0, 0, 0, 0, &val);
-        return hc == MIME_HC_STATUS_OK ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
-    }
-
-    if (code == IOCTL_MIME_CODEC_SEND) {
-        if (!buf || in_len < sizeof(MIME_CODEC_SEND_IN) || out_len < sizeof(ULONG))
-            return STATUS_INVALID_PARAMETER;
-        MIME_CODEC_SEND_IN hdr;
-        memcpy(&hdr, buf, sizeof(hdr));
-        ULONG payload_len = in_len - (ULONG)sizeof(hdr);
-        ULONG64 pa = MmAllocateContiguous(chunk_pages);
-        if (!pa)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        ULONG64 val = 0;
-        ULONG64 hc = MIME_HC_STATUS_OK;
-        ULONG off = 0;
-        BOOLEAN first = TRUE;
-        while (off < payload_len || first) {
-            ULONG n = payload_len - off;
-            if (n > chunk_bytes)
-                n = chunk_bytes;
-            if (n)
-                memcpy(HalPhysmap(pa), buf + sizeof(hdr) + off, n);
-            hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_SEND_CHUNK, hdr.Handle, pa, n, first ? 1 : 0, 0, &val);
-            first = FALSE;
-            if (hc != MIME_HC_STATUS_OK)
-                break;
-            off += n;
-        }
-        MmFreeContiguous(pa, chunk_pages);
-        if (hc != MIME_HC_STATUS_OK)
-            return STATUS_IO_DEVICE_ERROR;
-        hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_SEND_COMMIT, hdr.Handle, (ULONG64)hdr.Pts, (ULONG64)hdr.Duration,
-                          0, 0, &val);
-        if (hc != MIME_HC_STATUS_OK)
-            return STATUS_IO_DEVICE_ERROR;
-        *(PULONG)buf = (ULONG)val;
-        *info_out = sizeof(ULONG);
-        return STATUS_SUCCESS;
-    }
-
-    if (code == IOCTL_MIME_CODEC_RECV) {
-        if (!buf || in_len < sizeof(ULONG) || out_len < sizeof(MIME_CODEC_RECV_OUT))
-            return STATUS_INVALID_PARAMETER;
-        ULONG handle = *(PULONG)buf;
-        ULONG64 pa = MmAllocateContiguous(chunk_pages);
-        if (!pa)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        ULONG64 rc = 0;
-        ULONG64 hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_RECV, handle, pa, 0, 0, 0, &rc);
-        if (hc != MIME_HC_STATUS_OK) {
-            MmFreeContiguous(pa, chunk_pages);
-            return STATUS_IO_DEVICE_ERROR;
-        }
-        MIME_CODEC_RECV_OUT out = {};
-        out.Status = (ULONG)rc;
-        if (rc == 0) {
-            memcpy(&out.Info, HalPhysmap(pa), sizeof(out.Info));
-            ULONG avail = out_len - (ULONG)sizeof(out);
-            if (out.Info.data_size > avail) {
-                out.Status = 3; /* buffer_too_small: caller resizes and calls READ */
-                memcpy(buf, &out, sizeof(out));
-                *info_out = sizeof(out);
-                MmFreeContiguous(pa, chunk_pages);
-                return STATUS_SUCCESS;
-            }
-            ULONG off = 0;
-            while (off < out.Info.data_size) {
-                ULONG n = out.Info.data_size - off;
-                if (n > chunk_bytes)
-                    n = chunk_bytes;
-                ULONG64 got = 0;
-                hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_READ_CHUNK, handle, off, pa, n, 0, &got);
-                if (hc != MIME_HC_STATUS_OK || !got)
-                    break;
-                memcpy(buf + sizeof(out) + off, HalPhysmap(pa), (SIZE_T)got);
-                off += (ULONG)got;
-            }
-            memcpy(buf, &out, sizeof(out));
-            *info_out = sizeof(out) + off;
-        } else {
-            memcpy(buf, &out, sizeof(out));
-            *info_out = sizeof(out);
-        }
-        MmFreeContiguous(pa, chunk_pages);
-        return STATUS_SUCCESS;
-    }
-
-    if (code == IOCTL_MIME_CODEC_READ) {
-        if (!buf || in_len < sizeof(ULONG))
-            return STATUS_INVALID_PARAMETER;
-        ULONG handle = *(PULONG)buf;
-        ULONG64 pa = MmAllocateContiguous(chunk_pages);
-        if (!pa)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        ULONG off = 0;
-        while (off < out_len) {
-            ULONG n = out_len - off;
-            if (n > chunk_bytes)
-                n = chunk_bytes;
-            ULONG64 got = 0;
-            ULONG64 hc = HalHypercall(MIME_HC_CODEC, MIME_CODEC_OP_READ_CHUNK, handle, off, pa, n, 0, &got);
-            if (hc != MIME_HC_STATUS_OK || !got)
-                break;
-            memcpy(buf + off, HalPhysmap(pa), (SIZE_T)got);
-            off += (ULONG)got;
-        }
-        MmFreeContiguous(pa, chunk_pages);
-        *info_out = off;
-        return STATUS_SUCCESS;
-    }
-
-    return STATUS_INVALID_DEVICE_REQUEST;
-}
-
 static NTSTATUS NTAPI null_request(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status = STATUS_SUCCESS;
     ULONG_PTR information = 0;
     switch (stack->MajorFunction) {
-    case IRP_MJ_DEVICE_CONTROL: {
-        ULONG code = stack->Parameters.DeviceIoControl.IoControlCode;
-        if (code >= IOCTL_MIME_CODEC_OPEN && code <= IOCTL_MIME_CODEC_READ) {
-            status = codec_ioctl(code, irp->AssociatedIrp.SystemBuffer,
-                                 stack->Parameters.DeviceIoControl.InputBufferLength,
-                                 stack->Parameters.DeviceIoControl.OutputBufferLength, &information);
-        } else {
-            status = STATUS_INVALID_DEVICE_REQUEST;
-        }
-        break;
-    }
     case IRP_MJ_CREATE:
         if (stack->Parameters.Create.Options & FILE_DIRECTORY_FILE)
             status = STATUS_NOT_A_DIRECTORY;
@@ -248,38 +71,11 @@ static NTSTATUS NTAPI null_request(PDEVICE_OBJECT device, PIRP irp)
     return status;
 }
 
-static NTSTATUS NTAPI NullDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
-{
-    driver->MajorFunction[IRP_MJ_CREATE] = null_request;
-    driver->MajorFunction[IRP_MJ_READ] = null_request;
-    driver->MajorFunction[IRP_MJ_WRITE] = null_request;
-    driver->MajorFunction[IRP_MJ_CLEANUP] = null_request;
-    driver->MajorFunction[IRP_MJ_CLOSE] = null_request;
-    driver->MajorFunction[IRP_MJ_FLUSH_BUFFERS] = null_request;
-    driver->MajorFunction[IRP_MJ_QUERY_INFORMATION] = null_request;
-    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = null_request;
-    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Null");
-    PDEVICE_OBJECT device;
-    NTSTATUS status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_NULL, 0, FALSE, &device);
-    if (NT_SUCCESS(status))
-        device->Flags &= ~DO_DEVICE_INITIALIZING;
-    return status;
-}
-
-void IopInitializeNull(void)
-{
-    NTSTATUS status = IoCreateDriver(L"\\Driver\\Null", NullDriverEntry, nullptr);
-    if (!NT_SUCCESS(status)) {
-        KiLogPrintf("null device failed to start: %08x", status);
-        return;
-    }
-    ObCreateSymbolicLink(L"\\GLOBAL??\\NUL", L"\\Device\\Null");
-}
-
 #define IOCTL_MIME_TPM_PRESENT   0x00222000u
 #define IOCTL_MIME_TPM_SUBMIT    0x00222004u
-#define IOCTL_TPM_CANCEL         0x0022C004u
+
 #define IOCTL_TPM_SUBMIT_WIN     0x0022C00Cu
+#define IOCTL_TPM_CANCEL         0x0022C004u
 #define IOCTL_TPM_GET_DEVICEINFO 0x0022C01Cu
 #define IOCTL_TPM_SUBMIT_RAW     0x0022C0C0u
 #define IOCTL_TPM_GET_STATUS     0x0022C0C4u
@@ -415,4 +211,31 @@ void IopInitializeTpm(void)
     ObCreateSymbolicLink(L"\\GLOBAL??\\TPM", L"\\Device\\TPM");
     ObCreateSymbolicLink(L"\\Device\\Tcm", L"\\Device\\TPM");
     ObCreateSymbolicLink(L"\\GLOBAL??\\TCM", L"\\Device\\TPM");
+}
+
+static NTSTATUS NTAPI NullDriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
+{
+    driver->MajorFunction[IRP_MJ_CREATE] = null_request;
+    driver->MajorFunction[IRP_MJ_READ] = null_request;
+    driver->MajorFunction[IRP_MJ_WRITE] = null_request;
+    driver->MajorFunction[IRP_MJ_CLEANUP] = null_request;
+    driver->MajorFunction[IRP_MJ_CLOSE] = null_request;
+    driver->MajorFunction[IRP_MJ_FLUSH_BUFFERS] = null_request;
+    driver->MajorFunction[IRP_MJ_QUERY_INFORMATION] = null_request;
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Null");
+    PDEVICE_OBJECT device;
+    NTSTATUS status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_NULL, 0, FALSE, &device);
+    if (NT_SUCCESS(status))
+        device->Flags &= ~DO_DEVICE_INITIALIZING;
+    return status;
+}
+
+void IopInitializeNull(void)
+{
+    NTSTATUS status = IoCreateDriver(L"\\Driver\\Null", NullDriverEntry, nullptr);
+    if (!NT_SUCCESS(status)) {
+        KiLogPrintf("null device failed to start: %08x", status);
+        return;
+    }
+    ObCreateSymbolicLink(L"\\GLOBAL??\\NUL", L"\\Device\\Null");
 }

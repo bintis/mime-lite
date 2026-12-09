@@ -86,7 +86,6 @@ static void menu_free_items(MENU *m)
         m->SystemOf->SystemMenu = nullptr;
     UserDereference(&m->Header);
 }
-static void menu_destroy(MENU *m){if(!m||m->Header.Destroyed)return;menu_unlist(m);menu_free_items(m);}
 
 static void menu_destroy(MENU *m)
 {
@@ -321,7 +320,6 @@ void MenuWindowDestroyed(WND *w)
         if (m->Users > 0 && --m->Users == 0)
             menu_free_items(m);
     }
-    if(w->HeldMenu){MENU*m=w->HeldMenu;w->HeldMenu=nullptr;if(m->Users>0&&--m->Users==0)menu_free_items(m);}
     MenuBarFree(w);
 }
 

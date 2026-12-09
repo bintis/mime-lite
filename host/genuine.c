@@ -20,10 +20,8 @@
 #include "genuine_manifest.h" /* mime_genuine_manifest[], written by scripts/genuine.cmake. */
 #include "../guest/lib/wim/wim.h"
 
-#define CURL_DISABLE_TYPECHECK 1
 #include <curl/curl.h>
 #include <dirent.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -277,63 +275,6 @@ static void remove_old_sets(void)
 /* ------------------------------------------------------------------ getting them */
 
 #define PARALLEL_DOWNLOADS 8
-
-static struct {
-    void *handle;
-    CURLcode (*global_init)(long flags);
-    CURL *(*easy_init)(void);
-    CURLcode (*easy_setopt)(CURL *curl, CURLoption option, ...);
-    CURLcode (*easy_getinfo)(CURL *curl, CURLINFO info, ...);
-    void (*easy_cleanup)(CURL *curl);
-    const char *(*easy_strerror)(CURLcode code);
-    CURLM *(*multi_init)(void);
-    CURLMcode (*multi_add_handle)(CURLM *multi, CURL *curl);
-    CURLMcode (*multi_remove_handle)(CURLM *multi, CURL *curl);
-    CURLMcode (*multi_perform)(CURLM *multi, int *running_handles);
-    CURLMsg *(*multi_info_read)(CURLM *multi, int *msgs_in_queue);
-    CURLMcode (*multi_poll)(CURLM *multi, struct curl_waitfd extra_fds[], unsigned int extra_nfds, int timeout_ms,
-                            int *ret);
-    CURLMcode (*multi_cleanup)(CURLM *multi);
-} g_curl;
-
-static bool ensure_curl(void)
-{
-    if (g_curl.multi_cleanup)
-        return true;
-    static const char *const names[] = {
-#ifdef __APPLE__
-        "libcurl.4.dylib", "libcurl.dylib",
-#else
-        "libcurl.so.4", "libcurl.so",
-#endif
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && !g_curl.handle; i++)
-        g_curl.handle = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
-    if (!g_curl.handle)
-        return false;
-#define LOAD_CURL(fn)                                                                                                  \
-    do {                                                                                                               \
-        *(void **)&g_curl.fn = dlsym(g_curl.handle, "curl_" #fn);                                                      \
-        if (!g_curl.fn)                                                                                                \
-            return false;                                                                                              \
-    } while (0)
-    LOAD_CURL(global_init);
-    LOAD_CURL(easy_init);
-    LOAD_CURL(easy_setopt);
-    LOAD_CURL(easy_getinfo);
-    LOAD_CURL(easy_cleanup);
-    LOAD_CURL(easy_strerror);
-    LOAD_CURL(multi_init);
-    LOAD_CURL(multi_add_handle);
-    LOAD_CURL(multi_remove_handle);
-    LOAD_CURL(multi_perform);
-    LOAD_CURL(multi_info_read);
-    LOAD_CURL(multi_poll);
-    LOAD_CURL(multi_cleanup);
-#undef LOAD_CURL
-    g_curl.global_init(CURL_GLOBAL_DEFAULT);
-    return true;
-}
 
 typedef struct {
   uint32_t index;

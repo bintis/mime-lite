@@ -46,6 +46,12 @@ typedef struct IMediaDeviceFactory IMediaDeviceFactory;
 MIME_COM_INTERFACE(IMediaDeviceFactory)
 
 WRT_INSPECTABLE_THUNKS(IMediaDeviceFactory)
+static HRESULT STDMETHODCALLTYPE IMediaDeviceFactory_FactoryClassName(IMediaDeviceFactory *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
 
 static HRESULT make_string(LPCWSTR text, HSTRING *value)
 {
