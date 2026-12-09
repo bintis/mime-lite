@@ -37,6 +37,7 @@ WND *WndDesktop(void)
     *WndEdit(w, ClientRect) = w->WindowRect;
     *WndEdit(w, Dpi) = W32SystemDpi();
     *WndEdit(w, Awareness) = DPI_AWARE_SYSTEM;
+    InitializeListHead(&w->WindowDcs);
     RgnInit(WndEdit(w, Update));
     if (w->Class) {
         w->Class->Windows++;
@@ -3287,6 +3288,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         W32Free(w);
         goto out;
     }
+    InitializeListHead(&w->WindowDcs);
     RgnInit(WndEdit(w, Update));
     RgnInit(&w->FrameUpdate);
     *WndEdit(w, Thread) = t;

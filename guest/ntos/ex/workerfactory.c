@@ -130,6 +130,7 @@ static void balance(WORKER_FACTORY *factory)
                                               factory->StackReserve, factory->StackCommit, &thread);
         if (NT_SUCCESS(status)) {
             /* the thread knows its factory before it runs. */
+            ObReferenceObject(factory);
             thread->WorkerFactory = factory;
             ULONG64 s = KiAcquireDispatcherLock();
             thread->Tcb.SuspendCount = 0;
@@ -194,8 +195,10 @@ static void factory_close(PEPROCESS process, PVOID object, ULONG handle_count)
 static void factory_delete(PVOID object)
 {
     WORKER_FACTORY *factory = object;
-    if (factory->Port)
+    if (factory->Port) {
+        IopBindCompletionFactory(factory->Port, factory, FALSE);
         ObDereferenceObject(factory->Port);
+    }
     if (factory->Process)
         ObDereferenceObject(factory->Process);
 }
@@ -215,9 +218,14 @@ void ExInitializeWorkerFactory(void)
 
 static NTSTATUS probe_write(PVOID address, SIZE_T length)
 {
-    UCHAR bytes[8];
-    NTSTATUS status = KiCopyFromUser(bytes, address, length);
-    return NT_SUCCESS(status) ? KiCopyToUser(address, bytes, length) : status;
+    UCHAR bytes[64];
+    for (SIZE_T offset = 0; offset < length; offset += sizeof(bytes)) {
+        SIZE_T n = length - offset < sizeof(bytes) ? length - offset : sizeof(bytes);
+        NTSTATUS status = KiCopyFromUser(bytes, (PUCHAR)address + offset, n);
+        if (NT_SUCCESS(status)) status = KiCopyToUser((PUCHAR)address + offset, bytes, n);
+        if (!NT_SUCCESS(status)) return status;
+    }
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -290,7 +298,7 @@ NTSTATUS NTAPI NtQueryInformationWorkerFactory(HANDLE handle, ULONG klass, PVOID
     if (KeGetPreviousMode() == UserMode) {
         if ((ULONG_PTR)info & 7)
             return STATUS_DATATYPE_MISALIGNMENT;
-        if (!NT_SUCCESS(probe_write(info, 1)))
+        if (!NT_SUCCESS(probe_write(info, size)))
             return STATUS_ACCESS_VIOLATION;
     }
     WORKER_FACTORY *factory;
@@ -489,8 +497,9 @@ NTSTATUS NTAPI NtWaitForWorkViaWorkerFactory(HANDLE handle, PVOID packets, ULONG
 {
     if (!count)
         return STATUS_INVALID_PARAMETER;
+    if (count > WAIT_PACKETS) count = WAIT_PACKETS;
     WORKER_FACTORY_DEFERRED_WORK work;
-    if (!NT_SUCCESS(KiCopyFromUser(&work, deferred, sizeof(work))) || !NT_SUCCESS(probe_write(packets, 1)) ||
+    if (!NT_SUCCESS(KiCopyFromUser(&work, deferred, sizeof(work))) || !NT_SUCCESS(probe_write(packets, count * sizeof(FILE_IO_COMPLETION_INFORMATION))) ||
         !NT_SUCCESS(probe_write(removed, sizeof(*removed))))
         return STATUS_ACCESS_VIOLATION;
     WORKER_FACTORY *factory;
