@@ -291,14 +291,16 @@ function(mime_resource out name arch)
     string(TOLOWER ${name} lower)
     set(version ${MIME_GEN}/version/${lower}.rc)
     set(bucket common)
-    if(arch STREQUAL "x86" AND EXISTS ${MIME_GEN}/version/x86/${lower}.rc)
-        set(version ${MIME_GEN}/version/x86/${lower}.rc)
+    set(ver_key "${lower}.rc")
+    if(arch STREQUAL "x86")
+        set(ver_key "x86/${lower}.rc")
         set(bucket x86)
     endif()
     if("${ARGN}" MATCHES "_(x86|x64|arm64)\\.rc$")
         set(bucket ${MIME_MACHINE_${arch}})
     endif()
     set(base ${MIME_BUILD_GEN}/res/${bucket}/${name})
+    set(version ${base}.ver.rc)
     set(${out} ${base}.res PARENT_SCOPE)
     get_property(done GLOBAL PROPERTY MIME_RESOURCE_${bucket}_${name})
     if(done)
@@ -306,20 +308,17 @@ function(mime_resource out name arch)
     endif()
     set_property(GLOBAL PROPERTY MIME_RESOURCE_${bucket}_${name} TRUE)
     set(inputs ${version} ${ARGN})
-    if(NOT ARGN)
-        add_custom_command(OUTPUT ${base}.res
-            COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${version}
-            DEPENDS ${version} VERBATIM)
-    else()
-        set(includes ${MIME_TLB_INCLUDES})
-        mime_script_assets(assets ${inputs})
-        list(APPEND includes ${assets})
-        add_custom_command(OUTPUT ${base}.res
-            COMMAND ${CMAKE_COMMAND} -DOUTPUT=${base}.rc "-DINPUTS=${inputs}" -DROOT=${CMAKE_SOURCE_DIR}
-                -DASSETS=${MIME_ASSETS} -P ${CMAKE_SOURCE_DIR}/scripts/concat.cmake
-            COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${base}.rc
-            DEPENDS ${inputs} ${includes} scripts/concat.cmake VERBATIM)
-    endif()
+    set(includes ${MIME_TLB_INCLUDES})
+    mime_script_assets(assets ${ARGN})
+    list(APPEND includes ${assets})
+    add_custom_command(OUTPUT ${base}.res
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${MIME_BUILD_GEN}/res/${bucket}
+        COMMAND ${CMAKE_COMMAND} -DTSV=${CMAKE_SOURCE_DIR}/data/versions.tsv -DKEY=${ver_key} -DOUTPUT=${version}
+            -P ${CMAKE_SOURCE_DIR}/scripts/version.cmake
+        COMMAND ${CMAKE_COMMAND} -DOUTPUT=${base}.rc "-DINPUTS=${inputs}" -DROOT=${CMAKE_SOURCE_DIR}
+            -DASSETS=${MIME_ASSETS} -P ${CMAKE_SOURCE_DIR}/scripts/concat.cmake
+        COMMAND ${MIME_LLVM_RC} -no-preprocess -c 1252 -fo ${base}.res -- ${base}.rc
+        DEPENDS ${ARGN} ${includes} data/versions.tsv scripts/version.cmake scripts/concat.cmake VERBATIM)
 endfunction()
 
 function(mime_arch_script out prefix arch)
@@ -651,7 +650,7 @@ set(MIME_DLL_FLAGS_arm64 /dll /subsystem:console,10.0 /highentropyva /dynamicbas
 set(MIME_DLL_FLAGS_x64 ${MIME_DLL_FLAGS_arm64})
 set(MIME_DLL_FLAGS_x86 /dll /subsystem:console,6.0 /dynamicbase /stack:0x40000,0x1000)
 
-set(MIME_GUEST_LIBS privdata dxbc dxil hlsl png pngio jpeg tiff gif bcn vector msstyles compound cabinet audio dinput xinput richedit crypto ttf xmldom cbs lzms wim msdelta winrt icc par transfer)
+set(MIME_GUEST_LIBS privdata dxbc dxil hlsl png pngio jpeg tiff gif bcn vector msstyles compound cabinet audio dinput xinput richedit crypto ttf cbs lzms wim msdelta winrt icc par transfer)
 foreach(lib IN LISTS MIME_GUEST_LIBS)
     mime_glob(MIME_LIB_SOURCES_${lib} guest/lib/${lib}/*.c)
 endforeach()
@@ -962,7 +961,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_sfc_os ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/version.lib)
     set(objects_cabinet ${arch}-lib-cabinet)
     foreach(msxml msxml3 msxml6)
-        set(objects_${msxml} ${arch}-lib-xmldom)
+        set(objects_${msxml})
         set(includes_${msxml} guest/lib)
         set(libs_${msxml} ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/oleaut32.lib ${MIME_LIB_${arch}}/advapi32.lib)
     endforeach()
@@ -1355,8 +1354,6 @@ foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
 endforeach()
 
 # wscript.exe and cscript.exe are served as genuine Windows 11 26300.9457 in data/genuine-x64.manifest.
-    endif()
-endforeach()
 
 set(MIME_ACM_CODECS msg711:0x7FF360000000 imaadp32:0x7FF350000000 msadp32:0x7FF340000000 msgsm32:0x7FF330000000
     l3codeca:0x7FF3F0000000)
@@ -1591,7 +1588,7 @@ set(objects_wintrust x86-lib-compound x86-lib-crypto:guest/lib/crypto/hash.c)
 set(includes_wintrust guest/lib)
 set(msxml_imports ntdll kernel32 ole32 oleaut32 advapi32)
 foreach(msxml msxml3 msxml6)
-    set(objects_${msxml} x86-lib-xmldom)
+    set(objects_${msxml})
     set(includes_${msxml} guest/lib)
 endforeach()
 set(sfc_os_imports ntdll kernel32 advapi32 version)
@@ -1747,7 +1744,8 @@ set(sechost_traces StartTraceW StartTraceA ControlTraceW ControlTraceA StopTrace
     SetTraceCallback RemoveTraceCallback ProcessTraceAddBufferToBufferStream ProcessTraceBufferIncrementReference
     ProcessTraceBufferDecrementReference)
 set(def_advapi32)
-if(cryptsp_x86_genuine OR sechost_x86_genuine)
+mime_genuine(advapi32_x86_genuine x86 advapi32.dll)
+if(NOT advapi32_x86_genuine AND (cryptsp_x86_genuine OR sechost_x86_genuine))
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MIME_GEN}/x86/advapi32.def)
     file(STRINGS ${MIME_GEN}/x86/advapi32.def advapi32_lines)
     set(advapi32_def "")
@@ -1773,7 +1771,7 @@ if(cryptsp_x86_genuine OR sechost_x86_genuine)
         endforeach()
     endif()
 endif()
-if(cryptsp_x86_genuine)
+if(NOT advapi32_x86_genuine AND cryptsp_x86_genuine)
     foreach(export AcquireContextA AcquireContextW ContextAddRef CreateHash Decrypt DeriveKey DestroyHash DestroyKey
             DuplicateHash DuplicateKey Encrypt EnumProviderTypesA EnumProviderTypesW EnumProvidersA EnumProvidersW
             ExportKey GenKey GenRandom GetDefaultProviderA GetDefaultProviderW GetHashParam GetKeyParam GetProvParam
@@ -1787,7 +1785,7 @@ if(cryptsp_x86_genuine)
     endforeach()
     string(APPEND advapi32_def "    SystemFunction035=cryptsp.CheckSignatureInFile\n")
 endif()
-if(cryptsp_x86_genuine OR sechost_x86_genuine)
+if(NOT advapi32_x86_genuine AND (cryptsp_x86_genuine OR sechost_x86_genuine))
     file(CONFIGURE OUTPUT ${MIME_BUILD_GEN}/x86/advapi32.def CONTENT "${advapi32_def}" @ONLY)
     set(def_advapi32 DEF ${MIME_BUILD_GEN}/x86/advapi32.def IMPORTS_DEF ${MIME_GEN}/x86/advapi32.imports.def)
 endif()
@@ -2196,6 +2194,7 @@ if(APPLE)
 endif()
 
 find_package(glslang REQUIRED)
+find_package(PkgConfig REQUIRED)
 pkg_check_modules(SPIRV_CROSS REQUIRED IMPORTED_TARGET spirv-cross-c-shared)
 pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)

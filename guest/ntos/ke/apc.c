@@ -36,8 +36,7 @@ BOOLEAN KeInsertQueueApc(PKAPC apc, PVOID arg1, PVOID arg2, KPRIORITY increment)
     apc->SystemArgument2 = arg2;
     apc->Inserted = TRUE;
     if (apc->ApcMode == KernelMode) {
-        BOOLEAN special = !apc->NormalRoutine;
-        if (special)
+        if (!apc->NormalRoutine)
             InsertHeadList(&thread->ApcListHead[KernelMode], &apc->ApcListEntry);
         else
             InsertTailList(&thread->ApcListHead[KernelMode], &apc->ApcListEntry);

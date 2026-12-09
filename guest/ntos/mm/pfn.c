@@ -579,18 +579,6 @@ static void free_pages(const ULONG64 *pages, ULONG count, BOOLEAN zero)
     }
 }
 
-void MmReferencePage(ULONG64 pa)
-{
-    PMMPFN p = MiGetPfn(pa);
-    if (p)
-        __atomic_add_fetch(&p->RefCount, 1, __ATOMIC_RELAXED);
-}
-
-void MmDereferencePage(ULONG64 pa)
-{
-    free_pages(&pa, 1, FALSE);
-}
-
 /*
  * gives the host every free page, down to single ones, when it asks for memory back. returns the bytes the host
  * dropped now. the caller is a thread below dispatch level, so the kernel lock is let go while the host works.
