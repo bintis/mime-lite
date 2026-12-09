@@ -27,6 +27,9 @@ typedef struct BudgetDevice {
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static BudgetDevice g_devices[MAX_DEVICES];
+/* bytes of video memory given system memory since the last warning, and in all. */
+static VkDeviceSize g_spilled_recent, g_spilled;
+static uint64_t g_spill_warned;
 static PFN_vkGetPhysicalDeviceMemoryProperties2 g_properties2;
 static PFN_vkEnumerateDeviceExtensionProperties g_extensions;
 /* bytes being allocated on each heap, which the driver does not count yet. */

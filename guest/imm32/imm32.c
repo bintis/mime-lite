@@ -9,6 +9,7 @@
 #include <mime/ntrtl.h>
 #include <mime/ntuser.h>
 #include <mime/win32/winbase.h>
+#include <mime/win32/winnls.h>
 #include <mime/win32/imm.h>
 
 WINUSERAPI BOOL WINAPI SetPropW(HWND hwnd, LPCWSTR name, HANDLE data);
@@ -491,6 +492,21 @@ IMMAPI BOOL WINAPI ImmGetCompositionFontW(HIMC himc, LPLOGFONTW font)
     return ok;
 }
 
+IMMAPI BOOL WINAPI ImmGetCompositionFontA(HIMC himc, LPLOGFONTA font)
+{
+    if (!font)
+        return FALSE;
+    LOGFONTW wide;
+    if (!ImmGetCompositionFontW(himc, &wide))
+        return FALSE;
+    memcpy(font, &wide, offsetof(LOGFONTA, lfFaceName));
+    memset(font->lfFaceName, 0, sizeof(font->lfFaceName));
+    int n = WideCharToMultiByte(CP_ACP, 0, wide.lfFaceName, -1, font->lfFaceName, LF_FACESIZE, nullptr, nullptr);
+    if (!n)
+        font->lfFaceName[LF_FACESIZE - 1] = 0;
+    return TRUE;
+}
+
 IMMAPI BOOL WINAPI ImmSetCompositionFontW(HIMC himc, LPLOGFONTW font)
 {
     if (!font)
@@ -504,6 +520,19 @@ IMMAPI BOOL WINAPI ImmSetCompositionFontW(HIMC himc, LPLOGFONTW font)
     }
     unlock();
     return ok;
+}
+
+IMMAPI BOOL WINAPI ImmSetCompositionFontA(HIMC himc, LPLOGFONTA font)
+{
+    if (!font)
+        return FALSE;
+    LOGFONTW wide;
+    memcpy(&wide, font, offsetof(LOGFONTA, lfFaceName));
+    memset(wide.lfFaceName, 0, sizeof(wide.lfFaceName));
+    int n = MultiByteToWideChar(CP_ACP, 0, font->lfFaceName, -1, wide.lfFaceName, LF_FACESIZE);
+    if (!n)
+        wide.lfFaceName[LF_FACESIZE - 1] = 0;
+    return ImmSetCompositionFontW(himc, &wide);
 }
 
 IMMAPI BOOL WINAPI ImmGetOpenStatus(HIMC himc)

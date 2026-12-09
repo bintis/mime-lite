@@ -254,6 +254,7 @@ static void shell_state(PCWSTR sid)
 static void hardware(void)
 {
     WCHAR identifier[96] = {}, vendor[48], name[64];
+    ULONG mhz = KiProcessorMhz();
     widen(vendor, RTL_NUMBER_OF(vendor), KiProcessorVendor());
     widen(name, RTL_NUMBER_OF(name), KiProcessorBrand());
     KiFormatProcessorIdentifier(identifier, RTL_NUMBER_OF(identifier) - 1);
@@ -1230,6 +1231,7 @@ static void locale(PCWSTR sid)
     widen(name, RTL_NUMBER_OF(name), HalBootInfo->locale_name[0] ? HalBootInfo->locale_name : "en-US");
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%04x", lcid & 0xFFFF);
     set_sz(CONTROL L"\\Nls\\Language", L"Default", REG_SZ, text);
+    set_sz(CONTROL L"\\Nls\\Language", L"InstallLanguage", REG_SZ, text);
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%u", HalBootInfo->ansi_code_page ? HalBootInfo->ansi_code_page : 1252);
     set_sz(CONTROL L"\\Nls\\CodePage", L"ACP", REG_SZ, text);
     _snwprintf(text, RTL_NUMBER_OF(text) - 1, L"%u", HalBootInfo->oem_code_page ? HalBootInfo->oem_code_page : 437);
@@ -1315,12 +1317,17 @@ static const GUID GUID_DEVINTERFACE_MOUSE = {0x378de44c, 0x56ef, 0x11d1, {0xbc, 
 #define TPM_INSTANCE L"ACPI\\MSFT0101\\1"
 static const GUID GUID_DEVINTERFACE_TPM = {0xd45b4e28, 0xb3f5, 0x4a1f, {0x8b, 0xc1, 0xe0, 0xc1, 0x4d, 0xb9, 0xe1, 0x2d}};
 
+static void pnp_ids(PCWSTR instance, PCWSTR parent, PCWSTR desc, PCWSTR hardware, PCWSTR compatible, PCWSTR klass,
+                    PCWSTR guid, PCWSTR manufacturer, PCWSTR service, PCWSTR location)
+{
+    MIME_DEVICE_PROPERTIES p = {desc, hardware, compatible, klass, guid, manufacturer, service, location, L"", desc};
+    MimePnpAddDevice(instance, parent, &p);
+}
+
 static void pnp(PCWSTR instance, PCWSTR parent, PCWSTR desc, PCWSTR hardware, PCWSTR klass, PCWSTR guid,
                 PCWSTR manufacturer, PCWSTR service, PCWSTR location)
 {
-    MIME_DEVICE_PROPERTIES p = {desc, hardware, hardware, klass, guid, manufacturer, service, location, L"",
-                                desc};
-    MimePnpAddDevice(instance, parent, &p);
+    pnp_ids(instance, parent, desc, hardware, hardware, klass, guid, manufacturer, service, location);
 }
 
 #if !defined(__aarch64__)

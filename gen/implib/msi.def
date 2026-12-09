@@ -34,6 +34,8 @@ EXPORTS
     MsiSequenceW @133
     MsiGetSourcePathW @76
     MsiGetTargetPathW @80
+    MsiGetUserInfoA @81
+    MsiGetUserInfoW @82
     MsiSetTargetPathW @147
     MsiGetSummaryInformationW @78
     MsiSummaryInfoGetPropertyCount @149

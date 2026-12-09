@@ -11,6 +11,7 @@
 #include <mime/scm.h>
 #include <mime/win32/winsvc.h>
 #include <mime/win32/winnls.h>
+#include <mime/win32/rpc.h>
 
 /* ------------------------------------------------------------------ advapi32 declarations */
 
@@ -60,6 +61,10 @@ typedef struct _SECURITY_QUALITY_OF_SERVICE_ {
 #define DACL_SECURITY_INFORMATION 0x4
 #define SACL_SECURITY_INFORMATION 0x8
 #define LABEL_SECURITY_INFORMATION 0x10
+#define ATTRIBUTE_SECURITY_INFORMATION_ 0x20
+#define SCOPE_SECURITY_INFORMATION_ 0x40
+#define PROCESS_TRUST_LABEL_SECURITY_INFORMATION_ 0x80
+#define SCM_SECURITY_INFORMATION 0x9Fu
 #define SDDL_REVISION_1 1
 #define TokenUser 1
 #define TokenGroups 2
@@ -398,7 +403,7 @@ PSECURITY_DESCRIPTOR AccessDefaultServiceSd(void);
 extern PSECURITY_DESCRIPTOR g_manager_sd;
 extern GENERIC_MAPPING g_manager_mapping, g_service_mapping;
 DWORD AccessCheckClient(HANDLE pipe, PSECURITY_DESCRIPTOR sd, DWORD desired, const GENERIC_MAPPING *mapping,
-                        DWORD *granted);
+                        DWORD *granted, const WCHAR *object);
 DWORD AccessClientName(HANDLE pipe, WCHAR *name, DWORD chars);
 BOOL AccessClientIsAdmin(HANDLE pipe);
 DWORD AccessReadSd(SERVICE *s);
@@ -442,6 +447,7 @@ DWORD SspiRedeem(DWORD pid, const UCHAR *id, UINT64 *handle);
 
 /* boot.c */
 void BootStart(void);
+void TriggerStart(void);
 void ShutdownInit(void);
 void TimerAdd(DWORD delay, void (*callback)(void *), void *context);
 void TimerInit(void);
@@ -521,6 +527,7 @@ void AppInfoWaitRegistered(DWORD milliseconds);
 /* a pipe value that stands for the caller of the current rpc call, for the access checks. */
 #define SCM_RPC_CALLER ((HANDLE)(LONG_PTR)-10)
 void MainCollect(void);
+void DpapiStart(void);
 void entry(void);
 
 /* the FailureActions registry value. */

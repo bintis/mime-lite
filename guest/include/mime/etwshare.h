@@ -1,21 +1,24 @@
 /*
  * the table of event tracing sessions that the processes of the machine share. windows keeps sessions in the kernel,
  * with loggers that fill buffers and provider registrations that the kernel enables. mime keeps them in a named
- * section: advapi32 starts, controls and reads sessions, ntdll checks the table when a provider asks whether it is
- * enabled and writes an event to every session that enables its provider.
- *
- * a provider learns of a session when it registers and each time it asks whether it is enabled or writes an event, not
- * the moment the session enables it. the events of a session wait in a ring of 64 KB, and in the log file of a file
- * session in the same record format, behind a header of 512 bytes. the oldest events are dropped when the ring is full.
+ * section: advapi32 starts, controls and reads sessions, ntdll registers providers, watches for enable updates, and
+ * writes events to every session that enables them (filtering by PID, executable name, package, level, keywords, and
+ * event ID). real-time sessions batch by 2*FlushTimer when FlushTimer > 0, and file sessions write fixed BufferSize
+ * blocks with append, circular wrap, and %d rollover support.
  */
 #ifndef MIME_ETWSHARE_H
 #define MIME_ETWSHARE_H
 #include <mime/ntapi.h>
 #define ETWS_MAX_SESSIONS 64
 #define ETWS_MAX_PROVIDERS 32
+#define ETWS_MAX_EVENT_IDS 64
+#define ETWS_MAX_PIDS 8
+#define ETWS_EXEC_CHARS 128
+#define ETWS_IMAGE_CHARS 64
+#define ETWS_MAX_REGS 256
 #define ETWS_RING 0x10000
-#define ETWS_MAGIC 0x53575445
-#define ETWS_FILE_HEADER 512
+#define ETWS_MAGIC 0x53575447
+#define ETWS_BLOCK_MAGIC 0x46425445u
 #define ETWS_FIRST_ID 2
 #define ETWS_MODE_REAL_TIME 0x100
 #define ETWS_MODE_FILE_MASK 0x0000000F

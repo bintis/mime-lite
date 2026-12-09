@@ -275,6 +275,8 @@ void gl_lines_draw(GlContext *ctx, GLenum mode, const GlFfVertex *vertices, uint
             segment(&out, &st, &vertices[count - 1], &vertices[0]);
     }
     if (out.count && !out.failed) {
+        BOOL cull = ctx->cull_face, offset_fill = ctx->polygon_offset_fill;
+        GLenum poly = ctx->polygon_mode, shade = f->shade_model;
         memset(f->window_mvp, 0, sizeof(f->window_mvp));
         f->window_mvp[0] = 2.0f / (GLfloat)(st.viewport[2] ? st.viewport[2] : 1);
         f->window_mvp[5] = 2.0f / (GLfloat)(st.viewport[3] ? st.viewport[3] : 1);
@@ -284,11 +286,21 @@ void gl_lines_draw(GlContext *ctx, GLenum mode, const GlFfVertex *vertices, uint
         f->window_mvp[15] = 1;
         f->window_draw = TRUE;
         f->raster_op = FF_RASTER_LINES;
-        GLenum shade = f->shade_model;
         f->shade_model = GL_SMOOTH;
+        ctx->cull_face = FALSE;
+        ctx->polygon_mode = GL_FILL;
+        ctx->polygon_offset_fill = FALSE;
+        ctx->dirty |= DIRTY_RASTER | DIRTY_VIEWPORT;
+        f->dirty = TRUE;
         gl_draw_vertices(ctx, GL_TRIANGLES, out.vertices, out.count, 7);
         f->shade_model = shade;
         f->window_draw = FALSE;
+        f->raster_op = 0;
+        ctx->cull_face = cull;
+        ctx->polygon_mode = poly;
+        ctx->polygon_offset_fill = offset_fill;
+        ctx->dirty |= DIRTY_RASTER | DIRTY_VIEWPORT;
+        f->dirty = TRUE;
     }
     gl_free(out.vertices);
 }

@@ -77,6 +77,8 @@ static DWORD WINAPI control_handler(DWORD control, DWORD type, LPVOID data, LPVO
     return NO_ERROR;
 }
 
+void RpStartHintService(void);
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     return TRUE;

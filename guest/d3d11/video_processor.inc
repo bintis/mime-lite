@@ -1531,6 +1531,7 @@ static HRESULT draw_stream(D3dContext *c, VideoProcessor *p, VpView *out, VpView
     c->pending_barrier = TRUE;
     D3dContextUse(c, buffer);
     D3dContextUse(c, target);
+    D3dResourceMarkWritten(target);
     return S_OK;
 }
 

@@ -468,3 +468,274 @@ OLEACCAPI HRESULT WINAPI WindowFromAccessibleObject(IAccessible *object_in, HWND
         current->lpVtbl->Release(current);
     return E_FAIL;
 }
+
+/* ------------------------------------------------------------------ CAccPropServices / IAccPropServices */
+
+typedef GUID MSAAPROPID;
+typedef DWORD AnnoScope;
+
+typedef struct IAccPropServices IAccPropServices;
+typedef struct IAccPropServicesVtbl {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(IAccPropServices *This, REFIID riid, void **ppvObject);
+    ULONG(STDMETHODCALLTYPE *AddRef)(IAccPropServices *This);
+    ULONG(STDMETHODCALLTYPE *Release)(IAccPropServices *This);
+    HRESULT(STDMETHODCALLTYPE *SetPropValue)(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                             MSAAPROPID prop, VARIANT value);
+    HRESULT(STDMETHODCALLTYPE *SetPropServer)(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                              const MSAAPROPID *props, int count, IUnknown *server, AnnoScope scope);
+    HRESULT(STDMETHODCALLTYPE *ClearProps)(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                           const MSAAPROPID *props, int count);
+    HRESULT(STDMETHODCALLTYPE *SetHwndProp)(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                            MSAAPROPID prop, VARIANT value);
+    HRESULT(STDMETHODCALLTYPE *SetHwndPropStr)(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                               MSAAPROPID prop, LPCWSTR str);
+    HRESULT(STDMETHODCALLTYPE *SetHwndPropServer)(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                                  const MSAAPROPID *props, int count, IUnknown *server,
+                                                  AnnoScope scope);
+    HRESULT(STDMETHODCALLTYPE *ClearHwndProps)(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                               const MSAAPROPID *props, int count);
+    HRESULT(STDMETHODCALLTYPE *ComposeHwndIdentityString)(IAccPropServices *This, HWND hwnd, DWORD id_object,
+                                                          DWORD id_child, BYTE **id_string, DWORD *id_len);
+    HRESULT(STDMETHODCALLTYPE *DecomposeHwndIdentityString)(IAccPropServices *This, const BYTE *id_string,
+                                                            DWORD id_len, HWND *hwnd, DWORD *id_object,
+                                                            DWORD *id_child);
+    HRESULT(STDMETHODCALLTYPE *SetHmenuProp)(IAccPropServices *This, HMENU hmenu, DWORD id_child, MSAAPROPID prop,
+                                             VARIANT value);
+    HRESULT(STDMETHODCALLTYPE *SetHmenuPropStr)(IAccPropServices *This, HMENU hmenu, DWORD id_child, MSAAPROPID prop,
+                                                LPCWSTR str);
+    HRESULT(STDMETHODCALLTYPE *SetHmenuPropServer)(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                   const MSAAPROPID *props, int count, IUnknown *server,
+                                                   AnnoScope scope);
+    HRESULT(STDMETHODCALLTYPE *ClearHmenuProps)(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                const MSAAPROPID *props, int count);
+    HRESULT(STDMETHODCALLTYPE *ComposeHmenuIdentityString)(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                           BYTE **id_string, DWORD *id_len);
+    HRESULT(STDMETHODCALLTYPE *DecomposeHmenuIdentityString)(IAccPropServices *This, const BYTE *id_string,
+                                                             DWORD id_len, HMENU *hmenu, DWORD *id_child);
+} IAccPropServicesVtbl;
+
+struct IAccPropServices {
+    const IAccPropServicesVtbl *lpVtbl;
+};
+
+static const CLSID CLSID_AccPropServices_ = {
+    0xB5F8350B, 0x0548, 0x48B1, {0xA6, 0xEE, 0x88, 0xBD, 0x00, 0xB4, 0xA5, 0xE7}
+};
+static const IID IID_IAccPropServices_ = {
+    0x6E26E776, 0x04F0, 0x495D, {0x80, 0xE4, 0x33, 0x30, 0x35, 0x2E, 0x31, 0x69}
+};
+
+static HRESULT STDMETHODCALLTYPE acc_prop_query(IAccPropServices *This, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualGUID(riid, &IID_IUnknown) && !IsEqualGUID(riid, &IID_IAccPropServices_))
+        return E_NOINTERFACE;
+    *out = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE acc_prop_addref(IAccPropServices *This) { return 2; }
+static ULONG STDMETHODCALLTYPE acc_prop_release(IAccPropServices *This) { return 1; }
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_value(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                                    MSAAPROPID prop, VARIANT value)
+{
+    return (!id_string || !id_len) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_server(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                                     const MSAAPROPID *props, int count, IUnknown *server,
+                                                     AnnoScope scope)
+{
+    return (!id_string || !id_len || !props || count <= 0 || !server) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_clear(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                                const MSAAPROPID *props, int count)
+{
+    return (!id_string || !id_len || (count > 0 && !props)) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hwnd(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                                   MSAAPROPID prop, VARIANT value)
+{
+    return hwnd ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hwnd_str(IAccPropServices *This, HWND hwnd, DWORD id_object,
+                                                       DWORD id_child, MSAAPROPID prop, LPCWSTR str)
+{
+    return (hwnd && str) ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hwnd_server(IAccPropServices *This, HWND hwnd, DWORD id_object,
+                                                          DWORD id_child, const MSAAPROPID *props, int count,
+                                                          IUnknown *server, AnnoScope scope)
+{
+    return (!hwnd || !props || count <= 0 || !server) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_clear_hwnd(IAccPropServices *This, HWND hwnd, DWORD id_object, DWORD id_child,
+                                                     const MSAAPROPID *props, int count)
+{
+    return (!hwnd || (count > 0 && !props)) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_compose_hwnd(IAccPropServices *This, HWND hwnd, DWORD id_object,
+                                                       DWORD id_child, BYTE **id_string, DWORD *id_len)
+{
+    if (!hwnd || !id_string || !id_len)
+        return E_INVALIDARG;
+    *id_string = nullptr;
+    *id_len = 0;
+    DWORD *buf = CoTaskMemAlloc(16);
+    if (!buf)
+        return E_OUTOFMEMORY;
+    buf[0] = 1;
+    buf[1] = (DWORD)(ULONG_PTR)hwnd;
+    buf[2] = id_object;
+    buf[3] = id_child;
+    *id_string = (BYTE *)buf;
+    *id_len = 16;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_decompose_hwnd(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                                         HWND *hwnd, DWORD *id_object, DWORD *id_child)
+{
+    if (!id_string || id_len != 16 || !hwnd || !id_object || !id_child)
+        return E_INVALIDARG;
+    const DWORD *buf = (const DWORD *)id_string;
+    if (buf[0] != 1)
+        return E_INVALIDARG;
+    *hwnd = (HWND)(ULONG_PTR)buf[1];
+    *id_object = buf[2];
+    *id_child = buf[3];
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hmenu(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                    MSAAPROPID prop, VARIANT value)
+{
+    return hmenu ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hmenu_str(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                        MSAAPROPID prop, LPCWSTR str)
+{
+    return (hmenu && str) ? S_OK : E_INVALIDARG;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_set_hmenu_server(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                           const MSAAPROPID *props, int count, IUnknown *server,
+                                                           AnnoScope scope)
+{
+    return (!hmenu || !props || count <= 0 || !server) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_clear_hmenu(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                      const MSAAPROPID *props, int count)
+{
+    return (!hmenu || (count > 0 && !props)) ? E_INVALIDARG : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_compose_hmenu(IAccPropServices *This, HMENU hmenu, DWORD id_child,
+                                                        BYTE **id_string, DWORD *id_len)
+{
+    if (!hmenu || !id_string || !id_len)
+        return E_INVALIDARG;
+    *id_string = nullptr;
+    *id_len = 0;
+    DWORD *buf = CoTaskMemAlloc(12);
+    if (!buf)
+        return E_OUTOFMEMORY;
+    buf[0] = 2;
+    buf[1] = (DWORD)(ULONG_PTR)hmenu;
+    buf[2] = id_child;
+    *id_string = (BYTE *)buf;
+    *id_len = 12;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE acc_prop_decompose_hmenu(IAccPropServices *This, const BYTE *id_string, DWORD id_len,
+                                                          HMENU *hmenu, DWORD *id_child)
+{
+    if (!id_string || id_len != 12 || !hmenu || !id_child)
+        return E_INVALIDARG;
+    const DWORD *buf = (const DWORD *)id_string;
+    if (buf[0] != 2)
+        return E_INVALIDARG;
+    *hmenu = (HMENU)(ULONG_PTR)buf[1];
+    *id_child = buf[2];
+    return S_OK;
+}
+
+static const IAccPropServicesVtbl g_acc_prop_vtbl = {
+    acc_prop_query,
+    acc_prop_addref,
+    acc_prop_release,
+    acc_prop_set_value,
+    acc_prop_set_server,
+    acc_prop_clear,
+    acc_prop_set_hwnd,
+    acc_prop_set_hwnd_str,
+    acc_prop_set_hwnd_server,
+    acc_prop_clear_hwnd,
+    acc_prop_compose_hwnd,
+    acc_prop_decompose_hwnd,
+    acc_prop_set_hmenu,
+    acc_prop_set_hmenu_str,
+    acc_prop_set_hmenu_server,
+    acc_prop_clear_hmenu,
+    acc_prop_compose_hmenu,
+    acc_prop_decompose_hmenu,
+};
+static IAccPropServices g_acc_prop = {&g_acc_prop_vtbl};
+
+static HRESULT STDMETHODCALLTYPE acc_factory_query(IClassFactory *This, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualGUID(riid, &IID_IUnknown) && !IsEqualGUID(riid, &IID_IClassFactory))
+        return E_NOINTERFACE;
+    *out = This;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE acc_factory_addref(IClassFactory *This) { return 2; }
+static ULONG STDMETHODCALLTYPE acc_factory_release(IClassFactory *This) { return 1; }
+
+static HRESULT STDMETHODCALLTYPE acc_factory_create(IClassFactory *This, IUnknown *outer, REFIID riid, void **out)
+{
+    if (outer) {
+        if (out)
+            *out = nullptr;
+        return CLASS_E_NOAGGREGATION;
+    }
+    return acc_prop_query(&g_acc_prop, riid, out);
+}
+
+static HRESULT STDMETHODCALLTYPE acc_factory_lock(IClassFactory *This, BOOL lock) { return S_OK; }
+
+static const IClassFactoryVtbl g_acc_factory_vtbl = {
+    acc_factory_query, acc_factory_addref, acc_factory_release, acc_factory_create, acc_factory_lock,
+};
+static IClassFactory g_acc_factory = {&g_acc_factory_vtbl};
+
+OLEACCAPI HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    if (IsEqualGUID(clsid, &CLSID_AccPropServices_))
+        return acc_factory_query(&g_acc_factory, riid, out);
+    return CLASS_E_CLASSNOTAVAILABLE;
+}
+
+OLEACCAPI HRESULT WINAPI DllCanUnloadNow(void)
+{
+    return S_FALSE;
+}

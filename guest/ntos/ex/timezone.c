@@ -280,6 +280,7 @@ NTSTATUS ExQueryTimeZoneInformation(BOOLEAN dynamic, PVOID info, ULONG length, P
         WCHAR TimeZoneKeyName[128];
         BOOLEAN DynamicDaylightTimeDisabled;
     } out;
+    static_assert(offsetof(typeof(out), TimeZoneKeyName) == 172 && sizeof(out) == 432);
     memset(&out, 0, sizeof(out));
     TZ_RULES rules;
     if (load_rules(&rules)) {

@@ -266,6 +266,7 @@ void PspProcessExit(PEPROCESS process)
     extern void FASTCALL ExWaitForRundownProtectionRelease(PVOID ref);
     ExWaitForRundownProtectionRelease(&process->RundownProtect);
     ObKillProcessHandles(process);
+    ExAlpcProcessExit(process);
     /* leave the address space before tearing it down. */
     KiCurrentThread()->ApcStateProcess = &PsInitialSystemProcess->Pcb;
     KiSwitchAddressSpace(&PsInitialSystemProcess->Pcb);
@@ -814,15 +815,41 @@ static NTSTATUS query_process(HANDLE handle, PROCESSINFOCLASS klass, PVOID info,
     ULONG size = 0;
     memset(&out, 0, sizeof(out));
     switch ((ULONG)klass) {
-    case ProcessBasicInformation:
-        out.basic.ExitStatus = process->ExitStatusReady ? process->ExitStatus : STATUS_PENDING;
-        out.basic.PebBaseAddress = process->Peb;
-        out.basic.AffinityMask = KiProcessAffinity(&process->Pcb);
-        out.basic.BasePriority = process->Pcb.BasePriority;
-        out.basic.UniqueProcessId = (ULONG_PTR)process->UniqueProcessId;
-        out.basic.InheritedFromUniqueProcessId = (ULONG_PTR)process->InheritedFromUniqueProcessId;
-        size = sizeof(out.basic);
+    case ProcessBasicInformation: {
+        typedef struct {
+            SIZE_T Size;
+            PROCESS_BASIC_INFORMATION BasicInfo;
+            ULONG Flags;
+        } PROCESS_EXTENDED_BASIC_INFORMATION_K;
+        PROCESS_BASIC_INFORMATION basic = {};
+        basic.ExitStatus = process->ExitStatusReady ? process->ExitStatus : STATUS_PENDING;
+        basic.PebBaseAddress = process->Peb;
+        basic.AffinityMask = KiProcessAffinity(&process->Pcb);
+        basic.BasePriority = process->Pcb.BasePriority;
+        basic.UniqueProcessId = (ULONG_PTR)process->UniqueProcessId;
+        basic.InheritedFromUniqueProcessId = (ULONG_PTR)process->InheritedFromUniqueProcessId;
+        if (length == sizeof(PROCESS_EXTENDED_BASIC_INFORMATION_K)) {
+            PROCESS_EXTENDED_BASIC_INFORMATION_K *ext = (PROCESS_EXTENDED_BASIC_INFORMATION_K *)out.bytes;
+            ext->Size = sizeof(*ext);
+            ext->BasicInfo = basic;
+            ext->Flags = (process->Wow64Peb ? 0x2u : 0u) | (process->ExitStatusReady ? 0x4u : 0u);
+            size = sizeof(*ext);
+        } else if (length == sizeof(basic) || length < sizeof(basic)) {
+            out.basic = basic;
+            size = sizeof(basic);
+        } else {
+            size = sizeof(basic);
+            if (returned) {
+                if (KeGetPreviousMode() == UserMode)
+                    KiCopyToUser(returned, &size, sizeof(size));
+                else
+                    *returned = size;
+            }
+            ObDereferenceObject(process);
+            return STATUS_INFO_LENGTH_MISMATCH;
+        }
         break;
+    }
     case ProcessIoCounters:
         for (int i = 0; i < 6; i++) {
             ULONG64 v = (ULONG64)__atomic_load_n(&process->IoCounts[i], __ATOMIC_RELAXED);

@@ -172,6 +172,23 @@ ULONG_PTR NTAPI NtUserCallOneParam(ULONG_PTR param, ULONG routine)
     W32THREAD *t = W32GetThread();
     ULONG_PTR r = 0;
     switch (routine) {
+    case MIME_ONEPARAM_GETLAYOUTID:
+        r = LayoutCurrentId();
+        break;
+    case MIME_ONEPARAM_RESOLVECALLPROC: {
+        MIME_CALLPROC_QUERY q;
+        if (NT_SUCCESS(MimeCopyFromUser(&q, (PVOID)param, sizeof(q)))) {
+            WNDPROC proc = nullptr;
+            BOOLEAN ansi = FALSE;
+            if (CallProcResolve((ULONG_PTR)q.Handle, &proc, &ansi)) {
+                q.Proc = (ULONG_PTR)proc;
+                q.Ansi = ansi;
+                r = NT_SUCCESS(MimeCopyToUser((PVOID)param, &q, sizeof(q)));
+            }
+        }
+        break;
+    }
+
     case MIME_ONEPARAM_GETSYSCOLOR:
         r = MetricsSysColor((int)param);
         break;
@@ -329,17 +346,7 @@ ULONG_PTR NTAPI NtUserCallTwoParam(ULONG_PTR param1, ULONG_PTR param2, ULONG rou
         break;
     case MIME_TWOPARAM_WINDOWFROMPOINT: {
         POINT pt = {(LONG)param1, (LONG)param2};
-        DpiPixelConvert(&pt, DpiCurrentAwareness(), DPI_PHYSICAL);
-        WND *desktop = WndDesktop();
-        for (WND *c = desktop ? desktop->FirstChild : nullptr; c; c = c->Next) {
-            POINT at = pt;
-            DpiPixelConvert(&at, DPI_PHYSICAL, c->Awareness);
-            if (!(c->Style & WS_VISIBLE) || (c->Style & WS_MINIMIZE) || (c->ExStyle & WS_EX_TRANSPARENT) ||
-                (c->ExStyle & 0x80000000u) || !RectContains(&c->WindowRect, at.x, at.y) || !LayerHitTest(c, at))
-                continue;
-            r = (ULONG_PTR)WndHandle(WndFromPoint(c, at));
-            break;
-        }
+        r = (ULONG_PTR)WndWindowFromPoint(pt);
         break;
     }
     }

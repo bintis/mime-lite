@@ -10,9 +10,66 @@ static ULONG next_char(PCWSTR text, ULONG count, ULONG *i)
     return c;
 }
 
+static void escapement_sincos(LONG tenths, float *out_cos, float *out_sin)
+{
+    LONG a = tenths % 3600;
+    if (a < 0)
+        a += 3600;
+    if (a == 0) {
+        *out_cos = 1.0f;
+        *out_sin = 0.0f;
+        return;
+    }
+    if (a == 900) {
+        *out_cos = 0.0f;
+        *out_sin = -1.0f;
+        return;
+    }
+    if (a == 1800) {
+        *out_cos = -1.0f;
+        *out_sin = 0.0f;
+        return;
+    }
+    if (a == 2700) {
+        *out_cos = 0.0f;
+        *out_sin = 1.0f;
+        return;
+    }
+    /* screen y is down: counter-clockwise lfEscapement rotates by -a/10 degrees. */
+    double deg = -(double)a * 0.1;
+    while (deg <= -180.0)
+        deg += 360.0;
+    while (deg > 180.0)
+        deg -= 360.0;
+    int quad = 0;
+    if (deg > 135.0) {
+        deg -= 180.0;
+        quad = 2;
+    } else if (deg > 45.0) {
+        deg -= 90.0;
+        quad = 1;
+    } else if (deg < -135.0) {
+        deg += 180.0;
+        quad = 2;
+    } else if (deg < -45.0) {
+        deg += 90.0;
+        quad = 3;
+    }
+    double r = deg * (3.14159265358979323846 / 180.0);
+    double r2 = r * r;
+    double s = r * (1.0 - r2 / 6.0 * (1.0 - r2 / 20.0 * (1.0 - r2 / 42.0 * (1.0 - r2 / 72.0))));
+    double c = 1.0 - r2 * 0.5 * (1.0 - r2 / 12.0 * (1.0 - r2 / 30.0 * (1.0 - r2 / 56.0)));
+    switch (quad) {
+    case 0: *out_cos = (float)c;  *out_sin = (float)s;  break;
+    case 1: *out_cos = (float)-s; *out_sin = (float)c;  break;
+    case 2: *out_cos = (float)-c; *out_sin = (float)-s; break;
+    default: *out_cos = (float)s; *out_sin = (float)-c; break;
+    }
+}
+
 /*
- * the world transform and the page scale without its flips, so text stays upright in mapping modes where y goes
- * up, like windows.
+ * the world transform, lfEscapement rotation and the page scale without its flips, so text stays upright in mapping
+ * modes where y goes up, like windows.
  */
 static void glyph_matrix(DC *dc, XFORM *g)
 {
@@ -28,7 +85,16 @@ static void glyph_matrix(DC *dc, XFORM *g)
             page.eM22 = -page.eM22;
     }
     const XFORM *w = &dc->State.World;
-    *g = (XFORM){w->eM11 * page.eM11, w->eM12 * page.eM22, w->eM21 * page.eM11, w->eM22 * page.eM22, 0, 0};
+    XFORM wp = {w->eM11 * page.eM11, w->eM12 * page.eM22, w->eM21 * page.eM11, w->eM22 * page.eM22, 0, 0};
+    LONG esc = dc->State.Font ? dc->State.Font->Logical.lfEscapement : 0;
+    if (esc % 3600) {
+        float c, s;
+        escapement_sincos(esc, &c, &s);
+        *g = (XFORM){c * wp.eM11 + s * wp.eM21, c * wp.eM12 + s * wp.eM22,
+                     -s * wp.eM11 + c * wp.eM21, -s * wp.eM12 + c * wp.eM22, 0, 0};
+    } else {
+        *g = wp;
+    }
 }
 
 /*
@@ -156,6 +222,7 @@ static void TextDrawTransformed(DC *dc, FONT_INSTANCE *fi, const REGION *clip, L
     dirty.top -= 2;
     dirty.right += 2;
     dirty.bottom += 2;
+    dc->Flags |= DC_DREW;
     SurfaceMarkDrawn(dc->Surface, &dirty, clip);
 }
 
@@ -255,6 +322,7 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
     dirty.right += slack;
     dirty.top -= 2;
     dirty.bottom += 2;
+    dc->Flags |= DC_DREW;
     SurfaceMarkDrawn(dc->Surface, &dirty, &clip);
     RgnFree(&clip);
     W32Free(pos);
@@ -266,6 +334,79 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
 #define MAX_TEXT_OUT 0xFFFF
 #define MAX_TEXT_EXTENT_EX 0x682AAA
 #define MAX_TEXT_EXTENT 0x1388000
+
+static BOOL TextRecordPath(DC *dc, LONG x, LONG y, UINT options, PCWSTR text, ULONG count, const INT *dx)
+{
+    FONT_INSTANCE *fi = DcGetFont(dc);
+    if (!fi)
+        return FALSE;
+    DC_STATE *st = &dc->State;
+    if (st->TextAlign & TA_UPDATECP) {
+        x = st->CurrentPos.x;
+        y = st->CurrentPos.y;
+    }
+    LONG width = 0;
+    if (dx) {
+        for (ULONG i = 0; i < count; i++)
+            width += dx[i];
+    } else if (options & ETO_GLYPH_INDEX) {
+        for (ULONG i = 0; i < count; i++)
+            width += FontAdvanceIndex(fi, text[i]) + st->TextCharExtra;
+    } else {
+        width = FontTextWidth(fi, text, count, st->TextCharExtra);
+    }
+    XFORM gm;
+    glyph_matrix(dc, &gm);
+    LONG ox = x, oy = y;
+    DcLogicalToDevice(dc, &ox, &oy);
+    LONG tx = 0;
+    UINT halign = st->TextAlign & (TA_LEFT | TA_RIGHT | TA_CENTER);
+    if (halign == TA_RIGHT)
+        tx -= width;
+    else if (halign == TA_CENTER)
+        tx -= width / 2;
+    LONG ascent = fi->Metrics.tmAscent, descent = fi->Metrics.tmDescent, baseline;
+    switch (st->TextAlign & (TA_TOP | TA_BOTTOM | TA_BASELINE)) {
+    case TA_BASELINE:
+        baseline = 0;
+        break;
+    case TA_BOTTOM:
+        baseline = -descent;
+        break;
+    default:
+        baseline = ascent;
+        break;
+    }
+    LONG pen = tx;
+    ULONG i = 0, index = 0;
+    while (i < count) {
+        ULONG start = i;
+        FONT_INSTANCE *owner = fi;
+        USHORT glyph = (options & ETO_GLYPH_INDEX) ? text[i++] : FontLinkedGlyph(fi, next_char(text, count, &i), &owner);
+        LONG gx, gy;
+        text_point(&gm, ox, oy, pen, baseline, &gx, &gy);
+        if (!FontRecordGlyphPath(dc, owner, glyph, &gm, gx, gy))
+            return FALSE;
+        if (dx) {
+            for (ULONG k = start; k < i; k++)
+                pen += dx[index++];
+        } else {
+            pen += FontAdvanceIndex(owner, glyph) + st->TextCharExtra;
+        }
+    }
+    if (st->TextAlign & TA_UPDATECP) {
+        LONG esc = st->Font ? st->Font->Logical.lfEscapement : 0;
+        if (esc % 3600) {
+            float c, s;
+            escapement_sincos(esc, &c, &s);
+            st->CurrentPos.x += round_f((float)width * c);
+            st->CurrentPos.y += round_f((float)width * s);
+        } else {
+            st->CurrentPos.x += width;
+        }
+    }
+    return TRUE;
+}
 
 BOOL NTAPI NtGdiExtTextOutW(HDC hdc, int x, int y, UINT options, const RECT *user_rect, LPCWSTR user_text, int count,
                             const INT *user_dx, DWORD code_page)

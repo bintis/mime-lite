@@ -375,6 +375,7 @@ struct D2dBitmap {
     BOOL writable;
     /* a dxgi surface that this bitmap mirrors. */
     IDXGISurface *surface;
+    UINT64 surface_serial;
     ID2D1ColorContext *color_context;
     LONG bound_as_target;
 };
@@ -400,6 +401,7 @@ BOOL D2dBitmapIsFloat(const D2dBitmap *b);
 void D2dBitmapFloatRow(const D2dBitmap *b, UINT32 x0, UINT32 y, UINT32 n, float *d);
 HRESULT D2dBitmapCopyIn(D2dBitmap *b, UINT32 x, UINT32 y, const void *src, UINT32 pitch, UINT32 w, UINT32 h);
 /* the dxgi surface read into the bitmap or the bitmap written to the surface. */
+BOOL D2dSurfaceGetWriteSerial(IDXGISurface *surface, UINT64 *serial);
 HRESULT D2dBitmapReadSurface(D2dBitmap *b);
 HRESULT D2dBitmapWriteSurface(D2dBitmap *b);
 HRESULT D2dCreateColorContextDxgi(D2dFactory *f, UINT32 dxgi, ID2D1ColorContext **out);
@@ -508,6 +510,7 @@ struct D2dRt {
     RECT dc_rect;
     IWICBitmap *wic;
     IDXGISurface *dxgi_surface;
+    UINT64 dxgi_serial;
     D2dBitmap *target_bitmap;
     D2dBitmap *own_bitmap;
     D2D1_PRESENT_OPTIONS present;

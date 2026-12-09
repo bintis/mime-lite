@@ -1326,8 +1326,56 @@ typedef struct HELD {
 
 static HELD g_held[8];
 static KSPIN_LOCK g_held_lock;
+static KTIMER g_held_timer;
+static KDPC g_held_dpc;
+static KEVENT g_held_wake;
+static volatile LONG g_held_worker_state;
 LONG ScreenHeldCount;
 ULONG ScreenLayerStamp;
+
+static void NTAPI held_timer_dpc(PKDPC dpc, PVOID ctx, PVOID arg1, PVOID arg2)
+{
+    (void)dpc;
+    (void)ctx;
+    (void)arg1;
+    (void)arg2;
+    KeSetEvent(&g_held_wake, IO_NO_INCREMENT, FALSE);
+}
+
+static void NTAPI held_worker(PVOID ctx)
+{
+    (void)ctx;
+    for (;;) {
+        KeWaitForSingleObject(&g_held_wake, Executive, KernelMode, FALSE, nullptr);
+        if (ScreenHeldCount) {
+            UserEnter();
+            ScreenHeldExpire();
+            UserLeave();
+        }
+    }
+}
+
+static void schedule_held_timer(LONGLONG delay_100ns)
+{
+    if (__atomic_load_n(&g_held_worker_state, __ATOMIC_ACQUIRE) != 2) {
+        if (__atomic_compare_exchange_n(&g_held_worker_state, &(LONG){0}, 1, FALSE, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE)) {
+            KeInitializeEvent(&g_held_wake, SynchronizationEvent, FALSE);
+            KeInitializeTimer(&g_held_timer);
+            KeInitializeDpc(&g_held_dpc, held_timer_dpc, nullptr);
+            if (NT_SUCCESS(PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, held_worker, nullptr)))
+                __atomic_store_n(&g_held_worker_state, 2, __ATOMIC_RELEASE);
+            else
+                __atomic_store_n(&g_held_worker_state, 0, __ATOMIC_RELEASE);
+        }
+        if (__atomic_load_n(&g_held_worker_state, __ATOMIC_ACQUIRE) != 2)
+            return;
+    }
+    if (delay_100ns < 10000)
+        delay_100ns = 10000;
+    LARGE_INTEGER due = {.QuadPart = -delay_100ns};
+    KeSetTimer(&g_held_timer, due, &g_held_dpc);
+}
 
 static HELD *held_of(const WND *w)
 {
@@ -1362,14 +1410,18 @@ static void hold_area(WND *top, WND *w, MIME_PRESENT_LAYER *out)
     BOOLEAN grew = !RectEmpty(&now) && !RectEmpty(&shown) && now.left == shown.left && now.top == shown.top &&
                    now.right >= shown.right && now.bottom >= shown.bottom && !same_rect(&now, &shown);
     ULONGLONG time = KeQueryInterruptTime();
-    if (h && h->Grew && time >= h->Until)
+    BOOLEAN arm_timer = FALSE;
+    if (h && time >= h->Until) {
         grew = FALSE;
+        shrank = FALSE;
+    }
     if (h && !(h->Grew ? grew : shrank)) {
         held_drop(h);
         h = nullptr;
     } else if (!h && (shrank || grew) && ScreenHeldCount < (LONG)RTL_NUMBER_OF(g_held)) {
         h = &g_held[ScreenHeldCount++];
         *h = (HELD){.Window = w, .Left = shown, .Grew = grew, .Until = time + HELD_GREW_MS * 10000ull};
+        arm_timer = TRUE;
     }
     if (h && h->Grew) {
         h->Top = top;
@@ -1387,6 +1439,8 @@ static void hold_area(WND *top, WND *w, MIME_PRESENT_LAYER *out)
     }
     KeReleaseSpinLock(&g_held_lock, irql);
     w->LayerShown = out->Visible;
+    if (arm_timer)
+        schedule_held_timer((HELD_GREW_MS + 5) * 10000ll);
 }
 
 /* a draw into the surface of a top level window, which takes what it covers from the layers that hold it. */
@@ -1559,6 +1613,35 @@ void ScreenHeldFlush(WND *top)
     KeReleaseSpinLock(&g_held_lock, irql);
     for (ULONG i = 0; i < count; i++)
         send_layer(told[i], TRUE);
+}
+
+/* flushes layers that grew whose parent never drew (such as WS_CLIPCHILDREN frames). */
+void ScreenHeldExpire(void)
+{
+    if (!ScreenHeldCount)
+        return;
+    WND *told[RTL_NUMBER_OF(g_held)];
+    ULONG count = 0;
+    ULONGLONG now = KeQueryInterruptTime(), next_until = ~0ull;
+    KIRQL irql;
+    KeAcquireSpinLock(&g_held_lock, &irql);
+    for (LONG i = ScreenHeldCount - 1; i >= 0; i--) {
+        HELD *h = &g_held[i];
+        if (now >= h->Until) {
+            WND *w = h->Window;
+            w->LayerShown = h->Now;
+            held_drop(h);
+            told[count++] = w;
+        } else if (h->Until < next_until) {
+            next_until = h->Until;
+        }
+    }
+    KeReleaseSpinLock(&g_held_lock, irql);
+    for (ULONG i = 0; i < count; i++)
+        if (!told[i]->Header.Destroyed)
+            send_layer(told[i], FALSE);
+    if (next_until != ~0ull)
+        schedule_held_timer((LONGLONG)(next_until - now) + 50000ll);
 }
 
 static BOOLEAN tree_has_connection(const WND *w)

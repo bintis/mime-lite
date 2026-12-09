@@ -368,6 +368,7 @@ EXPORTS
     GetLogicalDrives@0
     GetLogicalProcessorInformation@8
     GetLogicalProcessorInformationEx@12
+    GetSystemCpuSetInformation@20
     GetLongPathNameA@12
     GetLongPathNameW@12
     GetMachineTypeAttributes@8
@@ -565,12 +566,14 @@ EXPORTS
     IsProcessCritical@8
     IsProcessInJob@12
     IsProcessorFeaturePresent@4
+    IsSystemResumeAutomatic@0
     IsThreadAFiber@0
     IsThreadpoolTimerSet@4
     IsValidCodePage@4
     IsValidLanguageGroup@8
     IsValidLocale@8
     IsValidLocaleName@4
+    IsWow64GuestMachineSupported@8
     IsWow64Process2@12
     IsWow64Process@8
     K32EmptyWorkingSet@4
@@ -1173,9 +1176,11 @@ EXPORTS
     WerGetFlags@8
     WerRegisterCustomMetadata@8
     WerRegisterFile@12
+    WerUnregisterFile@4
     WerRegisterMemoryBlock@8
     WerRegisterRuntimeExceptionModule@8
     WerUnregisterCustomMetadata@4
+    WerUnregisterMemoryBlock@4
     WerUnregisterRuntimeExceptionModule@8
     WerSetFlags@4
     WideCharToMultiByte@32

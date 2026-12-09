@@ -617,7 +617,12 @@ typedef enum _FILE_INFORMATION_CLASS {
     FileRenameInformationEx = 65,
     FileStatInformation = 68,
     FileStatLxInformation = 70,
+    FileCaseSensitiveInformation = 71,
     FileLinkInformationEx = 72,
+    FileStorageReserveIdInformation = 74,
+    FileCaseSensitiveInformationForceAccessCheck = 75,
+    FileKnownFolderInformation = 76,
+    FileStatBasicInformation = 77,
     FileMaximumInformation
 } FILE_INFORMATION_CLASS;
 
@@ -715,6 +720,17 @@ typedef struct _FILE_STAT_INFORMATION {
     ULONG NumberOfLinks;
     ULONG EffectiveAccess;
 } FILE_STAT_INFORMATION, *PFILE_STAT_INFORMATION;
+
+/* Windows 11 24H2, ntifs.h: identical fixed-width layout on x64 and x86. */
+typedef struct _FILE_STAT_BASIC_INFORMATION {
+    LARGE_INTEGER FileId, CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+    LARGE_INTEGER AllocationSize, EndOfFile;
+    ULONG FileAttributes, ReparseTag, NumberOfLinks, DeviceType, DeviceCharacteristics, Reserved;
+    LARGE_INTEGER VolumeSerialNumber;
+    UCHAR FileId128[16];
+} FILE_STAT_BASIC_INFORMATION, *PFILE_STAT_BASIC_INFORMATION;
+static_assert(sizeof(FILE_STAT_BASIC_INFORMATION) == 104);
+static_assert(offsetof(FILE_STAT_BASIC_INFORMATION, VolumeSerialNumber) == 80);
 
 typedef struct _FILE_STAT_LX_INFORMATION {
     LARGE_INTEGER FileId;

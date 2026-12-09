@@ -726,6 +726,13 @@ typedef struct IDeviceInformationStatics IDeviceInformationStatics;
 MIME_COM_INTERFACE(IDeviceInformationStatics)
 
 WRT_INSPECTABLE_THUNKS(IDeviceInformationStatics)
+static HRESULT STDMETHODCALLTYPE IDeviceInformationStatics_FactoryClassName(IDeviceInformationStatics *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 typedef struct IDeviceInformationStatics2 IDeviceInformationStatics2;
 #define IDeviceInformationStatics2_METHODS(T)                                                                          \
@@ -738,6 +745,13 @@ typedef struct IDeviceInformationStatics2 IDeviceInformationStatics2;
 MIME_COM_INTERFACE(IDeviceInformationStatics2)
 
 WRT_INSPECTABLE_THUNKS(IDeviceInformationStatics2)
+static HRESULT STDMETHODCALLTYPE IDeviceInformationStatics2_FactoryClassName(IDeviceInformationStatics2 *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 typedef struct IDeviceInformationFactory IDeviceInformationFactory;
 #define IDeviceInformationFactory_METHODS(T)                                                                           \
@@ -746,6 +760,13 @@ typedef struct IDeviceInformationFactory IDeviceInformationFactory;
 MIME_COM_INTERFACE(IDeviceInformationFactory)
 
 WRT_INSPECTABLE_THUNKS(IDeviceInformationFactory)
+static HRESULT STDMETHODCALLTYPE IDeviceInformationFactory_FactoryClassName(IDeviceInformationFactory *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 /* the one shot lookups hand out async operations, which are not written yet. */
 static HRESULT not_written(void **op)
@@ -862,11 +883,11 @@ static HRESULT STDMETHODCALLTYPE activate(IDeviceInformationFactory *This, IInsp
     return E_NOTIMPL;
 }
 
-static const IDeviceInformationFactoryVtbl factory_vtbl = {WRT_INSPECTABLE_ENTRIES(IDeviceInformationFactory), activate};
+static const IDeviceInformationFactoryVtbl factory_vtbl = {WRT_UNKNOWN_ENTRIES(IDeviceInformationFactory), IDeviceInformationFactory_GetIids, IDeviceInformationFactory_FactoryClassName, IDeviceInformationFactory_GetTrustLevel, activate};
 static const IDeviceInformationStaticsVtbl statics_vtbl = {
-    WRT_INSPECTABLE_ENTRIES(IDeviceInformationStatics), from_id, from_id_props, find_all, find_class, find_aqs,
+    WRT_UNKNOWN_ENTRIES(IDeviceInformationStatics), IDeviceInformationStatics_GetIids, IDeviceInformationStatics_FactoryClassName, IDeviceInformationStatics_GetTrustLevel, from_id, from_id_props, find_all, find_class, find_aqs,
     find_aqs_props, watcher_all, watcher_class_of, watcher_aqs, watcher_aqs_props};
-static const IDeviceInformationStatics2Vtbl statics2_vtbl = {WRT_INSPECTABLE_ENTRIES(IDeviceInformationStatics2),
+static const IDeviceInformationStatics2Vtbl statics2_vtbl = {WRT_UNKNOWN_ENTRIES(IDeviceInformationStatics2), IDeviceInformationStatics2_GetIids, IDeviceInformationStatics2_FactoryClassName, IDeviceInformationStatics2_GetTrustLevel,
                                                              aqs_from_class, from_id_kind, find_kind, watcher_kind};
 
 static const WRT_CLASS factory_class = {

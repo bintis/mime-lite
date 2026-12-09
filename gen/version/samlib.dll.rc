@@ -1,0 +1,27 @@
+1 VERSIONINFO
+FILEVERSION 10,0,26100,1
+PRODUCTVERSION 0,0,2,0
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0
+FILEOS 0x40004
+FILETYPE 2
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Mime"
+            VALUE "FileDescription", "Mime Security Account Manager client"
+            VALUE "FileVersion", "10.0.26100.1"
+            VALUE "InternalName", "SAMLIB.DLL"
+            VALUE "OriginalFilename", "SAMLIB.DLL"
+            VALUE "ProductName", "Mime"
+            VALUE "ProductVersion", "0.0.2"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

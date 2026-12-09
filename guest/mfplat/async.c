@@ -366,6 +366,12 @@ HRESULT WINAPI MFAllocateWorkQueueEx(DWORD type, DWORD *id)
     return MFAllocateWorkQueue(id);
 }
 
+HRESULT WINAPI MFAllocateSerialWorkQueue(DWORD target_queue, DWORD *id)
+{
+    (void)target_queue;
+    return MFAllocateWorkQueue(id);
+}
+
 HRESULT WINAPI MFLockWorkQueue(DWORD id)
 {
     init();

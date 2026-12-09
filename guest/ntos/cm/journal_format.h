@@ -9,7 +9,8 @@
 #define CM_JOURNAL_MAX_PATH 4094u
 #define CM_JOURNAL_MAX_NAME 65534u
 #define CM_JOURNAL_MAX_DATA (64u << 20)
-#define CM_JOURNAL_MAX_FILE (256u << 20)
+/* Compaction records hold 32-bit file offsets. */
+#define CM_JOURNAL_MAX_FILE UINT32_MAX
 #define CM_JOURNAL_CREATE_KEY 1u
 #define CM_JOURNAL_SET_VALUE 2u
 #define CM_JOURNAL_DELETE_VALUE 3u

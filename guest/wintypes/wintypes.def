@@ -1,0 +1,4 @@
+LIBRARY wintypes.dll
+EXPORTS
+    RoParseTypeName=combase.RoParseTypeName
+    RoResolveNamespace=combase.RoResolveNamespace

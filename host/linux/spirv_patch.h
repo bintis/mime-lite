@@ -30,4 +30,7 @@ bool spirv_feedback(const uint32_t *w, size_t n, const char *names, size_t names
 /* writes the locations and indices of fragment outputs into a module, see glBindFragDataLocationIndexed. */
 bool spirv_bind_outputs(const uint32_t *w, size_t n, const char *table, size_t table_len, uint32_t **out_w, size_t *out_n);
 
+/* gates BuiltIn ClipDistance outputs by a 32-bit push-constant enable mask; returns true if the stage writes ClipDistance. */
+bool spirv_clip_mask(const uint32_t *w, size_t n, uint32_t **out_w, size_t *out_n);
+
 #endif

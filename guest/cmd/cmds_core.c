@@ -158,6 +158,45 @@ int internal_echo(const WCHAR *args, NODE *node)
     return 0;
 }
 
+/* ------------------------------------------------------------------ chcp */
+
+int internal_chcp(const WCHAR *args, NODE *node)
+{
+    const WCHAR *p = skip_space(args);
+    UINT old_in = GetConsoleCP();
+    UINT cp = old_in;
+    if (*p) {
+        cp = 0;
+        const WCHAR *start = p;
+        while (*p >= L'0' && *p <= L'9') {
+            cp = cp * 10 + (*p++ - L'0');
+            if (cp > 65535)
+                break;
+        }
+        if (p == start || cp > 65535 || *skip_space(p) || !IsValidCodePage(cp)) {
+            err_s(L"Invalid code page\r\n");
+            return 1;
+        }
+        if (!SetConsoleCP(cp)) {
+            print_win_error(GetLastError());
+            return 1;
+        }
+        if (!SetConsoleOutputCP(cp)) {
+            DWORD error = GetLastError();
+            SetConsoleCP(old_in);
+            print_win_error(error);
+            return 1;
+        }
+        g.in_cp = g.out_cp = cp;
+    } else if (!cp) {
+        print_win_error(GetLastError());
+        return 1;
+    }
+    out_fmt(L"Active code page: %u\r\n", cp);
+    set_errorlevel(0);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ set */
 
 static int set_prompt_input(const WCHAR *text)

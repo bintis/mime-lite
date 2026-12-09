@@ -6,6 +6,7 @@
  */
 #include <mime/win32/winbase.h>
 #include <rtl.h>
+#include "../lib/aclview.h"
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, PVOID reserved)
 {
@@ -16,6 +17,18 @@ __declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE process, DWORD access,
 __declspec(dllimport) BOOL WINAPI GetTokenInformation(HANDLE token, int information, PVOID buffer, DWORD length,
                                                       PDWORD needed);
 __declspec(dllimport) BOOL WINAPI EqualSid(PVOID a, PVOID b);
+__declspec(dllimport) BOOL WINAPI IsValidSid(PVOID sid);
+__declspec(dllimport) BOOL WINAPI IsValidSecurityDescriptor(PVOID descriptor);
+__declspec(dllimport) BOOL WINAPI IsValidAcl(PVOID acl);
+__declspec(dllimport) BOOL WINAPI GetSecurityDescriptorOwner(PVOID descriptor, PVOID *owner, BOOL *defaulted);
+__declspec(dllimport) BOOL WINAPI GetSecurityDescriptorGroup(PVOID descriptor, PVOID *group, BOOL *defaulted);
+__declspec(dllimport) BOOL WINAPI GetSecurityDescriptorDacl(PVOID descriptor, BOOL *present, PVOID *acl, BOOL *defaulted);
+__declspec(dllimport) BOOL WINAPI GetSecurityDescriptorSacl(PVOID descriptor, BOOL *present, PVOID *acl, BOOL *defaulted);
+__declspec(dllimport) BOOL WINAPI InitializeSecurityDescriptor(PVOID descriptor, DWORD revision);
+__declspec(dllimport) BOOL WINAPI SetSecurityDescriptorOwner(PVOID descriptor, PVOID owner, BOOL defaulted);
+__declspec(dllimport) BOOL WINAPI SetSecurityDescriptorGroup(PVOID descriptor, PVOID group, BOOL defaulted);
+__declspec(dllimport) BOOL WINAPI SetSecurityDescriptorDacl(PVOID descriptor, BOOL present, PVOID acl, BOOL defaulted);
+__declspec(dllimport) BOOL WINAPI SetSecurityDescriptorSacl(PVOID descriptor, BOOL present, PVOID acl, BOOL defaulted);
 
 #define TOKEN_QUERY_ 0x8
 #define TOKEN_USER_ 1
@@ -28,9 +41,35 @@ __declspec(dllimport) BOOL WINAPI EqualSid(PVOID a, PVOID b);
 #define CONTEXT_MAGIC 0x4358415A
 #define ERROR_NO_SUCH_USER_ 1317
 
-typedef struct {
+typedef struct RESOURCE_MANAGER {
+    struct RESOURCE_MANAGER *Next;
     DWORD Magic, Flags;
 } RESOURCE_MANAGER;
+static SRWLOCK g_handles_lock = SRWLOCK_INIT;
+static RESOURCE_MANAGER *g_managers;
+
+#define TOKEN_RESTRICTED_SIDS_ 11
+
+typedef struct CLIENT_CONTEXT {
+    struct CLIENT_CONTEXT *Next;
+    LONG References;
+    DWORD Magic;
+    LUID Identifier, AuthenticationId;
+    LARGE_INTEGER Expiration;
+    /* TOKEN_USER, TOKEN_GROUPS twice and TOKEN_PRIVILEGES as the token gives them, each in its own block. */
+    BYTE *User, *Groups, *Restricted, *Privileges;
+    DWORD UserSize, GroupsSize, RestrictedSize, PrivilegesSize;
+} CLIENT_CONTEXT;
+static CLIENT_CONTEXT *g_contexts;
+
+static void register_context(CLIENT_CONTEXT *context)
+{
+    context->References = 1;
+    AcquireSRWLockExclusive(&g_handles_lock);
+    context->Next = g_contexts;
+    g_contexts = context;
+    ReleaseSRWLockExclusive(&g_handles_lock);
+}
 
 #define TOKEN_RESTRICTED_SIDS_ 11
 
@@ -94,6 +133,11 @@ BOOL WINAPI AuthzInitializeResourceManager(DWORD flags, PVOID dynamic_check, PVO
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (dynamic_check || compute_groups || free_groups) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    *manager = nullptr;
     RESOURCE_MANAGER *rm = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*rm));
     if (!rm) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -101,24 +145,38 @@ BOOL WINAPI AuthzInitializeResourceManager(DWORD flags, PVOID dynamic_check, PVO
     }
     rm->Magic = RM_MAGIC;
     rm->Flags = flags;
+    AcquireSRWLockExclusive(&g_handles_lock);
+    rm->Next = g_managers;
+    g_managers = rm;
+    ReleaseSRWLockExclusive(&g_handles_lock);
     *manager = rm;
     return TRUE;
 }
 
 static RESOURCE_MANAGER *manager_of(HANDLE handle)
 {
-    RESOURCE_MANAGER *rm = handle;
-    return rm && rm->Magic == RM_MAGIC ? rm : nullptr;
+    AcquireSRWLockShared(&g_handles_lock);
+    RESOURCE_MANAGER *rm = g_managers;
+    while (rm && rm != handle)
+        rm = rm->Next;
+    ReleaseSRWLockShared(&g_handles_lock);
+    return rm;
 }
 
 BOOL WINAPI AuthzFreeResourceManager(HANDLE handle)
 {
-    RESOURCE_MANAGER *rm = manager_of(handle);
+    AcquireSRWLockExclusive(&g_handles_lock);
+    RESOURCE_MANAGER **at = &g_managers;
+    while (*at && *at != handle)
+        at = &(*at)->Next;
+    RESOURCE_MANAGER *rm = *at;
+    if (rm)
+        *at = rm->Next;
+    ReleaseSRWLockExclusive(&g_handles_lock);
     if (!rm) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    rm->Magic = 0;
     HeapFree(GetProcessHeap(), 0, rm);
     return TRUE;
 }
@@ -170,6 +228,7 @@ static BOOL make_context(HANDLE token, LUID identifier, PLARGE_INTEGER expiratio
     context->Magic = CONTEXT_MAGIC;
     context->Identifier = identifier;
     context->Expiration.QuadPart = expiration ? expiration->QuadPart : 0x7FFFFFFFFFFFFFFFll;
+    register_context(context);
     *out = context;
     return TRUE;
 }
@@ -181,6 +240,7 @@ BOOL WINAPI AuthzInitializeContextFromToken(DWORD flags, HANDLE token, HANDLE ma
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    *context = nullptr;
     return make_context(token, identifier, expiration, context);
 }
 
@@ -349,7 +409,7 @@ static BOOL sid_context(const BYTE *user, const GROUP_SET *set, LUID identifier,
 BOOL WINAPI AuthzInitializeContextFromSid(DWORD flags, PVOID sid, HANDLE manager, PLARGE_INTEGER expiration, LUID identifier,
                                           PVOID dynamic_args, HANDLE *context)
 {
-    if (!context || !sid || !manager_of(manager)) {
+    if (!context || !sid || !IsValidSid(sid) || !manager_of(manager) || flags) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -374,19 +434,59 @@ BOOL WINAPI AuthzInitializeContextFromSid(DWORD flags, PVOID sid, HANDLE manager
         else
             SetLastError(ERROR_NO_SUCH_USER_);
     }
-    CloseHandle(process);
+    BOOL ok = sam_groups(sid, set) ? sid_context(sid, set, identifier, expiration, context) : FALSE;
+    HeapFree(GetProcessHeap(), 0, set);
+    /* Preserve contexts for a service identity not represented in the local account domain.
+     * A SID context has groups but does not borrow the process's enabled privileges. */
+    if (!ok) {
+        HANDLE token = nullptr;
+        BYTE user[256];
+        DWORD needed = 0;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY_, &token)) {
+            if (GetTokenInformation(token, TOKEN_USER_, user, sizeof(user), &needed) && EqualSid(*(PVOID *)user, sid)) {
+                ok = make_context(token, identifier, expiration, context);
+                if (ok) {
+                    CLIENT_CONTEXT *snapshot = *context;
+                    ((TOKEN_PRIVILEGES_DATA *)snapshot->Privileges)->Count = 0;
+                    snapshot->PrivilegesSize = sizeof(DWORD);
+                }
+            }
+            CloseHandle(token);
+        }
+    }
+    if (!ok && !GetLastError())
+        SetLastError(ERROR_NO_SUCH_USER_);
     return ok;
 }
 
 static CLIENT_CONTEXT *context_of(HANDLE handle)
 {
-    CLIENT_CONTEXT *context = handle;
-    return context && context->Magic == CONTEXT_MAGIC ? context : nullptr;
+    AcquireSRWLockShared(&g_handles_lock);
+    CLIENT_CONTEXT *context = g_contexts;
+    while (context && context != handle)
+        context = context->Next;
+    if (context)
+        InterlockedIncrement(&context->References);
+    ReleaseSRWLockShared(&g_handles_lock);
+    return context;
+}
+
+static void context_release(CLIENT_CONTEXT *context)
+{
+    if (context && !InterlockedDecrement(&context->References))
+        free_context(context);
 }
 
 BOOL WINAPI AuthzFreeContext(HANDLE handle)
 {
-    CLIENT_CONTEXT *context = context_of(handle);
+    AcquireSRWLockExclusive(&g_handles_lock);
+    CLIENT_CONTEXT **at = &g_contexts;
+    while (*at && *at != handle)
+        at = &(*at)->Next;
+    CLIENT_CONTEXT *context = *at;
+    if (context)
+        *at = context->Next;
+    ReleaseSRWLockExclusive(&g_handles_lock);
     if (!context) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -396,9 +496,14 @@ BOOL WINAPI AuthzFreeContext(HANDLE handle)
     return TRUE;
 }
 
-BOOL WINAPI AuthzFreeHandle(HANDLE handle)
+static BOOL has_privilege(const CLIENT_CONTEXT *context, DWORD value)
 {
-    return TRUE;
+    const TOKEN_PRIVILEGES_DATA *p = (const TOKEN_PRIVILEGES_DATA *)context->Privileges;
+    for (DWORD i = 0; i < p->Count; i++)
+        if (p->Privileges[i].Luid.LowPart == value && !p->Privileges[i].Luid.HighPart &&
+            (p->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED_))
+            return TRUE;
+    return FALSE;
 }
 
 static BOOL has_privilege(const CLIENT_CONTEXT *context, DWORD value)
@@ -497,7 +602,6 @@ static DWORD dacl_rights(const BYTE *dacl, BOOL present, PVOID owner, const BYTE
 BOOL WINAPI AuthzAccessCheck(DWORD flags, HANDLE handle, ACCESS_REQUEST *request, HANDLE audit, PVOID descriptor,
                              PVOID *optional_descriptors, DWORD optional_count, ACCESS_REPLY *reply, HANDLE *results)
 {
-    CLIENT_CONTEXT *context = context_of(handle);
     if (!context || !request || !descriptor || !reply || !reply->GrantedAccessMask || !reply->Error ||
         reply->ResultListLength != 1 || (optional_count && !optional_descriptors)) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -546,6 +650,53 @@ BOOL WINAPI AuthzAccessCheck(DWORD flags, HANDLE handle, ACCESS_REQUEST *request
     reply->Error[0] = error;
     if (reply->SaclEvaluationResults)
         reply->SaclEvaluationResults[0] = 0;
+        const BYTE *sacl = nullptr;
+        BOOL has_sacl, defaulted;
+        if (GetSecurityDescriptorSacl(descriptor, &has_sacl, (PVOID *)&sacl, &defaulted) && has_sacl && sacl &&
+            IsValidAcl((PVOID)sacl)) {
+            MimeAclView view;
+            if (!mime_acl_open(sacl, mime_acl_u16(sacl + 2), &view))
+                goto bad_acl;
+            const uint8_t *ace;
+            uint32_t bytes;
+            int status;
+            while ((status = mime_acl_next(&view, &ace, &bytes)) > 0) {
+                if (ace[0] == 2 && !(ace[1] & 8) && mime_acl_sid_ace(ace, bytes) && IsValidSid((PVOID)(ace + 8)) &&
+                    sid_in(context->User, context->Groups, (PVOID)(ace + 8), error != 0) &&
+                    (*(const DWORD *)(ace + 4) & (request->DesiredAccess & MAXIMUM_ALLOWED_ ? maximum : wanted))) {
+                    if (!error && (ace[1] & 0x40))
+                        reply->SaclEvaluationResults[0] |= 1;
+                    if (error && (ace[1] & 0x80))
+                        reply->SaclEvaluationResults[0] |= 2;
+                }
+            }
+            if (status < 0)
+                goto bad_acl;
+        }
+    }
+    return TRUE;
+bad_acl:
+    SetLastError(1336);
+    return FALSE;
+}
+
+/* a block of the context, copied out whole as the token would give it, its sid pointers moved with it. */
+static BOOL copy_block(const BYTE *block, DWORD size, int kind, DWORD length, PDWORD needed, PVOID buffer)
+{
+    *needed = size;
+    if (!block || !buffer || length < size) {
+        SetLastError(block ? ERROR_INSUFFICIENT_BUFFER : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    memcpy(buffer, block, size);
+    BYTE *out = buffer;
+    if (kind == TOKEN_USER_) {
+        *(BYTE **)out = out + (*(BYTE *const *)block - block);
+    } else if (kind == TOKEN_GROUPS_) {
+        TOKEN_GROUPS_DATA *g = buffer;
+        for (DWORD i = 0; i < g->Count; i++)
+            g->Groups[i].Sid = out + ((BYTE *)g->Groups[i].Sid - block);
+    }
     return TRUE;
 }
 
@@ -571,7 +722,6 @@ static BOOL copy_block(const BYTE *block, DWORD size, int kind, DWORD length, PD
 
 BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD length, PDWORD needed, PVOID buffer)
 {
-    CLIENT_CONTEXT *context = context_of(handle);
     if (!context || !needed) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -587,7 +737,7 @@ BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD
         return copy_block(context->Privileges, context->PrivilegesSize, TOKEN_PRIVILEGES_, length, needed, buffer);
     case 5:
         *needed = sizeof(LARGE_INTEGER);
-        if (length < *needed) {
+        if (!buffer || length < *needed) {
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
             return FALSE;
         }
@@ -595,7 +745,7 @@ BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD
         return TRUE;
     case 7:
         *needed = sizeof(LUID);
-        if (length < *needed) {
+        if (!buffer || length < *needed) {
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
             return FALSE;
         }
@@ -603,7 +753,7 @@ BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD
         return TRUE;
     case 10:
         *needed = sizeof(LUID);
-        if (length < *needed) {
+        if (!buffer || length < *needed) {
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
             return FALSE;
         }
@@ -612,4 +762,255 @@ BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
+}
+
+
+static DWORD acl_used(const BYTE *acl)
+{
+    MimeAclView view;
+    if (!mime_acl_open(acl, mime_acl_u16(acl + 2), &view))
+        return 0;
+    const uint8_t *ace;
+    uint32_t bytes;
+    int status;
+    while ((status = mime_acl_next(&view, &ace, &bytes)) > 0) { }
+    return status ? 0 : view.Offset;
+}
+
+/* Concatenate ACLs in descriptor order, preserving the primary NULL DACL rule. */
+static BYTE *concatenate_acl(PVOID descriptor, PVOID *optional, DWORD count, BOOL sacl, BOOL *present, BOOL *valid)
+{
+    BOOL defaulted;
+    PVOID acl = nullptr;
+    BOOL (WINAPI *get_acl)(PVOID, BOOL *, PVOID *, BOOL *) =
+        sacl ? GetSecurityDescriptorSacl : GetSecurityDescriptorDacl;
+    *valid = FALSE;
+    if (!get_acl(descriptor, present, &acl, &defaulted) || (acl && !IsValidAcl(acl)))
+        return nullptr;
+    BOOL null_primary = !sacl && (!*present || !acl);
+    DWORD bytes = 8, aces = 0;
+    BYTE revision = 2;
+    for (DWORD i = 0; i <= count; i++) {
+        BOOL exists;
+        PVOID part = nullptr, sd = i ? optional[i - 1] : descriptor;
+        if (!sd || !IsValidSecurityDescriptor(sd) || !get_acl(sd, &exists, &part, &defaulted) ||
+            (exists && part && !IsValidAcl(part)))
+            return nullptr;
+        if (exists && part && !null_primary) {
+            DWORD n = acl_used(part);
+            if (n < 8 || bytes + n - 8 > 0xFFFF || aces + *(const WORD *)((const BYTE *)part + 4) > 0xFFFF)
+                return nullptr;
+            bytes += n - 8;
+            aces += *(const WORD *)((const BYTE *)part + 4);
+            if (*(const BYTE *)part > revision)
+                revision = *(const BYTE *)part;
+            *present = TRUE;
+        }
+    }
+    *valid = TRUE;
+    if (null_primary || (sacl && !aces))
+        return nullptr;
+    BYTE *merged = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
+    if (!merged) {
+        *valid = FALSE;
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return nullptr;
+    }
+    merged[0] = revision;
+    *(WORD *)(merged + 2) = (WORD)bytes;
+    *(WORD *)(merged + 4) = (WORD)aces;
+    DWORD offset = 8;
+    for (DWORD i = 0; i <= count; i++) {
+        BOOL exists;
+        PVOID part = nullptr;
+        get_acl(i ? optional[i - 1] : descriptor, &exists, &part, &defaulted);
+        if (exists && part) {
+            DWORD n = acl_used(part) - 8;
+            memcpy(merged + offset, (BYTE *)part + 8, n);
+            offset += n;
+        }
+    }
+    return merged;
+}
+
+static BOOL check_descriptors(CLIENT_CONTEXT *context, ACCESS_REQUEST *request, HANDLE audit, PVOID descriptor,
+                              PVOID *optional, DWORD count, ACCESS_REPLY *reply)
+{
+    if (count > 1024 || (count && !optional)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    PVOID owner = nullptr;
+    const BYTE *dacl = nullptr;
+    BOOL present;
+    if (!descriptor_parts(descriptor, &owner, &dacl, &present)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!count)
+        return access_check(0, context, request, audit, descriptor, nullptr, 0, reply, nullptr);
+    BOOL valid, has_sacl;
+    BYTE *merged = concatenate_acl(descriptor, optional, count, FALSE, &present, &valid);
+    if (!valid) {
+        SetLastError(1336);
+        return FALSE;
+    }
+    BYTE *sacl = concatenate_acl(descriptor, optional, count, TRUE, &has_sacl, &valid);
+    if (!valid) {
+        HeapFree(GetProcessHeap(), 0, merged);
+        SetLastError(1336);
+        return FALSE;
+    }
+    union { ULONGLONG align; BYTE bytes[64]; } absolute;
+    BOOL defaulted;
+    PVOID group = nullptr;
+    GetSecurityDescriptorGroup(descriptor, &group, &defaulted);
+    InitializeSecurityDescriptor(absolute.bytes, 1);
+    SetSecurityDescriptorOwner(absolute.bytes, owner, FALSE);
+    SetSecurityDescriptorGroup(absolute.bytes, group, FALSE);
+    SetSecurityDescriptorDacl(absolute.bytes, present, merged, FALSE);
+    SetSecurityDescriptorSacl(absolute.bytes, has_sacl, sacl, FALSE);
+    BOOL result = access_check(0, context, request, audit, absolute.bytes, nullptr, 0, reply, nullptr);
+    HeapFree(GetProcessHeap(), 0, merged);
+    HeapFree(GetProcessHeap(), 0, sacl);
+    return result;
+}
+
+NTSYSAPI LONG NTAPI RtlMakeSelfRelativeSD(PVOID descriptor, PVOID copy, PDWORD length);
+
+typedef struct ACCESS_CACHE {
+    struct ACCESS_CACHE *Next;
+    LONG References;
+    CLIENT_CONTEXT *Context;
+    DWORD Count;
+    BOOL Owned;
+    PVOID Descriptors[];
+} ACCESS_CACHE;
+static ACCESS_CACHE *g_caches;
+
+static void cache_release(ACCESS_CACHE *cache)
+{
+    if (!cache || InterlockedDecrement(&cache->References))
+        return;
+    if (cache->Owned)
+        for (DWORD i = 0; i < cache->Count; i++)
+            HeapFree(GetProcessHeap(), 0, cache->Descriptors[i]);
+    context_release(cache->Context);
+    HeapFree(GetProcessHeap(), 0, cache);
+}
+
+static BOOL cache_create(DWORD flags, CLIENT_CONTEXT *context, PVOID descriptor, PVOID *optional, DWORD count,
+                         HANDLE *out)
+{
+    ACCESS_CACHE *cache = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                    sizeof(*cache) + (count + 1) * sizeof(PVOID));
+    if (!cache) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    cache->References = 1;
+    cache->Context = context;
+    InterlockedIncrement(&context->References);
+    cache->Owned = !(flags & 1);
+    cache->Count = count + 1;
+    for (DWORD i = 0; i <= count; i++) {
+        PVOID input = i ? optional[i - 1] : descriptor;
+        if (!cache->Owned) {
+            cache->Descriptors[i] = input;
+            continue;
+        }
+        DWORD needed = 0;
+        RtlMakeSelfRelativeSD(input, nullptr, &needed);
+        if (!needed || !(cache->Descriptors[i] = HeapAlloc(GetProcessHeap(), 0, needed)) ||
+            RtlMakeSelfRelativeSD(input, cache->Descriptors[i], &needed) < 0) {
+            cache_release(cache);
+            SetLastError(needed ? ERROR_NOT_ENOUGH_MEMORY : 1338);
+            return FALSE;
+        }
+    }
+    AcquireSRWLockExclusive(&g_handles_lock);
+    cache->Next = g_caches;
+    g_caches = cache;
+    ReleaseSRWLockExclusive(&g_handles_lock);
+    *out = cache;
+    return TRUE;
+}
+
+BOOL WINAPI AuthzAccessCheck(DWORD flags, HANDLE handle, ACCESS_REQUEST *request, HANDLE audit, PVOID descriptor,
+                             PVOID *optional_descriptors, DWORD optional_count, ACCESS_REPLY *reply, HANDLE *results)
+{
+    if (results)
+        *results = nullptr;
+    if ((flags & ~1u) || ((flags & 1) && !results) || !request || !reply || optional_count > 1024) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    CLIENT_CONTEXT *context = context_of(handle);
+    if (!context) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    BOOL result;
+    __try {
+        result = check_descriptors(context, request, audit, descriptor, optional_descriptors, optional_count, reply);
+        if (result && results)
+            result = cache_create(flags, context, descriptor, optional_descriptors, optional_count, results);
+    } __finally {
+        context_release(context);
+    }
+    return result;
+}
+
+BOOL WINAPI AuthzCachedAccessCheck(DWORD flags, HANDLE handle, ACCESS_REQUEST *request, HANDLE audit, ACCESS_REPLY *reply)
+{
+    AcquireSRWLockShared(&g_handles_lock);
+    ACCESS_CACHE *cache = g_caches;
+    while (cache && cache != handle)
+        cache = cache->Next;
+    if (cache)
+        InterlockedIncrement(&cache->References);
+    ReleaseSRWLockShared(&g_handles_lock);
+    if (!cache || flags || !request || !reply) {
+        cache_release(cache);
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    BOOL result;
+    __try {
+        result = check_descriptors(cache->Context, request, audit, cache->Descriptors[0], cache->Descriptors + 1,
+                                    cache->Count - 1, reply);
+    } __finally {
+        cache_release(cache);
+    }
+    return result;
+}
+
+BOOL WINAPI AuthzGetInformationFromContext(HANDLE handle, int information, DWORD length, PDWORD needed, PVOID buffer)
+{
+    CLIENT_CONTEXT *context = context_of(handle);
+    BOOL result;
+    __try {
+        result = context_information(context, information, length, needed, buffer);
+    } __finally {
+        context_release(context);
+    }
+    return result;
+}
+
+BOOL WINAPI AuthzFreeHandle(HANDLE handle)
+{
+    AcquireSRWLockExclusive(&g_handles_lock);
+    ACCESS_CACHE **at = &g_caches;
+    while (*at && *at != handle)
+        at = &(*at)->Next;
+    ACCESS_CACHE *cache = *at;
+    if (cache)
+        *at = cache->Next;
+    ReleaseSRWLockExclusive(&g_handles_lock);
+    if (!cache) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    cache_release(cache);
+    return TRUE;
 }

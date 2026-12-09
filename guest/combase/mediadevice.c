@@ -31,6 +31,13 @@ typedef struct IMediaDeviceStatics IMediaDeviceStatics;
 MIME_COM_INTERFACE(IMediaDeviceStatics)
 
 WRT_INSPECTABLE_THUNKS(IMediaDeviceStatics)
+static HRESULT STDMETHODCALLTYPE IMediaDeviceStatics_FactoryClassName(IMediaDeviceStatics *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 typedef struct IMediaDeviceFactory IMediaDeviceFactory;
 #define IMediaDeviceFactory_METHODS(T)                                                                                 \
@@ -244,9 +251,9 @@ static HRESULT STDMETHODCALLTYPE activate(IMediaDeviceFactory *This, IInspectabl
     return E_NOTIMPL;
 }
 
-static const IMediaDeviceFactoryVtbl factory_vtbl = {WRT_INSPECTABLE_ENTRIES(IMediaDeviceFactory), activate};
+static const IMediaDeviceFactoryVtbl factory_vtbl = {WRT_UNKNOWN_ENTRIES(IMediaDeviceFactory), IMediaDeviceFactory_GetIids, IMediaDeviceFactory_FactoryClassName, IMediaDeviceFactory_GetTrustLevel, activate};
 static const IMediaDeviceStaticsVtbl statics_vtbl = {
-    WRT_INSPECTABLE_ENTRIES(IMediaDeviceStatics), capture_selector, render_selector, video_selector, default_capture,
+    WRT_UNKNOWN_ENTRIES(IMediaDeviceStatics), IMediaDeviceStatics_GetIids, IMediaDeviceStatics_FactoryClassName, IMediaDeviceStatics_GetTrustLevel, capture_selector, render_selector, video_selector, default_capture,
     default_render, add_capture_changed, remove_capture_changed, add_render_changed, remove_render_changed};
 
 static void factory_destroy(WRT_OBJECT *object)

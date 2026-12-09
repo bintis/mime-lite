@@ -107,6 +107,7 @@ static void read_display(void)
     if (RectEmpty(&W32Display.Work))
         W32Display.Work = (RECT){0, 0, W32Display.Width, W32Display.Height};
     W32Display.RefreshHz = boot->display.refresh_hz ? boot->display.refresh_hz : 60;
+    W32Display.NoMinimize = (boot->display.flags & MIME_DISPLAY_NO_MINIMIZE) != 0;
     DisplayApplyMode();
     MonitorsRefresh();
 }
@@ -156,12 +157,15 @@ void MetricsDisplayChanged(void)
     LONG width = W32Display.Width, height = W32Display.Height;
     RECT work = W32Display.Work;
     DWORD bits = W32Display.Bits;
+    BOOLEAN no_minimize = W32Display.NoMinimize;
     read_display();
     if (MonitorsTakeChanged() || width != W32Display.Width || height != W32Display.Height ||
         bits != W32Display.Bits || memcmp(&work, &W32Display.Work, sizeof(work))) {
         g_display_uniqueness++;
         WndDisplayChanged();
     }
+    if (no_minimize != W32Display.NoMinimize)
+        WndMinimizeCapabilityChanged();
 }
 
 UINT W32SystemDpi(void)
@@ -645,18 +649,10 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
         g_smoothing_orientation = (UINT)(ULONG_PTR)data;
         return TRUE;
     case SPI_GETDRAGFULLWINDOWS:
-    case SPI_GETMENUANIMATION:
-    case SPI_GETCOMBOBOXANIMATION:
-    case SPI_GETLISTBOXSMOOTHSCROLLING:
     case SPI_GETGRADIENTCAPTIONS:
     case SPI_GETHOTTRACKING:
-    case SPI_GETMENUFADE:
-    case SPI_GETSELECTIONFADE:
-    case SPI_GETTOOLTIPANIMATION:
-    case SPI_GETTOOLTIPFADE:
     case SPI_GETCURSORSHADOW:
     case SPI_GETUIEFFECTS:
-    case SPI_GETCLIENTAREAANIMATION:
     case SPI_GETICONTITLEWRAP:
     case 0x1022: /* SPI_GETFLATMENU */
     case 0x1024: /* SPI_GETDROPSHADOW */
@@ -669,6 +665,14 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
     case SPI_SETKEYBOARDCUES:
         g_keyboard_cues = data != nullptr;
         return TRUE;
+    case SPI_GETMENUANIMATION:
+    case SPI_GETCOMBOBOXANIMATION:
+    case SPI_GETLISTBOXSMOOTHSCROLLING:
+    case SPI_GETMENUFADE:
+    case SPI_GETSELECTIONFADE:
+    case SPI_GETTOOLTIPANIMATION:
+    case SPI_GETTOOLTIPFADE:
+    case SPI_GETCLIENTAREAANIMATION:
     case SPI_GETSNAPTODEFBUTTON:
     case SPI_GETSCREENREADER:
     case SPI_GETSHOWSOUNDS:
@@ -694,6 +698,8 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
         u = 3;
         return NT_SUCCESS(MimeCopyToUser(data, &u, sizeof(u)));
     case SPI_GETMENUSHOWDELAY:
+        u = 100;
+        return NT_SUCCESS(MimeCopyToUser(data, &u, sizeof(u)));
     case SPI_GETMOUSEHOVERTIME:
         u = 400;
         return NT_SUCCESS(MimeCopyToUser(data, &u, sizeof(u)));
@@ -760,7 +766,7 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
         struct {
             UINT cbSize;
             int iMinAnimate;
-        } a = {sizeof(a), 1};
+        } a = {sizeof(a), 0};
         UINT size;
         if (!NT_SUCCESS(MimeCopyFromUser(&size, data, sizeof(size))) || size != sizeof(a))
             return FALSE;

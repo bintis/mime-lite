@@ -1096,14 +1096,8 @@ LRESULT CALLBACK HeaderProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_PRINTCLIENT: {
         PAINTSTRUCT ps;
         HDC dc = wparam ? (HDC)wparam : BeginPaint(hwnd, &ps);
-        if (dc) {
-            RECT client;
-            GetClientRect(hwnd, &client);
-            CC_DRAW_BUFFER b;
-            paint(h, wparam ? dc : CcBeginBuffer(&b, dc, &client));
-            if (!wparam)
-                CcEndBuffer(&b);
-        }
+        if (dc)
+            paint(h, dc);
         if (!wparam)
             EndPaint(hwnd, &ps);
         return 0;

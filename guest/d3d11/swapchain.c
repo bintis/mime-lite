@@ -319,6 +319,15 @@ void D3dSwapChainTouchBack(D3dContext *c, D3dResource *res, BOOL full_overwrite)
 }
 
 /* VK_NOT_READY when the window has no area to show anything in. */
+/* A legacy discard swapchain gets its per-pixel alpha from DWM's window
+   redirection state, rather than DXGI_ALPHA_MODE (the old descriptor has none). */
+static BOOL swapchain_alpha(const D3dSwapChain *sc)
+{
+    return sc->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED ||
+           ((sc->desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD || sc->desc.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL) &&
+            (ULONG_PTR)GetPropW(sc->window, L"MimeDwmBlurBehind") == 2);
+}
+
 static VkResult create_swapchain(D3dSwapChain *sc, VkPresentModeKHR mode)
 {
     D3dDevice *device = sc->device;

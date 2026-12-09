@@ -207,14 +207,16 @@ void HostConfigure(WND *w, BOOLEAN activate)
     if (w->Flags & WNDF_HOST_MOVING)
         return;
     /* a layered window shows up once it has attributes or contents from UpdateLayeredWindow. */
-    BOOLEAN visible = WndIsVisible(w) && ((w->Flags & WNDF_PRESENTED) || (w->Style & WS_MINIMIZE)) &&
-                      !(w->ExStyle & 0x80000000u) && (!(w->ExStyle & WS_EX_LAYERED) || w->LayerFlags);
+    BOOLEAN ready = WndIsVisible(w) && !(w->ExStyle & 0x80000000u) && (!(w->ExStyle & WS_EX_LAYERED) || w->LayerFlags);
+    BOOLEAN visible = ready && ((w->Flags & WNDF_PRESENTED) || (w->Style & WS_MINIMIZE));
     MimeWinConfig *c = g_config;
     memset(c, 0, offsetof(MimeWinConfig, title));
     c->window_id = window_id(w);
     c->state_request = w->HostStateRequest;
     if (visible)
         c->flags |= MIME_WIN_VISIBLE;
+    else if (ready && !(w->Flags & WNDF_PRESENTED) && !(w->Style & WS_MINIMIZE))
+        c->flags |= MIME_WIN_PREPARE;
     if (w->ExStyle & WS_EX_TOPMOST)
         c->flags |= MIME_WIN_TOPMOST;
     if (w->Style & WS_MINIMIZE)
@@ -230,13 +232,15 @@ void HostConfigure(WND *w, BOOLEAN activate)
     if ((w->ExStyle & WS_EX_APPWINDOW) || (!w->Owner && !(w->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))))
         c->flags |= MIME_WIN_APPWINDOW;
     /*
-     * a thin border, as on Godot fullscreen windows, does not imply a title bar. a window with a maximize box is one
-     * its user maximizes and restores, whatever it covers: FL Studio draws its own frame and fills the work area, which
-     * is the monitor on a host that tells of no bar.
+     * a thin border, as on Godot fullscreen windows, does not imply a title bar. Chromium/Electron fullscreen windows
+     * strip WS_CAPTION and WS_THICKFRAME while keeping WS_MAXIMIZEBOX on an overlapped window; custom-frame windows
+     * such as FL Studio use WS_POPUP with WS_MAXIMIZEBOX (and/or WS_MAXIMIZE) and fill the work area, which is the
+     * monitor on a host that tells of no bar.
      */
+    BOOLEAN custom_chrome = (w->Style & (WS_POPUP | WS_MAXIMIZEBOX)) == (WS_POPUP | WS_MAXIMIZEBOX);
     BOOLEAN fullscreen = (w->Flags & WNDF_FULLSCREEN) ||
-                         ((w->Style & WS_CAPTION) != WS_CAPTION &&
-                          !(w->Style & (WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZEBOX)) && WndCoversMonitor(w));
+                         ((w->Style & WS_CAPTION) != WS_CAPTION && !custom_chrome &&
+                          !(w->Style & (WS_THICKFRAME | WS_MINIMIZE | WS_MAXIMIZE)) && WndCoversMonitor(w));
     if (fullscreen)
         c->flags |= MIME_WIN_FULLSCREEN;
     if (visible && (w->Flags & WNDF_ACTIVATE_PENDING)) {
@@ -557,18 +561,36 @@ void PaintRetireSurface(SURFACE *s)
 
 /* window dcs. */
 
-HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
+/* A retained DC can outlive a top-level backing surface after a resize. */
+static void window_dc_surface(DC *dc, SURFACE *surface)
 {
-    DC *dc = DcCreate(DC_WINDOW | DC_CACHE);
-    if (!dc)
-        return nullptr;
-    dc->Window = w;
+    if (dc->Surface == surface)
+        return;
+    SURFACE *old = dc->Surface;
+    if (dc->DefaultBitmap) {
+        SurfaceDestroy(dc->DefaultBitmap);
+        dc->DefaultBitmap = nullptr;
+    } else if (old && old->Header.SelectCount && --old->Header.SelectCount == 0 && (old->Flags & SURF_RETIRED)) {
+        SurfaceDestroy(old);
+    }
+    dc->Surface = nullptr;
+    DcSetSurface(dc, surface);
+    if (surface)
+        surface->Header.SelectCount++;
+}
+
+static HDC configure_window_dc(DC *dc, WND *w, HRGN clip, ULONG flags)
+{
+    DcSetWindow(dc, w);
     if (w && w != WndDesktop()) {
         dc->Dpi = WndGetDpi(w);
         dc->Awareness = w->Awareness;
     }
     WND *top = w ? WndTopLevel(w) : nullptr;
     SURFACE *s = top && top != WndDesktop() ? top->Surface : nullptr;
+    dc->VisSerial = 0;
+    dc->VisSurface = nullptr;
+    dc->VisFlags = flags;
     if (!top || top == WndDesktop()) {
         /* screen and desktop DCs use virtual screen coordinates and are composed on read. */
         BOOLEAN virtual_screen = DpiVirtual(dc->Awareness);
@@ -577,8 +599,7 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
         if (screen) {
             if (!virtual_screen)
                 origin = ScreenOrigin();
-            DcSetSurface(dc, screen);
-            screen->Header.SelectCount++;
+            window_dc_surface(dc, screen);
             dc->Origin = (POINT){-origin.x, -origin.y};
             if (virtual_screen)
                 ScreenVirtualVisibleRegion(dc->Awareness, &dc->VisRgn);
@@ -594,15 +615,16 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
         /* hidden windows, the desktop and updated layered windows get a DC that measures without drawing. */
         dc->DefaultBitmap = SurfaceCreate(1, 1, 32, 0);
         if (!dc->DefaultBitmap) {
-            DcFree(dc);
-            return nullptr;
+            window_dc_surface(dc, nullptr);
+            dc->DefaultBitmap = SurfaceCreate(1, 1, 32, 0);
         }
+        if (!dc->DefaultBitmap)
+            return nullptr;
         DcSetSurface(dc, dc->DefaultBitmap);
         RgnClear(&dc->VisRgn);
         return (HDC)dc->Header.Handle;
     }
-    DcSetSurface(dc, s);
-    s->Header.SelectCount++;
+    window_dc_surface(dc, s);
     BOOLEAN client = !(flags & DCX_WINDOW);
     const RECT *origin = client ? &w->ClientRect : &w->WindowRect;
     dc->Origin = (POINT){origin->left - top->WindowRect.left, origin->top - top->WindowRect.top};
@@ -629,7 +651,44 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
         RgnCombine(&dc->VisRgn, &dc->VisRgn, &upd, RGN_AND);
         RgnFree(&upd);
     }
+    if (!clip && !(flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN | DCX_INTERSECTUPDATE))) {
+        dc->VisSerial = WndVisSerial;
+        dc->VisSurface = s;
+        dc->VisFlags = flags;
+    }
     return (HDC)dc->Header.Handle;
+}
+
+HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
+{
+    BOOLEAN own = w && w != WndDesktop() && w->Class && (w->Class->Style & CS_OWNDC) &&
+                  !(flags & (DCX_CACHE | DCX_WINDOW));
+    DC *dc = own ? w->OwnDC : nullptr;
+    BOOLEAN created = dc == nullptr;
+    if (!dc) {
+        dc = DcCreate(DC_WINDOW | DC_CACHE);
+        if (!dc)
+            return nullptr;
+        if (own)
+            w->OwnDC = dc;
+    }
+    HDC result = configure_window_dc(dc, w, clip, flags);
+    if (!result && created)
+        DcFree(dc);
+    return result;
+}
+
+void PaintRefreshDC(DC *dc)
+{
+    WND *w = dc->Window;
+    if (w && w->OwnDC == dc && !(dc->Flags & DC_PAINT)) {
+        WND *top = WndTopLevel(w);
+        SURFACE *s = top && top != WndDesktop() ? top->Surface : nullptr;
+        if (s && dc->VisSerial == WndVisSerial && dc->VisSurface == s && dc->Surface == s &&
+            dc->VisFlags == DCX_USESTYLE && dc->Awareness == w->Awareness && dc->Dpi == WndGetDpi(w))
+            return;
+        configure_window_dc(dc, w, nullptr, DCX_USESTYLE);
+    }
 }
 
 /* a monitor DC exposes the screen through its display rectangle, with the monitor corner at DC origin 0, 0. */
@@ -655,7 +714,7 @@ HDC PaintGetMonitorDC(ULONG index)
             screen = virtual_screen;
         }
     }
-    dc->Window = WndDesktop();
+    DcSetWindow(dc, WndDesktop());
     dc->Dpi = dc->Awareness == DPI_AWARE_UNAWARE ? 96 : m.Dpi ? m.Dpi : 96;
     dc->OfMonitor = TRUE;
     dc->Monitor = index;
@@ -668,6 +727,11 @@ HDC PaintGetMonitorDC(ULONG index)
 
 void PaintReleaseDC(DC *dc)
 {
+    if (dc->Window && dc->Window->OwnDC == dc) {
+        dc->Flags &= ~DC_PAINT;
+        PaintRefreshDC(dc);
+        return;
+    }
     SURFACE *s = dc->DefaultBitmap ? nullptr : dc->Surface;
     WND *top = dc->Window ? WndTopLevel(dc->Window) : nullptr;
     DcFree(dc);
@@ -760,6 +824,8 @@ int NTAPI NtUserReleaseDC(HDC hdc)
     DC *dc = DcLookup(hdc);
     int ok = 0;
     if (dc && (dc->Flags & DC_WINDOW) && !(dc->Flags & DC_PAINT)) {
+        BOOLEAN drew = (dc->Flags & DC_DREW) != 0;
+        dc->Flags &= ~DC_DREW;
         WND *top = dc->Window ? WndTopLevel(dc->Window) : nullptr;
         PaintReleaseDC(dc);
         /*
@@ -775,8 +841,6 @@ int NTAPI NtUserReleaseDC(HDC hdc)
             if (gone)
                 top = nullptr;
         }
-        if (top)
-            PaintPresent(top);
         ok = 1;
     }
     UserLeave();
@@ -784,6 +848,24 @@ int NTAPI NtUserReleaseDC(HDC hdc)
 }
 
 /* the paint cycle. */
+
+/* Draw a newly exposed background/frame synchronously without consuming WM_PAINT. */
+void PaintSync(WND *w)
+{
+    if(!w || w->Header.Destroyed || (w->Flags&WNDF_DESTROYING)) return;
+    if(w->Thread!=W32GetThread()) { MsgSendEvent(w,WM_SYNCPAINT,0,0);return; }
+    UserReference(&w->Header);
+    if(w->Flags&WNDF_FRAME_DIRTY) {w->Flags&=~WNDF_FRAME_DIRTY;PaintSendNcPaint(w);}
+    if(!w->Header.Destroyed && (w->Flags&WNDF_ERASE_PENDING) && !RgnIsEmpty(&w->Update)) {
+        HDC hdc=app_dc(w,PaintGetDC(w,nullptr,DCX_INTERSECTUPDATE|DCX_USESTYLE));
+        if(hdc) {
+            w->Flags&=~WNDF_ERASE_PENDING;
+            if(MsgSend(w,WM_ERASEBKGND,(WPARAM)hdc,0)) w->Flags&=~WNDF_NEEDS_ERASE;
+            DC *dc=DcLookup(hdc);if(dc) PaintReleaseDC(dc);
+        }
+    }
+    UserDereference(&w->Header);
+}
 
 HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
 {
@@ -812,7 +894,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
     HDC hdc = app_dc(w, PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE));
     BOOLEAN erase = (w->Flags & WNDF_ERASE_PENDING) != 0;
     WndValidate(w, nullptr);
-    DC *dc = DcLookup(hdc);
+    DC *dc = (DC *)GdiLookup(hdc, GDI_TYPE_DC);
     if (dc)
         dc->Flags |= DC_PAINT;
     ps->hdc = hdc;
@@ -835,7 +917,8 @@ void PaintEnd(WND *w, const PAINTSTRUCT *ps)
     if (dc && (dc->Flags & DC_PAINT) && dc->Window == w)
         PaintReleaseDC(dc);
     /* children still waiting for paint will complete the picture before the next present. */
-    if (top && top->Thread == W32GetThread() && !WndFindNeedsPaint(top->Thread, WndHandle(top)))
+    if (top && top->Thread == W32GetThread() && top->Thread->UpdatingTop != top &&
+        !WndFindNeedsPaint(top->Thread, WndHandle(top)))
         PaintPresent(top);
 }
 
@@ -881,6 +964,10 @@ static void client_rect_to_screen(WND *w, RECT *r)
 static void update_now(WND *w, BOOLEAN children)
 {
     W32THREAD *t = W32GetThread();
+    WND *top = WndTopLevel(w);
+    WND *prev_updating = t->UpdatingTop;
+    if (top && top->Thread == t)
+        t->UpdatingTop = top;
     for (int guard = 0; guard < 256; guard++) {
         WND *p = WndFindNeedsPaint(t, WndHandle(w));
         if (!p || (!children && p != w))
@@ -899,8 +986,9 @@ static void update_now(WND *w, BOOLEAN children)
         }
         UserDereference(&p->Header);
     }
-    WND *top = WndTopLevel(w);
-    if (top && top->Thread == t)
+    t->UpdatingTop = prev_updating;
+    top = WndTopLevel(w);
+    if (top && top->Thread == t && t->UpdatingTop != top)
         PaintPresent(top);
 }
 

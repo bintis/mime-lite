@@ -20,6 +20,7 @@ EXPORTS
     BroadcastSystemMessageExA@24
     BroadcastSystemMessageExW@24
     BroadcastSystemMessageW@20
+    CalculatePopupWindowPosition@20
     CallMsgFilterA@8
     CallMsgFilterW@8
     CallNextHookEx@16
@@ -680,3 +681,4 @@ EXPORTS
     DdeQueryConvInfo@12
     DdeAddData@16
     LockWorkStation@0
+    GetAutoRotationState@4

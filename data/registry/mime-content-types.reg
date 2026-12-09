@@ -1,0 +1,428 @@
+; Default extensions for MIME lookups. Per-user class values still take precedence.
+; Format-to-handler activation is configured separately by the self-developed classes.
+
+[HKCR\MIME\Database\Content Type\application/fractals]
+"Extension"=".fif"
+
+[HKCR\MIME\Database\Content Type\application/hta]
+"Extension"=".hta"
+
+[HKCR\MIME\Database\Content Type\application/json]
+"Extension"=".json"
+
+[HKCR\MIME\Database\Content Type\application/mac-binhex40]
+"Extension"=".hqx"
+
+[HKCR\MIME\Database\Content Type\application/opensearchdescription+xml]
+"Extension"=".osdx"
+
+[HKCR\MIME\Database\Content Type\application/pdf]
+"Extension"=".pdf"
+
+[HKCR\MIME\Database\Content Type\application/pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-mime]
+"Extension"=".p7c"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\application/pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\application/postscript]
+"Extension"=".ps"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-wpl]
+"Extension"=".wpl"
+
+[HKCR\MIME\Database\Content Type\application/windows-appcontent+xml]
+"Extension"=".appcontent-ms"
+
+[HKCR\MIME\Database\Content Type\application/x-compress]
+"Extension"=".z"
+
+[HKCR\MIME\Database\Content Type\application/x-compressed]
+"Extension"=".tgz"
+
+[HKCR\MIME\Database\Content Type\application/x-dtcp1]
+"Extension"=".dtcp-ip"
+
+[HKCR\MIME\Database\Content Type\application/x-gzip]
+"Extension"=".gz"
+
+[HKCR\MIME\Database\Content Type\application/x-latex]
+"Extension"=".latex"
+
+[HKCR\MIME\Database\Content Type\application/x-mix-transfer]
+"Extension"=".nix"
+
+[HKCR\MIME\Database\Content Type\application/x-mplayer2]
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-application]
+"Extension"=".application"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmd]
+"Extension"=".wmd"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmz]
+"Extension"=".wmz"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-xbap]
+"Extension"=".xbap"
+
+[HKCR\MIME\Database\Content Type\application/x-mswebsite]
+"Extension"=".website"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\application/x-stuffit]
+"Extension"=".sit"
+
+[HKCR\MIME\Database\Content Type\application/x-tar]
+"Extension"=".tar"
+
+[HKCR\MIME\Database\Content Type\application/x-troff-man]
+"Extension"=".man"
+
+[HKCR\MIME\Database\Content Type\application/x-wmplayer]
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-x509-ca-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/x-zip-compressed]
+"Extension"=".zip"
+
+[HKCR\MIME\Database\Content Type\application/xaml+xml]
+"Extension"=".xaml"
+
+[HKCR\MIME\Database\Content Type\application/xhtml+xml]
+"Extension"=".xht"
+
+[HKCR\MIME\Database\Content Type\application/xml]
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp]
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp2]
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\audio/aiff]
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/basic]
+"Extension"=".au"
+
+[HKCR\MIME\Database\Content Type\audio/ec3]
+"Extension"=".ec3"
+
+[HKCR\MIME\Database\Content Type\audio/l16]
+"Extension"=".lpcm"
+
+[HKCR\MIME\Database\Content Type\audio/mid]
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/midi]
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/mp3]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mp4]
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/MP4A-LATM]
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/mpeg]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mpegurl]
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/mpg]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/ogg]
+"Extension"=".ogg"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dlna.adts]
+"Extension"=".adts"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dolby.dd-raw]
+"Extension"=".ac3"
+
+[HKCR\MIME\Database\Content Type\audio/wav]
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\audio/webm]
+"Extension"=".weba"
+
+[HKCR\MIME\Database\Content Type\audio/x-aiff]
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/x-flac]
+"Extension"=".flac"
+
+[HKCR\MIME\Database\Content Type\audio/x-matroska]
+"Extension"=".mka"
+
+[HKCR\MIME\Database\Content Type\audio/x-mid]
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-midi]
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-mp3]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpeg]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpegurl]
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpg]
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wax]
+"Extension"=".wax"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wma]
+"Extension"=".wma"
+
+[HKCR\MIME\Database\Content Type\audio/x-wav]
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\image/avci]
+"Extension"=".avci"
+
+[HKCR\MIME\Database\Content Type\image/avcs]
+"Extension"=".avcs"
+
+[HKCR\MIME\Database\Content Type\image/avif]
+"Extension"=".avif"
+
+[HKCR\MIME\Database\Content Type\image/avif-sequence]
+"Extension"=".avifs"
+
+[HKCR\MIME\Database\Content Type\image/bmp]
+"Extension"=".bmp"
+
+[HKCR\MIME\Database\Content Type\image/gif]
+"Extension"=".gif"
+
+[HKCR\MIME\Database\Content Type\image/heic]
+"Extension"=".heic"
+
+[HKCR\MIME\Database\Content Type\image/heic-sequence]
+"Extension"=".heics"
+
+[HKCR\MIME\Database\Content Type\image/heif]
+"Extension"=".heif"
+
+[HKCR\MIME\Database\Content Type\image/heif-sequence]
+"Extension"=".heifs"
+
+[HKCR\MIME\Database\Content Type\image/jpeg]
+"Extension"=".jpg"
+
+[HKCR\MIME\Database\Content Type\image/pjpeg]
+"Extension"=".jpg"
+
+[HKCR\MIME\Database\Content Type\image/png]
+"Extension"=".png"
+
+[HKCR\MIME\Database\Content Type\image/svg+xml]
+"Extension"=".svg"
+
+[HKCR\MIME\Database\Content Type\image/tiff]
+"Extension"=".tiff"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-dds]
+"Extension"=".dds"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-photo]
+"Extension"=".wdp"
+
+[HKCR\MIME\Database\Content Type\image/webp]
+"Extension"=".webp"
+
+[HKCR\MIME\Database\Content Type\image/x-emf]
+"Extension"=".emf"
+
+[HKCR\MIME\Database\Content Type\image/x-icon]
+"Extension"=".ico"
+
+[HKCR\MIME\Database\Content Type\image/x-png]
+"Extension"=".png"
+
+[HKCR\MIME\Database\Content Type\image/x-wmf]
+"Extension"=".wmf"
+
+[HKCR\MIME\Database\Content Type\midi/mid]
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\pkcs7-mime]
+"Extension"=".p7m"
+
+[HKCR\MIME\Database\Content Type\pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\text/css]
+"Extension"=".css"
+
+[HKCR\MIME\Database\Content Type\text/directory]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/directory;profile=vCard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/html]
+"Extension"=".htm"
+
+[HKCR\MIME\Database\Content Type\text/plain]
+"Extension"=".txt"
+
+[HKCR\MIME\Database\Content Type\text/scriptlet]
+"Extension"=".wsc"
+
+[HKCR\MIME\Database\Content Type\text/vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/x-component]
+"Extension"=".htc"
+
+[HKCR\MIME\Database\Content Type\text/x-ms-contact]
+"Extension"=".contact"
+
+[HKCR\MIME\Database\Content Type\text/x-vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/xml]
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\video/3gpp]
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\video/3gpp2]
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\video/avi]
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/mp4]
+"Extension"=".mp4"
+
+[HKCR\MIME\Database\Content Type\video/mpeg]
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/mpg]
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/msvideo]
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/ogg]
+"Extension"=".ogv"
+
+[HKCR\MIME\Database\Content Type\video/quicktime]
+"Extension"=".mov"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dece.mp4]
+"Extension"=".uvu"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dlna.mpeg-tts]
+"Extension"=".tts"
+
+[HKCR\MIME\Database\Content Type\video/webm]
+"Extension"=".webm"
+
+[HKCR\MIME\Database\Content Type\video/wtv]
+"Extension"=".wtv"
+
+[HKCR\MIME\Database\Content Type\video/x-matroska]
+"Extension"=".mkv"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg]
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg2a]
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf]
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf-plugin]
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-dvr]
+"Extension"=".dvr-ms"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wm]
+"Extension"=".wm"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmv]
+"Extension"=".wmv"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmx]
+"Extension"=".wmx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wvx]
+"Extension"=".wvx"
+
+[HKCR\MIME\Database\Content Type\video/x-msvideo]
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\x-x509-ca-cert]
+"Extension"=".cer"

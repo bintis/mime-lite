@@ -2,6 +2,7 @@
  * wldp.dll: the lockdown policy of the machine. Nothing here locks the machine down, so scripts and the classes they make
  * are allowed. The script hosts ask it before they run.
  */
+#include <mime/ntapi.h>
 #include <mime/win32/ole2.h>
 #include <rtl.h>
 

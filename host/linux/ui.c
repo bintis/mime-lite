@@ -131,6 +131,7 @@ static bool g_says_maximized; /* the compositor calls every window maximized, se
 typedef struct HostMonitor {
     uint32_t id;
     double scale;
+    MimeRect logical; /* global Wayland coordinates, before the guest layout is applied. */
     MimeMonitor info;
 } HostMonitor;
 
@@ -506,8 +507,10 @@ static void update_display(void)
         Placed *m = &d[i];
         memset(m, 0, sizeof(*m));
         m->id = o->id;
-        /* the compositor tells nothing of its panels: the work area is the whole output. */
-        m->bounds = m->usable = (Box){o->x, o->y, o->width, o->height};
+        int usable_w = o->work_width > 0 && o->work_width < o->width ? o->work_width : o->width;
+        int usable_h = o->work_height > 0 && o->work_height < o->height ? o->work_height : o->height;
+        m->bounds = (Box){o->x, o->y, o->width, o->height};
+        m->usable = (Box){o->x, o->y, usable_w, usable_h};
         m->scale = o->scale;
         m->width = (int32_t)lround(m->bounds.w * m->scale);
         m->height = (int32_t)lround(m->bounds.h * m->scale);
@@ -528,6 +531,7 @@ static void update_display(void)
         const Placed *m = &d[i];
         h->id = m->id;
         h->scale = m->scale;
+        h->logical = (MimeRect){m->bounds.x, m->bounds.y, m->bounds.x + m->bounds.w, m->bounds.y + m->bounds.h};
         MimeMonitor *o = &h->info;
         o->flags = i == 0 ? MIME_MONITOR_PRIMARY : 0;
         if (m->hdr)
@@ -557,6 +561,25 @@ static void update_display(void)
     g_display.work_height = (uint32_t)(p->work.bottom - p->work.top);
     g_display.dpi = p->dpi;
     g_display.refresh_hz = p->refresh_hz;
+    g_display.flags = MIME_DISPLAY_STRETCH | (mime_wl_can_minimize() ? 0 : MIME_DISPLAY_NO_MINIMIZE);
+}
+
+bool mime_ui_desktop_point(int32_t x, int32_t y, int32_t *gx, int32_t *gy)
+{
+    bool found = false;
+    pthread_mutex_lock(&g_monitor_lock);
+    for (uint32_t i = 0; i < g_monitor_count; ++i) {
+        const HostMonitor *m = &g_monitors[i];
+        const MimeRect *r = &m->logical;
+        if (x >= r->left && x < r->right && y >= r->top && y < r->bottom) {
+            *gx = m->info.rect.left + (int32_t)lround((x - r->left) * m->scale);
+            *gy = m->info.rect.top + (int32_t)lround((y - r->top) * m->scale);
+            found = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_monitor_lock);
+    return found;
 }
 
 void mime_ui_get_display(MimeDisplayInfo *info)
@@ -1054,12 +1077,13 @@ static void clear_layers(UiWindow *w);
 
 static void destroy_host_window(UiWindow *w)
 {
-    if (w->vk) {
+    bool had_vk = w->vk;
+    if (had_vk) {
         mime_vk_window_lost(w->id);
         destroy_layers(w);
         w->vk = false;
+        mime_gpu_teardown_enter();
     }
-    mime_gpu_teardown_enter();
     MimeWlWindow *window = w->window;
     w->window = nullptr;
     if (w->panel) {
@@ -1549,7 +1573,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
     const MimeWinConfig *cfg = &sized;
     if (!(sized.flags & MIME_WIN_MINIMIZED) &&
         (sized.rect.right <= sized.rect.left || sized.rect.bottom <= sized.rect.top))
-        sized.flags &= ~(uint32_t)MIME_WIN_VISIBLE;
+        sized.flags &= ~(uint32_t)(MIME_WIN_VISIBLE | MIME_WIN_PREPARE);
     /* a popup sits on its owner from its creation: another owner or kind makes a new window. */
     UiWindow *owner = popup_owner(w, cfg);
     bool panel = is_panel(cfg, owner);
@@ -1557,6 +1581,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
     while (owner && !panel && owner->panel)
         owner = owner->owner ? find_window(owner->owner) : nullptr;
     bool want_popup = owner != nullptr;
+    bool prepare_popup = (cfg->flags & MIME_WIN_PREPARE) && want_popup && !panel;
     if (w->window &&
         (want_popup != w->popup || (w->popup && w->owner != owner->id) || panel != (w->panel != nullptr))) {
         destroy_host_window(w);
@@ -1583,7 +1608,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
     if (size_changed)
         w->size_answered = true;
     w->configured = true;
-    if (!w->window && !(cfg->flags & MIME_WIN_VISIBLE))
+    if (!w->window && !(cfg->flags & MIME_WIN_VISIBLE) && !prepare_popup)
         return;
     bool fresh = !w->window;
     if (fresh && !create_host_window(w, cfg, owner, panel))
@@ -1681,6 +1706,7 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
     }
     if (cfg->flags & MIME_WIN_VISIBLE) {
         bool opening = !w->shown;
+        bool was_minimized = mime_wl_window_minimized(w->window);
         if (opening) {
             mark_dirty(w);
             /* a window that opens maximized is told so before the compositor sizes it. */
@@ -1690,12 +1716,17 @@ static void apply_config(UiWindow *w, const MimeWinConfig *given)
             show_host(w);
             w->shown_ms = now_ms();
         }
-        if (mime_wl_window_minimized(w->window))
+        if (was_minimized)
             unminimize(w, (cfg->flags & MIME_WIN_ACTIVATE) != 0);
         else if (cfg->flags & MIME_WIN_ACTIVATE)
             raise_window(w);
         w->shown = true;
-    } else if (w->shown) {
+        if ((opening || was_minimized) && w->vk)
+            mime_vk_window_shown(w->id);
+    } else if (prepare_popup) {
+        mime_wl_window_prepare(w->window);
+    } else {
+        bool was_shown = w->shown;
         mime_wl_window_hide(w->window);
         pthread_mutex_lock(&w->lock);
         release_unattached_gdi(w);
@@ -1889,7 +1920,7 @@ static void config_main(void *arg)
 
 void mime_ui_window_config(const MimeWinConfig *cfg)
 {
-    mime_launcher_window_seen(cfg->window_id, cfg->process_id);
+    mime_launcher_window_seen(cfg->window_id, cfg->process_id, cfg->image_path, cfg->image_chars);
     mime_presence_window(cfg->window_id, cfg->process_id, cfg->image_path, cfg->image_chars);
     bool queue = false;
     pthread_mutex_lock(&g_windows_lock);
@@ -2688,6 +2719,7 @@ static void detach_main(void *arg)
     VkDetach *d = arg;
     pthread_mutex_lock(&g_windows_lock);
     UiWindow *w = find_window(d->id);
+    bool wait = false;
     if (w && w->vk) {
         VkLayer *layer = find_layer(w, d->source);
         if (layer && layer->users > 1) {
@@ -3400,6 +3432,9 @@ static void on_resized(MimeWlWindow *window, bool sized)
     }
     if (w->shown)
         draw(w);
+        if (w->vk)
+            mime_vk_window_shown(w->id);
+    }
 }
 
 static void on_redraw(MimeWlWindow *window)
@@ -3459,6 +3494,7 @@ void mime_ui_run(void)
         while (!g_stop)
             pthread_cond_wait(&g_stop_cond, &g_stop_lock);
         pthread_mutex_unlock(&g_stop_lock);
+        mime_presence_shutdown();
         return;
     }
     while (!g_stop) {
@@ -3477,6 +3513,7 @@ void mime_ui_run(void)
     for (int i = 0; i < MAX_WINDOWS; i++)
         if (g_windows[i].used)
             destroy_host_window(&g_windows[i]);
+    mime_presence_shutdown();
     mime_color_stop();
     mime_wl_quit();
 }

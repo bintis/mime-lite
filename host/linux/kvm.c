@@ -9,6 +9,7 @@
 #include "../rom.h"
 #include "../audio/audio.h"
 #include "../camera/camera.h"
+#include "../codec.h"
 #include "../gpu/gpu.h"
 #include "../identity.h"
 #include "../microcode.h"

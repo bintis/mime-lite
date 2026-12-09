@@ -1,0 +1,6 @@
+#include <mime/win32/winbase.h>
+#include <mime/win32/winuser.h>
+#include <mime/win32/wingdi.h>
+static int failures;static void check(BOOL ok,const char*s){HANDLE o=GetStdHandle(STD_OUTPUT_HANDLE);WriteFile(o,ok?"PASS ":"FAIL ",5,0,0);WriteFile(o,s,lstrlenA(s),0,0);WriteFile(o,"\r\n",2,0,0);failures+=!ok;}
+static BOOL named(HDC dc){HFONT f=CreateFontW(-20,0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,NONANTIALIASED_QUALITY,0,L"Batch9E Pixel");HGDIOBJ old=SelectObject(dc,f);WCHAR face[64]={0};GetTextFaceW(dc,64,face);BOOL r=!lstrcmpW(face,L"Batch9E Pixel");SelectObject(dc,old);DeleteObject(f);return r;}
+void mainCRTStartup(void){WCHAR path[1024];GetModuleFileNameW(0,path,1024);WCHAR*p=path+lstrlenW(path);while(p>path&&p[-1]!='\\')p--;lstrcpyW(p,L"9e-pixel.ttf");HDC dc=CreateCompatibleDC(0);check(AddFontResourceExW(path,0x10,0)>0,"add private independent font");check(named(dc)&&named(dc),"repeated identical request uses actual private face");check(RemoveFontResourceExW(path,0x10,0)&&!named(dc),"removed private face cannot be returned from realization cache");check(AddFontResourceExW(path,0x10,0)>0&&named(dc),"adding same face invalidates fallback and restores exact match");RemoveFontResourceExW(path,0x10,0);DeleteDC(dc);check(!failures,"BATCH9E FONT CACHE CONTRACT REGRESSION PASS");ExitProcess(failures?1:0);}

@@ -43,12 +43,23 @@ static const struct wl_message order_requests[] = {{"destroy", "", order_types}}
 static const struct wl_message order_events[] = {{"output", "s", order_types}, {"done", "", order_types}};
 static const struct wl_interface order_interface = {"kde_output_order_v1", 1, 1, order_requests, 2, order_events};
 
+#define SHM_CACHE_SLOTS 4
+#define SHM_CACHE_MAX_BYTES (1024u * 1024u)
+
+typedef struct ShmSlab {
+    int fd;
+    uint8_t *pixels;
+    size_t capacity;
+} ShmSlab;
+
 typedef struct Buffer {
     struct wl_buffer *buffer;
     struct wl_shm_pool *pool; /* the memory the buffer is of, which a buffer of another size that fits takes over. */
     MimeWlWindow *window; /* null once its window let go of it. */
     uint8_t *pixels;
     size_t size;
+    size_t capacity;
+    int fd;
     int width, height;
     bool busy, whole;
     MimeRect stale;
@@ -86,6 +97,7 @@ typedef struct Output {
     int x, y, mode_w, mode_h, refresh, scale, transform;
     bool logical;
     int lx, ly, lw, lh;
+    int work_w, work_h;
     char name[32];
     bool listed;
 } Output;
@@ -115,6 +127,7 @@ struct MimeWlWindow {
     bool scale_told; /* by the compositor, for this surface. */
     bool shown, configured;
     bool minimized, maximized, fullscreen, tiled;
+    bool no_minimize; /* per-window: this toplevel's wm_capabilities omits MINIMIZE. */
     bool want_maximized, want_fullscreen;
     uint32_t want_output;
     int min_w, min_h, max_w, max_h;
@@ -236,7 +249,9 @@ static struct {
     uint64_t repeat_due;
     uint64_t down_keys[8]; /* evdev key codes 0..511 currently pressed in the guest. */
     uint32_t serial, focus_serial;
-    bool no_minimize; /* the compositor said what it can do with a window, and minimizing is not of it. */
+    bool no_minimize;   /* the compositor said what it can do with a window, and minimizing is not of it. */
+    bool seen_minimize; /* at least one toplevel advertised XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE. */
+    int probe_bounds_w, probe_bounds_h;
 
     struct zwp_text_input_v3 *text_input;
     MimeWlWindow *text_focus;
@@ -246,6 +261,8 @@ static struct {
 
     struct wl_surface *cursor_surface;
     struct wp_viewport *cursor_viewport;
+    struct wl_buffer *clear_buffer;
+    ShmSlab shm_cache[SHM_CACHE_SLOTS];
     struct wl_cursor_theme *theme;
     char theme_name[128];
     int theme_size;
@@ -378,6 +395,8 @@ static void output_mode(void *data, struct wl_output *output, uint32_t flags, in
     Output *o = data;
     if (!(flags & WL_OUTPUT_MODE_CURRENT))
         return;
+    if (o->mode_w != width || o->mode_h != height)
+        o->work_w = o->work_h = 0;
     o->mode_w = width;
     o->mode_h = height;
     o->refresh = refresh;
@@ -419,6 +438,8 @@ static void logical_position(void *data, struct zxdg_output_v1 *xdg, int32_t x, 
 static void logical_size(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
 {
     Output *o = data;
+    if (o->lw != width || o->lh != height)
+        o->work_w = o->work_h = 0;
     o->lw = width;
     o->lh = height;
     o->logical = width > 0 && height > 0;
@@ -467,6 +488,24 @@ static void order_done(void *data, struct wl_proxy *order)
 
 static const void *order_listener[2] = {(void *)order_output, (void *)order_done};
 
+static const Output *primary_output(void)
+{
+    const Output *primary = nullptr;
+    for (const Output *o = g.outputs; o && !primary; o = o->next)
+        if (o->listed && o->mode_w > 0 && g.primary[0] && !strcmp(o->name, g.primary))
+            primary = o;
+    /* without an order, the one the coordinates start at. */
+    for (const Output *o = g.outputs; o && !primary; o = o->next)
+        if (o->listed && o->mode_w > 0 && (o->logical ? o->lx == 0 && o->ly == 0 : o->x == 0 && o->y == 0))
+            primary = o;
+    return primary;
+}
+
+static bool valid_work_size(int w, int h, int out_w, int out_h)
+{
+    return w > 0 && h > 0 && w <= out_w && h <= out_h && w >= out_w / 2 && h >= out_h / 2;
+}
+
 static void output_info(const Output *o, MimeWlOutput *out)
 {
     bool turned = o->transform & 1;
@@ -489,18 +528,19 @@ static void output_info(const Output *o, MimeWlOutput *out)
     }
     if (out->scale < 1.0)
         out->scale = 1.0;
+    if (valid_work_size(o->work_w, o->work_h, out->width, out->height)) {
+        out->work_width = o->work_w;
+        out->work_height = o->work_h;
+    } else if (o == primary_output() &&
+               valid_work_size(g.probe_bounds_w, g.probe_bounds_h, out->width, out->height)) {
+        out->work_width = g.probe_bounds_w;
+        out->work_height = g.probe_bounds_h;
+    }
 }
 
 uint32_t mime_wl_outputs(MimeWlOutput *out, uint32_t capacity)
 {
-    const Output *primary = nullptr;
-    for (const Output *o = g.outputs; o && !primary; o = o->next)
-        if (o->listed && o->mode_w > 0 && g.primary[0] && !strcmp(o->name, g.primary))
-            primary = o;
-    /* without an order, the one the coordinates start at. */
-    for (const Output *o = g.outputs; o && !primary; o = o->next)
-        if (o->listed && o->mode_w > 0 && (o->logical ? o->lx == 0 && o->ly == 0 : o->x == 0 && o->y == 0))
-            primary = o;
+    const Output *primary = primary_output();
     uint32_t count = 0;
     if (primary && capacity)
         output_info(primary, &out[count++]);
@@ -526,6 +566,7 @@ static void buffer_free(Buffer *b)
         wl_shm_pool_destroy(b->pool);
     if (b->pixels)
         munmap(b->pixels, b->size);
+    }
     free(b);
 }
 
@@ -578,6 +619,53 @@ static struct wl_buffer *shm_buffer(int width, int height, uint8_t **pixels, siz
     return buffer;
 }
 
+static struct wl_buffer *shm_buffer_pooled(int width, int height, uint8_t **pixels, size_t *size, size_t *capacity,
+                                           int *fd_out)
+{
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    int best = -1;
+    for (int i = 0; i < SHM_CACHE_SLOTS; i++) {
+        if (!g.shm_cache[i].pixels || g.shm_cache[i].capacity < bytes)
+            continue;
+        if (best < 0 || g.shm_cache[i].capacity < g.shm_cache[best].capacity)
+            best = i;
+    }
+    int fd = -1;
+    uint8_t *map = nullptr;
+    size_t cap = 0;
+    if (best >= 0) {
+        fd = g.shm_cache[best].fd;
+        map = g.shm_cache[best].pixels;
+        cap = g.shm_cache[best].capacity;
+        g.shm_cache[best] = (ShmSlab){.fd = -1};
+    } else {
+        cap = bytes <= 256u * 1024u ? 256u * 1024u : bytes <= 512u * 1024u ? 512u * 1024u : SHM_CACHE_MAX_BYTES;
+        fd = memfd_create("mime-popup", MFD_CLOEXEC);
+        if (fd < 0)
+            return nullptr;
+        void *p = ftruncate(fd, (off_t)cap) == 0 ? mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+                                                 : MAP_FAILED;
+        if (p == MAP_FAILED) {
+            close(fd);
+            return nullptr;
+        }
+        map = p;
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(g.shm, fd, (int32_t)bytes);
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    if (!buffer) {
+        munmap(map, cap);
+        close(fd);
+        return nullptr;
+    }
+    *pixels = map;
+    *size = bytes;
+    *capacity = cap;
+    *fd_out = fd;
+    return buffer;
+}
+
 static Buffer *buffer_new(MimeWlWindow *w, int width, int height)
 {
     Buffer *b = calloc(1, sizeof(*b));
@@ -588,6 +676,8 @@ static Buffer *buffer_new(MimeWlWindow *w, int width, int height)
         free(b);
         return nullptr;
     }
+    if (b->fd < 0)
+        b->capacity = b->size;
     b->window = w;
     b->width = width;
     b->height = height;
@@ -1226,7 +1316,7 @@ static void apply_limits(MimeWlWindow *w)
     if (w->want_fullscreen) {
         /* a compositor leaves a window that says it cannot grow as it is: a game's window has no sizing border. */
         min_w = min_h = max_w = max_h = 0;
-    } else if (!w->resizable) {
+    } else if (!w->resizable && !w->want_maximized && !w->maximized) {
         min_w = max_w = w->floating_w;
         min_h = max_h = w->floating_h;
     }
@@ -1265,6 +1355,10 @@ static void toplevel_close(void *data, struct xdg_toplevel *toplevel)
 
 static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width, int32_t height)
 {
+    if (!data && width > 0 && height > 0) {
+        g.probe_bounds_w = width;
+        g.probe_bounds_h = height;
+    }
 }
 
 static void toplevel_capabilities(void *data, struct xdg_toplevel *toplevel, struct wl_array *capabilities)
@@ -1273,7 +1367,18 @@ static void toplevel_capabilities(void *data, struct xdg_toplevel *toplevel, str
     const uint32_t *capability;
     wl_array_for_each(capability, capabilities)
         minimize = minimize || *capability == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
-    g.no_minimize = !minimize;
+    MimeWlWindow *w = data;
+    if (w)
+        w->no_minimize = !minimize;
+    if (minimize) {
+        g.seen_minimize = true;
+        if (g.no_minimize) {
+            g.no_minimize = false;
+            outputs_changed(false);
+        }
+    } else if (!g.seen_minimize) {
+        g.no_minimize = true;
+    }
 }
 
 static const struct xdg_toplevel_listener toplevel_listener = {toplevel_configure, toplevel_close, toplevel_bounds,
@@ -1364,10 +1469,12 @@ static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
             wl_surface_commit(w->surface);
         return;
     }
-    if (first && g.h.resized)
-        g.h.resized(w, false);
-    else if (!first)
+    if (first && g.h.resized) {
+        if (w->shown)
+            g.h.resized(w, false);
+    } else if (!first && w->shown) {
         wl_surface_commit(w->surface);
+    }
 }
 
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
@@ -1376,14 +1483,14 @@ static void popup_configure(void *data, struct xdg_popup *popup, int32_t x, int3
 {
 }
 
-static void unmap(MimeWlWindow *w);
+static void unmap_ex(MimeWlWindow *w, bool keep_popup_buffers);
 
 static void popup_done(void *data, struct xdg_popup *popup)
 {
     /* the compositor took it away. it comes back when it is shown again. */
     MimeWlWindow *w = data;
     bool shown = w->shown;
-    unmap(w);
+    unmap_ex(w, true);
     w->shown = shown;
 }
 
@@ -1450,13 +1557,13 @@ static void map(MimeWlWindow *w)
     wl_display_flush(g.display);
 }
 
-static void unmap(MimeWlWindow *w)
+static void unmap_ex(MimeWlWindow *w, bool keep_popup_buffers)
 {
     /* its popups go first, as the protocol has it. */
     for (MimeWlWindow *o = g.windows; o; o = o->next)
         if (o->parent == w && o->kind != MIME_WL_TOPLEVEL && o->kind != MIME_WL_BARE && o->xdg) {
             bool shown = o->shown;
-            unmap(o);
+            unmap_ex(o, true);
             o->shown = shown;
         }
     if (w->popup)
@@ -1477,7 +1584,24 @@ static void unmap(MimeWlWindow *w)
         wl_surface_attach(w->surface, nullptr, 0, 0);
         wl_surface_commit(w->surface);
     }
-    drop_buffers(w);
+    if (keep_popup_buffers && (w->kind == MIME_WL_POPUP || w->kind == MIME_WL_TOOLTIP)) {
+        for (int i = 0; i < MAX_BUFFERS; i++) {
+            Buffer *b = w->buffers[i];
+            if (!b)
+                continue;
+            if (b->size <= SHM_CACHE_MAX_BYTES) {
+                b->whole = true;
+                b->stale = (MimeRect){};
+            } else {
+                buffer_drop(b);
+                w->buffers[i] = nullptr;
+            }
+        }
+        w->starved = false;
+        w->attached_w = w->attached_h = 0;
+    } else {
+        drop_buffers(w);
+    }
     wl_display_flush(g.display);
 }
 
@@ -1487,17 +1611,23 @@ void mime_wl_window_show(MimeWlWindow *w)
     map(w);
 }
 
+void mime_wl_window_prepare(MimeWlWindow *w)
+{
+    if (!w->shown && !w->xdg && (w->kind == MIME_WL_POPUP || w->kind == MIME_WL_TOOLTIP))
+        map(w);
+}
+
 void mime_wl_window_hide(MimeWlWindow *w)
 {
     if (w->shown || w->xdg)
-        unmap(w);
+        unmap_ex(w, true);
 }
 
 static void apply_cursor(void);
 
 void mime_wl_window_destroy(MimeWlWindow *w)
 {
-    unmap(w);
+    unmap_ex(w, false);
     for (MimeWlWindow **at = &g.windows; *at; at = &(*at)->next)
         if (*at == w) {
             *at = w->next;
@@ -1571,8 +1701,12 @@ static void reposition(MimeWlWindow *w)
         return;
     }
     /* an old compositor places a popup once: it is mapped again. */
-    unmap(w);
-    mime_wl_window_show(w);
+    bool shown = w->shown;
+    unmap_ex(w, true);
+    if (shown)
+        mime_wl_window_show(w);
+    else
+        mime_wl_window_prepare(w);
 }
 
 void mime_wl_window_size(MimeWlWindow *w, int width, int height)
@@ -1634,6 +1768,7 @@ void mime_wl_window_minimize(MimeWlWindow *w)
         return;
     xdg_toplevel_set_minimized(w->toplevel);
     w->minimized = true;
+    trim_idle_buffers(w);
     wl_display_flush(g.display);
 }
 
@@ -1647,6 +1782,7 @@ void mime_wl_window_maximize(MimeWlWindow *w, bool maximized)
     w->want_maximized = maximized;
     if (!w->toplevel)
         return;
+    apply_limits(w);
     if (maximized)
         xdg_toplevel_set_maximized(w->toplevel);
     else
@@ -2918,7 +3054,9 @@ static const struct xdg_toplevel_listener probe_listener = {probe_configure, pro
  */
 static void probe_capabilities(void)
 {
-    if (xdg_wm_base_get_version(g.base) < XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
+    uint32_t ver = xdg_wm_base_get_version(g.base);
+    if (ver < XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION &&
+        ver < XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
         return;
     struct wl_surface *surface = wl_compositor_create_surface(g.compositor);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(g.base, surface);

@@ -463,7 +463,7 @@ typedef struct MimeBootInfo {
      * reference Windows 11 ARM64 processor and firmware identity, reported to the guest in place of the macOS
      * host and Apple hardware.
      */
-    char cpu_name[64];          /* brand string of the reference processor. */
+    char cpu_name[64];          /* brand string of the processor. */
     uint32_t cpu_mhz;           /* its nominal peak frequency, 0 when unknown. */
     uint32_t cpu_platform;      /* the platform bits of an intel host processor as windows records them, else 0. */
     uint64_t cpu_midr;          /* its MIDR_EL1, 0 to report the hardware one. */
@@ -935,7 +935,7 @@ enum {
     MIME_NET_READ = 1u << 0,    /* data, a datagram or a connection to accept. */
     MIME_NET_WRITE = 1u << 1,   /* room to send, or a connect that finished. */
     MIME_NET_HUP = 1u << 2,     /* the stream ended and nothing is left to read. */
-    MIME_NET_ERROR = 1u << 3,   /* the pending socket error, taken into error. */
+    MIME_NET_ERROR = 1u << 3,   /* the pending socket error, taken into error; can also be watched on Linux. */
     MIME_NET_INVALID = 1u << 4, /* no such socket. */
     MIME_NET_RDHUP = 1u << 5,   /* the peer ended the stream, data may still wait. linux only. */
 };
@@ -1336,6 +1336,19 @@ typedef struct MimeWindowLost {
 #define MIME_FS_MAX_LINKS 1024u
 
 /* what MIME_HC_FS_LINKS writes: one record per name, each size bytes long, a multiple of 8. */
+#define MIME_FS_SPARSE_MARK 0u
+#define MIME_FS_SPARSE_ZERO 1u
+#define MIME_FS_SPARSE_PUNCH 2u
+#define MIME_FS_SPARSE_RANGES 3u
+#define MIME_FS_SPARSE_CLEAR 4u
+#define MIME_FS_SPARSE_UNIT 65536ull
+#define MIME_FS_SPARSE_BATCH 64u
+
+typedef struct MimeFsRange {
+    uint64_t offset;
+    uint64_t length;
+} MimeFsRange;
+
 typedef struct MimeFsLinkName {
     uint32_t size;
     uint32_t name_chars;
@@ -1516,6 +1529,7 @@ enum {
     MIME_WIN_ACTIVE = 1u << 12, /* the frame is drawn active. */
     MIME_WIN_NOINPUT = 1u << 13, /* takes no mouse input: a transparent window, such as a tooltip. */
     MIME_WIN_BARE = 1u << 14, /* no caption and no sizing frame: only its program places it. */
+    MIME_WIN_PREPARE = 1u << 15, /* map a popup before its first present so xdg_configure runs in parallel. */
 };
 
 typedef struct MimeWinConfig {
@@ -1663,7 +1677,8 @@ enum {
     MIME_INPUT_WINDOW_SIZE = 28,
     /*
      * notification area event: pad is the guest icon id, flags the MIME_TRAY_EVENT_*, x and y the screen
-     * position, ch the menu index or wheel step.
+     * position in guest physical pixels. For pointer clicks ch is 1 when the position is known;
+     * for menu selections or wheel events it is the menu index or wheel step.
      */
     MIME_INPUT_TRAY = 29,
     /*

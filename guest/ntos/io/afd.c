@@ -24,7 +24,12 @@
 #define AFD_MAX_INTERFACES 64
 #define AFD_CONFIG_SIZE 65536
 
+#define IOCTL_AFD_NATIVE_RECEIVE 0x12017
+#define IOCTL_AFD_NATIVE_RECEIVE_DATAGRAM 0x1201B
 #define IOCTL_AFD_NATIVE_POLL 0x12024
+#define AFD_NATIVE_OVERLAPPED 0x2
+#define TDI_RECEIVE_EXPEDITED 0x40
+#define TDI_RECEIVE_PEEK 0x80
 #define AFD_POLL_RECEIVE 0x01
 #define AFD_POLL_SEND 0x04
 #define AFD_POLL_DISCONNECT 0x08
@@ -525,11 +530,12 @@ static void observe(AFD_SOCKET *s, ULONG revents, LONG error)
     if (s->State == MIME_AFD_STATE_CONNECTING) {
         if (revents & MIME_NET_ERROR)
             connect_done(s, error);
+        else if ((revents & MIME_NET_WRITE) && (!(revents & MIME_NET_HUP) || (revents & MIME_NET_RDHUP)))
+            connect_done(s, 0);
         else if (revents & MIME_NET_HUP)
             connect_done(s, WSAECONNREFUSED);
-        else if (revents & MIME_NET_WRITE)
-            connect_done(s, 0);
-        return;
+        if (s->State != MIME_AFD_STATE_CONNECTED)
+            return;
     }
     if (s->Type == SOCK_STREAM && s->State == MIME_AFD_STATE_CONNECTED) {
         if ((revents & MIME_NET_ERROR) && !s->Broken) {
@@ -554,7 +560,7 @@ static ULONG conditions(AFD_SOCKET *s, ULONG revents, LONG *errors)
         if (s->State == MIME_AFD_STATE_LISTENING && (revents & MIME_NET_READ))
             c |= FD_ACCEPT;
         if (s->State == MIME_AFD_STATE_CONNECTED) {
-            if (revents & MIME_NET_READ)
+            if ((revents & MIME_NET_READ) && !s->ShutRead)
                 c |= FD_READ;
             if ((revents & MIME_NET_WRITE) && !s->ShutWrite && !s->Broken)
                 c |= FD_WRITE;
@@ -867,13 +873,87 @@ static ULONG pin_user_iov(AFD_SOCKET *s, AFD_REQUEST *r, ULONG offset, ULONG max
     return AFD_PIN_FALLBACK;
 }
 
+/* a WSACMSGHDR: the length, the level and the type, the data aligned to a pointer, the padding zeroed. */
+static ULONG put_record(PUCHAR out, ULONG at, BOOLEAN narrow, INT level, INT type, const void *data, ULONG size)
+{
+    ULONG header = narrow ? 12 : 16, align = narrow ? 4 : 8;
+    ULONG length = header + size, space = (length + align - 1) & ~(align - 1);
+    memset(out + at, 0, space);
+    ULONG64 wide = length;
+    memcpy(out + at, narrow ? (const void *)&length : &wide, narrow ? sizeof(length) : sizeof(wide));
+    memcpy(out + at + header - 8, &level, sizeof(level));
+    memcpy(out + at + header - 4, &type, sizeof(type));
+    memcpy(out + at + header, data, size);
+    return at + space;
+}
+
+/*
+ * the control data of WSARecvMsg, measured on windows 11 26100: a record for each receive option the socket asked
+ * of the datagram's family, packet information, ecn, hop limit then type of service, each value an INT. what does
+ * not fit is cut, at the byte for a 64-bit program and for a 32-bit one after the last header or value that fits
+ * whole, the length is what all of it takes and MSG_CTRUNC tells, and the receive fails with WSAEMSGSIZE though the
+ * datagram is taken.
+ */
+static NTSTATUS write_control(AFD_REQUEST *r, const MimeNetRecvInfo *info)
+{
+    /* Up to a 40-byte packet info record and three 24-byte scalar records. */
+    UCHAR out[40 + 3 * 24];
+    ULONG at = 0;
+    BOOLEAN v6 = (info->present & MIME_NET_RECV_V6) != 0;
+    INT level = v6 ? 41 : 0;
+    if (info->present & MIME_NET_RECV_PKTINFO) {
+        UCHAR p[20];
+        ULONG addr = v6 ? 16 : 4;
+        memcpy(p, info->to, addr);
+        memcpy(p + addr, &info->ifindex, sizeof(info->ifindex));
+        at = put_record(out, at, r->Narrow, level, 19, p, addr + 4);
+    }
+    if (info->present & MIME_NET_RECV_ECN) {
+        INT v = info->tos & 3;
+        at = put_record(out, at, r->Narrow, level, 50, &v, sizeof(v));
+    }
+    if (info->present & MIME_NET_RECV_TTL) {
+        INT v = info->ttl;
+        at = put_record(out, at, r->Narrow, level, v6 ? 21 : 4, &v, sizeof(v));
+    }
+    if (info->present & MIME_NET_RECV_TOS) {
+        INT v = info->tos;
+        at = put_record(out, at, r->Narrow, level, v6 ? 39 : 3, &v, sizeof(v));
+    }
+    ULONG flags = (info->present & MIME_NET_RECV_TRUNC) ? MSG_TRUNC : 0;
+    if (at > r->ControlCapacity || (info->present & MIME_NET_RECV_CTRUNC))
+        flags |= MSG_CTRUNC;
+    ULONG copy = at < r->ControlCapacity ? at : r->ControlCapacity;
+    if (copy < at && r->Narrow) {
+        /* The x86 records here all have a 12-byte header and a payload sized in multiples of 4. */
+        ULONG whole = 0;
+        while (copy - whole >= 12) {
+            ULONG length;
+            memcpy(&length, out + whole, sizeof(length));
+            if (length > copy - whole) {
+                whole += 12;
+                break;
+            }
+            whole += length;
+        }
+        copy = whole;
+    }
+    NTSTATUS status = copy ? attach_copy(r->Process, r->Control, out, copy, TRUE) : STATUS_SUCCESS;
+    if (NT_SUCCESS(status))
+        status = attach_copy(r->Process, r->ControlLength, &at, sizeof(at), TRUE);
+    if (NT_SUCCESS(status))
+        status = attach_copy(r->Process, r->MessageFlags, &flags, sizeof(flags), TRUE);
+    return NT_SUCCESS(status) && flags ? STATUS_BUFFER_OVERFLOW : status;
+}
+
 static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
 {
     BOOLEAN stream = s->Type == SOCK_STREAM;
+    BOOLEAN want_control = r->ControlLength && !stream;
     for (;;) {
         if (stream && s->Broken)
             return done(r, MimeAfdStatus(s->BrokenError), 0);
-        if (!r->Total) {
+        if (!r->Total && !want_control) {
             /* a zero byte receive completes once the socket is readable. */
             ULONG rev = poll_socket(s, 0, FALSE);
             if (stream && s->Broken)
@@ -944,8 +1024,8 @@ static ULONG try_recv(AFD_SOCKET *s, AFD_REQUEST *r)
 
         if (stream) {
             r->Transferred += (ULONG)got;
-            if (!got)
-                s->Hup = TRUE;
+            if (!got && !s->ShutRead)
+                s->Hup = s->PeerClosed = TRUE;
             if ((r->Flags & MSG_WAITALL) && !(r->Flags & MSG_PEEK) && got && r->Transferred < r->Total)
                 continue;
         } else {
@@ -1054,6 +1134,7 @@ static ULONG try_accept_locked(AFD_SOCKET *s, AFD_SOCKET *t, AFD_REQUEST *r)
         t->Protocol = s->Protocol;
         t->State = MIME_AFD_STATE_CONNECTED;
         t->Bound = TRUE;
+        t->PeerClosed = FALSE;
         t->ConnectTime = now();
         if (r->AcceptAddresses) {
             MIME_AFD_ADDRESS both[2];
@@ -1150,6 +1231,15 @@ static BOOLEAN run_accepters(AFD_SOCKET *s)
     return progress;
 }
 
+static ULONG disconnect_interest(const AFD_SOCKET *s, ULONG revents)
+{
+    if (s->Type != SOCK_STREAM || s->State != MIME_AFD_STATE_CONNECTED ||
+        s->Hup || s->PeerClosed || s->Broken || s->ShutRead)
+        return 0;
+    /* The read filter also detects EOF on hosts without RDHUP, but would spin while unread data waits. */
+    return MIME_NET_RDHUP | ((revents & MIME_NET_READ) ? 0 : MIME_NET_READ);
+}
+
 /* the host events that pending requests and the event selection wait for. */
 static ULONG wants(AFD_SOCKET *s)
 {
@@ -1159,7 +1249,7 @@ static ULONG wants(AFD_SOCKET *s)
     if (!IsListEmpty(&s->Senders) || s->State == MIME_AFD_STATE_CONNECTING)
         w |= MIME_NET_WRITE;
     ULONG sel = s->SelectEvent ? s->SelectMask & s->Enabled : 0;
-    BOOLEAN ended = s->Hup || s->Broken;
+    BOOLEAN ended = s->Hup || s->Broken || (s->Type == SOCK_STREAM && s->ShutRead);
     if ((sel & (FD_READ | FD_OOB | FD_ACCEPT)) && !ended)
         w |= MIME_NET_READ;
     /*
@@ -1191,7 +1281,9 @@ static void service(AFD_SOCKET *s)
         if (!progress && round)
             break;
         BOOLEAN ready = ((want & MIME_NET_READ) && (rev & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR))) ||
-                        ((want & MIME_NET_WRITE) && (rev & (MIME_NET_WRITE | MIME_NET_ERROR)));
+                        ((want & MIME_NET_WRITE) && (rev & (MIME_NET_WRITE | MIME_NET_ERROR))) ||
+                        ((want & MIME_NET_RDHUP) && (rev & (MIME_NET_RDHUP | MIME_NET_HUP | MIME_NET_ERROR))) ||
+                        ((want & MIME_NET_ERROR) && (rev & MIME_NET_ERROR));
         if (!ready && !progress)
             break;
     }
@@ -1269,7 +1361,7 @@ static ULONG native_events(AFD_SOCKET *socket, ULONG wanted, NTSTATUS *status)
         interest |= MIME_NET_WRITE;
     ULONG ready = poll_socket(socket, interest, FALSE);
     if (socket->Type == SOCK_DGRAM || socket->State == MIME_AFD_STATE_CONNECTED) {
-        if (ready & MIME_NET_READ)
+        if ((ready & MIME_NET_READ) && (socket->Type != SOCK_STREAM || !socket->ShutRead))
             events |= AFD_POLL_RECEIVE;
         if ((ready & MIME_NET_WRITE) && !socket->ShutWrite && !socket->Broken)
             events |= AFD_POLL_SEND;
@@ -1908,7 +2000,7 @@ static NTSTATUS start_request(AFD_SOCKET *s, AFD_REQUEST *r, LIST_ENTRY *list, B
     return STATUS_PENDING;
 }
 
-static NTSTATUS capture_buffers(AFD_REQUEST *r, ULONG64 buffers)
+static NTSTATUS capture_buffers(AFD_REQUEST *r, ULONG64 buffers, BOOLEAN narrow_wsabuf)
 {
     if (r->Count && !buffers)
         return STATUS_ACCESS_VIOLATION;
@@ -1934,36 +2026,34 @@ static NTSTATUS capture_buffers(AFD_REQUEST *r, ULONG64 buffers)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS transfer(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send, HANDLE event, PVOID apc, PVOID context,
-                         PIO_STATUS_BLOCK iosb, PVOID input, ULONG in_len)
+static NTSTATUS transfer_captured(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send, HANDLE event, PVOID apc,
+                                  PVOID context, PIO_STATUS_BLOCK iosb, const MIME_AFD_TRANSFER *t,
+                                  BOOLEAN narrow_wsabuf)
 {
-    MIME_AFD_TRANSFER t;
-    NTSTATUS status = capture(&t, input, sizeof(t), in_len);
-    if (!NT_SUCCESS(status))
-        return status;
-    if (t.BufferCount > AFD_MAX_BUFFERS)
+    if (t->BufferCount > AFD_MAX_BUFFERS)
         return MimeAfdStatus(WSAENOBUFS);
-    AFD_REQUEST *r = new_request(file, send ? AFD_SEND : AFD_RECV, t.BufferCount, event, apc, context, iosb, &status);
+    NTSTATUS status;
+    AFD_REQUEST *r = new_request(file, send ? AFD_SEND : AFD_RECV, t->BufferCount, event, apc, context, iosb, &status);
     if (!r)
         return status;
-    status = capture_buffers(r, t.Buffers);
+    status = capture_buffers(r, t->Buffers, narrow_wsabuf);
     if (!NT_SUCCESS(status))
         return immediate(r, status, 0);
-    r->Flags = t.Flags;
+    r->Flags = t->Flags;
     /* like windows, a connected stream ignores the destination. */
-    if (send && t.Address && s->Type == SOCK_DGRAM) {
-        status = KiCopyFromUser(&r->To, (PVOID)(ULONG_PTR)t.Address, sizeof(r->To));
+    if (send && t->Address && s->Type == SOCK_DGRAM) {
+        status = KiCopyFromUser(&r->To, (PVOID)(ULONG_PTR)t->Address, sizeof(r->To));
         if (!NT_SUCCESS(status))
             return immediate(r, status, 0);
         r->HasTo = TRUE;
     }
-    if (!send && t.Address && t.AddressLength) {
+    if (!send && t->Address && t->AddressLength) {
         LONG capacity;
-        status = KiCopyFromUser(&capacity, (PVOID)(ULONG_PTR)t.AddressLength, sizeof(capacity));
+        status = KiCopyFromUser(&capacity, (PVOID)(ULONG_PTR)t->AddressLength, sizeof(capacity));
         if (!NT_SUCCESS(status))
             return immediate(r, status, 0);
-        r->From = (PVOID)(ULONG_PTR)t.Address;
-        r->FromLength = (PVOID)(ULONG_PTR)t.AddressLength;
+        r->From = (PVOID)(ULONG_PTR)t->Address;
+        r->FromLength = (PVOID)(ULONG_PTR)t->AddressLength;
         r->FromCapacity = capacity;
     }
     if (!send && t.ControlLength && s->Type == SOCK_DGRAM) {
@@ -2000,7 +2090,7 @@ static NTSTATUS transfer(PFILE_OBJECT file, AFD_SOCKET *s, BOOLEAN send, HANDLE 
     }
     if (!send)
         s->Enabled |= FD_READ | FD_OOB;
-    BOOLEAN may_pend = (t.AfdFlags & MIME_AFD_OVERLAPPED) || !s->NonBlocking;
+    BOOLEAN may_pend = (t->AfdFlags & MIME_AFD_OVERLAPPED) || !s->NonBlocking;
     return start_request(s, r, send ? &s->Senders : &s->Receivers, may_pend);
 }
 
@@ -2086,7 +2176,7 @@ static NTSTATUS do_connect(PFILE_OBJECT file, AFD_SOCKET *s, HANDLE event, PVOID
     s->Bound = TRUE;
     s->ConnectFailed = FALSE;
     s->ConnectReport = FALSE;
-    s->Hup = s->Broken = FALSE;
+    s->Hup = s->PeerClosed = s->Broken = FALSE;
     s->Enabled |= FD_CONNECT | FD_WRITE;
     if (!e) {
         connect_done(s, 0);
@@ -2206,10 +2296,12 @@ static ULONG poll_result(AFD_SOCKET *s, ULONG revents)
             r |= MIME_AFD_POLL_READ | MIME_AFD_POLL_DATA;
         break;
     case MIME_AFD_STATE_CONNECTED:
-        if (revents & MIME_NET_READ)
+        if ((revents & MIME_NET_READ) && !s->ShutRead)
             r |= MIME_AFD_POLL_READ | MIME_AFD_POLL_DATA;
         if (s->Hup || s->Broken)
             r |= MIME_AFD_POLL_READ | MIME_AFD_POLL_HUP;
+        if (s->PeerClosed)
+            r |= MIME_AFD_POLL_HUP;
         if (s->Broken)
             r |= MIME_AFD_POLL_ERROR;
         else if ((revents & MIME_NET_WRITE) && !s->ShutWrite)
@@ -2342,6 +2434,8 @@ static NTSTATUS do_poll(PVOID input, ULONG in_len, PVOID output, ULONG out_len, 
         }
         if (wait != STATUS_SUCCESS && wait != STATUS_TIMEOUT)
             status = wait;
+            break;
+        }
     }
     if (registered) {
         lock();
@@ -2794,6 +2888,9 @@ NTSTATUS AfdDeviceControl(PFILE_OBJECT file, HANDLE event, PVOID apc, PVOID cont
     switch (code) {
     case IOCTL_AFD_NATIVE_POLL:
         return native_poll(file, event, apc, context, iosb, input, in_len, output, out_len);
+    case IOCTL_AFD_NATIVE_RECEIVE:
+    case IOCTL_AFD_NATIVE_RECEIVE_DATAGRAM:
+        return native_recv(file, s, code == IOCTL_AFD_NATIVE_RECEIVE_DATAGRAM, event, apc, context, iosb, input, in_len);
     case IOCTL_AFD_SEND:
     case IOCTL_AFD_RECV:
         return transfer(file, s, code == IOCTL_AFD_SEND, event, apc, context, iosb, input, in_len);
@@ -2943,6 +3040,7 @@ static NTSTATUS NTAPI afd_create(PDEVICE_OBJECT device, PIRP irp)
     InitializeListHead(&s->Senders);
     InitializeListHead(&s->Connects);
     InitializeListHead(&s->Accepters);
+    s->UdpConnReset = TRUE;
     s->Enabled = FD_ALL;
     s->UdpConnReset = TRUE;
     s->ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();

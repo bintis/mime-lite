@@ -1,0 +1,4 @@
+LIBRARY windowscodecsext.dll
+EXPORTS
+    IWICColorTransform_Initialize_Proxy=_IWICColorTransform_Initialize_Proxy@20
+    WICCreateColorTransform_Proxy=_WICCreateColorTransform_Proxy@4

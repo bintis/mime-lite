@@ -6,6 +6,7 @@
 #include "display.h"
 #include "mvk_host.h"
 #include "video.h"
+#include "import-buffer.h"
 
 #ifdef __APPLE__
 #include "../vkmetal/vkmetal.h"
@@ -124,6 +125,27 @@ static void reverse_del(MvkConnection *c, uint64_t handle)
         }
     }
     pthread_rwlock_unlock(&c->reverse_lock);
+}
+
+static void reverse_del(MvkConnection *c, uint64_t handle)
+{
+    if (!c->reverse_size || !handle)
+        return;
+    size_t mask = c->reverse_size - 1, i = mix(handle) & mask;
+    while (c->reverse[i].handle && c->reverse[i].handle != handle)
+        i = (i + 1) & mask;
+    if (!c->reverse[i].handle)
+        return;
+    c->reverse[i].handle = 0;
+    c->reverse[i].id = 0;
+    c->reverse_used--;
+    for (size_t j = (i + 1) & mask; c->reverse[j].handle; j = (j + 1) & mask) {
+        uint64_t h = c->reverse[j].handle, id = c->reverse[j].id;
+        c->reverse[j].handle = 0;
+        c->reverse[j].id = 0;
+        c->reverse_used--;
+        reverse_put(c, h, id);
+    }
 }
 
 /* ------------------------------------------------------------------ objects left alive. */
@@ -4494,7 +4516,7 @@ void mime_vk_sync(void)
             struct timespec pause = {0, 100000};
             nanosleep(&pause, nullptr);
         }
-        mvk_wsi_drain(c);
+        mvk_wsi_drain_until(c, until);
         __atomic_sub_fetch(&c->syncing, 1, __ATOMIC_ACQ_REL);
     }
 }

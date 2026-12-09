@@ -441,8 +441,11 @@ static void struct_simple(NDRC *c, uchar **pm, PFORMAT_STRING f, ULONG flags)
     uchar *wire;
     NdrpAlign(c, f[1]);
     uchar *mem = copy_whole(c, pm, size, size, flags, f[0] == FC_STRUCT, f[0] == FC_PSTRUCT ? f + 4 : nullptr, &wire);
-    if (f[0] == FC_PSTRUCT && f[4] == FC_PP)
+    if (f[0] == FC_PSTRUCT && f[4] == FC_PP) {
+        NdrpRegionEnter(c);
         pointer_layout(c, mem, wire, f + 4);
+        NdrpRegionLeave(c);
+    }
 }
 
 static void struct_conformant(NDRC *c, uchar **pm, PFORMAT_STRING f, ULONG flags)

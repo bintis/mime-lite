@@ -760,7 +760,21 @@ static void listen_stop(HANDLE hint, HANDLE interfaces)
 }
 
 WRT_INSPECTABLE_THUNKS(INetworkInformationStatics)
+static HRESULT STDMETHODCALLTYPE INetworkInformationStatics_FactoryClassName(INetworkInformationStatics *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 WRT_INSPECTABLE_THUNKS(INetworkInformationStatics2)
+static HRESULT STDMETHODCALLTYPE INetworkInformationStatics2_FactoryClassName(INetworkInformationStatics2 *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 typedef struct INetworkInformationFactory INetworkInformationFactory;
 #define INetworkInformationFactory_METHODS(T)                                                                          \
@@ -769,6 +783,13 @@ typedef struct INetworkInformationFactory INetworkInformationFactory;
 MIME_COM_INTERFACE(INetworkInformationFactory)
 
 WRT_INSPECTABLE_THUNKS(INetworkInformationFactory)
+static HRESULT STDMETHODCALLTYPE INetworkInformationFactory_FactoryClassName(INetworkInformationFactory *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 static HRESULT STDMETHODCALLTYPE statics_add_status_changed(INetworkInformationStatics *This,
                                                             INetworkStatusChangedEventHandler *handler,
@@ -929,9 +950,9 @@ static HRESULT STDMETHODCALLTYPE factory_activate(INetworkInformationFactory *Th
     return E_NOTIMPL;
 }
 
-static const INetworkInformationFactoryVtbl factory_vtbl = {WRT_INSPECTABLE_ENTRIES(INetworkInformationFactory),
+static const INetworkInformationFactoryVtbl factory_vtbl = {WRT_UNKNOWN_ENTRIES(INetworkInformationFactory), INetworkInformationFactory_GetIids, INetworkInformationFactory_FactoryClassName, INetworkInformationFactory_GetTrustLevel,
                                                             factory_activate};
-static const INetworkInformationStaticsVtbl statics_vtbl = {WRT_INSPECTABLE_ENTRIES(INetworkInformationStatics),
+static const INetworkInformationStaticsVtbl statics_vtbl = {WRT_UNKNOWN_ENTRIES(INetworkInformationStatics), INetworkInformationStatics_GetIids, INetworkInformationStatics_FactoryClassName, INetworkInformationStatics_GetTrustLevel,
                                                             statics_get_profiles,
                                                             statics_get_internet_profile,
                                                             statics_get_lan_identifiers,
@@ -940,7 +961,7 @@ static const INetworkInformationStaticsVtbl statics_vtbl = {WRT_INSPECTABLE_ENTR
                                                             statics_get_endpoint_pairs,
                                                             statics_add_status_changed,
                                                             statics_remove_status_changed};
-static const INetworkInformationStatics2Vtbl statics2_vtbl = {WRT_INSPECTABLE_ENTRIES(INetworkInformationStatics2),
+static const INetworkInformationStatics2Vtbl statics2_vtbl = {WRT_UNKNOWN_ENTRIES(INetworkInformationStatics2), INetworkInformationStatics2_GetIids, INetworkInformationStatics2_FactoryClassName, INetworkInformationStatics2_GetTrustLevel,
                                                               statics2_find_profiles};
 
 static void factory_destroy(WRT_OBJECT *object)

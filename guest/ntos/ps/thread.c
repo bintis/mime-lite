@@ -699,6 +699,7 @@ void PspExitThread(NTSTATUS status)
     if (thread->Tcb.Win32Thread)
         PsWin32ThreadCallout(thread, FALSE);
     CmNotifyRunDown(thread);
+    ExWorkerFactoryThreadExit(thread);
 
     /* abandon owned mutants. */
     while (!IsListEmpty(&thread->Tcb.MutantListHead)) {
@@ -735,6 +736,8 @@ void PspExitThread(NTSTATUS status)
 
     thread->ExitTime = KiQueryTickSystemTime();
     s = KiAcquireDispatcherLock();
+    process->GoneKernelTime += thread->Tcb.KernelTime;
+    process->GoneUserTime += thread->Tcb.UserTime;
     RemoveEntryList(&thread->Tcb.ThreadListEntry);
     thread->Tcb.Process->ActiveThreads--;
     thread->HasTerminated = TRUE;
@@ -1203,6 +1206,8 @@ static NTSTATUS query_thread(HANDLE handle, THREADINFOCLASS klass, PVOID info, U
     /* ThreadSuspendCount: like windows, an exact length is checked before the handle. */
     if ((ULONG)klass == 35 && length != sizeof(ULONG))
         return STATUS_INFO_LENGTH_MISMATCH;
+    if (klass == ThreadHideFromDebugger && length != sizeof(BOOLEAN))
+        return STATUS_INFO_LENGTH_MISMATCH;
     PETHREAD thread;
     status = PsReferenceThreadHandle(handle, rights, &thread);
     if (status == STATUS_ACCESS_DENIED && rights != THREAD_QUERY_INFORMATION)
@@ -1323,7 +1328,7 @@ static NTSTATUS query_thread(HANDLE handle, THREADINFOCLASS klass, PVOID info, U
         break;
     }
     if (NT_SUCCESS(status)) {
-        if (length < size)
+        if (length != size)
             status = STATUS_INFO_LENGTH_MISMATCH;
         else
             status = KiCopyToUser(info, &out, size);

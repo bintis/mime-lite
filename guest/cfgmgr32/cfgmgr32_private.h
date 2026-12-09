@@ -2,6 +2,9 @@
 #define MIME_CFGMGR32_PRIVATE_H
 
 #define ROOT_ID L"HTREE\\ROOT\\0"
+#define DEVNODE_KEY_PATH_CHARS (MAX_DEVICE_ID_LEN + 256)
+
+CONFIGRET devnode_key_path(PCWSTR id, ULONG profile, ULONG flags, HKEY *root, WCHAR *path);
 
 DEVINST node_of(PCWSTR id);
 PCWSTR id_of(DEVINST devinst);

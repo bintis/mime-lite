@@ -40,6 +40,7 @@
     {L"api-ms-win-core-crt-l2-1", L"kernelbase.dll", 0},
     {L"api-ms-win-core-datetime-l1-1", L"kernelbase.dll", 2},
     {L"api-ms-win-core-debug-l1-1", L"kernelbase.dll", 2},
+    {L"api-ms-win-core-debug-minidump-l1-1", L"dbghelp.dll", 0},
     {L"api-ms-win-core-delayload-l1-1", L"kernelbase.dll", 1},
     {L"api-ms-win-core-enclave-l1-1", L"kernelbase.dll", 1},
     {L"api-ms-win-core-errorhandling-l1-1", L"kernelbase.dll", 3},

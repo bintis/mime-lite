@@ -921,15 +921,22 @@ static void emit_raster(GlContext *ctx)
     r->cull = !ctx->cull_face ? 0 : ctx->cull_mode == GL_FRONT ? 1 : ctx->cull_mode == GL_BACK ? 2 : 0;
     /* rows are flipped on the way to Metal, which reverses the winding. */
     r->winding = ctx->front_face == GL_CCW ? 0 : 1;
-    r->fill = ctx->polygon_mode == GL_LINE ? 1 : 0;
+    r->fill = ctx->polygon_mode == GL_POINT ? 2 : ctx->polygon_mode == GL_LINE ? 1 : 0;
     r->depth_clip = (!ctx->depth_clamp ? 1 : 0) | (ctx->st.rasterizer_discard ? 2 : 0);
     if (!ctx->ff.window_draw) {
         /* the rows are flipped by the viewport and the facing is the one in clip space. */
         if (ctx->clip_upper_left)
             r->winding ^= 1;
         r->zero_to_one = ctx->clip_zero_to_one;
+        r->clip_mask = ctx->ff.clip_mask;
+        r->line_width = ctx->line_width > 0.0f ? ctx->line_width : 1.0f;
+    } else {
+        r->line_width = 1.0f;
     }
-    if (ctx->polygon_offset_fill) {
+    BOOL offset_on = ctx->polygon_mode == GL_POINT  ? ctx->polygon_offset_point
+                     : ctx->polygon_mode == GL_LINE ? ctx->polygon_offset_line
+                                                    : ctx->polygon_offset_fill;
+    if (offset_on) {
         r->depth_bias = ctx->offset_units;
         r->slope_scale = ctx->offset_factor;
         r->bias_clamp = ctx->offset_clamp;

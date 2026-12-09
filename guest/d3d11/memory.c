@@ -172,8 +172,10 @@ static BOOL block_empty(const D3dBlock *block)
 static void destroy_block(D3dDevice *device, D3dBlock *block)
 {
     D3dVk *vk = &device->vk;
-    if (block->buffer)
+    if (block->buffer) {
+        D3dCbvForgetBuffer(device, block->buffer);
         vk->vkDestroyBuffer(vk->device, block->buffer, nullptr);
+    }
     vk->vkFreeMemory(vk->device, block->memory, nullptr);
     HeapFree(GetProcessHeap(), 0, block->free);
     HeapFree(GetProcessHeap(), 0, block);

@@ -133,7 +133,9 @@ static HRESULT array_from_paths(LPWSTR *paths, UINT count, IShellItemArray **arr
 
 #define FOR_LISTENERS(d, listener)                                                                                 \
     for (int i_ = 0; i_ < MAX_LISTENERS; i_++)                                                                     \
-        if (((listener) = (d)->Listeners[i_]) != nullptr)
+        if (((listener) = (d)->Listeners[i_]) != nullptr)                                                         \
+            for (BOOL invoke_ = ((listener)->lpVtbl->AddRef(listener), TRUE); invoke_;                             \
+                 invoke_ = FALSE, (listener)->lpVtbl->Release(listener))
 
 static void event_folder_change(FILEDLG *dialog, void *context)
 {
@@ -262,7 +264,10 @@ static BOOL custom_filter(void *context, LPCWSTR path, BOOL folder)
     IShellItem *item;
     if (!d->Filter || FAILED(item_from_path(path, &item)))
         return TRUE;
-    HRESULT hr = d->Filter->lpVtbl->IncludeItem(d->Filter, item);
+    IShellItemFilter *filter = d->Filter;
+    filter->lpVtbl->AddRef(filter);
+    HRESULT hr = filter->lpVtbl->IncludeItem(filter, item);
+    filter->lpVtbl->Release(filter);
     item->lpVtbl->Release(item);
     return hr != S_FALSE;
 }

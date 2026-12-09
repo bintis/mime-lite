@@ -77,12 +77,14 @@ typedef struct CC_DRAW_BUFFER {
     HDC Dc;
     HBITMAP Bitmap;
     HGDIOBJ Old;
+    void *Cached;
     RECT Rect;
 } CC_DRAW_BUFFER;
 
 /* paints into an off screen bitmap that CcEndBuffer copies to the target. */
 HDC CcBeginBuffer(CC_DRAW_BUFFER *b, HDC target, const RECT *rect);
 void CcEndBuffer(CC_DRAW_BUFFER *b);
+void CcFreeBufferCache(void);
 void CcFillSolid(HDC dc, const RECT *rect, COLORREF color);
 HFONT CcIconTitleFont(void);
 BOOL CcFocusCuesHidden(HWND hwnd);

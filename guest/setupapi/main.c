@@ -237,6 +237,36 @@ WINSETUPAPI HDEVINFO WINAPI SetupDiCreateDeviceInfoList(const GUID *guid, HWND p
     return s ? s : INVALID_HANDLE_VALUE;
 }
 
+WINSETUPAPI BOOL WINAPI SetupDiCreateDeviceInfoW(HDEVINFO set, PCWSTR name, const GUID *guid, PCWSTR description,
+                                                HWND parent, DWORD flags, PSP_DEVINFO_DATA data)
+{
+    DEVICE_SET *s = set_of(set);
+    if (!s)
+        return FALSE;
+    if (!name || !*name || !guid || (flags & ~(DICD_GENERATE_ID | DICD_INHERIT_CLASSDRVS)))
+        SetLastError(ERROR_INVALID_PARAMETER);
+    else if (data && data->cbSize != sizeof(*data))
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+    else if (s->HasClass && !same_guid(&s->Class, guid))
+        SetLastError(ERROR_CLASS_MISMATCH);
+    else {
+        /* The device tree can enumerate existing devices, but cannot create a new devnode.
+         * Return a normal failure rather than inventing a device or touching host hardware. */
+        SetLastError(ERROR_NOT_SUPPORTED);
+    }
+    return FALSE;
+}
+
+WINSETUPAPI BOOL WINAPI SetupDiCreateDeviceInfoA(HDEVINFO set, PCSTR name, const GUID *guid, PCSTR description,
+                                                HWND parent, DWORD flags, PSP_DEVINFO_DATA data)
+{
+    WCHAR wide[MAX_DEVICE_ID_LEN];
+    if (name && !MultiByteToWideChar(CP_ACP, 0, name, -1, wide, RTL_NUMBER_OF(wide)))
+        return FALSE;
+    /* The read-only provider never persists a device description. */
+    return SetupDiCreateDeviceInfoW(set, name ? wide : nullptr, guid, nullptr, parent, flags, data);
+}
+
 WINSETUPAPI HDEVINFO WINAPI SetupDiGetClassDevsExW(const GUID *guid, PCWSTR enumerator, HWND parent, DWORD flags,
                                                    HDEVINFO existing, PCWSTR machine, PVOID reserved)
 {
@@ -598,6 +628,24 @@ WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO set, PSP_DEVINFO_DATA
     }
     ULONG length = size;
     CONFIGRET cr = CM_Get_DevNode_PropertyW(d->Inst, key, type, buffer, &length, flags);
+    if (required && (!cr || cr == CR_BUFFER_SMALL))
+        *required = length;
+    return cr_result(cr, ERROR_NOT_FOUND);
+}
+
+WINSETUPAPI BOOL WINAPI SetupDiGetDevicePropertyKeys(HDEVINFO set, PSP_DEVINFO_DATA device, DEVPROPKEY *keys,
+                                                     DWORD count, PDWORD required, DWORD flags)
+{
+    DEVICE_SET *s = set_of(set);
+    DEVICE *d = s ? device_of(s, device) : nullptr;
+    if (!d)
+        return FALSE;
+    if (!keys && count) {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    ULONG length = count;
+    CONFIGRET cr = CM_Get_DevNode_Property_Keys(d->Inst, keys, &length, flags);
     if (required && (!cr || cr == CR_BUFFER_SMALL))
         *required = length;
     return cr_result(cr, ERROR_NOT_FOUND);
@@ -1169,6 +1217,41 @@ WINSETUPAPI BOOL WINAPI SetupDiClassNameFromGuidExA(const GUID *guid, PSTR name,
     return TRUE;
 }
 
+WINSETUPAPI BOOL WINAPI SetupDiGetClassDescriptionA(const GUID *guid, PSTR description, DWORD size, PDWORD required)
+{
+    if (!guid || (size && !description)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    HKEY key = SetupDiOpenClassRegKey(guid, KEY_QUERY_VALUE);
+    if (key == INVALID_HANDLE_VALUE)
+        return FALSE;
+    WCHAR text[256];
+    DWORD bytes = sizeof(text) - sizeof(WCHAR), type = 0;
+    LSTATUS status = RegQueryValueExW(key, nullptr, nullptr, &type, (LPBYTE)text, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND) {
+        /* Built-in device classes may have only their class name. */
+        bytes = sizeof(text) - sizeof(WCHAR);
+        status = RegQueryValueExW(key, L"Class", nullptr, &type, (LPBYTE)text, &bytes);
+    }
+    RegCloseKey(key);
+    if (status || type != REG_SZ || bytes % sizeof(WCHAR)) {
+        SetLastError(status ? status : ERROR_INVALID_DATA);
+        return FALSE;
+    }
+    text[bytes / sizeof(WCHAR)] = 0;
+    int needed = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    if (!needed)
+        return FALSE;
+    if (required)
+        *required = (DWORD)needed;
+    if (size < (DWORD)needed) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    return WideCharToMultiByte(CP_ACP, 0, text, -1, description, needed, nullptr, nullptr) != 0;
+}
+
 WINSETUPAPI BOOL WINAPI SetupDiClassNameFromGuidA(const GUID *guid, PSTR name, DWORD size, PDWORD required)
 {
     return SetupDiClassNameFromGuidExA(guid, name, size, required, nullptr, nullptr);
@@ -1220,4 +1303,43 @@ WINSETUPAPI BOOL WINAPI SetupDiClassGuidsFromNameExA(PCSTR name, GUID *list, DWO
 WINSETUPAPI BOOL WINAPI SetupDiClassGuidsFromNameA(PCSTR name, GUID *list, DWORD size, PDWORD required)
 {
     return SetupDiClassGuidsFromNameExA(name, list, size, required, nullptr, nullptr);
+}
+
+/* The local class-install setter rejects requests, so there are no parameters to retrieve. */
+WINSETUPAPI BOOL WINAPI SetupDiGetClassInstallParamsW(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size, PDWORD required)
+{
+    DEVICE_SET *s = set_of(set);
+    if (!s || (device && !device_of(s, device)))
+        return FALSE;
+    SetLastError(ERROR_NO_CLASSINSTALL_PARAMS);
+    return FALSE;
+}
+
+WINSETUPAPI BOOL WINAPI SetupDiGetClassInstallParamsA(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size, PDWORD required)
+{
+    return SetupDiGetClassInstallParamsW(set, device, params, size, required);
+}
+
+/* No class-install provider is available. Do not accept parameters that a
+ * later class-installer call could mistake for an applied state change. */
+WINSETUPAPI BOOL WINAPI SetupDiSetClassInstallParamsW(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size)
+{
+    DEVICE_SET *s = set_of(set);
+    if (!s || (device && !device_of(s, device)))
+        return FALSE;
+    if ((!params && size) || (params && (size < sizeof(*params) || params->cbSize != sizeof(*params)))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+WINSETUPAPI BOOL WINAPI SetupDiSetClassInstallParamsA(HDEVINFO set, PSP_DEVINFO_DATA device,
+                                                      PSP_CLASSINSTALL_HEADER params, DWORD size)
+{
+    return SetupDiSetClassInstallParamsW(set, device, params, size);
 }

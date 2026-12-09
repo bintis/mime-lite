@@ -174,6 +174,13 @@ USHORT KiMeasureCyclesPerYield(void)
     return best > 0xFFFF ? 0xFFFF : best ? (USHORT)best : 1;
 }
 
+ULONG KiProcessorMhz(void)
+{
+    /* TSC frequency describes the nominal speed seen by programs using RDTSC. */
+    ULONG64 rate = HalBootInfo->timer_frequency;
+    return rate > 100000000 ? (ULONG)((rate + 500000) / 1000000) : HalBootInfo->cpu_mhz;
+}
+
 PCSTR KiProcessorVendor(void)
 {
     return g_vendor;
@@ -478,4 +485,154 @@ ULONG KiQueryCaches(KI_CACHE *caches, ULONG room)
                                      (regs[3] >> 18) * 512 * 1024, 0, FALSE};
     }
     return n;
+}
+
+/* the associativity the l2 and l3 fields of leaf 0x80000006 encode. */
+static UCHAR legacy_associativity(ULONG code)
+{
+    static const UCHAR ways[16] = {0, 1, 2, 3, 4, 6, 8, 0, 16, 0, 32, 48, 64, 96, 128, 0xFF};
+    return ways[code & 15];
+}
+
+static ULONG deterministic_caches(ULONG leaf, KI_CACHE *caches, ULONG room)
+{
+    ULONG n = 0, regs[4];
+    for (ULONG i = 0; i < 32 && n < room; i++) {
+        KiCpuid(leaf, i, regs);
+        ULONG type = regs[0] & 31;
+        if (!type)
+            break;
+        ULONG line = (regs[1] & 0xFFF) + 1, partitions = (regs[1] >> 12 & 0x3FF) + 1, ways = (regs[1] >> 22) + 1;
+        caches[n].Level = (UCHAR)(regs[0] >> 5 & 7);
+        caches[n].Associativity = (regs[0] & 0x200) || ways > 0xFF ? 0xFF : (UCHAR)ways;
+        caches[n].LineSize = (USHORT)line;
+        ULONG64 per_set = (ULONG64)ways * partitions * line, sets = (ULONG64)regs[2] + 1;
+        if (per_set > 0xFFFFFFFFu || sets > 0xFFFFFFFFu / per_set || !(regs[0] >> 5 & 7) || type > 3)
+            continue;
+        caches[n].Size = (ULONG)(per_set * sets);
+        caches[n].Type = type == 1 ? 2 : type == 2 ? 1 : 0;
+        /* as windows reads it: a cache whose sharing field reaches other processors' ids is theirs too. */
+        ULONG sharing = regs[0] >> 14 & 0xFFF;
+        caches[n].Shared = sharing != 0;
+        caches[n].ShareBits = 0;
+        while ((1u << caches[n].ShareBits) <= sharing)
+            caches[n].ShareBits++;
+        n++;
+    }
+    return n;
+}
+
+/* the thread level of leaf 0xB: how many low bits of the apic id tell the threads of one core apart. */
+ULONG KiProcessorSmtBits(void)
+{
+    ULONG regs[4];
+    KiCpuid(0, 0, regs);
+    ULONG max = regs[0];
+    const ULONG leaves[] = {0x1F, 0xB};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(leaves); i++) {
+        if (max < leaves[i])
+            continue;
+        KiCpuid(leaves[i], 0, regs);
+        if ((regs[1] & 0xFFFF) && (regs[2] >> 8 & 0xFF) == 1)
+            return regs[0] & 0x1F;
+    }
+    if ((g_ext1[2] & 1u << 22) && g_max_ext >= 0x8000001E) {
+        KiCpuid(0x8000001E, 0, regs);
+        ULONG threads = (regs[1] >> 8 & 0xFF) + 1, bits = 0;
+        while ((1u << bits) < threads)
+            bits++;
+        return bits;
+    }
+    return 0;
+}
+
+/*
+ * the caches of a core, in the order windows lists them: the data and the instruction l1, the l2, the l3.
+ * measured on windows 11 26300: an amd processor without the topology extensions is read from leaves 0x80000005
+ * and 0x80000006, and each core gets a cache of its own at every level, the l3 too.
+ */
+ULONG KiQueryCaches(KI_CACHE *caches, ULONG room)
+{
+    ULONG regs[4];
+    KiCpuid(0, 0, regs);
+    if (regs[0] >= 4) {
+        ULONG n = deterministic_caches(4, caches, room);
+        if (n)
+            return n;
+    }
+    if ((g_ext1[2] & 1u << 22) && g_max_ext >= 0x8000001D) {
+        ULONG n = deterministic_caches(0x8000001D, caches, room);
+        if (n)
+            return n;
+    }
+    ULONG n = 0;
+    if (g_max_ext >= 0x80000005) {
+        KiCpuid(0x80000005, 0, regs);
+        for (ULONG k = 0; k < 2 && n < room; k++) {
+            ULONG v = regs[2 + k];
+            if (!(v >> 24))
+                continue;
+            caches[n++] = (KI_CACHE){1, (UCHAR)(v >> 16), (USHORT)(v & 0xFF), (v >> 24) * 1024, k ? 1 : 2, FALSE};
+        }
+    }
+    if (g_max_ext >= 0x80000006) {
+        KiCpuid(0x80000006, 0, regs);
+        if ((regs[2] >> 16) && n < room)
+            caches[n++] = (KI_CACHE){2, legacy_associativity(regs[2] >> 12), (USHORT)(regs[2] & 0xFF),
+                                     (regs[2] >> 16) * 1024, 0, FALSE};
+        if ((regs[3] >> 18) && n < room)
+            caches[n++] = (KI_CACHE){3, legacy_associativity(regs[3] >> 12), (USHORT)(regs[3] & 0xFF),
+                                     (regs[3] >> 18) * 512 * 1024, 0, FALSE};
+    }
+    return n;
+}
+
+/* Report exposed hardware and actual kernel policy separately. The compatibility
+ * query must not claim that a mitigation is enabled merely because CPUID has it. */
+BOOLEAN KiQueryProcessorControl(ULONG klass, ULONG out[8], PULONG size)
+{
+    memset(out, 0, 8 * sizeof(*out));
+    if (klass == 192) { /* SystemFlushInformation */
+        if (bit(g_leaf1, 3, 19)) {
+            out[0] = 1 | (g_leaf7[1] >> 23 & 1) << 1 | (g_leaf7[1] >> 24 & 1) << 2;
+            out[1] = (g_leaf1[1] >> 8 & 0xFF) * 8;
+        }
+        *size = 32;
+        return TRUE;
+    }
+    if (klass != 196 && klass != 201)
+        return FALSE;
+    BOOLEAN amd = !strcmp(g_vendor, "AuthenticAMD");
+    ULONG ext[4] = {};
+    if (amd && g_max_ext >= 0x80000008)
+        KiCpuid(0x80000008, 0, ext);
+    ULONG64 caps = bit(g_leaf7, 3, 29) ? KiReadMsr(0x10A) : 0;
+    if (klass == 196) { /* SystemKernelVaShadowInformation */
+        out[0] = 1u << 5; /* the required-state field is known */
+        if (!amd && !(caps & 1)) out[0] |= 1u << 4;
+        if (bit(g_leaf7, 3, 28)) out[0] |= 1u << 12;
+        /* No separate kernel/user page tables or L1TF PTE mitigation in this VM. */
+        *size = 4;
+        return TRUE;
+    }
+    BOOLEAN ibrs = bit(g_leaf7, 3, 26) || (ext[1] >> 14 & 1);
+    BOOLEAN ibpb = bit(g_leaf7, 3, 26) || (ext[1] >> 12 & 1);
+    BOOLEAN stibp = bit(g_leaf7, 3, 27) || (ext[1] >> 15 & 1);
+    BOOLEAN ssbd = bit(g_leaf7, 3, 31) || (ext[1] >> 24 & 3);
+    BOOLEAN ssb_no = (caps >> 4 & 1) || (ext[1] >> 26 & 1);
+    out[0] = (ibpb ? 1u << 1 : 1u << 2) | 1u << 13;
+    if (ibrs) out[0] |= 1u << 3 | 1u << 5;
+    if (ibpb) out[0] |= 1u << 4;
+    if (stibp) out[0] |= 1u << 6;
+    ULONG64 cr4;
+    __asm__ volatile("movq %%cr4, %0" : "=r"(cr4));
+    if (cr4 & (1u << 20)) out[0] |= 1u << 7; /* actually enabled SMEP */
+    if (ssbd) out[0] |= 1u << 9; /* hardware support; no OS SSBD policy yet */
+    if (!ssb_no) out[0] |= 1u << 12;
+    if (caps & (1ull << 5)) out[0] |= 1u << 24; /* MDS_NO */
+    if (amd || (caps & (1ull << 8))) out[0] |= 1u << 30; /* TAA_NO */
+    out[1] = (ULONG)(caps >> 13 & 7); /* hardware SBDR/SSDP, FBSDP, PSDP immunity */
+    if (caps & 1) out[1] |= 1u << 12; /* RDCL_NO */
+    *size = 8;
+    return TRUE;
 }

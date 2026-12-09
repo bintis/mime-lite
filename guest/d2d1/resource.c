@@ -586,6 +586,21 @@ HRESULT D2dBitmapCopyIn(D2dBitmap *b, UINT32 x, UINT32 y, const void *src, UINT3
 }
 
 static const GUID IID_Tex2D = {0x6F15AAF2, 0xD208, 0x4E89, {0x9A, 0xB4, 0x48, 0x95, 0x35, 0xD3, 0x4F, 0x9C}};
+static const GUID GUID_MimeD3dWriteSerial = {
+    0x8d41a2b3, 0x5c9e, 0x4f12, {0xa8, 0x31, 0x77, 0xe4, 0x09, 0x1c, 0x62, 0x55}};
+
+BOOL D2dSurfaceGetWriteSerial(IDXGISurface *surface, UINT64 *serial)
+{
+    if (!surface || !serial)
+        return FALSE;
+    UINT sz = sizeof(*serial);
+    UINT64 val = 0;
+    if (FAILED(surface->lpVtbl->GetPrivateData(surface, &GUID_MimeD3dWriteSerial, &sz, &val)) ||
+        sz != sizeof(val) || !val)
+        return FALSE;
+    *serial = val;
+    return TRUE;
+}
 
 HRESULT D2dSurfaceTexture(IDXGISurface *surface, ID3D11Texture2D **tex)
 {
@@ -652,7 +667,11 @@ HRESULT D2dBitmapReadSurface(D2dBitmap *b)
 {
     if (!b->surface)
         return S_OK;
+    UINT64 cur = 0;
+    if (b->surface_serial && D2dSurfaceGetWriteSerial(b->surface, &cur) && cur == b->surface_serial)
+        return S_OK;
     HRESULT hr = D2dTextureTransfer(b->surface, b->native, b->stride, b->width, b->height, FALSE);
+    b->surface_serial = (SUCCEEDED(hr) && D2dSurfaceGetWriteSerial(b->surface, &cur)) ? cur : 0;
     b->view_valid = FALSE;
     return hr;
 }
@@ -661,7 +680,10 @@ HRESULT D2dBitmapWriteSurface(D2dBitmap *b)
 {
     if (!b->surface)
         return S_OK;
-    return D2dTextureTransfer(b->surface, b->native, b->stride, b->width, b->height, TRUE);
+    HRESULT hr = D2dTextureTransfer(b->surface, b->native, b->stride, b->width, b->height, TRUE);
+    UINT64 cur = 0;
+    b->surface_serial = (SUCCEEDED(hr) && D2dSurfaceGetWriteSerial(b->surface, &cur)) ? cur : 0;
+    return hr;
 }
 
 /* ------------------------------------------------------------------ bitmap methods */

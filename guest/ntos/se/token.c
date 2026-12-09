@@ -670,6 +670,17 @@ void SepFinalizeTokenSecurity(PTOKEN token)
         append_ace(token, TOKEN_ALL_ACCESS, token->AppContainerSid);
     }
     append_ace(token, TOKEN_QUERY, SeSidAdministrators);
+    if (token->IntegrityIndex >= 0) {
+        SD_BLOB *sd, *made;
+        if (NT_SUCCESS(ObReferenceSecurity(token, &sd)) && sd) {
+            if (NT_SUCCESS(SeSdEnsureLabel(sd, SepIntegrityRid(token), &made))) {
+                if (made != sd)
+                    ObStoreSecurity(token, made);
+                SeSdDereference(made);
+            }
+            SeSdDereference(sd);
+        }
+    }
 }
 
 void SepAddPackageToDefaultList(PTOKEN token)

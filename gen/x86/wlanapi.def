@@ -12,6 +12,8 @@ EXPORTS
     WlanGetProfile=_WlanGetProfile@28 @158
     WlanGetProfileList=_WlanGetProfileList@16 @162
     WlanOpenHandle=_WlanOpenHandle@16 @205
+    WlanGetInterfaceCapability=_WlanGetInterfaceCapability@16
+    WlanSetInterface=_WlanSetInterface@24
     WlanQueryInterface=_WlanQueryInterface@28 @228
     WlanRegisterNotification=_WlanRegisterNotification@28 @235
     WlanScan=_WlanScan@20 @240

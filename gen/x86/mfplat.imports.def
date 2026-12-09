@@ -1,5 +1,6 @@
 LIBRARY mfplat.dll
 EXPORTS
+    MFAllocateSerialWorkQueue@8
     MFAllocateWorkQueue@4
     MFAllocateWorkQueueEx@8
     MFAverageTimePerFrameToFrameRate@16
@@ -27,6 +28,7 @@ EXPORTS
     MFCreateMFVideoFormatFromMFMediaType@12
     MFCreatePresentationDescriptor@12
     MFCreateSample@4
+    MFCreateSourceResolver@4
     MFCreateStreamDescriptor@16
     MFCreateVideoMediaType@8
     MFCreateVideoMediaTypeFromBitMapInfoHeaderEx@44

@@ -29,6 +29,7 @@
 #define MIME_LAYOUT_FIRMWARE 0x110000ull
 
 typedef struct MimeVm MimeVm;
+typedef struct MimePciBus MimePciBus;
 
 /* the time fields of struct stat are named alike on both hosts. */
 #ifdef __APPLE__
@@ -144,6 +145,9 @@ struct MimeVm {
     MimeSharedPage *shared;
     uint64_t kernel_entry;
     uint64_t boot_stack_top;
+    void *firmware;
+    size_t firmware_size;
+    MimePciBus *pci;
     uint32_t irq_intid;
     uint32_t vcpu_count;
     MimeVcpu vcpus[MIME_VMM_MAX_VCPUS];

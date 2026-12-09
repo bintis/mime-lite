@@ -28,6 +28,9 @@
 #ifndef DV_E_FORMATETC
 #define DV_E_FORMATETC ((HRESULT)0x80040064L)
 #endif
+#ifndef DV_E_CLIPFORMAT
+#define DV_E_CLIPFORMAT ((HRESULT)0x8004006aL)
+#endif
 #ifndef DV_E_LINDEX
 #define DV_E_LINDEX ((HRESULT)0x80040068L)
 #endif

@@ -227,7 +227,7 @@ NTSTATUS NTAPI NtFindAtom(PWSTR user_name, ULONG length, PUSHORT user_atom)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     ATOM_TABLE *t = table_of_caller();
     lock();
-    int index = lookup(t, name, chars);
+    int index = lookup(t, *bucket_of(t, name, chars), name, chars);
     unlock();
     if (index < 0)
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -242,7 +242,42 @@ USHORT NTAPI MimeFindGlobalAtom(PCWSTR name)
         return 0;
     ATOM_TABLE *t = table_of_caller();
     lock();
-    int index = lookup(t, name, chars);
+    int index = lookup(t, *bucket_of(t, name, chars), name, chars);
+    unlock();
+    return index < 0 ? 0 : (USHORT)(FIRST_STRING_ATOM + index);
+}
+
+USHORT NTAPI MimeAddGlobalAtom(PCWSTR name)
+{
+    ULONG chars = (ULONG)wcslen(name);
+    if (!chars || chars > MAX_NAME)
+        return 0;
+    ATOM_TABLE *t = table_of_caller();
+    lock();
+    USHORT *bucket = bucket_of(t, name, chars);
+    int index = lookup(t, *bucket, name, chars);
+    if (index < 0) {
+        for (ULONG i = t->Free; i < MAX_ATOMS && index < 0; i++)
+            if (!t->Atoms[i] || !t->Atoms[i]->Count)
+                index = (int)i;
+        if (index >= 0) {
+            if (!t->Atoms[index])
+                t->Atoms[index] = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(ATOM_ENTRY), KI_TAG('A', 't', 'o', 'm'));
+            if (t->Atoms[index]) {
+                ATOM_ENTRY *e = t->Atoms[index];
+                e->Count = 1;
+                e->Flags = ATOM_PINNED;
+                e->Length = (USHORT)chars;
+                memcpy(e->Name, name, chars * sizeof(WCHAR));
+                e->Next = *bucket;
+                *bucket = (USHORT)(index + 1);
+                t->Used++;
+                t->Free = (ULONG)index + 1;
+            } else {
+                index = -1;
+            }
+        }
+    }
     unlock();
     return index < 0 ? 0 : (USHORT)(FIRST_STRING_ATOM + index);
 }

@@ -335,6 +335,19 @@ static ULONG fast_decline(PKTHREAD thread, PKTRAP_FRAME frame, PVOID objects[], 
     return 2;
 }
 
+/* Keep the completion-only deadline and retry out of the shared fast dispatcher. */
+[[clang::noinline]] static NTSTATUS fast_remove_completion(PVOID port, PLARGE_INTEGER timeout, ULONG64 values[4])
+{
+    LARGE_INTEGER deadline;
+    timeout = KiWaitDeadline(timeout, &deadline);
+    NTSTATUS status;
+    /* the semaphore that counts the packets is the first thing in a port. */
+    do {
+        status = KiWaitObjects(1, &port, WaitAny, UserRequest, UserMode, FALSE, timeout, nullptr);
+    } while (status == STATUS_SUCCESS && !IopRemoveCompletionPacket(port, values));
+    return status;
+}
+
 /*
  * the services that work on what the dispatcher lock guards are tried without the kernel lock: the waits, on one
  * object or a few, on a completion port and for an alert by thread id, the delays, and what ends such waits, a
@@ -616,9 +629,7 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
         objects[0] = ObReferenceHandleFast((HANDLE)a0, 0x2 /* IO_COMPLETION_MODIFY_STATE */, IoCompletionObjectType, IoCompletionObjectType);
         if (!objects[0])
             return 0;
-        held = count = 1;
-        /* the semaphore that counts the packets is the first thing in a port. */
-        waits[0] = objects[0];
+        held = 1;
         break;
     case FAST_POST:
         if (!fast_stack_argument(frame, 0, &a4))
@@ -706,6 +717,11 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
                 outputs[3] = (FAST_OUTPUT){(PVOID)(a3 + sizeof(ULONG64)), values[3], sizeof(ULONG64)};
                 output_count = 4;
             }
+        } else {
+            status = KiWaitObjects(count, waits, wait_type, kind == FAST_PARK ? WrAlertByThreadId : UserRequest,
+                                   UserMode, alertable, timeout, count > THREAD_WAIT_OBJECTS ? blocks : nullptr);
+            if (kind == FAST_PARK && status == STATUS_WAIT_0)
+                status = STATUS_ALERTED;
         }
         break;
     case FAST_RELEASE:
@@ -722,6 +738,8 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
         old = KeResetEvent(objects[0]);
         break;
     case FAST_DELAY:
+        thread->SystemCallNumber = (USHORT)number;
+        thread->FirstArgument = a0;
         status = KeDelayExecutionThread(UserMode, alertable, &time);
         if (number == MIME_SVC_NtDelayExecution && status == STATUS_NO_YIELD_PERFORMED)
             status = STATUS_SUCCESS;

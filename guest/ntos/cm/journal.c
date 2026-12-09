@@ -133,7 +133,7 @@ static NTSTATUS drop_torn_tail(const char *why)
 /* a journal this long is considered for compaction, see compact.c. */
 #define CM_COMPACT_MIN_BYTES (2u << 20)
 
-static NTSTATUS replay(PVOID *compact)
+static NTSTATUS replay(PVOID *compact, CM_REPLAY_PATH *previous)
 {
     static UCHAR small[4096];
     ULONG64 length;
@@ -144,6 +144,7 @@ static NTSTATUS replay(PVOID *compact)
         return STATUS_REGISTRY_CORRUPT;
     CmpReplayFileLength = length;
     *compact = length >= CM_COMPACT_MIN_BYTES ? CmpCompactBegin() : nullptr;
+    ULONG volatile_parent_records = 0;
     while (CmpJournalOffset < length) {
         if (length - CmpJournalOffset < CM_JOURNAL_HEADER)
             return truncate_tail();
@@ -164,6 +165,7 @@ static NTSTATUS replay(PVOID *compact)
         memcpy(bytes, header, sizeof(header));
         status = CmpJournalReadBytes(bytes + sizeof(header), size - sizeof(header), CmpJournalOffset + sizeof(header));
         BOOLEAN torn = FALSE;
+        BOOLEAN skipped_volatile_parent = FALSE;
         if (NT_SUCCESS(status)) {
             if (!cm_journal_validate(bytes, size, CmpJournalSequence)) {
                 torn = size == length - CmpJournalOffset;
@@ -171,8 +173,14 @@ static NTSTATUS replay(PVOID *compact)
             } else if (!cm_journal_known(record.operation))
                 note_unknown(record.operation, CmpJournalOffset);
             else
-                status = CmpRestoreJournal(&record, bytes + sizeof(header));
-            if (NT_SUCCESS(status) && *compact)
+                status = CmpRestoreJournal(&record, bytes + sizeof(header), previous);
+            /* A stale user SID lies below volatile USER. Skip only that replay failure; do not compact it. */
+            if (status == STATUS_CHILD_MUST_BE_VOLATILE) {
+                volatile_parent_records++;
+                skipped_volatile_parent = TRUE;
+                status = STATUS_SUCCESS;
+            }
+            if (NT_SUCCESS(status) && *compact && !skipped_volatile_parent)
                 CmpCompactNote(*compact, CmpJournalOffset, &record, bytes + sizeof(header));
         }
         if (bytes != small)
@@ -184,6 +192,8 @@ static NTSTATUS replay(PVOID *compact)
         CmpJournalOffset += size;
         CmpJournalSequence++;
     }
+    if (volatile_parent_records)
+        KiLogPrintf("registry: skipped %u journal record(s) below volatile parents", volatile_parent_records);
     return STATUS_SUCCESS;
 }
 
@@ -197,7 +207,7 @@ void CmpJournalInitialize(void)
     IO_STATUS_BLOCK io;
     CmpJournalStatus = IopCreateFile(&handle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &attributes,
                                      &io, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN_IF,
-                                     FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH,
+                                     FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
                                      KernelMode);
     if (NT_SUCCESS(CmpJournalStatus)) {
         CmpJournalStatus = ObReferenceHandle(handle, IoFileObjectTypeObject, KernelMode,
@@ -208,7 +218,10 @@ void CmpJournalInitialize(void)
         CmpReplayBlock = ExAllocatePool2(POOL_FLAG_NON_PAGED, CM_REPLAY_BLOCK, KI_TAG('C', 'm', 'J', 'b'));
         CmpReplayBlockLength = 0;
         PVOID compact = nullptr;
-        CmpJournalStatus = replay(&compact);
+        CM_REPLAY_PATH previous = {};
+        CmpJournalStatus = replay(&compact, &previous);
+        if (previous.Buffer)
+            ExFreePool(previous.Buffer);
         if (compact && NT_SUCCESS(CmpJournalStatus))
             CmpCompactFinish(compact, &CmpJournalFile, &CmpJournalOffset, &CmpJournalSequence);
         else if (compact)

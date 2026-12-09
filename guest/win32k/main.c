@@ -428,6 +428,17 @@ static void detach(W32THREAD *t)
     InputKeysChanged();
 }
 
+W32THREAD *W32NextThread(W32THREAD *after)
+{
+    PLIST_ENTRY e = after ? after->Links.Flink : g_threads.Flink;
+    return e != &g_threads ? CONTAINING_RECORD(e, W32THREAD, Links) : nullptr;
+}
+
+BOOLEAN W32InputAttached(void)
+{
+    return g_attached != 0;
+}
+
 /*
  * attached threads share one input state, as windows shares their queue: the key state lives in the thread the group is
  * attached to, and the focus, active window and capture read as the group's.
@@ -533,6 +544,8 @@ static NTSTATUS NTAPI thread_callout(PETHREAD thread, BOOLEAN initialize)
         GdiThreadExitBatch();
     UserEnter();
     t->Destroying = TRUE;
+    WndUpdateLockThreadGone(t);
+    WndDeferThreadGone(t);
     WndDestroyThreadWindows(t);
     ClipboardThreadDestroyed(t);
     InputBlockThreadGone(t);
@@ -744,7 +757,8 @@ static ULONG image_subsystem(HANDLE pid)
 ULONG NTAPI NtUserWaitForInputIdle(ULONG_PTR process_id, DWORD timeout, BOOL remote_handle)
 {
     HANDLE pid = (HANDLE)process_id;
-    LONG64 deadline = timeout == 0xFFFFFFFFu ? -1 : (LONG64)W32TickCount() + timeout;
+    /* Message timestamps use the shared tick clock, but polling needs a monotonic deadline. */
+    LONG64 deadline = timeout == 0xFFFFFFFFu ? -1 : (LONG64)(KeQueryInterruptTime() / 10000) + timeout;
     PEPROCESS target = nullptr;
     if (!NT_SUCCESS(PsLookupProcessByProcessId(pid, &target))) {
         W32SetLastError(ERROR_INVALID_PARAMETER);
@@ -789,7 +803,7 @@ ULONG NTAPI NtUserWaitForInputIdle(ULONG_PTR process_id, DWORD timeout, BOOL rem
         LARGE_INTEGER step;
         step.QuadPart = -(LONGLONG)WIDLE_POLL_MS * 10000;
         if (deadline >= 0) {
-            LONG64 left = deadline - (LONG64)W32TickCount();
+            LONG64 left = deadline - (LONG64)(KeQueryInterruptTime() / 10000);
             if (left <= 0) {
                 result = WIDLE_TIMEOUT;
                 break;

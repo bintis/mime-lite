@@ -1,0 +1,16 @@
+LIBRARY samlib.dll
+EXPORTS
+    SamConnect@16
+    SamCloseHandle@4
+    SamFreeMemory@4
+    SamOpenDomain@16
+    SamOpenUser@16
+    SamOpenAlias@16
+    SamOpenGroup@16
+    SamGetGroupsForUser@12
+    SamGetAliasMembership@20
+    SamRidToSid@12
+    SamCreateAliasInDomain@20
+    SamDeleteAlias@4
+    SamAddMemberToAlias@8
+    SamRemoveMemberFromAlias@8

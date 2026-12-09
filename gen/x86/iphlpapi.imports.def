@@ -1,5 +1,10 @@
 LIBRARY iphlpapi.dll
 EXPORTS
+    CreateIpForwardEntry@4
+    CreateIpNetEntry@4
+    DeleteIpForwardEntry@4
+    DeleteIpNetEntry@4
+    SetIpInterfaceEntry@4
     CancelIPChangeNotify@4 @4
     CancelMibChangeNotify2@4 @6
     ConvertInterfaceAliasToLuid@8 @14
@@ -15,6 +20,7 @@ EXPORTS
     ConvertIpv4MaskToLength@8 @25
     ConvertLengthToIpv4Mask@8 @26
     FreeMibTable@4 @67
+    CreateSortedAddressPairs@28
     GetAdapterIndex@8 @68
     GetAdaptersAddresses@20 @70
     GetAdaptersInfo@8 @71
@@ -78,3 +84,11 @@ EXPORTS
     if_nametoindex@4 @312
     FlushIpNetTable@4 @62
     SetTcpEntry@4 @305
+    GetPerTcp6ConnectionEStats@44
+    GetPerTcpConnectionEStats@44
+    GetTcp6Table@12
+    IcmpCloseHandle@4
+    IcmpCreateFile@0
+    IcmpSendEcho@32
+    SetPerTcp6ConnectionEStats@24
+    SetPerTcpConnectionEStats@24

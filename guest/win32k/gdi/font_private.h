@@ -56,14 +56,21 @@ typedef struct FONT_FACE {
     USHORT Instance; /* the named instance of a variable font, from 1, 0 for a font that has none. */
     ULONG DirOffset; /* table directory offset in the file. */
     WCHAR Family[LF_FACESIZE];
+    WCHAR AltFamily[LF_FACESIZE];     /* localized CJK/non-English family name when distinct. */
     WCHAR TypoFamily[LF_FACESIZE]; /* name id 16 when present, for weight variants. */
+    WCHAR AltTypoFamily[LF_FACESIZE];
     WCHAR FullName[LF_FULLFACESIZE];
+    WCHAR AltFullName[LF_FULLFACESIZE];
     WCHAR Style[LF_FACESIZE];
     LONG Weight;
     BOOLEAN Italic;
     BOOLEAN Fixed;
     BOOLEAN Symbol;
     BOOLEAN Loaded;
+    BOOLEAN Raster;
+    BOOLEAN Signed; /* has a DSIG table. */
+    BOOLEAN Postscript; /* OpenType face with CFF outlines. */
+    FNT_INFO Fnt;
     USHORT UnitsPerEm;
     LONG WinAscent;
     LONG WinDescent;
@@ -93,6 +100,23 @@ typedef struct FONT_FACE {
 } FONT_FACE;
 
 extern const MimeAllocator FontAllocator;
+LONG FontFixMul(LONG scale,LONG units);
+
+static inline LONG FontBoldSize(LONG em, int *bx, int *by)
+{
+    *by = em > 0 ? (int)((em * 20 - 10) / 1000) : 0;
+    *bx = *by + 1;
+    return em > 50 ? em - (LONG)((1310 * (int64_t)em) >> 16) : em;
+}
+static inline float FontGlyphShrink(const FONT_INSTANCE *fi)
+{
+    return fi->EmPixels > 0 ? (float)fi->GlyphPixels / fi->EmPixels : 1.0f;
+}
+static inline void FontBoldParams(const FONT_INSTANCE *fi, MimeTtfRenderParams *p)
+{
+    p->embolden = 0;
+    if (fi->SimBold) { p->bold_x=fi->BoldX;p->bold_y=fi->BoldY;p->bold_alloc=&FontAllocator; }
+}
 
 /*
  * fontdrvhost draws a simulated bold glyph a fiftieth smaller past 50 pixels, adjustTrans, then bSetXform and
@@ -149,4 +173,10 @@ int FntFromUnicode(UINT codepage, WCHAR c);
 /* a 16.16 product rounded to the nearest, a half away from zero. */
 LONG FontFixMul(LONG a, LONG b);
 
+ULONG FntList(const UCHAR *data,SIZE_T size,ULONG *offsets,ULONG *sizes,ULONG max);
+BOOLEAN FntRead(const UCHAR *fnt,ULONG size,FNT_INFO *info);
+BOOLEAN FntGlyph(const UCHAR *fnt,const FNT_INFO *info,ULONG code,ULONG *width,ULONG *bits);
+BOOLEAN FntPixel(const UCHAR *fnt,const FNT_INFO *info,ULONG bits,ULONG x,ULONG y);
+WCHAR FntToUnicode(UINT codepage,UCHAR c);
+int FntFromUnicode(UINT codepage,WCHAR c);
 #endif

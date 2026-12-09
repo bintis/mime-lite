@@ -23,11 +23,15 @@ enum {
     OpTypeStruct = 30,
     OpTypePointer = 32,
     OpConstant = 43,
+    OpEmitVertex = 218,
+    OpEmitStreamVertex = 220,
     OpVariable = 59,
     OpDecorate = 71,
     OpMemberDecorate = 72,
     OpExecutionModeId = 331,
 };
+
+enum { CapClipDistance = 32 };
 
 enum { DecBlock = 2, DecBuiltIn = 11, DecOffset = 35, DecXfbBuffer = 36, DecXfbStride = 37 };
 
@@ -561,6 +565,243 @@ bool spirv_bind_outputs(const uint32_t *w, size_t n, const char *table, size_t t
     free(copy);
     free(decorations.w);
     module_close(&m);
+    *out_w = r.w;
+    *out_n = r.n;
+    return true;
+}
+
+static bool has_var_builtin(const uint32_t *w, size_t n, uint32_t id, uint32_t builtin)
+{
+    for (size_t i = 5; i < n;) {
+        uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (op == OpDecorate && count >= 4 && w[i + 1] == id && w[i + 2] == DecBuiltIn && w[i + 3] == builtin)
+            return true;
+        i += count;
+    }
+    return false;
+}
+
+static bool find_member_builtin(const uint32_t *w, size_t n, uint32_t type, uint32_t builtin, uint32_t *member)
+{
+    for (size_t i = 5; i < n;) {
+        uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (op == OpMemberDecorate && count >= 5 && w[i + 1] == type && w[i + 3] == DecBuiltIn && w[i + 4] == builtin) {
+            *member = w[i + 2];
+            return true;
+        }
+        i += count;
+    }
+    return false;
+}
+
+bool spirv_clip_mask(const uint32_t *w, size_t n, uint32_t **out_w, size_t *out_n)
+{
+    /* glslang can declare ClipDistance in gl_PerVertex without using it. */
+    bool clips = false;
+    for (size_t i = 5; i + 1 < n && (w[i] & 0xFFFF) == OpCapability && w[i] >> 16 == 2; i += 2)
+        clips |= w[i + 1] == CapClipDistance;
+    if (!clips)
+        return false;
+
+    Module m;
+    if (!module_open(&m, w, n)) {
+        module_close(&m);
+        return false;
+    }
+    uint32_t exec_model = 0, entry_id = 0;
+    size_t deco_at = 0, func_at = 0;
+    uint32_t t_bool = 0, t_u32 = 0;
+    for (size_t i = 5; i < n;) {
+        uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (op == OpEntryPoint && !entry_id) {
+            exec_model = w[i + 1];
+            entry_id = w[i + 2];
+        }
+        if (!deco_at && ((op >= 19 && op <= 39) || (op >= 41 && op <= 52) || op == 54 || op == 59))
+            deco_at = i;
+        if (!func_at && op == 54)
+            func_at = i;
+        if (op == OpTypeBool)
+            t_bool = w[i + 1];
+        else if (op == OpTypeInt && count >= 4 && w[i + 2] == 32 && w[i + 3] == 0)
+            t_u32 = w[i + 1];
+        i += count;
+    }
+    uint32_t clip_var = 0, clip_member = 0, t_f32 = 0, clip_len = 0;
+    bool is_member = false;
+    for (uint32_t id = 1; id <= m.bound && !clip_var; id++) {
+        const uint32_t *v = m.inst[id];
+        if (!v || (v[0] & 0xFFFF) != OpVariable || v[3] != 3)
+            continue;
+        const uint32_t *ptr = m.inst[v[1]];
+        if (!ptr || (ptr[0] & 0xFFFF) != OpTypePointer || ptr[2] != 3)
+            continue;
+        uint32_t pt_id = ptr[3];
+        const uint32_t *pt = m.inst[pt_id];
+        if (!pt)
+            continue;
+        const uint32_t *arr = nullptr;
+        if ((pt[0] & 0xFFFF) == OpTypeArray && has_var_builtin(w, n, id, 3)) {
+            arr = pt;
+            is_member = false;
+        } else if ((pt[0] & 0xFFFF) == OpTypeStruct && find_member_builtin(w, n, pt_id, 3, &clip_member)) {
+            uint32_t members = (pt[0] >> 16) - 2;
+            if (clip_member < members) {
+                arr = m.inst[pt[2 + clip_member]];
+                is_member = true;
+            }
+        }
+        if (!arr || (arr[0] & 0xFFFF) != OpTypeArray)
+            continue;
+        const uint32_t *elem = m.inst[arr[2]];
+        const uint32_t *len_c = m.inst[arr[3]];
+        if (!elem || (elem[0] & 0xFFFF) != OpTypeFloat || elem[2] != 32)
+            continue;
+        if (!len_c || (len_c[0] & 0xFFFF) != OpConstant || !len_c[3])
+            continue;
+        clip_var = id;
+        t_f32 = arr[2];
+        clip_len = len_c[3] > 8 ? 8 : len_c[3];
+    }
+    if (!clip_var || !entry_id || !deco_at || !func_at) {
+        module_close(&m);
+        return false;
+    }
+
+    uint32_t t_ptr_out_f32 = 0, t_ptr_pc_u32 = 0;
+    for (size_t i = 5; i < func_at;) {
+        uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (op == OpTypePointer && count >= 4) {
+            if (w[i + 2] == 3 && w[i + 3] == t_f32)
+                t_ptr_out_f32 = w[i + 1];
+            else if (t_u32 && w[i + 2] == 9 && w[i + 3] == t_u32)
+                t_ptr_pc_u32 = w[i + 1];
+        }
+        i += count;
+    }
+
+    uint32_t next_id = m.bound;
+    Out decos = {}, globals = {};
+    if (!t_bool) {
+        t_bool = next_id++;
+        uint32_t inst[2] = {(2u << 16) | OpTypeBool, t_bool};
+        out_add(&globals, inst, 2);
+    }
+    if (!t_u32) {
+        t_u32 = next_id++;
+        uint32_t inst[4] = {(4u << 16) | OpTypeInt, t_u32, 32, 0};
+        out_add(&globals, inst, 4);
+    }
+    if (!t_ptr_out_f32) {
+        t_ptr_out_f32 = next_id++;
+        uint32_t inst[4] = {(4u << 16) | OpTypePointer, t_ptr_out_f32, 3, t_f32};
+        out_add(&globals, inst, 4);
+    }
+    if (!t_ptr_pc_u32) {
+        t_ptr_pc_u32 = next_id++;
+        uint32_t inst[4] = {(4u << 16) | OpTypePointer, t_ptr_pc_u32, 9, t_u32};
+        out_add(&globals, inst, 4);
+    }
+    uint32_t t_pc_struct = next_id++;
+    uint32_t t_ptr_pc_struct = next_id++;
+    uint32_t v_pc = next_id++;
+    {
+        uint32_t d_block[3] = {(3u << 16) | OpDecorate, t_pc_struct, DecBlock};
+        uint32_t d_off[5] = {(5u << 16) | OpMemberDecorate, t_pc_struct, 0, DecOffset, 0};
+        out_add(&decos, d_block, 3);
+        out_add(&decos, d_off, 5);
+        uint32_t s_inst[3] = {(3u << 16) | OpTypeStruct, t_pc_struct, t_u32};
+        uint32_t p_inst[4] = {(4u << 16) | OpTypePointer, t_ptr_pc_struct, 9, t_pc_struct};
+        out_add(&globals, s_inst, 3);
+        out_add(&globals, p_inst, 4);
+    }
+    uint32_t c_u0 = next_id++;
+    {
+        uint32_t c0[4] = {(4u << 16) | OpConstant, t_u32, c_u0, 0};
+        out_add(&globals, c0, 4);
+    }
+    uint32_t c_idx[8], c_bit[8];
+    for (uint32_t k = 0; k < clip_len; k++) {
+        if (k == 0) {
+            c_idx[0] = c_u0;
+        } else {
+            c_idx[k] = next_id++;
+            uint32_t ci[4] = {(4u << 16) | OpConstant, t_u32, c_idx[k], k};
+            out_add(&globals, ci, 4);
+        }
+        c_bit[k] = next_id++;
+        uint32_t cb[4] = {(4u << 16) | OpConstant, t_u32, c_bit[k], 1u << k};
+        out_add(&globals, cb, 4);
+    }
+    uint32_t c_member = c_u0;
+    if (is_member && clip_member != 0) {
+        c_member = next_id++;
+        uint32_t cm[4] = {(4u << 16) | OpConstant, t_u32, c_member, clip_member};
+        out_add(&globals, cm, 4);
+    }
+    uint32_t c_f1 = next_id++;
+    {
+        uint32_t cf[4] = {(4u << 16) | OpConstant, t_f32, c_f1, 0x3F800000u};
+        uint32_t vp[4] = {(4u << 16) | OpVariable, t_ptr_pc_struct, v_pc, 9};
+        out_add(&globals, cf, 4);
+        out_add(&globals, vp, 4);
+    }
+
+    Out r = {};
+    out_add(&r, w, deco_at);
+    out_add(&r, decos.w, decos.n);
+    out_add(&r, w + deco_at, func_at - deco_at);
+    out_add(&r, globals.w, globals.n);
+
+    bool in_entry = false, injected = false;
+    for (size_t i = func_at; i < n;) {
+        uint32_t count = w[i] >> 16, op = w[i] & 0xFFFF;
+        if (op == 54 && count >= 3)
+            in_entry = (w[i + 2] == entry_id);
+        else if (op == 56)
+            in_entry = false;
+
+        bool gate = exec_model == 3 ? (op == OpEmitVertex || op == OpEmitStreamVertex) : (in_entry && op == 253);
+        if (gate) {
+            uint32_t p_mask = next_id++, mask = next_id++;
+            uint32_t ac_m[5] = {(5u << 16) | 65, t_ptr_pc_u32, p_mask, v_pc, c_u0};
+            uint32_t ld_m[4] = {(4u << 16) | 61, t_u32, mask, p_mask};
+            out_add(&r, ac_m, 5);
+            out_add(&r, ld_m, 4);
+            for (uint32_t k = 0; k < clip_len; k++) {
+                uint32_t p_clip = next_id++, old_v = next_id++, and_v = next_id++, off_v = next_id++, sel_v = next_id++;
+                if (is_member) {
+                    uint32_t ac[6] = {(6u << 16) | 65, t_ptr_out_f32, p_clip, clip_var, c_member, c_idx[k]};
+                    out_add(&r, ac, 6);
+                } else {
+                    uint32_t ac[5] = {(5u << 16) | 65, t_ptr_out_f32, p_clip, clip_var, c_idx[k]};
+                    out_add(&r, ac, 5);
+                }
+                uint32_t ld[4] = {(4u << 16) | 61, t_f32, old_v, p_clip};
+                uint32_t ba[5] = {(5u << 16) | 199, t_u32, and_v, mask, c_bit[k]};
+                uint32_t eq[5] = {(5u << 16) | 170, t_bool, off_v, and_v, c_u0};
+                uint32_t sl[6] = {(6u << 16) | 169, t_f32, sel_v, off_v, c_f1, old_v};
+                uint32_t st[3] = {(3u << 16) | 62, p_clip, sel_v};
+                out_add(&r, ld, 4);
+                out_add(&r, ba, 5);
+                out_add(&r, eq, 5);
+                out_add(&r, sl, 6);
+                out_add(&r, st, 3);
+            }
+            injected = true;
+        }
+        out_add(&r, w + i, count);
+        i += count;
+    }
+
+    free(decos.w);
+    free(globals.w);
+    module_close(&m);
+    if (!injected) {
+        free(r.w);
+        return false;
+    }
+    r.w[3] = next_id;
     *out_w = r.w;
     *out_n = r.n;
     return true;

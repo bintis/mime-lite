@@ -99,6 +99,13 @@ static HRESULT finish_retrieval(HRESULT hr, void **operation)
 /* ------------------------------------------------------------------ the statics */
 
 WRT_INSPECTABLE_THUNKS(IKeyCredentialManagerStatics)
+static HRESULT STDMETHODCALLTYPE IKeyCredentialManagerStatics_FactoryClassName(IKeyCredentialManagerStatics *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 typedef struct IKeyCredentialManagerFactory IKeyCredentialManagerFactory;
 #define IKeyCredentialManagerFactory_METHODS(T)                                                                        \
@@ -107,6 +114,13 @@ typedef struct IKeyCredentialManagerFactory IKeyCredentialManagerFactory;
 MIME_COM_INTERFACE(IKeyCredentialManagerFactory)
 
 WRT_INSPECTABLE_THUNKS(IKeyCredentialManagerFactory)
+static HRESULT STDMETHODCALLTYPE IKeyCredentialManagerFactory_FactoryClassName(IKeyCredentialManagerFactory *self, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    *name = nullptr;
+    return E_ILLEGAL_METHOD_CALL;
+}
+
 
 /*
  * windows asks for a key container with a test account to learn whether it can keep keys. only a container that
@@ -164,9 +178,9 @@ static HRESULT STDMETHODCALLTYPE factory_activate(IKeyCredentialManagerFactory *
     return E_NOTIMPL;
 }
 
-static const IKeyCredentialManagerFactoryVtbl factory_vtbl = {WRT_INSPECTABLE_ENTRIES(IKeyCredentialManagerFactory),
+static const IKeyCredentialManagerFactoryVtbl factory_vtbl = {WRT_UNKNOWN_ENTRIES(IKeyCredentialManagerFactory), IKeyCredentialManagerFactory_GetIids, IKeyCredentialManagerFactory_FactoryClassName, IKeyCredentialManagerFactory_GetTrustLevel,
                                                               factory_activate};
-static const IKeyCredentialManagerStaticsVtbl statics_vtbl = {WRT_INSPECTABLE_ENTRIES(IKeyCredentialManagerStatics),
+static const IKeyCredentialManagerStaticsVtbl statics_vtbl = {WRT_UNKNOWN_ENTRIES(IKeyCredentialManagerStatics), IKeyCredentialManagerStatics_GetIids, IKeyCredentialManagerStatics_FactoryClassName, IKeyCredentialManagerStatics_GetTrustLevel,
                                                               statics_is_supported,
                                                               statics_renew_attestation,
                                                               statics_request_create,

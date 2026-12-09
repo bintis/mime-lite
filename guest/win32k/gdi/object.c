@@ -7,6 +7,8 @@
 #include "../win32k.h"
 
 #define GDI_MAX_HANDLES 16384
+/* the bit of a stock object in its handle, by which gdi32 records it in a metafile as a stock one. */
+#define GDI_HANDLE_STOCK 0x800000u
 
 typedef struct GDI_ENTRY {
     GDI_OBJECT *Object;
@@ -149,10 +151,11 @@ void GdiDeleteObject(GDI_OBJECT *o)
 /* a window dc outlives its window when the program releases it late. */
 void GdiWindowDestroyed(struct WND *w)
 {
-    for (ULONG i = 1; g_table && i < GDI_MAX_HANDLES; i++) {
-        GDI_OBJECT *o = g_table[i].Object;
-        if (o && o->Type == GDI_TYPE_DC && ((DC *)o)->Window == w)
-            ((DC *)o)->Window = nullptr;
+    while (!IsListEmpty(&w->WindowDcs)) {
+        PLIST_ENTRY e = RemoveHeadList(&w->WindowDcs);
+        InitializeListHead(e);
+        DC *dc = CONTAINING_RECORD(e, DC, WindowDcLinks);
+        dc->Window = nullptr;
     }
 }
 
@@ -251,7 +254,7 @@ BRUSH *GdiCreateGrayBrush(void)
 
 static PEN *new_pen(UINT style, LONG width, COLORREF color, UCHAR type)
 {
-    PEN *p = W32Alloc(sizeof(PEN));
+    PEN *p = W32Alloc(sizeof(PEN) + count * sizeof(DWORD));
     if (!p)
         return nullptr;
     p->Style = style;
@@ -440,6 +443,13 @@ SURFACE *GdiStockBitmap(void)
     return g_stock_bitmap;
 }
 
+static SURFACE *g_stock_bitmap;
+
+SURFACE *GdiStockBitmap(void)
+{
+    return g_stock_bitmap;
+}
+
 void GdiInitializeStockObjects(void)
 {
     make_stock(WHITE_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
@@ -448,9 +458,9 @@ void GdiInitializeStockObjects(void)
     make_stock(DKGRAY_BRUSH, &new_brush(BS_SOLID, RGB(64, 64, 64), 0)->Header);
     make_stock(BLACK_BRUSH, &new_brush(BS_SOLID, RGB(0, 0, 0), 0)->Header);
     make_stock(NULL_BRUSH, &new_brush(BS_NULL, 0, 0)->Header);
-    make_stock(WHITE_PEN, &new_pen(PS_SOLID, 0, RGB(255, 255, 255), GDI_TYPE_PEN)->Header);
-    make_stock(BLACK_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN)->Header);
-    make_stock(NULL_PEN, &new_pen(PS_NULL, 0, 0, GDI_TYPE_PEN)->Header);
+    make_stock(WHITE_PEN, &new_pen(PS_SOLID, 0, RGB(255, 255, 255), GDI_TYPE_PEN, 0)->Header);
+    make_stock(BLACK_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN, 0)->Header);
+    make_stock(NULL_PEN, &new_pen(PS_NULL, 0, 0, GDI_TYPE_PEN, 0)->Header);
     make_stock(DC_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
     make_stock(DC_PEN, &new_pen(PS_SOLID, 0, RGB(0, 0, 0), GDI_TYPE_PEN)->Header);
     PALETTE *palette = PaletteCreateStock();
@@ -574,10 +584,21 @@ HBRUSH NTAPI NtGdiCreateHatchBrushInternal(ULONG style, COLORREF color, BOOL pen
     return b ? (HBRUSH)b->Header.Handle : nullptr;
 }
 
+HBRUSH NTAPI NtGdiCreateHatchBrushInternal(ULONG style, COLORREF color, BOOL pen)
+{
+    (void)pen;
+    if (style > HS_DIAGCROSS)
+        return nullptr;
+    UserEnter();
+    BRUSH *b = new_brush(BS_HATCHED, color, style);
+    UserLeave();
+    return b ? (HBRUSH)b->Header.Handle : nullptr;
+}
+
 HPEN NTAPI NtGdiCreatePen(int style, int width, COLORREF color, HBRUSH reuse)
 {
     UserEnter();
-    PEN *p = new_pen((UINT)style & PS_STYLE_MASK, width < 0 ? 0 : width, color, GDI_TYPE_PEN);
+    PEN *p = new_pen((UINT)style & PS_STYLE_MASK, width < 0 ? 0 : width, color, GDI_TYPE_PEN, 0);
     UserLeave();
     return p ? (HPEN)p->Header.Handle : nullptr;
 }
@@ -596,13 +617,38 @@ HPEN NTAPI NtGdiExtCreatePen(ULONG style, ULONG width, ULONG brush_style, ULONG 
         W32SetLastError(ERROR_INVALID_PARAMETER);
         return nullptr;
     }
+    DWORD local_styles[16];
+    ULONG total = 0;
+    if ((style & PS_STYLE_MASK) == PS_USERSTYLE) {
+        if (!count || count > 16 || !styles || !NT_SUCCESS(MimeCopyFromUser(local_styles, styles, count * sizeof(DWORD)))) {
+            W32SetLastError(ERROR_INVALID_PARAMETER);
+            return nullptr;
+        }
+        ULONG64 sum = 0;
+        for (ULONG i = 0; i < count; i++)
+            sum += local_styles[i];
+        if (!sum || sum > 0x7FFFFFFFu) {
+            W32SetLastError(ERROR_INVALID_PARAMETER);
+            return nullptr;
+        }
+        total = (ULONG)sum;
+    } else if (count) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
     UserEnter();
-    PEN *p = new_pen(style, (LONG)width, brush_style == BS_NULL ? 0 : color, GDI_TYPE_EXTPEN);
+    PEN *p = new_pen(style, (LONG)width, brush_style == BS_NULL ? 0 : color, GDI_TYPE_EXTPEN, count);
     if (p) {
         p->BrushStyle = brush_style;
         p->Hatch = client_hatch;
         if (brush_style == BS_NULL)
             p->Style = (p->Style & ~(UINT)PS_STYLE_MASK) | PS_NULL;
+        if (count) {
+            p->StyleCount = count;
+            p->StyleTotal = total;
+            for (ULONG i = 0; i < count; i++)
+                p->Styles[i] = local_styles[i];
+        }
     }
     UserLeave();
     return p ? (HPEN)p->Header.Handle : nullptr;
@@ -628,7 +674,10 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
     union {
         LOGBRUSH brush;
         LOGPEN pen;
-        EXTLOGPEN extpen;
+        struct {
+            EXTLOGPEN p;
+            DWORD extra[16];
+        } extpen;
         LOGFONTW font;
         DIBSECTION dib;
         LOGCOLORSPACEW space;
@@ -655,12 +704,15 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
         }
         case GDI_TYPE_EXTPEN: {
             PEN *p = (PEN *)o;
-            out.extpen.elpPenStyle = p->Style;
-            out.extpen.elpWidth = (DWORD)p->Width;
-            out.extpen.elpBrushStyle = p->BrushStyle;
-            out.extpen.elpColor = p->Color;
-            out.extpen.elpHatch = p->Hatch;
-            needed = (int)offsetof(EXTLOGPEN, elpStyleEntry);
+            ULONG count = p->StyleCount <= 16 ? p->StyleCount : 16;
+            out.extpen.p.elpPenStyle = p->Style;
+            out.extpen.p.elpWidth = (DWORD)p->Width;
+            out.extpen.p.elpBrushStyle = p->BrushStyle;
+            out.extpen.p.elpColor = p->Color;
+            out.extpen.p.elpHatch = p->Hatch;
+            out.extpen.p.elpNumEntries = count;
+            memcpy((BYTE *)&out.extpen + offsetof(EXTLOGPEN, elpStyleEntry), p->Styles, count * sizeof(DWORD));
+            needed = (int)offsetof(EXTLOGPEN, elpStyleEntry) + (int)(count * sizeof(DWORD));
             break;
         }
         case GDI_TYPE_FONT:
@@ -690,6 +742,10 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
             }
             break;
         }
+        case GDI_TYPE_COLORSPACE:
+            out.space = *ColorSpaceLog(o);
+            needed = buffer && size >= (int)sizeof(LOGCOLORSPACEW) ? sizeof(LOGCOLORSPACEW) : 0;
+            break;
         case GDI_TYPE_REGION:
             needed = 0;
             break;

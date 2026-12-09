@@ -719,6 +719,19 @@ static BOOL copy_out(PVOID info, DWORD length, const void *data, DWORD size, PDW
 
 BOOL NTAPI NtUserGetObjectInformation(HANDLE handle, DWORD index, PVOID info, DWORD length, PDWORD needed)
 {
+    if (index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION) {
+        /* This information class uses GetCurrentProcess's pseudo-handle, not a station or desktop. */
+        if ((ULONG_PTR)handle != (ULONG_PTR)-1 && (ULONG_PTR)handle != 0xffffffffu) {
+            W32SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        UserEnter();
+        W32PROCESS *p = W32GetProcess();
+        BOOL suppress = p && !p->TimerExceptionsEnabled;
+        BOOL ok = p && copy_out(info, length, &suppress, sizeof(suppress), needed);
+        UserLeave();
+        return ok;
+    }
     types();
     PVOID object;
     W32WINSTA *w = nullptr;
@@ -762,11 +775,6 @@ BOOL NTAPI NtUserGetObjectInformation(HANDLE handle, DWORD index, PVOID info, DW
         ok = copy_out(info, length, &io, sizeof(io), needed);
         break;
     }
-    case UOI_TIMERPROC_EXCEPTION_SUPPRESSION: {
-        BOOL suppress = TRUE;
-        ok = copy_out(info, length, &suppress, sizeof(suppress), needed);
-        break;
-    }
     default:
         W32SetLastError(ERROR_INVALID_PARAMETER);
         ok = FALSE;
@@ -778,6 +786,27 @@ BOOL NTAPI NtUserGetObjectInformation(HANDLE handle, DWORD index, PVOID info, DW
 
 BOOL NTAPI NtUserSetObjectInformation(HANDLE handle, DWORD index, PVOID info, DWORD length)
 {
+    if (index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION) {
+        if ((ULONG_PTR)handle != (ULONG_PTR)-1 && (ULONG_PTR)handle != 0xffffffffu) {
+            W32SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        BOOL suppress;
+        if (length < sizeof(suppress)) {
+            W32SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
+        if (!NT_SUCCESS(MimeCopyFromUser(&suppress, info, sizeof(suppress)))) {
+            W32SetLastError(ERROR_NOACCESS);
+            return FALSE;
+        }
+        UserEnter();
+        W32PROCESS *p = W32GetProcess();
+        if (p)
+            p->TimerExceptionsEnabled = !suppress;
+        UserLeave();
+        return p != nullptr;
+    }
     types();
     PVOID object;
     BOOL winsta = FALSE;
@@ -794,8 +823,6 @@ BOOL NTAPI NtUserSetObjectInformation(HANDLE handle, DWORD index, PVOID info, DW
             ((W32WINSTA *)object)->Flags = flags[2];
         else
             ((W32DESKTOP *)object)->Flags = flags[2];
-        ok = TRUE;
-    } else if (index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION) {
         ok = TRUE;
     } else {
         W32SetLastError(ERROR_INVALID_PARAMETER);

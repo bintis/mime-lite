@@ -125,6 +125,11 @@ BOOLEAN FrameLeftScrollBar(DWORD ex_style)
     return ((ex_style & WS_EX_LEFTSCROLLBAR) != 0) != ((ex_style & WS_EX_LAYOUTRTL) != 0);
 }
 
+BOOLEAN FrameLeftScrollBar(DWORD ex_style)
+{
+    return ((ex_style & WS_EX_LEFTSCROLLBAR) != 0) != ((ex_style & WS_EX_LAYOUTRTL) != 0);
+}
+
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi)
 {
     FRAME_METRICS m;
@@ -1611,7 +1616,7 @@ void FramePaint(WND *w)
     /* drawn straight into the surface, so the present needs to know. */
     SurfaceMarkDrawn(s, &window, &clip);
     RgnFree(&clip);
-    if (top->Thread == W32GetThread() && (top->Flags & WNDF_PRESENTED))
+    if (is_top_frame(w->Style) && top->Thread == W32GetThread() && (top->Flags & WNDF_PRESENTED))
         PaintPresent(top);
 }
 

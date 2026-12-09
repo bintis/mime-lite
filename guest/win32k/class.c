@@ -380,6 +380,7 @@ static void free_class(WND_CLASS *c)
 
 void ClassFreeProcess(W32PROCESS *p)
 {
+    free_call_procs(nullptr, p);
     while (!IsListEmpty(&p->Classes))
         free_class(CONTAINING_RECORD(p->Classes.Flink, WND_CLASS, Links));
     for (PLIST_ENTRY e = g_global_classes.Flink; e != &g_global_classes;) {

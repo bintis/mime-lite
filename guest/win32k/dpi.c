@@ -420,10 +420,10 @@ UINT DpiProcessSetAwareness(W32PROCESS *p, ULONG awareness, BOOLEAN force)
         return 0;
     if (p->DpiSet && !force)
         return 0;
-    ULONG old = p->DpiAwareness;
+    /* A window keeps the context captured at creation. This is only the process default for new windows.
+     * Reframing existing windows here can wait on another thread that is not pumping messages. */
     p->DpiAwareness = awareness;
     p->DpiSet = TRUE;
-    DpiProcessAwarenessChanged(p, old);
     return 1;
 }
 

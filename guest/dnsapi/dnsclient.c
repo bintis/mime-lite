@@ -108,10 +108,19 @@ typedef ULONG(WINAPI *GET_ADAPTERS_ADDRESSES)(ULONG, ULONG, PVOID, PIP_ADAPTER_A
 typedef DWORD(WINAPI *GET_NETWORK_PARAMS)(PFIXED_INFO, PULONG);
 
 /* the servers and suffixes the way the adapters present them. */
-static void load_config(DNS_CONFIG *c)
+static void load_config_raw(DNS_CONFIG *c)
 {
     memset(c, 0, sizeof(*c));
-    HMODULE iphlpapi = LoadLibraryW(L"iphlpapi.dll");
+    static HMODULE g_iphlpapi;
+    static SRWLOCK g_iphlpapi_lock = SRWLOCK_INIT;
+    HMODULE iphlpapi = g_iphlpapi;
+    if (!iphlpapi) {
+        AcquireSRWLockExclusive(&g_iphlpapi_lock);
+        if (!g_iphlpapi)
+            g_iphlpapi = LoadLibraryW(L"iphlpapi.dll");
+        iphlpapi = g_iphlpapi;
+        ReleaseSRWLockExclusive(&g_iphlpapi_lock);
+    }
     if (!iphlpapi)
         return;
     GET_ADAPTERS_ADDRESSES adapters = (GET_ADAPTERS_ADDRESSES)GetProcAddress(iphlpapi, "GetAdaptersAddresses");
@@ -157,7 +166,90 @@ static void load_config(DNS_CONFIG *c)
             add_suffix_wide(c, s->String);
     }
     DnsRelease(list);
-    FreeLibrary(iphlpapi);
+}
+
+static uint64_t config_fingerprint(const DNS_CONFIG *c)
+{
+    uint64_t h = 14695981039346656037ULL;
+    const BYTE *p = (const BYTE *)&c->server_count;
+    for (size_t i = 0; i < sizeof(c->server_count); i++) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    for (int s = 0; s < c->server_count; s++) {
+        const BYTE *a = c->servers[s].address;
+        int len = c->servers[s].length;
+        for (int i = 0; i < len; i++) {
+            h ^= a[i];
+            h *= 1099511628211ULL;
+        }
+    }
+    p = (const BYTE *)&c->suffix_count;
+    for (size_t i = 0; i < sizeof(c->suffix_count); i++) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    for (int s = 0; s < c->suffix_count; s++) {
+        for (const char *q = c->suffixes[s]; *q; q++) {
+            h ^= (BYTE)*q;
+            h *= 1099511628211ULL;
+        }
+    }
+    return h ? h : 1;
+}
+
+static SRWLOCK net_cfg_lock = SRWLOCK_INIT;
+static DNS_CONFIG cached_net_cfg;
+static ULONGLONG cached_net_cfg_tick;
+static uint64_t last_net_fingerprint;
+
+void DnsCacheInvalidateConfig(BOOL flush_cache)
+{
+    AcquireSRWLockExclusive(&net_cfg_lock);
+    cached_net_cfg_tick = 0;
+    last_net_fingerprint = 0;
+    ReleaseSRWLockExclusive(&net_cfg_lock);
+    if (flush_cache)
+        DnsCacheFlush(nullptr);
+}
+
+static void load_config(DNS_CONFIG *c)
+{
+    ULONGLONG now = GetTickCount64();
+    BOOL hit = FALSE;
+    AcquireSRWLockShared(&net_cfg_lock);
+    if (cached_net_cfg_tick && (now - cached_net_cfg_tick) < 500) {
+        *c = cached_net_cfg;
+        hit = TRUE;
+    }
+    ReleaseSRWLockShared(&net_cfg_lock);
+    if (hit)
+        return;
+
+    load_config_raw(c);
+    uint64_t fp = config_fingerprint(c);
+    BOOL changed = FALSE;
+    AcquireSRWLockExclusive(&net_cfg_lock);
+    cached_net_cfg = *c;
+    cached_net_cfg_tick = GetTickCount64();
+    if (last_net_fingerprint && last_net_fingerprint != fp)
+        changed = TRUE;
+    last_net_fingerprint = fp;
+    ReleaseSRWLockExclusive(&net_cfg_lock);
+
+    if (changed && DnsCacheEnabled)
+        DnsCacheFlush(nullptr);
+}
+
+void DnsCacheCheckNetworkChange(void)
+{
+    if (!DnsCacheEnabled)
+        return;
+    DNS_CONFIG *c = DnsAllocate(sizeof(*c));
+    if (!c)
+        return;
+    load_config(c);
+    DnsRelease(c);
 }
 
 /* ------------------------------------------------------------------ the wire */
@@ -933,10 +1025,14 @@ static DNS_STATUS lookup_candidate(const DNS_CONFIG *config, const char *name, W
         return answer->status;
     if (options & DNS_QUERY_NO_WIRE_QUERY)
         return DNS_ERROR_RECORD_DOES_NOT_EXIST;
+    if (DnsCacheEnabled && !own_servers &&
+        !(options & (DNS_QUERY_BYPASS_CACHE | DNS_QUERY_WIRE_ONLY | DNS_QUERY_RETURN_MESSAGE))) {
+        return dedup_wire_query(config, name, type, options, cancelled, answer);
+    }
     DNS_STATUS status = wire_query(config, name, type, options, cancelled, answer);
     answer->status = status;
-    /* servers a program names are not the machine's, so what they say is not kept. */
-    if (!own_servers)
+    /* servers a program names are not the machine's, and wire-only bypasses the cache. */
+    if (!own_servers && !(options & DNS_QUERY_WIRE_ONLY))
         cache_put(name, type, answer);
     return status;
 }

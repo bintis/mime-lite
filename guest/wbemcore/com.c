@@ -855,7 +855,7 @@ typedef struct ComFactory {
     int kind;
 } ComFactory;
 
-enum { K_LOCATOR, K_OBJECT, K_CONTEXT, K_PATH, K_STATUS, K_COMPILER, K_TEXT, K_LOGIN };
+enum { K_LOCATOR, K_OBJECT, K_CONTEXT, K_PATH, K_STATUS, K_COMPILER, K_TEXT, K_LOGIN, K_SWBEM_LOCATOR };
 
 static HRESULT STDMETHODCALLTYPE cf_QueryInterface(IClassFactory *This, REFIID riid, void **out)
 {
@@ -915,6 +915,8 @@ static HRESULT STDMETHODCALLTYPE cf_CreateInstance(IClassFactory *This, IUnknown
         return textsrc_new(riid, out);
     case K_LOGIN:
         return wm_login_new(riid, out);
+    case K_SWBEM_LOCATOR:
+        return wm_swbem_locator_new(riid, out);
     }
     return E_NOINTERFACE;
 }
@@ -948,6 +950,8 @@ HRESULT wm_class_factory(REFCLSID clsid, REFIID riid, void **out)
         kind = K_COMPILER;
     else if (IsEqualCLSID(clsid, &CLSID_WbemObjectTextSrc))
         kind = K_TEXT;
+    else if (IsEqualCLSID(clsid, &CLSID_SWbemLocator))
+        kind = K_SWBEM_LOCATOR;
     else
         return CLASS_E_CLASSNOTAVAILABLE;
     ComFactory *f = wb_alloc(sizeof(ComFactory));

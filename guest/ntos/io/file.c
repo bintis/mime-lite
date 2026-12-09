@@ -770,10 +770,26 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOI
     }
     if (klass == FileAccessInformation)
         return query_access(handle, iosb, info, length);
+    BOOLEAN force_access = klass == FileCaseSensitiveInformationForceAccessCheck;
+    if (force_access && KeGetPreviousMode() != KernelMode)
+        return STATUS_INVALID_PARAMETER;
     PFILE_OBJECT file;
-    NTSTATUS status = reference_file(handle, query_rights(klass), 0, &file);
-    if (!NT_SUCCESS(status))
-        return status;
+    NTSTATUS status;
+    if (force_access) {
+        ACCESS_MASK granted;
+        status = ObReferenceHandle(handle, IoFileObjectTypeObject, KernelMode, (PVOID *)&file, &granted);
+        if (!NT_SUCCESS(status))
+            return status;
+        if (!ObHandleAllows(file, granted, FILE_READ_ATTRIBUTES, UserMode, __func__)) {
+            ObDereferenceObject(file);
+            return STATUS_ACCESS_DENIED;
+        }
+        klass = FileCaseSensitiveInformation;
+    } else {
+        status = reference_file(handle, query_rights(klass), 0, &file);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
     PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, length ? length : 1, KI_TAG('I', 'o', 'Q', 'i'));
     if (!buf) {
         ObDereferenceObject(file);
@@ -1425,8 +1441,11 @@ static NTSTATUS buffered_control(PFILE_OBJECT file, ACCESS_MASK rights, UCHAR ma
         params.Parameters.DeviceIoControl.OutputBufferLength = out_len;
         status = IopSynchronousRequest(file, major, 0, buf, size, &params, &io);
         /* an overflow is a partial answer, copied like a whole one. */
-        if ((NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) && out_len && io.Information)
-            KiCopyToUser(output, buf, (ULONG)(io.Information < out_len ? io.Information : out_len));
+        if ((NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW) && out_len && io.Information) {
+            NTSTATUS copied = KiCopyToUser(output, buf, (ULONG)(io.Information < out_len ? io.Information : out_len));
+            if (!NT_SUCCESS(copied))
+                status = copied;
+        }
     }
     io.Status = status;
     store_iosb(iosb, &io);

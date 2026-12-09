@@ -49,6 +49,7 @@
 #define FILE_ATTRIBUTE_REPARSE_POINT 0x400
 #define FILE_ATTRIBUTE_ARCHIVE 0x20
 #define FILE_ATTRIBUTE_NORMAL 0x80
+#define FILE_ATTRIBUTE_SPARSE_FILE 0x200u
 
 static uint64_t errno_status(int err)
 {
@@ -531,6 +532,7 @@ static uint64_t fs_set_basic(MimeVm *vm, MimeFsHandle *fh, uint64_t pa)
         if (known)
             mime_fs_times(path, fh->fd, &before, &kept);
         uint32_t current = known && kept.has_attributes ? kept.attributes : fh->is_dir ? 0 : FILE_ATTRIBUTE_ARCHIVE;
+        wanted = (wanted & ~FILE_ATTRIBUTE_SPARSE_FILE) | (current & FILE_ATTRIBUTE_SPARSE_FILE);
         if (current != wanted) {
             changed = true;
             mime_fs_attributes_set(path, fh->fd, wanted);
@@ -3137,6 +3139,11 @@ uint64_t mime_fs_hcall(MimeVm *vm, uint64_t nr, uint64_t regs[8])
         MimeFsHandle *fh = fs_handle_get(vm, a[1]);
         status = fh ? fs_sparse(vm, fh, a[2], a[3], a[4], a[5], a[6], &regs[1]) : MIME_HC_STATUS_INVALID;
         fs_handle_put(vm, fh);
+        break;
+    }
+    case MIME_HC_FS_SPARSE: {
+        MimeFsHandle *fh = get_handle(vm, a[1]);
+        status = fh ? fs_sparse(vm, fh, a[2], a[3], a[4], a[5], a[6], &regs[1]) : MIME_HC_STATUS_INVALID;
         break;
     }
     case MIME_HC_FS_SET_BASIC: {

@@ -12,6 +12,7 @@ EXPORTS
     NtGdiCreateCompatibleBitmap@12
     NtGdiCreateCompatibleDC@4
     NtGdiCreateDIBSection@36
+    NtGdiCreateHatchBrushInternal@12
     NtGdiCreateMetafileDC@4
     NtGdiCreatePen@16
     NtGdiCreateRectRgn@16
@@ -86,6 +87,7 @@ EXPORTS
     NtGdiSelectFont@8
     NtGdiSelectPen@8
     NtGdiSetBitmapBits@12
+    NtGdiSetBrushOrg@16
     NtGdiSetDIBitsToDeviceInternal@64
     NtGdiSetMetaRgn@4
     NtGdiSetMiterLimit@12
@@ -177,6 +179,7 @@ EXPORTS
     NtUserGetRegisteredRawInputDevices@12
     NtUserGetSystemMenu@8
     NtUserGetThreadDesktop@8
+    NtUserGetSendMessageReceiver@4
     NtUserGetThreadState@4
     NtUserGetUpdateRect@12
     NtUserGetUpdateRgn@12

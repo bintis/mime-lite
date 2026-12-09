@@ -42,6 +42,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
         g_comdlg32 = instance;
         DlgProcessAttach();
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        FdProcessFree();
         DlgProcessFree();
     }
     return TRUE;

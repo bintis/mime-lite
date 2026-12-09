@@ -160,16 +160,27 @@ static void autosize(TOOLBAR *t)
 {
     layout(t);
     HWND parent = GetParent(t->Hwnd);
-    if (!parent || (t->Style & CCS_NOPARENTALIGN) || (t->Style & CCS_NORESIZE))
+    if (!parent || (t->Style & CCS_NORESIZE))
         return;
     RECT pr;
     GetClientRect(parent, &pr);
     int h = rows_height(t) + ((t->Style & CCS_NODIVIDER) ? 0 : 2) + 2;
+    int x = 0;
     int y = (t->Style & 3) == CCS_BOTTOM ? pr.bottom - h : 0;
+    int w = pr.right;
     UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
-    if ((t->Style & 3) == CCS_NOMOVEY)
+    if (t->Style & CCS_NOPARENTALIGN) {
+        RECT wr;
+        GetWindowRect(t->Hwnd, &wr);
+        MapWindowPoints(nullptr, parent, (POINT *)&wr, 2);
         flags |= SWP_NOMOVE;
-    SetWindowPos(t->Hwnd, nullptr, 0, y, pr.right, h, flags);
+        w = pr.right - wr.left;
+        if (w < 0)
+            w = 0;
+    } else if ((t->Style & 3) == CCS_NOMOVEY) {
+        flags |= SWP_NOMOVE;
+    }
+    SetWindowPos(t->Hwnd, nullptr, x, y, w, h, flags);
 }
 
 static void paint(TOOLBAR *t, HDC dc)

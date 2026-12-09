@@ -131,4 +131,7 @@ HRESULT RecordsetCreate(STATEMENT *statement, REFIID riid, void **object);
 HRESULT RecordsetCreateEmpty(REFIID riid, void **object);
 BSTR AdoSysString(LPCWSTR text);
 
+/* stream.c */
+HRESULT StreamCreate(REFIID riid, void **object);
+
 #endif

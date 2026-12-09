@@ -4,3 +4,4 @@ EXPORTS
     WMCreateReader@12 @13
     WMCreateSyncReader@12 @15
     WMCreateWriter@8 @16
+    WMCreateProfileManager@4 @8

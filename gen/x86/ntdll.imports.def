@@ -4,7 +4,11 @@ EXPORTS
     DbgBreakPoint@0
     DbgPrint
     DbgPrintEx
+    DbgUiRemoteBreakin@4
     DbgUserBreakPoint@0
+    RtlCreateQueryDebugBuffer@8
+    RtlDestroyQueryDebugBuffer@4
+    RtlQueryProcessDebugInformation@12
     EtwCreateTraceInstanceId@8
     EtwEventActivityIdControl@8
     EtwEventEnabled@12
@@ -68,6 +72,7 @@ EXPORTS
     NtCompareTokens@12
     NtQuerySemaphore@20
     NtQueryEvent@20
+    NtQueryMutant@20
     NtCreateWaitCompletionPacket@12
     NtAssociateWaitCompletionPacket@32
     NtCancelWaitCompletionPacket@8
@@ -201,6 +206,7 @@ EXPORTS
     NtRaiseException@12
     NtLockFile@40
     NtUnlockFile@20
+    NtRaiseHardError@24
     NtReadFile@36
     NtReadFileScatter@36
     NtWriteFileGather@36
@@ -685,11 +691,58 @@ EXPORTS
     RtlClearBits@12
     RtlFindClearBits@12
     RtlFindClearBitsAndSet@12
+    RtlFindNextForwardRunClear@12
     RtlInitializeBitMap@12
+    RtlNumberOfSetBits@4
     RtlNormalizeProcessParams@4
     RtlSetBit@8
     RtlSetBits@12
     RtlTestBit@8
+    RtlIsNameInExpression@16
+    RtlInitializeGenericTableAvl@20
+    RtlInsertElementGenericTableAvl@16
+    RtlInsertElementGenericTableFullAvl@24
+    RtlLookupElementGenericTableAvl@8
+    RtlLookupElementGenericTableFullAvl@16
+    RtlDeleteElementGenericTableAvl@8
+    RtlEnumerateGenericTableAvl@8
+    RtlEnumerateGenericTableWithoutSplayingAvl@8
+    RtlIsGenericTableEmptyAvl@4
+    RtlNumberGenericTableElementsAvl@4
+    RtlGetElementGenericTableAvl@8
     atoi
     atol
     WinSqmSetDWORD@12
+    NtQuerySystemInformationEx@24
+    NtPowerInformation@20
+    NtAlpcCreatePort@12
+    NtAlpcConnectPort@44
+    NtAlpcConnectPortEx@44
+    NtAlpcAcceptConnectPort@36
+    NtAlpcCreatePortSection@24
+    NtAlpcDeletePortSection@12
+    NtAlpcCreateSectionView@12
+    NtAlpcDeleteSectionView@12
+    NtAlpcCreateSecurityContext@12
+    NtAlpcDeleteSecurityContext@12
+    NtAlpcRevokeSecurityContext@12
+    NtAlpcCreateResourceReserve@16
+    NtAlpcDeleteResourceReserve@12
+    NtAlpcSendWaitReceivePort@32
+    NtAlpcCancelMessage@12
+    NtAlpcDisconnectPort@8
+    NtAlpcImpersonateClientOfPort@12
+    NtAlpcImpersonateClientContainerOfPort@12
+    NtAlpcOpenSenderProcess@24
+    NtAlpcOpenSenderThread@24
+    NtAlpcQueryInformationMessage@24
+    NtAlpcQueryInformation@20
+    NtAlpcSetInformation@16
+    NtCreateWorkerFactory@40
+    NtQueryInformationWorkerFactory@20
+    NtSetInformationWorkerFactory@16
+    NtShutdownWorkerFactory@8
+    NtReleaseWorkerFactoryWorker@4
+    NtWorkerFactoryWorkerReady@4
+    NtWaitForWorkViaWorkerFactory@20
+    NtSetInformationKey@16

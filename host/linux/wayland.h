@@ -101,6 +101,7 @@ typedef struct MimeWlOutput {
     uint32_t id;
     struct wl_output *output;
     int x, y, width, height; /* in the compositor's coordinates. */
+    int work_width, work_height; /* usable size without panels/docks when known, else 0. */
     double scale;
     double refresh;
     char name[32];
@@ -117,6 +118,7 @@ void *mime_wl_window_user(const MimeWlWindow *w);
 struct wl_surface *mime_wl_window_surface(const MimeWlWindow *w);
 MimeWlWindow *mime_wl_window_of(const struct wl_surface *surface);
 void mime_wl_window_show(MimeWlWindow *w);
+void mime_wl_window_prepare(MimeWlWindow *w);
 void mime_wl_window_hide(MimeWlWindow *w);
 void mime_wl_window_title(MimeWlWindow *w, const char *title);
 void mime_wl_window_app_id(MimeWlWindow *w, const char *app_id);
@@ -199,6 +201,8 @@ bool mime_wl_window_attached(const MimeWlWindow *w);
 void mime_wl_window_stale(MimeWlWindow *w);
 /* a commit of the surface with no new buffer, for the state of its subsurfaces. */
 void mime_wl_window_commit_state(MimeWlWindow *w);
+/* attaches a shared 1x1 transparent buffer stretched through the viewport for GPU-only windows. */
+bool mime_wl_window_commit_clear(MimeWlWindow *w);
 
 /* zero-copy GDI wl_shm_pool backed by SLOT_GDI memfd. */
 void mime_wl_set_gdi_fd(int fd, void *base, size_t size);

@@ -968,6 +968,9 @@ void ClipboardWindowDestroyed(WND *w)
 
 void ClipboardThreadDestroyed(W32THREAD *t)
 {
+    LIST_ENTRY *e=g_clip_objects.Flink;
+    while(e!=&g_clip_objects){CLIP_DATA*d=CONTAINING_RECORD(e,CLIP_DATA,Links);e=e->Flink;if(d->Creator==t)drop_object(d);}
+
     if (g_open_thread == t) {
         g_open_thread = nullptr;
         g_open_window = nullptr;
@@ -1033,6 +1036,7 @@ BOOL NTAPI NtUserCloseClipboard(void)
             g_host_pending = FALSE;
             pull_from_host();
         }
+        t->Process->ClipboardSequence=g_sequence;
     }
     UserLeave();
     if (!ok)

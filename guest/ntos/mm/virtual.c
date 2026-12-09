@@ -949,8 +949,8 @@ NTSTATUS MiZeroBitsHighest(ULONG_PTR zero_bits, ULONG_PTR *highest)
 
 /* ----------------------------------------------------------------- allocation */
 
-NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io, ULONG type, ULONG protect,
-                             ULONG_PTR zero_bits, const MI_EXTENDED *extended)
+static NTSTATUS allocate_virtual(PEPROCESS process, PVOID *base_io, SIZE_T *size_io, ULONG type, ULONG protect,
+                                 ULONG_PTR zero_bits, const MI_EXTENDED *extended, BOOLEAN native_teb)
 {
     PMMADDRESS_SPACE as = &process->AddressSpace;
     MI_EXTENDED none = {};
@@ -1075,7 +1075,13 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
             if (!old)
                 status = STATUS_CONFLICTING_ADDRESSES;
         } else if (searching) {
-            status = MiFindFreeRangeEx(as, bytes, alignment, lowest, highest, (type & MEM_TOP_DOWN) != 0, &start);
+            /* some runtimes use the TEB address as a thread ID. avoid handing back a recently exited
+             * thread's address, while still releasing its pages and making its range available to other uses. */
+            status = STATUS_NO_MEMORY;
+            if (native_teb && as->NextTebLimit > MM_LOWEST_USER_ADDRESS)
+                status = MiFindFreeRangeEx(as, bytes, alignment, lowest, as->NextTebLimit - 1, TRUE, &start);
+            if (status == STATUS_NO_MEMORY)
+                status = MiFindFreeRangeEx(as, bytes, alignment, lowest, highest, (type & MEM_TOP_DOWN) != 0, &start);
             end = start + bytes;
         } else if (!MiRangeIsFree(as, start, end)) {
             status = STATUS_CONFLICTING_ADDRESSES;
@@ -1102,6 +1108,8 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
         }
         if (!NT_SUCCESS(status) && vad)
             ExFreePool(vad);
+        if (NT_SUCCESS(status) && native_teb)
+            as->NextTebLimit = start;
     } else {
         PMMVAD vad = MiFindVad(as, start);
         if (!vad || end > vad->EndVa || (vad->Flags & MM_VAD_PLACEHOLDER) || vad->Type == MiVadShared ||
@@ -1126,6 +1134,17 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
         *size_io = end - start;
     }
     return status;
+}
+
+NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type, ULONG protect,
+                             ULONG_PTR zero_bits, const MI_EXTENDED *extended)
+{
+    return allocate_virtual(process, base, size, type, protect, zero_bits, extended, FALSE);
+}
+
+NTSTATUS MiAllocateNativeTeb(PEPROCESS process, PVOID *base, SIZE_T *size)
+{
+    return allocate_virtual(process, base, size, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE, 0, nullptr, TRUE);
 }
 
 NTSTATUS MiAllocateVirtual(PEPROCESS process, PVOID *base, SIZE_T *size, ULONG type, ULONG protect)
@@ -3011,6 +3030,42 @@ NTSTATUS NTAPI NtSetInformationVirtualMemory(HANDLE process_handle, ULONG klass,
     return status;
 }
 
+/*
+ * Copy readable caller pages with the address-space lock held during each
+ * check and copy. A resident PAGE_NOACCESS page is supervisor-readable on
+ * x64 even though its user bit is clear.
+ */
+NTSTATUS MiReadUserMemory(void *dest, const void *source, SIZE_T length)
+{
+    if (!length)
+        return STATUS_SUCCESS;
+    if (!KiIsUserRange(source, length))
+        return STATUS_ACCESS_VIOLATION;
+
+    PMMADDRESS_SPACE space = &((PEPROCESS)KiCurrentThread()->ApcStateProcess)->AddressSpace;
+    ULONG_PTR address = (ULONG_PTR)source;
+    for (SIZE_T done = 0; done < length;) {
+        SIZE_T chunk = PAGE_SIZE - (address & (PAGE_SIZE - 1));
+        if (chunk > length - done)
+            chunk = length - done;
+        MiLockAddressSpace(space);
+        ULONG64 pte = MiReadPte(space->Root, address);
+        if (!(pte & MM_PTE_VALID) || !MI_PTE_IS_USER(pte)) {
+            MiUnlockAddressSpace(space);
+            if (!MmAccessFault(address, FALSE, FALSE, UserMode))
+                return KiFaultResult();
+            continue;
+        }
+        NTSTATUS status = KiCopyFromUser((PUCHAR)dest + done, (const void *)address, chunk);
+        MiUnlockAddressSpace(space);
+        if (!NT_SUCCESS(status))
+            return status;
+        done += chunk;
+        address += chunk;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS NTAPI NtReadVirtualMemory(HANDLE process_handle, PVOID base, PVOID buffer, SIZE_T size, PSIZE_T read)
 {
     PEPROCESS process;
@@ -3028,7 +3083,8 @@ NTSTATUS NTAPI NtReadVirtualMemory(HANDLE process_handle, PVOID base, PVOID buff
             ObDereferenceObject(process);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        status = KiCopyFromUser(tmp, base, size);
+        status = KeGetPreviousMode() == UserMode ? MiReadUserMemory(tmp, base, size)
+                                                 : KiCopyFromUser(tmp, base, size);
         if (NT_SUCCESS(status))
             status = KiCopyToUser(buffer, tmp, size);
         if (NT_SUCCESS(status))

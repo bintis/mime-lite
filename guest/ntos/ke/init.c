@@ -132,7 +132,9 @@ static DECLSPEC_NORETURN void idle_loop(void)
         if (prcb->Number == 0 && MmDiscardIdleDue()) {
             KiAcquireKernelLock();
             MmDiscardIdle();
-            KiReleaseKernelLock();
+            /* MmDiscardIdle may wake the trim thread and yield the processor without the lock. */
+            if (KiKernelLock[KI_LOCK_OWNER] == prcb->Number)
+                KiReleaseKernelLock();
         }
         if (!prcb->DispatchPending && !prcb->DpcPending) {
             prcb->IdleTicks++;

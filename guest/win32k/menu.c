@@ -5,7 +5,7 @@ static LIST_ENTRY g_menus = {&g_menus, &g_menus};
 
 #define ITEM_STATE_MASK (MFS_GRAYED | MFS_CHECKED | MFS_HILITE | MFS_DEFAULT)
 #define ITEM_TYPE_MASK (MFT_BITMAP | MFT_MENUBARBREAK | MFT_MENUBREAK | MFT_OWNERDRAW | MFT_RADIOCHECK | \
-                        MFT_SEPARATOR | MFT_RIGHTORDER | MFT_RIGHTJUSTIFY)
+                        MFT_SEPARATOR | MFT_RIGHTORDER | MFT_RIGHTJUSTIFY | 0x1000)
 
 MENU *MenuLookup(HMENU h)
 {
@@ -86,6 +86,7 @@ static void menu_free_items(MENU *m)
         m->SystemOf->SystemMenu = nullptr;
     UserDereference(&m->Header);
 }
+static void menu_destroy(MENU *m){if(!m||m->Header.Destroyed)return;menu_unlist(m);menu_free_items(m);}
 
 static void menu_destroy(MENU *m)
 {
@@ -320,11 +321,13 @@ void MenuWindowDestroyed(WND *w)
         if (m->Users > 0 && --m->Users == 0)
             menu_free_items(m);
     }
+    if(w->HeldMenu){MENU*m=w->HeldMenu;w->HeldMenu=nullptr;if(m->Users>0&&--m->Users==0)menu_free_items(m);}
     MenuBarFree(w);
 }
 
 void MenuWindowSetMenu(WND *w, HMENU menu)
 {
+    if(w->HeldMenu){MENU*held=w->HeldMenu;w->HeldMenu=nullptr;if(held->Users>0&&--held->Users==0)menu_free_items(held);}
     MENU *old = w->Id ? menu_lookup((HMENU)w->Id) : nullptr;
     MENU *m = menu ? menu_lookup(menu) : nullptr;
     if (old == m && w->Id == (UINT_PTR)menu)

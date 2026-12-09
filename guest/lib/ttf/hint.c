@@ -2349,7 +2349,8 @@ static uint32_t maxp_value(const MimeTtfFont *f, uint32_t off)
 MimeTtfHinter *mime_ttf_hinter_new(const MimeTtfFont *font, const MimeAllocator *alloc, int ppem_x, int ppem_y,
                                    uint32_t flags)
 {
-    if (!font || !alloc || !font->has_outlines || ppem_x < 1 || ppem_y < 1 || ppem_x > 2048 || ppem_y > 2048)
+    if (!font || !alloc || !font->has_outlines || font->has_cff || ppem_x < 1 || ppem_y < 1 || ppem_x > 2048 ||
+        ppem_y > 2048)
         return nullptr;
     MimeTtfHinter *h = mime_alloc(alloc, sizeof(*h));
     if (!h)
@@ -2436,7 +2437,8 @@ MimeTtfHinter *mime_ttf_hinter_new(const MimeTtfFont *font, const MimeAllocator 
             h->instruct_control = ex.gs.instruct_control;
         }
     }
-    h->usable = ok && font->fpgm.size + font->prep.size > 0;
+    /* A face may carry only glyph instructions. fpgm and prep are optional. */
+    h->usable = ok;
     h->glyph_hinting = h->usable && !(h->instruct_control & 1);
     h->scan_control = h->defaults.scan_control;
     h->scan_type = h->defaults.scan_type;

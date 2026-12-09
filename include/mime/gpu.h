@@ -16,7 +16,7 @@
 #define MIME_GPU_RING_SIZE (4u << 20)
 #define MIME_GPU_CHANNEL_SIZE (32u << 20)  /* heap block 0: the header, the ring, then heap. */
 #define MIME_GPU_MAX_BLOCKS 64
-#define MIME_GPU_MAX_BLOCK_SIZE (64u << 20)
+#define MIME_GPU_MAX_BLOCK_SIZE (512u << 20)
 #define MIME_GPU_MAX_RECORD (1u << 20)
 
 #define MIME_GPU_MAX_ATTRIBS 16
@@ -325,7 +325,7 @@ typedef struct MimeGpuUniformBlockInfo {
     uint32_t name_offset;
     uint32_t bytes;
     uint32_t stages;
-    uint32_t pad;
+    int32_t binding;
 } MimeGpuUniformBlockInfo;
 
 typedef struct MimeGpuAttribInfo {
@@ -493,13 +493,15 @@ typedef struct MimeGpuSetDepthStencil {
 
 typedef struct MimeGpuSetRaster {
     MimeGpuCmd cmd;
-    uint8_t cull;      /* MTLCullMode */
-    uint8_t winding;   /* MTLWinding of front faces as rendered. */
-    uint8_t fill;      /* MTLTriangleFillMode */
-    uint8_t depth_clip; /* bit 0 clips depth, bit 1 discards primitives before rasterization. */
+    uint8_t cull;        /* MTLCullMode */
+    uint8_t winding;     /* MTLWinding of front faces as rendered. */
+    uint8_t fill;        /* 0 fill, 1 line, 2 point. */
+    uint8_t depth_clip;  /* bit 0 clips depth, bit 1 discards primitives before rasterization. */
     uint8_t zero_to_one; /* clip space depth runs 0 to 1 and not -1 to 1, with MIME_GPU_FEATURE_CLIP_CONTROL. */
-    uint8_t pad[3];
+    uint8_t clip_mask;   /* enabled GL_CLIP_DISTANCE0..7 bits. */
+    uint8_t pad[2];
     float depth_bias, slope_scale, bias_clamp;
+    float line_width;
 } MimeGpuSetRaster;
 
 typedef struct MimeGpuSetViewport {

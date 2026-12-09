@@ -172,6 +172,7 @@ static void brush_rect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brus
 {
     if (!brush || brush->Style == BS_NULL)
         return;
+    (void)shape;
     UCHAR code = (UCHAR)(rop >> 16);
     SURFACE *s = dc->Surface;
     BOOLEAN solid = brush->Style == BS_SOLID;
@@ -180,6 +181,11 @@ static void brush_rect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brus
         DrawFillRect(s, clip, rect, solid_pixel);
         return;
     }
+    if (!s->Bits && !SurfaceEnsureBits(s))
+        return;
+    BOOLEAN hatch_trans = brush->Style == BS_HATCHED && dc->State.BkMode == TRANSPARENT;
+    ULONG hatch_fg = brush->Style == BS_HATCHED ? ColorToPixel(brush->Color) : 0;
+    LONG ox = dc->Origin.x + dc->State.BrushOrigin.x, oy = dc->Origin.y + dc->State.BrushOrigin.y;
     BOOLEAN needs_dst = ((code >> 1) & 0x55) != (code & 0x55);
     ULONG solid_raw = SurfaceRawOf(s, solid_pixel);
     /*
@@ -271,7 +277,10 @@ BOOLEAN BltSurface(SURFACE *dst, const REGION *clip, LONG dx, LONG dy, LONG widt
                         s = ((s & 0xFFFFFF) == DcColorPixel(dst_dc, dst_dc->State.BkColor)) ? 0xFFFFFF : 0;
                     }
                 }
-                ULONG p = needs_pat && dst_dc ? brush_pixel(dst_dc, brush, x - dst_dc->Origin.x, y - dst_dc->Origin.y) : 0;
+                ULONG p = needs_pat && dst_dc
+                              ? brush_pixel(dst_dc, brush, x - dst_dc->Origin.x - dst_dc->State.BrushOrigin.x,
+                                            y - dst_dc->Origin.y - dst_dc->State.BrushOrigin.y)
+                              : 0;
                 ULONG d = needs_dst ? SurfaceGetPixel(dst, x, y) : 0;
                 ULONG v = rop3(code, p, s, d);
                 if (dst->Bpp != 32)
@@ -1191,22 +1200,23 @@ BOOL NTAPI NtGdiGradientFill(HDC hdc, PVOID user_vertices, ULONG vertices, PVOID
 void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty)
 {
     PEN *pen = dc->State.Pen;
-    if (PenStyle(pen) == PS_NULL)
+    UINT style = PenStyle(pen);
+    if (style == PS_NULL)
         return;
     ULONG px = pen_pixel(dc);
+    ULONG bk_px = ColorToPixel(dc->State.BkColor);
     LONG width = DcPenWidth(dc);
+    BOOLEAN styled = style != PS_SOLID && style != PS_INSIDEFRAME;
+    BOOLEAN opaque_gap = styled && width == 1 && dc->State.BkMode == OPAQUE;
     LONG dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
     LONG sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
-    LONG step = 0;
+    ULONG step = step_io ? *step_io : 0;
     while (x0 != x1 || y0 != y1) {
-        BOOLEAN on = TRUE;
-        if (PenStyle(pen) == PS_DOT)
-            on = (step & 1) == 0;
-        else if (PenStyle(pen) == PS_DASH)
-            on = (step % 24) < 18;
-        if (on) {
-            RECT r = {x0 - (width - 1) / 2, y0 - (width - 1) / 2, x0 - (width - 1) / 2 + width, y0 - (width - 1) / 2 + width};
-            DrawFillRectRop(dc->Surface, clip, &r, px, dc->State.Rop2);
+        BOOLEAN on = styled ? pen_step_on(pen, step) : TRUE;
+        if (on || opaque_gap) {
+            RECT r = {x0 - (width - 1) / 2, y0 - (width - 1) / 2, x0 - (width - 1) / 2 + width,
+                      y0 - (width - 1) / 2 + width};
+            DrawFillRectRop(dc->Surface, clip, &r, on ? px : bk_px, dc->State.Rop2);
             RectUnion(dirty, dirty, &r);
         }
         step++;
@@ -1220,6 +1230,13 @@ void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RE
             y0 += sy;
         }
     }
+    if (step_io)
+        *step_io = step;
+}
+
+void DrawLine(DC *dc, const REGION *clip, LONG x0, LONG y0, LONG x1, LONG y1, RECT *dirty)
+{
+    DrawLineStep(dc, clip, x0, y0, x1, y1, dirty, nullptr);
 }
 
 /* while a path is open, drawing calls only record figures. */
@@ -1402,7 +1419,7 @@ BOOL NTAPI NtGdiEllipse(HDC hdc, int left, int top, int right, int bottom)
 }
 
 /* flattens one cubic bezier from p0 into 16 segments, in surface coordinates. */
-static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RECT *dirty)
+static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RECT *dirty, ULONG *step_io)
 {
     LONG px = p0.x, py = p0.y;
     for (int s = 1; s <= 16; s++) {
@@ -1410,7 +1427,7 @@ static void draw_bezier(DC *dc, const REGION *clip, POINT p0, const POINT *c, RE
         LONG64 x = u * u * u * p0.x + 3 * u * u * t * c[0].x + 3 * u * t * t * c[1].x + t * t * t * c[2].x;
         LONG64 y = u * u * u * p0.y + 3 * u * u * t * c[0].y + 3 * u * t * t * c[1].y + t * t * t * c[2].y;
         LONG nx = (LONG)((x + d / 2) / d), ny = (LONG)((y + d / 2) / d);
-        DrawLine(dc, clip, px, py, nx, ny, dirty);
+        DrawLineStep(dc, clip, px, py, nx, ny, dirty, step_io);
         px = nx;
         py = ny;
     }
@@ -1523,27 +1540,28 @@ static ULONG poly_draw(HDC hdc, POINT *pts, const ULONG *counts, ULONG count, in
         for (ULONG i = 0; i < count; i++) {
             ULONG n = counts[i];
             POINT *p = pts + base;
+            ULONG step = 0;
             switch (function) {
             case MIME_POLY_POLYGON:
             case MIME_POLY_POLYLINE:
                 for (ULONG k = 0; k + 1 < n; k++)
-                    DrawLine(dc, &ctx.Clip, p[k].x, p[k].y, p[k + 1].x, p[k + 1].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, p[k].x, p[k].y, p[k + 1].x, p[k + 1].y, &dirty, &step);
                 if (function == MIME_POLY_POLYGON && n > 2)
-                    DrawLine(dc, &ctx.Clip, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y, &dirty, &step);
                 break;
             case MIME_POLY_LINETO:
                 for (ULONG k = 0; k < n; k++) {
-                    DrawLine(dc, &ctx.Clip, cur.x, cur.y, p[k].x, p[k].y, &dirty);
+                    DrawLineStep(dc, &ctx.Clip, cur.x, cur.y, p[k].x, p[k].y, &dirty, &step);
                     cur = p[k];
                 }
                 break;
             case MIME_POLY_BEZIER:
                 for (ULONG k = 1; k + 2 < n; k += 3)
-                    draw_bezier(dc, &ctx.Clip, p[k - 1], p + k, &dirty);
+                    draw_bezier(dc, &ctx.Clip, p[k - 1], p + k, &dirty, &step);
                 break;
             case MIME_POLY_BEZIERTO:
                 for (ULONG k = 0; k + 2 < n; k += 3) {
-                    draw_bezier(dc, &ctx.Clip, cur, p + k, &dirty);
+                    draw_bezier(dc, &ctx.Clip, cur, p + k, &dirty, &step);
                     cur = p[k + 2];
                 }
                 break;

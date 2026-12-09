@@ -1,0 +1,10 @@
+LIBRARY sppcext.dll
+EXPORTS
+    SLActivateProduct=_SLActivateProduct@28
+    SLGetTokenActivationGrants=_SLGetTokenActivationGrants@16
+    SLFreeTokenActivationGrants=_SLFreeTokenActivationGrants@8
+    SLGetTokenActivationCertificates=_SLGetTokenActivationCertificates@20
+    SLFreeTokenActivationCertificates=_SLFreeTokenActivationCertificates@8
+    SLGenerateTokenActivationChallenge=_SLGenerateTokenActivationChallenge@20
+    SLSignTokenActivationChallenge=_SLSignTokenActivationChallenge@28
+    SLDepositTokenActivationResponse=_SLDepositTokenActivationResponse@20

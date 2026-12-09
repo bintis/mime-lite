@@ -19,7 +19,7 @@
 #define ATTR_BUCKETS 1024
 #define ATTR_MAX 4096
 #define ATTR_LIFE 5000000ll /* 500 ms in 100 ns units. */
-#define ATTR_WATCHES 24
+#define ATTR_WATCHES 48
 #define ATTR_RING 128
 #define ATTR_VISITS 32
 #define ATTR_VISIT_LIFE (20000000ll)
@@ -67,6 +67,7 @@ typedef struct ATTR_CHANGE {
 static ATTR_CHANGE g_ring[ATTR_RING];
 static LONG g_seq;           /* change counter, under the lock. */
 static volatile LONG g_fills; /* host queries in flight. */
+static volatile LONG g_watch_count; /* active directory watches (for OpenInfoWatched invalidation). */
 static ATTR_WATCH g_watches[ATTR_WATCHES];
 static ULONG g_next_id = MIME_FS_WATCH_ID_ATTRIBUTES;
 static BOOLEAN g_disabled; /* the host cannot watch directories. */
@@ -189,8 +190,9 @@ static void changed_locked(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN
 
 void FsAttrChanged(ULONG volume, const WCHAR *name, ULONG chars, BOOLEAN tree)
 {
-    /* nothing cached and no query in flight. */
-    if (!__atomic_load_n(&g_entries, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_fills, __ATOMIC_ACQUIRE))
+    /* nothing cached, no query in flight, and no watched directory for OpenInfoWatched handles. */
+    if (!__atomic_load_n(&g_entries, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_fills, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&g_watch_count, __ATOMIC_ACQUIRE))
         return;
     if (!chars)
         return;
@@ -228,6 +230,7 @@ static void drop_watch(LONG slot)
     ExFreePool(w->Path);
     HalHypercallUnlocked(MIME_HC_FS_UNWATCH, w->Id, 0, 0, 0, 0, 0, nullptr);
     memset(w, 0, sizeof(*w));
+    __atomic_sub_fetch(&g_watch_count, 1, __ATOMIC_SEQ_CST);
     /* a query in flight under that directory is not kept. */
     g_ring[(ULONG)g_seq % ATTR_RING].Tree = TRUE;
     g_seq++;
@@ -310,6 +313,7 @@ static LONG make_watch(ULONG volume, const WCHAR *dir, ULONG chars, ULONG hash)
                 w->Chars = (USHORT)chars;
                 w->Path = path;
                 w->Used_At = (LONGLONG)KeQueryInterruptTime();
+                __atomic_add_fetch(&g_watch_count, 1, __ATOMIC_SEQ_CST);
                 path = nullptr;
                 result = slot;
                 FsNotifyHostStart();
@@ -324,21 +328,28 @@ static LONG make_watch(ULONG volume, const WCHAR *dir, ULONG chars, ULONG hash)
 }
 
 /*
- * an unwatched directory asked about lately gets its watch before the query, so nothing changes unseen between the
- * answer and the watch. on TRUE the caller passes the answer to FsAttrKeep, whatever it is.
+ * an unwatched directory asked about lately gets its watch before the query when promote is TRUE, so nothing changes
+ * unseen between the answer and the watch. non-attribute opens reuse existing watches without churning watch slots.
+ * on TRUE the caller passes the answer to FsAttrKeep, whatever it is.
  */
-BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, PLONG token)
+BOOLEAN FsAttrBegin(ULONG volume, PCUNICODE_STRING name, BOOLEAN promote, PLONG token)
 {
     ULONG chars = name->Length / sizeof(WCHAR);
     *token = 0;
     /* a trailing backslash asks for a directory, which the answer for the plain name does not tell. */
     if (g_disabled || !chars || chars > 400 || (chars > 1 && name->Buffer[chars - 1] == '\\'))
         return FALSE;
+    /* A separator can require a directory: keep this query distinct from a
+       regular-file leaf probe, without storing separator aliases in the cache. */
+    if (chars > 1 && name->Buffer[chars - 1] == '\\')
+        return FALSE;
+    if (!promote && !__atomic_load_n(&g_watch_count, __ATOMIC_ACQUIRE))
+        return FALSE;
     ULONG dir = parent_chars(name->Buffer, chars);
     ULONG hash = hash_of(name->Buffer, dir);
     ExAcquireFastMutex(&g_lock);
     LONG slot = watch_of(volume, name->Buffer, dir, hash);
-    if (slot < 0 && seen_lately(volume, hash))
+    if (slot < 0 && promote && seen_lately(volume, hash))
         slot = make_watch(volume, name->Buffer, dir, hash);
     BOOLEAN covered = slot >= 0;
     if (covered) {

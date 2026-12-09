@@ -1,5 +1,6 @@
 LIBRARY urlmon.dll
 EXPORTS
+    CoInternetCreateZoneManager@12
     CoInternetCombineIUri@20
     CoInternetCombineUrl@28
     CoInternetCompareUrl@12
@@ -18,6 +19,7 @@ EXPORTS
     HlinkSimpleNavigateToMoniker@32
     HlinkSimpleNavigateToString@32
     IsAsyncMoniker@4
+    MkParseDisplayNameEx@16
     ObtainUserAgentString@12
     RegisterBindStatusCallback@16
     RevokeBindStatusCallback@8

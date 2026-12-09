@@ -377,8 +377,29 @@ static HRESULT STDMETHODCALLTYPE dxgi_set_private_data_interface(IDXGIResource1 
     return MimePrivateSetInterface(&dxgi_impl(iface)->child.data, guid, data);
 }
 
+static const GUID GUID_MimeD3dWriteSerial = {
+    0x8d41a2b3, 0x5c9e, 0x4f12, {0xa8, 0x31, 0x77, 0xe4, 0x09, 0x1c, 0x62, 0x55}};
+
+static HRESULT get_write_serial(const D3dResource *r, UINT *size, void *data)
+{
+    if (!size)
+        return DXGI_ERROR_INVALID_CALL;
+    if (r->dimension == D3D11_RESOURCE_DIMENSION_BUFFER || r->share_blob || (r->misc & D3D_SHARE_MISC))
+        return DXGI_ERROR_NOT_FOUND;
+    if (!data || *size < sizeof(UINT64)) {
+        *size = sizeof(UINT64);
+        return data ? DXGI_ERROR_MORE_DATA : S_OK;
+    }
+    UINT64 v = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)&r->write_serial, 0, 0);
+    memcpy(data, &v, sizeof(v));
+    *size = sizeof(UINT64);
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE dxgi_get_private_data(IDXGIResource1 *iface, REFGUID guid, UINT *size, void *data)
 {
+    if (guid && IsEqualGUID(guid, &GUID_MimeD3dWriteSerial))
+        return get_write_serial(dxgi_impl(iface), size, data);
     return MimePrivateGet(&dxgi_impl(iface)->child.data, guid, size, data);
 }
 
@@ -496,6 +517,8 @@ static HRESULT STDMETHODCALLTYPE surface_set_private_data_interface(IDXGISurface
 static HRESULT STDMETHODCALLTYPE surface_get_private_data(IDXGISurface2 *iface, REFGUID guid, UINT *size,
                                                           void *data)
 {
+    if (guid && IsEqualGUID(guid, &GUID_MimeD3dWriteSerial))
+        return get_write_serial(surface_impl(iface), size, data);
     return MimePrivateGet(&surface_impl(iface)->child.data, guid, size, data);
 }
 
@@ -579,6 +602,8 @@ static const IDXGISurface2Vtbl surface_vtbl = {
 static D3dResource *new_resource(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimension)
 {
     D3dResource *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
+    if (r)
+        r->write_serial = 1;
     if (!r)
         return nullptr;
     D3dChildInit(&r->child, device);

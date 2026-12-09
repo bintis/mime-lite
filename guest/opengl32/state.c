@@ -55,7 +55,7 @@ void gl_context_init(GlContext *ctx)
     ctx->pack_alignment = ctx->unpack_alignment = 4;
     for (int i = 0; i < MIME_GPU_MAX_ATTRIBS; i++)
         ctx->generic[i][3] = 1.0f;
-    ctx->draw_buffer = ctx->read_buffer = GL_BACK;
+    ctx->draw_buffer = ctx->read_buffer = (ctx->pfd.dwFlags & PFD_DOUBLEBUFFER) ? GL_BACK : GL_FRONT;
     ctx->dirty = DIRTY_ALL;
     ctx->swap_interval = 1;
     ctx->provoking_vertex = GL_LAST_VERTEX_CONVENTION;
@@ -93,6 +93,12 @@ static BOOL *capability(GlContext *ctx, GLenum cap, uint32_t *dirty)
     case GL_POLYGON_OFFSET_FILL:
         *dirty = DIRTY_RASTER;
         return &ctx->polygon_offset_fill;
+    case GL_POLYGON_OFFSET_LINE:
+        *dirty = DIRTY_RASTER;
+        return &ctx->polygon_offset_line;
+    case GL_POLYGON_OFFSET_POINT:
+        *dirty = DIRTY_RASTER;
+        return &ctx->polygon_offset_point;
     case GL_DEPTH_CLAMP:
         *dirty = DIRTY_RASTER;
         return &ctx->depth_clamp;
@@ -571,6 +577,7 @@ GLAPI void APIENTRY glLineWidth(GLfloat width)
         return;
     }
     ctx->line_width = width;
+    ctx->dirty |= DIRTY_RASTER;
 }
 
 GLAPI void APIENTRY glPointSize(GLfloat size)
@@ -834,10 +841,12 @@ GLAPI void APIENTRY glPixelStoref(GLenum pname, GLfloat param)
 
 /* ---------------------------------------------------------------- flushing */
 
-/* a single buffered window shows what was drawn when the program flushes. */
-static void present_single_buffered(GlContext *ctx)
+/* Front-buffer rendering is visible on a flush even in a double-buffered window. */
+static void present_front_buffer(GlContext *ctx)
 {
-    if (ctx->surface && !(ctx->pfd.dwFlags & PFD_DOUBLEBUFFER))
+    BOOL front = ctx->draw_buffer == GL_FRONT || ctx->draw_buffer == GL_FRONT_LEFT ||
+                 ctx->draw_buffer == GL_LEFT || ctx->draw_buffer == GL_FRONT_AND_BACK;
+    if (ctx->surface && !ctx->draw_fbo && (!(ctx->pfd.dwFlags & PFD_DOUBLEBUFFER) || front))
         wglSwapBuffers(ctx->dc);
 }
 
@@ -848,7 +857,7 @@ GLAPI void APIENTRY glFlush(void)
     gl_emit(MIME_GPU_FLUSH, sizeof(MimeGpuCmd));
     gl_publish();
     gl_device_unlock();
-    present_single_buffered(ctx);
+    present_front_buffer(ctx);
 }
 
 GLAPI void APIENTRY glFinish(void)
@@ -859,7 +868,7 @@ GLAPI void APIENTRY glFinish(void)
     uint64_t f = gl_fence();
     gl_device_unlock();
     gl_wait(f);
-    present_single_buffered(ctx);
+    present_front_buffer(ctx);
 }
 
 /* ---------------------------------------------------------------- strings */
@@ -896,7 +905,7 @@ static const char *gl_version_text(int major, int minor)
 {
     static char text[2][5][8][64];
     int arm = MimeArm64Machine() ? 1 : 0;
-    char *t = text[arm][major & 3 | (major == 4 ? 4 : 0)][minor & 7];
+    char *t = text[arm][(major & 3) | (major == 4 ? 4 : 0)][minor & 7];
     if (!t[0])
         _snprintf(t, 64, "%d.%d.0 - Build %s", major, minor, arm ? ADRENO_BUILD : HOST_BUILD);
     return t;
@@ -1069,7 +1078,8 @@ static int get_values(GlContext *ctx, GLenum pname, GLdouble *v, BOOL *colors)
         return 1;
     case GL_ALIASED_LINE_WIDTH_RANGE:
     case GL_SMOOTH_LINE_WIDTH_RANGE:
-        v[0] = v[1] = 1;
+        v[0] = 1;
+        v[1] = 64;
         return 2;
     case GL_ALIASED_POINT_SIZE_RANGE:
     case GL_POINT_SIZE_RANGE:
@@ -1308,6 +1318,12 @@ static int get_values(GlContext *ctx, GLenum pname, GLdouble *v, BOOL *colors)
         return 1;
     case GL_UNIFORM_BUFFER_BINDING:
         v[0] = ctx->uniform_buffer;
+        return 1;
+    case GL_DRAW_INDIRECT_BUFFER_BINDING:
+        v[0] = ctx->draw_indirect_buffer;
+        return 1;
+    case GL_PARAMETER_BUFFER_BINDING:
+        v[0] = ctx->parameter_buffer;
         return 1;
     case GL_VERTEX_ARRAY_BINDING:
         v[0] = ctx->vao == &ctx->default_vao ? 0 : ctx->vao->name;

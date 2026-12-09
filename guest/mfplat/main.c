@@ -196,34 +196,25 @@ HRESULT WINAPI MFAverageTimePerFrameToFrameRate(UINT64 time, UINT32 *numerator, 
     return S_OK;
 }
 
-/* mime registers no transforms, so every enumeration is empty. */
 HRESULT WINAPI MFTEnumEx(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
                          const MFT_REGISTER_TYPE_INFO *output, IMFActivate ***activates, UINT32 *count)
 {
-    if (!activates || !count)
-        return E_POINTER;
-    *count = 0;
-    *activates = nullptr;
-    if (flags & 0xEFFFF800)
-        return HRESULT_FROM_WIN32(ERROR_INVALID_FLAGS);
-    return S_OK;
+    return MfEnumTransformsEx(category, flags, input, output, activates, count);
 }
 
 HRESULT WINAPI MFTEnum2(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INFO *input,
                         const MFT_REGISTER_TYPE_INFO *output, IMFAttributes *attributes, IMFActivate ***activates,
                         UINT32 *count)
 {
-    return MFTEnumEx(category, flags, input, output, activates, count);
+    (void)attributes;
+    return MfEnumTransformsEx(category, flags, input, output, activates, count);
 }
 
 HRESULT WINAPI MFTEnum(GUID category, UINT32 flags, MFT_REGISTER_TYPE_INFO *input, MFT_REGISTER_TYPE_INFO *output,
                        IMFAttributes *attributes, CLSID **clsids, UINT32 *count)
 {
-    if (!clsids || !count)
-        return E_POINTER;
-    *count = 0;
-    *clsids = nullptr;
-    return S_OK;
+    (void)attributes;
+    return MfEnumTransforms(category, flags, input, output, clsids, count);
 }
 
 /* samples of video surfaces are allocated against a graphics device manager that is not here. */
@@ -233,4 +224,140 @@ HRESULT WINAPI MFCreateVideoSampleAllocatorEx(REFIID iid, void **allocator)
         return E_POINTER;
     *allocator = nullptr;
     return E_NOTIMPL;
+}
+
+typedef struct SourceResolver {
+    IMFSourceResolver iface;
+    LONG refs;
+} SourceResolver;
+
+static HRESULT STDMETHODCALLTYPE resolver_query_interface(IMFSourceResolver *iface, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IMFSourceResolver)) {
+        *out = iface;
+        iface->lpVtbl->AddRef(iface);
+        return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE resolver_add_ref(IMFSourceResolver *iface)
+{
+    return (ULONG)InterlockedIncrement(&CONTAINING_RECORD(iface, SourceResolver, iface)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE resolver_release(IMFSourceResolver *iface)
+{
+    SourceResolver *r = CONTAINING_RECORD(iface, SourceResolver, iface);
+    LONG refs = InterlockedDecrement(&r->refs);
+    if (!refs)
+        MfFree(r);
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_create_from_url(IMFSourceResolver *iface, LPCWSTR url, DWORD flags,
+                                                          IPropertyStore *props, MF_OBJECT_TYPE *object_type,
+                                                          IUnknown **object)
+{
+    if (object_type)
+        *object_type = MF_OBJECT_INVALID;
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (!url)
+        return E_POINTER;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_create_from_stream(IMFSourceResolver *iface, IMFByteStream *stream,
+                                                             LPCWSTR url, DWORD flags, IPropertyStore *props,
+                                                             MF_OBJECT_TYPE *object_type, IUnknown **object)
+{
+    if (object_type)
+        *object_type = MF_OBJECT_INVALID;
+    if (!object)
+        return E_POINTER;
+    *object = nullptr;
+    if (!stream)
+        return E_POINTER;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_begin_from_url(IMFSourceResolver *iface, LPCWSTR url, DWORD flags,
+                                                         IPropertyStore *props, IUnknown **cancel_cookie,
+                                                         IMFAsyncCallback *callback, IUnknown *state)
+{
+    if (cancel_cookie)
+        *cancel_cookie = nullptr;
+    if (!url || !callback)
+        return E_POINTER;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_end_from_url(IMFSourceResolver *iface, IMFAsyncResult *result,
+                                                       MF_OBJECT_TYPE *object_type, IUnknown **object)
+{
+    if (object_type)
+        *object_type = MF_OBJECT_INVALID;
+    if (object)
+        *object = nullptr;
+    return result ? E_NOTIMPL : E_POINTER;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_begin_from_stream(IMFSourceResolver *iface, IMFByteStream *stream,
+                                                            LPCWSTR url, DWORD flags, IPropertyStore *props,
+                                                            IUnknown **cancel_cookie, IMFAsyncCallback *callback,
+                                                            IUnknown *state)
+{
+    if (cancel_cookie)
+        *cancel_cookie = nullptr;
+    if (!stream || !callback)
+        return E_POINTER;
+    return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_end_from_stream(IMFSourceResolver *iface, IMFAsyncResult *result,
+                                                          MF_OBJECT_TYPE *object_type, IUnknown **object)
+{
+    if (object_type)
+        *object_type = MF_OBJECT_INVALID;
+    if (object)
+        *object = nullptr;
+    return result ? E_NOTIMPL : E_POINTER;
+}
+
+static HRESULT STDMETHODCALLTYPE resolver_cancel(IMFSourceResolver *iface, IUnknown *cancel_cookie)
+{
+    return E_FAIL;
+}
+
+static const IMFSourceResolverVtbl SOURCE_RESOLVER_VTBL = {
+    resolver_query_interface,
+    resolver_add_ref,
+    resolver_release,
+    resolver_create_from_url,
+    resolver_create_from_stream,
+    resolver_begin_from_url,
+    resolver_end_from_url,
+    resolver_begin_from_stream,
+    resolver_end_from_stream,
+    resolver_cancel,
+};
+
+HRESULT WINAPI MFCreateSourceResolver(IMFSourceResolver **resolver)
+{
+    if (!resolver)
+        return E_POINTER;
+    SourceResolver *r = MfAllocZero(sizeof(*r));
+    if (!r) {
+        *resolver = nullptr;
+        return E_OUTOFMEMORY;
+    }
+    r->iface.lpVtbl = &SOURCE_RESOLVER_VTBL;
+    r->refs = 1;
+    *resolver = &r->iface;
+    return S_OK;
 }

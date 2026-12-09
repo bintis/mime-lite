@@ -72,11 +72,8 @@ static HANDLE helper_handle(void)
     return h;
 }
 
-static HANDLE thread_event(void)
+static HANDLE thread_event(WS_THREAD *t)
 {
-    WS_THREAD *t = WsThread();
-    if (!t)
-        return nullptr;
     if (!t->event)
         t->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     return t->event;
@@ -105,9 +102,15 @@ static DWORD wait_alertable(HANDLE event, DWORD timeout)
 static NTSTATUS afd_call(HANDLE h, ULONG code, void *in, ULONG in_len, void *out, ULONG out_len, DWORD timeout,
                          ULONG_PTR *information)
 {
-    HANDLE event = thread_event();
+    WS_THREAD *t = WsThread();
+    if (!t)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    BOOL nested = t->event_busy;
+    /* Even a nonblocking API invoked by an APC completes an AFD request and touches its event. */
+    HANDLE event = nested ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : thread_event(t);
     if (!event)
         return STATUS_INSUFFICIENT_RESOURCES;
+    t->event_busy = TRUE;
     IO_STATUS_BLOCK io;
     io.Status = STATUS_PENDING;
     io.Information = 0;
@@ -124,6 +127,10 @@ static NTSTATUS afd_call(HANDLE h, ULONG code, void *in, ULONG in_len, void *out
     }
     if (information)
         *information = io.Information;
+    if (nested)
+        CloseHandle(event);
+    else
+        t->event_busy = FALSE;
     return status;
 }
 
@@ -1335,7 +1342,7 @@ int WSAAPI WSAPoll(LPWSAPOLLFD fds, ULONG count, INT timeout)
         SHORT revents = 0;
         if (r & MIME_AFD_POLL_INVALID)
             revents = POLLNVAL;
-        if ((r & MIME_AFD_POLL_READ) && (fds[i].events & POLLRDNORM))
+        if ((r & MIME_AFD_POLL_DATA) && (fds[i].events & POLLRDNORM))
             revents |= POLLRDNORM;
         if ((r & MIME_AFD_POLL_WRITE) && (fds[i].events & POLLWRNORM))
             revents |= POLLWRNORM;
@@ -1752,6 +1759,23 @@ int WSAAPI ioctlsocket(SOCKET s, long cmd, u_long *argp)
     return error ? fail(sock, error) : succeed(sock);
 }
 
+static int udp_reset_ioctl(WS_SOCKET *sock, DWORD code, const void *in, DWORD in_size)
+{
+    if (!in || !in_size)
+        return WSAEFAULT;
+    if (sock->type != SOCK_DGRAM)
+        return WSAEINVAL;
+    /* WSPIoctl consumes just the first byte, even for a BOOL-sized input. */
+    if (code == SIO_UDP_CONNRESET) {
+        BOOL on = *(const BYTE *)in != 0;
+        int error = host_option(sock, MIME_AFD_OPTION_UDP_CONNRESET, TRUE, on, nullptr);
+        if (error)
+            return error;
+        sock->connreset = on;
+    }
+    return 0;
+}
+
 int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size, LPDWORD returned,
                     LPWSAOVERLAPPED overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE routine)
 {
@@ -2103,14 +2127,10 @@ static BOOL inert_option(int level, int name, int *initial)
         case IP_TOS:
         case IP_MULTICAST_IF:
         case IP_DONTFRAGMENT:
-        case IP_PKTINFO:
-        case IP_RECVTTL:
         case IP_RECEIVE_BROADCAST:
         case IP_RECVIF:
         case IP_RECVDSTADDR:
         case IP_UNICAST_IF:
-        case IP_RECVTCLASS:
-        case IP_ECN:
         case IP_MTU_DISCOVER:
         case IP_RECVERR:
             *initial = 0;

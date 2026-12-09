@@ -66,6 +66,7 @@ void D2dRtDestroyContents(D2dRt *rt)
     D2dArrayFree(&rt->clips);
     D2dArrayFree(&rt->state_stack);
     D2dSurfaceFree(&rt->surface);
+    rt->dxgi_serial = 0;
     D2D_RELEASE(rt->wic);
     D2D_RELEASE(rt->dxgi_surface);
     D2D_RELEASE(rt->own_bitmap);
@@ -179,6 +180,7 @@ HRESULT D2dRtResize(D2dRt *rt, UINT32 w, UINT32 h)
     rt->draw = &rt->surface;
     rt->pixel_w = w;
     rt->pixel_h = h;
+    rt->dxgi_serial = 0;
     return S_OK;
 }
 
@@ -395,11 +397,18 @@ static void begin_target(D2dRt *rt)
         break;
     }
     case D2D_RT_DXGI: {
+        UINT64 cur = 0;
+        if (rt->dxgi_serial && rt->surface.px && D2dSurfaceGetWriteSerial(rt->dxgi_surface, &cur) &&
+            cur == rt->dxgi_serial)
+            break;
         UINT32 stride = (UINT32)rt->surface.w * D2dFormatBytes(rt->format);
         BYTE *native = D2dAllocZero((SIZE_T)stride * rt->surface.h + 4);
         if (native && SUCCEEDED(D2dTextureTransfer(rt->dxgi_surface, native, stride, (UINT32)rt->surface.w, (UINT32)rt->surface.h, FALSE))) {
             for (int y = 0; y < rt->surface.h; y++)
                 D2dFormatLoad(rt->format, rt->pixel_format.alphaMode, rt->srgb, native + (SIZE_T)y * stride, D2dSurfaceRow(&rt->surface, y), (UINT32)rt->surface.w);
+            rt->dxgi_serial = D2dSurfaceGetWriteSerial(rt->dxgi_surface, &cur) ? cur : 0;
+        } else {
+            rt->dxgi_serial = 0;
         }
         D2dFree(native);
         break;
@@ -476,8 +485,12 @@ static void present_target(D2dRt *rt)
         if (native) {
             for (int y = 0; y < rt->surface.h; y++)
                 D2dFormatStore(rt->format, rt->pixel_format.alphaMode, rt->srgb, D2dSurfaceRow(&rt->surface, y), native + (SIZE_T)y * stride, (UINT32)rt->surface.w);
-            D2dTextureTransfer(rt->dxgi_surface, native, stride, (UINT32)rt->surface.w, (UINT32)rt->surface.h, TRUE);
+            HRESULT hr = D2dTextureTransfer(rt->dxgi_surface, native, stride, (UINT32)rt->surface.w, (UINT32)rt->surface.h, TRUE);
+            UINT64 cur = 0;
+            rt->dxgi_serial = (SUCCEEDED(hr) && D2dSurfaceGetWriteSerial(rt->dxgi_surface, &cur)) ? cur : 0;
             D2dFree(native);
+        } else {
+            rt->dxgi_serial = 0;
         }
         break;
     }
@@ -1394,7 +1407,10 @@ static void STDMETHODCALLTYPE rt_set_dpi(ID2D1RenderTarget *This, FLOAT x, FLOAT
 {
     RT;
     if (x == 0.0f && y == 0.0f) {
-        desktop_dpi(rt);
+        if (rt->kind == D2D_RT_CONTEXT)
+            rt->dpi_x = rt->dpi_y = 96.0f;
+        else
+            desktop_dpi(rt);
     } else if (x > 0.0f && y > 0.0f) {
         rt->dpi_x = x;
         rt->dpi_y = y;
@@ -1528,7 +1544,10 @@ static HRESULT STDMETHODCALLTYPE gdi_get_dc(void *This, D2D1_DC_INITIALIZE_MODE 
     *out = nullptr;
     if (mode > D2D1_DC_INITIALIZE_MODE_CLEAR)
         return E_INVALIDARG;
-    if (!rt->gdi_compatible)
+    BOOL gdi_ok = rt->gdi_compatible ||
+                  (rt->kind == D2D_RT_CONTEXT && rt->target_bitmap &&
+                   (rt->target_bitmap->options & D2D1_BITMAP_OPTIONS_GDI_COMPATIBLE));
+    if (!gdi_ok)
         return D2DERR_TARGET_NOT_GDI_COMPATIBLE;
     if (!rt->drawing || rt->interop_dc || !rt->draw)
         return D2DERR_WRONG_STATE;

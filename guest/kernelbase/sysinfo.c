@@ -41,8 +41,10 @@ static void system_info(LPSYSTEM_INFO info, BOOL native)
 #else
     cpu.ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
 #endif
-    cpu.ProcessorLevel = 6;
-    cpu.ProcessorRevision = 0x9E0A;
+    if (machine == PROCESSOR_ARCHITECTURE_ARM64) {
+        cpu.ProcessorLevel = 6;
+        cpu.ProcessorRevision = 0x9E0A;
+    }
 #endif
     /* the processor whose kind of chip is reported. */
     USHORT kind = native ? machine : cpu.ProcessorArchitecture;
@@ -549,154 +551,158 @@ WINBASEAPI BOOL WINAPI GetProcessDefaultCpuSets(HANDLE process, PULONG ids, ULON
 #define L1_SIZE (64 * 1024)
 #define L2_SIZE (4 * 1024 * 1024)
 
-BOOL WINAPI GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION buffer, PDWORD length)
+static BOOL CALLBACK load_topology(PINIT_ONCE once, PVOID arg, PVOID *context)
 {
-    if (!length) {
-        KbSetError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    ULONG n = processor_count();
-    /* per core: the core and its two l1 caches, then the l2, the package and the node. */
-    DWORD count = n * 3 + 3;
-    DWORD need = count * sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION);
-    if (*length < need || !buffer) {
-        *length = need;
-        KbSetError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    ULONG_PTR all = n >= 64 ? ~(ULONG_PTR)0 : (((ULONG_PTR)1 << n) - 1);
-    memset(buffer, 0, need);
-    PSYSTEM_LOGICAL_PROCESSOR_INFORMATION p = buffer;
-    for (ULONG i = 0; i < n; i++) {
-        p->ProcessorMask = (ULONG_PTR)1 << i;
-        p->Relationship = RelationProcessorCore;
-        p++;
-        for (int k = 0; k < 2; k++) {
-            p->ProcessorMask = (ULONG_PTR)1 << i;
-            p->Relationship = RelationCache;
-            p->Cache.Level = 1;
-            p->Cache.Associativity = 8;
-            p->Cache.LineSize = 64;
-            p->Cache.Size = L1_SIZE;
-            p->Cache.Type = k ? CacheInstruction : CacheData;
-            p++;
+    ULONG rel = RelationAll, bytes = 0, sets_bytes = 0;
+    NTSTATUS status = NtQuerySystemInformationEx(107, &rel, sizeof(rel), nullptr, 0, &bytes);
+    if (status != STATUS_INFO_LENGTH_MISMATCH || !bytes || bytes > 65536)
+        return KbSetStatus(NT_SUCCESS(status) ? STATUS_INVALID_PARAMETER : status);
+    PUCHAR ex = KbAlloc(bytes);
+    if (!ex)
+        return KbSetStatus(STATUS_NO_MEMORY);
+    status = NtQuerySystemInformationEx(107, &rel, sizeof(rel), ex, bytes, &bytes);
+    ULONG old_bytes = 0;
+    if (NT_SUCCESS(status)) {
+        for (ULONG at = 0; at < bytes;) {
+            if (bytes - at < 8) { status = STATUS_INVALID_PARAMETER; break; }
+            const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *r = (const void *)(ex + at);
+            ULONG minimum = 0;
+            switch (r->Relationship) {
+            case RelationProcessorCore: case RelationProcessorPackage: case RelationProcessorModule:
+                minimum = 8 + sizeof(PROCESSOR_RELATIONSHIP); break;
+            case RelationCache: minimum = 8 + sizeof(CACHE_RELATIONSHIP); break;
+            case RelationNumaNode: minimum = 8 + sizeof(NUMA_NODE_RELATIONSHIP); break;
+            case RelationGroup: minimum = 8 + sizeof(GROUP_RELATIONSHIP); break;
+            default: status = STATUS_INVALID_PARAMETER; break;
+            }
+            if (!NT_SUCCESS(status) || r->Size < minimum || r->Size > bytes - at) {
+                status = STATUS_INVALID_PARAMETER; break;
+            }
+            if (r->Relationship <= RelationProcessorPackage)
+                old_bytes += sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION);
+            at += r->Size;
         }
     }
-    p->ProcessorMask = all;
-    p->Relationship = RelationCache;
-    p->Cache.Level = 2;
-    p->Cache.Associativity = 16;
-    p->Cache.LineSize = 128;
-    p->Cache.Size = L2_SIZE;
-    p->Cache.Type = CacheUnified;
-    p++;
-    p->ProcessorMask = all;
-    p->Relationship = RelationProcessorPackage;
-    p++;
-    p->ProcessorMask = all;
-    p->Relationship = RelationNumaNode;
-    p->NumaNode.NodeNumber = 0;
-    *length = need;
+    HANDLE process = nullptr;
+    if (NT_SUCCESS(status)) {
+        status = NtQuerySystemInformationEx(175, &process, sizeof(process), nullptr, 0, &sets_bytes);
+        if (status == STATUS_BUFFER_TOO_SMALL && sets_bytes && sets_bytes <= 65536)
+            status = STATUS_SUCCESS;
+    }
+    PSYSTEM_LOGICAL_PROCESSOR_INFORMATION old = NT_SUCCESS(status) ? KbAllocZero(old_bytes) : nullptr;
+    PSYSTEM_CPU_SET_INFORMATION sets = NT_SUCCESS(status) ? KbAlloc(sets_bytes) : nullptr;
+    if (NT_SUCCESS(status) && (!old || !sets)) status = STATUS_NO_MEMORY;
+    if (NT_SUCCESS(status))
+        status = NtQuerySystemInformationEx(175, &process, sizeof(process), sets, sets_bytes, &sets_bytes);
+    if (!NT_SUCCESS(status)) {
+        KbFree(ex); KbFree(old); KbFree(sets);
+        return KbSetStatus(status);
+    }
+    ULONG index = 0;
+    for (ULONG at = 0; at < bytes;) {
+        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *r = (const void *)(ex + at);
+        if (r->Relationship <= RelationProcessorPackage) {
+            PSYSTEM_LOGICAL_PROCESSOR_INFORMATION o = &old[index++];
+            o->Relationship = r->Relationship;
+            switch (r->Relationship) {
+            case RelationProcessorCore: case RelationProcessorPackage:
+                o->ProcessorMask = r->Processor.GroupMask[0].Mask;
+                o->ProcessorCore.Flags = r->Processor.Flags;
+                break;
+            case RelationCache:
+                o->ProcessorMask = r->Cache.GroupMask.Mask;
+                o->Cache = (CACHE_DESCRIPTOR){r->Cache.Level, r->Cache.Associativity,
+                    r->Cache.LineSize, r->Cache.CacheSize, r->Cache.Type};
+                break;
+            case RelationNumaNode:
+                o->ProcessorMask = r->NumaNode.GroupMask.Mask;
+                o->NumaNode.NodeNumber = r->NumaNode.NodeNumber;
+                break;
+            default: break;
+            }
+        }
+        at += r->Size;
+    }
+    topology_ex_size = bytes;
+    topology_old = old; topology_old_size = old_bytes;
+    topology_sets = sets; topology_sets_size = sets_bytes;
+    __atomic_store_n(&topology_ex, ex, __ATOMIC_RELEASE);
     return TRUE;
 }
 
-static DWORD append_ex(PUCHAR out, DWORD used, DWORD capacity, LOGICAL_PROCESSOR_RELATIONSHIP rel, DWORD size,
-                       const void *body, DWORD body_size)
+static BOOL ensure_topology(void)
 {
-    if (out && used + size <= capacity) {
-        PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(out + used);
-        memset(e, 0, size);
-        e->Relationship = rel;
-        e->Size = size;
-        memcpy(&e->Processor, body, body_size);
-    }
-    return used + size;
+    return __atomic_load_n(&topology_ex, __ATOMIC_ACQUIRE) != nullptr ||
+           InitOnceExecuteOnce(&topology_once, load_topology, nullptr, nullptr);
+}
+
+BOOL WINAPI GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION buffer, PDWORD length)
+{
+    if (!length) { KbSetError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (!ensure_topology()) return FALSE;
+    DWORD room = *length;
+    *length = topology_old_size;
+    if (!buffer || room < topology_old_size) { KbSetError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    memcpy(buffer, topology_old, topology_old_size);
+    return TRUE;
 }
 
 BOOL WINAPI GetLogicalProcessorInformationEx(LOGICAL_PROCESSOR_RELATIONSHIP relationship,
                                              PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX buffer, PDWORD length)
 {
-    if (!length) {
-        KbSetError(ERROR_INVALID_PARAMETER);
-        return FALSE;
+    if (!length || (relationship > RelationProcessorModule && relationship != RelationAll)) {
+        KbSetError(ERROR_INVALID_PARAMETER); return FALSE;
     }
-    ULONG n = processor_count();
-    KAFFINITY all = n >= 64 ? ~(KAFFINITY)0 : (((KAFFINITY)1 << n) - 1);
-    BOOL any = relationship == RelationAll;
-    DWORD capacity = *length;
+    if (!ensure_topology()) return FALSE;
+    if (relationship == RelationAll) {
+        DWORD room = *length;
+        *length = topology_ex_size;
+        if (!buffer || room < topology_ex_size) {
+            KbSetError(ERROR_INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
+        memcpy(buffer, topology_ex, topology_ex_size);
+        return TRUE;
+    }
+    LOGICAL_PROCESSOR_RELATIONSHIP requested = relationship == RelationProcessorDie ? RelationProcessorPackage :
+                      relationship == RelationNumaNodeEx ? RelationNumaNode : relationship;
+    ULONG needed = 0;
+    for (ULONG at = 0; at < topology_ex_size;) {
+        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *r = (const void *)(topology_ex + at);
+        if (requested == RelationAll || requested == r->Relationship) needed += r->Size;
+        at += r->Size;
+    }
+    DWORD room = *length; *length = needed;
+    if (!buffer || room < needed) { KbSetError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
     PUCHAR out = (PUCHAR)buffer;
-    DWORD used = 0;
-    DWORD header = (DWORD)offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor);
-    if (any || relationship == RelationProcessorCore) {
-        for (ULONG i = 0; i < n; i++) {
-            PROCESSOR_RELATIONSHIP core;
-            memset(&core, 0, sizeof(core));
-            core.GroupCount = 1;
-            core.GroupMask[0].Mask = (KAFFINITY)1 << i;
-            used = append_ex(out, used, capacity, RelationProcessorCore, header + sizeof(core), &core, sizeof(core));
+    for (ULONG at = 0; at < topology_ex_size;) {
+        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *r = (const void *)(topology_ex + at);
+        if (requested == RelationAll || requested == r->Relationship) {
+            memcpy(out, r, r->Size);
+            if (relationship == RelationProcessorDie) *(ULONG *)out = RelationProcessorDie;
+            out += r->Size;
         }
+        at += r->Size;
     }
-    if (any || relationship == RelationCache) {
-        for (ULONG i = 0; i < n; i++) {
-            for (int k = 0; k < 2; k++) {
-                CACHE_RELATIONSHIP c;
-                memset(&c, 0, sizeof(c));
-                c.Level = 1;
-                c.Associativity = 8;
-                c.LineSize = 64;
-                c.CacheSize = L1_SIZE;
-                c.Type = k ? CacheInstruction : CacheData;
-                c.GroupCount = 1;
-                c.GroupMask.Mask = (KAFFINITY)1 << i;
-                used = append_ex(out, used, capacity, RelationCache, header + sizeof(c), &c, sizeof(c));
-            }
-        }
-        CACHE_RELATIONSHIP c;
-        memset(&c, 0, sizeof(c));
-        c.Level = 2;
-        c.Associativity = 16;
-        c.LineSize = 128;
-        c.CacheSize = L2_SIZE;
-        c.Type = CacheUnified;
-        c.GroupCount = 1;
-        c.GroupMask.Mask = all;
-        used = append_ex(out, used, capacity, RelationCache, header + sizeof(c), &c, sizeof(c));
+    return TRUE;
+}
+
+BOOL WINAPI GetSystemCpuSetInformation(PSYSTEM_CPU_SET_INFORMATION information, ULONG buffer_length,
+                                       PULONG returned_length, HANDLE process, ULONG flags)
+{
+    if (!returned_length || flags || (buffer_length && !information)) {
+        KbSetError(ERROR_INVALID_PARAMETER); return FALSE;
     }
-    if (any || relationship == RelationProcessorPackage) {
-        PROCESSOR_RELATIONSHIP package;
-        memset(&package, 0, sizeof(package));
-        package.GroupCount = 1;
-        package.GroupMask[0].Mask = all;
-        used = append_ex(out, used, capacity, RelationProcessorPackage, header + sizeof(package), &package,
-                         sizeof(package));
+    /* Validate a caller's process handle even when the topology is already cached. */
+    if (process && process != GetCurrentProcess()) {
+        PROCESS_BASIC_INFORMATION basic;
+        NTSTATUS status = NtQueryInformationProcess(process, ProcessBasicInformation, &basic, sizeof(basic), nullptr);
+        if (!NT_SUCCESS(status)) return KbSetStatus(status);
     }
-    if (any || relationship == RelationNumaNode || relationship == RelationNumaNodeEx) {
-        NUMA_NODE_RELATIONSHIP node;
-        memset(&node, 0, sizeof(node));
-        node.GroupCount = 1;
-        node.GroupMask.Mask = all;
-        used = append_ex(out, used, capacity, RelationNumaNode, header + sizeof(node), &node, sizeof(node));
-    }
-    if (any || relationship == RelationGroup) {
-        GROUP_RELATIONSHIP group;
-        memset(&group, 0, sizeof(group));
-        group.MaximumGroupCount = 1;
-        group.ActiveGroupCount = 1;
-        group.GroupInfo[0].MaximumProcessorCount = (BYTE)n;
-        group.GroupInfo[0].ActiveProcessorCount = (BYTE)n;
-        group.GroupInfo[0].ActiveProcessorMask = all;
-        used = append_ex(out, used, capacity, RelationGroup, header + sizeof(group), &group, sizeof(group));
-    }
-    if (!used) {
-        KbSetError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if (used > capacity || !buffer) {
-        *length = used;
-        KbSetError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    *length = used;
+    if (!ensure_topology()) return FALSE;
+    *returned_length = topology_sets_size;
+    if (buffer_length < topology_sets_size) { KbSetError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    memcpy(information, topology_sets, topology_sets_size);
     return TRUE;
 }
 
@@ -880,6 +886,12 @@ BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS status)
     status->BatteryLifeTime = (DWORD)-1;
     status->BatteryFullLifeTime = (DWORD)-1;
     return TRUE;
+}
+
+BOOL WINAPI IsSystemResumeAutomatic(void)
+{
+    /* The guest stays in the working state throughout its lifetime. */
+    return FALSE;
 }
 
 static EXECUTION_STATE g_execution_state = ES_CONTINUOUS;

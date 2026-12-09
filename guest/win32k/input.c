@@ -503,6 +503,9 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
  * the characters the host sends right after a key press share its fate, and carry its scan code and repeat like the
  * ones TranslateMessage makes on windows.
  */
+#define KEY_INJECTED 64
+#define ALTGR_KEY 128
+#define FUNCTION_KEY 256
 #define CHAR_OF_KEY 16 /* a flag of a character event, kept inside the guest. */
 #define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
 #define KEY_INJECTED 64   /* a flag of a key event SendInput made, which the host types no characters for. */
@@ -857,10 +860,18 @@ static BOOLEAN injected_event(const INPUT *in, MimeInputEvent *ev)
             ev->ch = ki->wScan;
         } else {
             UINT vk = specific_vk(ki);
+            if ((ki->dwFlags & KEYEVENTF_SCANCODE) || !vk) {
+                UINT scan = (ki->wScan & 0xff) | ((ki->dwFlags & KEYEVENTF_EXTENDEDKEY) ? 0xe000 : 0);
+                vk = NtUserMapVirtualKeyEx(scan, MAPVK_VSC_TO_VK_EX, LayoutForegroundHandle(), TRUE);
+            }
             BOOLEAN down = !(ki->dwFlags & KEYEVENTF_KEYUP);
             ev->type = down ? MIME_INPUT_KEY_DOWN : MIME_INPUT_KEY_UP;
             ev->vk = vk;
             ev->scancode = (ki->wScan & 0xFF) | ((ki->dwFlags & KEYEVENTF_EXTENDEDKEY) ? 0x100 : 0);
+            if (!ki->wScan) {
+                UINT scan = NtUserMapVirtualKeyEx(vk, MAPVK_VK_TO_VSC_EX, LayoutForegroundHandle(), TRUE);
+                ev->scancode = (scan & 0xff) | (scan & 0xff00 ? 0x100 : 0);
+            }
             if (down && (InputAsyncKeys[vk & 0xFF] & 0x80))
                 ev->flags = 2;
             if (key_down_after(VK_LSHIFT, vk, down) || key_down_after(VK_RSHIFT, vk, down))

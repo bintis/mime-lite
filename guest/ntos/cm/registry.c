@@ -746,10 +746,10 @@ static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULO
         while (pos < len && path[pos] != '\\')
             pos++;
         ULONG chars = pos - begin;
-        BOOLEAN last = true;
-        for (ULONG i = pos; i < len; i++)
-            if (path[i] != '\\')
-                last = false;
+        ULONG next = pos;
+        while (next < len && path[next] == '\\')
+            next++;
+        BOOLEAN last = next == len;
         if (chars > 255)
             return STATUS_OBJECT_NAME_INVALID;
         for (ULONG i = begin; i < pos; i++)
@@ -764,8 +764,11 @@ static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULO
         if (view_container)
             create->ViewContainer = FALSE;
         if (!child) {
-            if (!create || !create->Create || (!last && !create->Kernel && !view_container))
+            if (!create || !create->Create || (!last && !create->Kernel && !view_container)) {
+                if (create && create->Replay && (node->Flags & CM_NODE_VOLATILE) && node != CmpRoot)
+                    return STATUS_CHILD_MUST_BE_VOLATILE;
                 return STATUS_OBJECT_NAME_NOT_FOUND;
+            }
             ULONG flags = 0;
             if ((create->Options & REG_OPTION_VOLATILE) ||
                 (create->Kernel && !create->Replay && (node->Flags & CM_NODE_VOLATILE)))
@@ -849,6 +852,8 @@ static NTSTATUS walk_impl(CM_NODE *start, PWCHAR path, ULONG cap, ULONG len, ULO
     if (create && create->Disposition == 0)
         create->Disposition = REG_OPENED_EXISTING_KEY;
     *out = node;
+    if (followed_link)
+        *followed_link = reparse != 0;
     return STATUS_SUCCESS;
 }
 
@@ -898,6 +903,7 @@ static NTSTATUS new_body(CM_NODE *node, PVOID *out)
     if (NT_SUCCESS(status)) {
         body->Node = node;
         body->Notify = nullptr;
+        body->HandleTags = 0;
         body->RegistryView = 0;
         body->PhysicalView = FALSE;
         body->HandleTags = 0;
@@ -929,7 +935,9 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ExAcquireFastMutex(&CmpLock);
     CM_KEY_BODY *root = object;
     CM_NODE *start = root->Node;
-    ULONG view = root->RegistryView;
+    const ULONG inherited_view = root->RegistryView;
+    const USHORT inherited_tags = root->HandleTags;
+    ULONG view = inherited_view;
     BOOLEAN physical = root->PhysicalView;
     NTSTATUS status = STATUS_SUCCESS;
     /* an empty name is the key the handle is to, whatever view it asks. measured on windows. */
@@ -1595,6 +1603,35 @@ NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG le
     return status;
 }
 
+NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG length)
+{
+    if (klass > 5)
+        return STATUS_INVALID_INFO_CLASS;
+    if (length != (klass ? 4u : 8u))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    UCHAR data[8];
+    NTSTATUS status = KiCopyFromUser(data, info, length);
+    if (!NT_SUCCESS(status))
+        return status;
+    CM_KEY_BODY *body;
+    CM_NODE *node;
+    status = lock_key(key, klass == 5 ? 0 : KEY_SET_VALUE, &body, &node);
+    if (!NT_SUCCESS(status))
+        return status;
+    if (klass == 5) {
+        ULONG tags;
+        memcpy(&tags, data, 4);
+        body->HandleTags = (USHORT)tags;
+        body->RegistryView = tags & KEY_WOW64_32KEY_ ? 32 : tags & KEY_WOW64_64KEY_ ? 64 : 0;
+    } else if (klass == 0) {
+        memcpy(&node->LastWrite, data, 8);
+    } else if (klass == 1) {
+        status = STATUS_INVALID_PARAMETER;
+    }
+    unlock_key(body);
+    return status;
+}
+
 NTSTATUS NTAPI NtEnumerateKey(HANDLE key, ULONG index, ULONG klass, PVOID info, ULONG length, PULONG returned)
 {
     CM_KEY_BODY *body;
@@ -1973,13 +2010,12 @@ static NTSTATUS delete_tree(CM_NODE *node)
     }
 }
 
-NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
+NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload, CM_REPLAY_PATH *previous)
 {
     /* the walk edits the path and needs room to follow a link. replay is single threaded at boot. */
-    static PWCHAR path;
-    if (!path)
-        path = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'J', 'p'));
-    if (!path)
+    if (!previous->Buffer)
+        previous->Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_PATH_CHARS * sizeof(WCHAR), KI_TAG('C', 'm', 'J', 'p'));
+    if (!previous->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
     ULONG prefix = 9;
     ULONG chars = record->path_bytes / sizeof(WCHAR) - prefix;
@@ -2017,6 +2053,7 @@ NTSTATUS CmpRestoreJournal(const CmJournalRecord *record, const UCHAR *payload)
             status = STATUS_SUCCESS;
         break;
     case CM_JOURNAL_DELETE_KEY:
+        previous->Node = nullptr;
         status = delete_tree(node);
         break;
     case CM_JOURNAL_SET_SECURITY: {

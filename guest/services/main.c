@@ -259,8 +259,15 @@ static DWORD op_open_manager(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     }
     SvcFree(database);
     DWORD granted = 0;
+    DWORD sd_length = GetSecurityDescriptorLength(g_manager_sd);
+    PSECURITY_DESCRIPTOR sd = SvcAlloc(sd_length);
+    if (!sd)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(sd, g_manager_sd, sd_length);
     LeaveCriticalSection(&g_lock);
-    DWORD error = AccessCheckClient(c->Pipe, g_manager_sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted);
+    DWORD error = AccessCheckClient(c->Pipe, sd, desired | SC_MANAGER_CONNECT, &g_manager_mapping, &granted,
+                                     L"Service Control Manager");
+    SvcFree(sd);
     EnterCriticalSection(&g_lock);
     if (error)
         return error;
@@ -301,10 +308,18 @@ static DWORD op_open_service(CONN *c, CLIENT *cl, SCM_READER *r, SCM_WRITER *w)
     if (error)
         goto done;
     s->OpenHandles++; /* keeps it alive while the lock is dropped for the check. */
-    PSECURITY_DESCRIPTOR sd = s->Sd;
+    DWORD sd_length = GetSecurityDescriptorLength(s->Sd);
+    PSECURITY_DESCRIPTOR sd = SvcAlloc(sd_length);
+    if (!sd) {
+        s->OpenHandles--;
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    memcpy(sd, s->Sd, sd_length);
     DWORD granted = 0;
     LeaveCriticalSection(&g_lock);
-    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted);
+    error = AccessCheckClient(c->Pipe, sd, desired, &g_service_mapping, &granted, s->Name);
+    SvcFree(sd);
     EnterCriticalSection(&g_lock);
     s->OpenHandles--;
     if (error)
@@ -1665,6 +1680,11 @@ void entry(void)
     if (thread)
         CloseHandle(thread);
     ShutdownInit();
+    TriggerStart();
+    DpapiStart();
+    SamStart();
+    LsaPolicyStart();
+    SspiRpcStart();
 
     SvcCreateSessionReadyEvent();
     RpcStart();

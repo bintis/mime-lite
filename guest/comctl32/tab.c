@@ -406,6 +406,17 @@ LRESULT CALLBACK TabProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     case WM_GETDLGCODE:
         return DLGC_WANTARROWS | DLGC_WANTCHARS;
+    case WM_NCHITTEST: {
+        LRESULT hit = DefWindowProcW(hwnd, msg, wparam, lparam);
+        if (hit != HTCLIENT)
+            return hit;
+        POINT pt = {(short)LOWORD(lparam), (short)HIWORD(lparam)};
+        ScreenToClient(hwnd, &pt);
+        layout(t);
+        if (hit_test(t, pt, nullptr) == -1)
+            return HTTRANSPARENT;
+        return HTCLIENT;
+    }
     case WM_LBUTTONDOWN: {
         POINT pt = {(short)LOWORD(lparam), (short)HIWORD(lparam)};
         layout(t);

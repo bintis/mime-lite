@@ -597,6 +597,18 @@ static IPH_SNAPSHOT *build(void)
             continue;
         IPH_ADAPTER *a = &s->adapters[s->adapter_count++];
         a->index = l->Index;
+        a->rx_bytes = l->RxBytes;
+        a->rx_packets = l->RxPackets;
+        a->rx_multicast = l->RxMulticast;
+        a->rx_errors = l->RxErrors;
+        a->rx_dropped = l->RxDropped;
+        a->tx_bytes = l->TxBytes;
+        a->tx_packets = l->TxPackets;
+        a->tx_errors = l->TxErrors;
+        a->tx_dropped = l->TxDropped;
+        a->dhcp_lease = l->DhcpLease;
+        a->dhcp_obtained = l->DhcpObtained;
+        memcpy(a->dhcp_server, l->DhcpServer, 4);
         memcpy(a->host, l->Name, sizeof(a->host) - 1);
         a->hardware = !(l->Flags & MIME_AFD_IF_VIRTUAL);
         a->admin_up = (l->Flags & MIME_AFD_IF_UP) != 0;
@@ -686,8 +698,9 @@ static IPH_SNAPSHOT *build(void)
                 dynamic |= (x->flags & MIME_AFD_ADDR_DYNAMIC) != 0;
             }
         }
+        BOOL has_dhcp_lease = (a->dhcp_server[0] | a->dhcp_server[1] | a->dhcp_server[2] | a->dhcp_server[3]) != 0;
         BOOL wired_or_wireless = a->type == IF_TYPE_ETHERNET_CSMACD || a->type == IF_TYPE_IEEE80211;
-        a->dhcp = dynamic || (!v4 && a->hardware && wired_or_wireless);
+        a->dhcp = dynamic || has_dhcp_lease || (!v4 && a->hardware && wired_or_wireless);
         if (a->up)
             adapter_routes(s, a);
     }

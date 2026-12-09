@@ -1,0 +1,7 @@
+LIBRARY qwave.dll
+EXPORTS
+    QOSAddSocketToFlow@24
+    QOSCloseHandle@4
+    QOSCreateHandle@8
+    QOSRemoveSocketFromFlow@16
+    QOSSetFlow@28

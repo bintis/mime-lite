@@ -208,10 +208,18 @@ UINT WndFrameDpi(WND *w)
 
 /* tree links. */
 
+ULONG WndVisSerial = 1;
+
+void WndBumpVisSerial(void)
+{
+    if (++WndVisSerial == 0)
+        WndVisSerial = 1;
+}
+
 static void unlink_window(WND *w)
 {
     WND *p = w->Parent;
-    if (!p)
+    if (!p || (!w->Prev && !w->Next && p->FirstChild != w))
         return;
     if (w->Prev)
         *WndEdit(w->Prev, Next) = w->Next;
@@ -516,6 +524,14 @@ static POINT parent_origin(const WND *parent, ULONG awareness)
     return origin;
 }
 
+/* the right edge of the client area of a parent laid out from the right, which its children are placed from. */
+static LONG parent_right(const WND *parent, ULONG awareness)
+{
+    POINT right = {parent->ClientRect.right, parent->ClientRect.top};
+    DpiPointConvert(&right, parent->Awareness, awareness);
+    return right.x;
+}
+
 /* screen rectangle to the coordinates used for positioning: parent client, or screen for top level windows. */
 /* the right edge of the client area of a parent laid out from the right, which its children are placed from. */
 static LONG parent_right(const WND *parent, ULONG awareness)
@@ -556,6 +572,23 @@ static void parent_to_screen(WND *parent, ULONG awareness, RECT *r)
 
 /* text. */
 
+/*
+ * OffsetChildren of win32kfull, measured on windows 11 through ScrollWindowEx: the children move with no message, and
+ * with a rectangle to hit only those that touch it, at every depth, so a child may move and leave a child of its own.
+ */
+void WndOffsetChildren(WND *w, LONG dx, LONG dy, const RECT *screen_hit)
+{
+    for (WND *c = w->FirstChild; c; c = c->Next) {
+        RECT touched;
+        if (screen_hit && !RectIntersect(&touched, &c->WindowRect, screen_hit))
+            continue;
+        RectOffset(&c->WindowRect, dx, dy);
+        RectOffset(&c->ClientRect, dx, dy);
+        RgnOffset(&c->Update, dx, dy);
+        WndOffsetChildren(c, dx, dy, screen_hit);
+    }
+}
+
 void WndSetText(WND *w, PCWSTR text, ULONG chars)
 {
     W32Free((PVOID)w->Text);
@@ -577,13 +610,54 @@ void WndSetText(WND *w, PCWSTR text, ULONG chars)
     }
 }
 
+/* One screen update lock. References survive window destruction until unlock. */
+BOOLEAN WndUpdateLockActive;
+static WND *g_update_locked;
+static W32THREAD *g_update_locker;
+static void unlock_update(void);
+
 /* visible regions. */
+
+/* what a window occupies in screen coordinates: its window rectangle cut by its SetWindowRgn shape. */
+static void shaped_window_region(const WND *w, REGION *out)
+{
+    RgnInit(out);
+    if (!w->Shape) {
+        RgnSetRect(out, &w->WindowRect);
+        return;
+    }
+    RgnCopy(out, w->Shape);
+    RgnOffset(out, w->WindowRect.left, w->WindowRect.top);
+    RgnCombineRect(out, out, &w->WindowRect, RGN_AND);
+}
+
+static void cut_shaped_window(REGION *rgn, const WND *w)
+{
+    if (!w->Shape) {
+        RgnCombineRect(rgn, rgn, &w->WindowRect, RGN_DIFF);
+        return;
+    }
+    REGION s;
+    shaped_window_region(w, &s);
+    RgnCombine(rgn, rgn, &s, RGN_DIFF);
+    RgnFree(&s);
+}
+
+static void keep_shaped_window(REGION *rgn, const WND *w)
+{
+    if (!w->Shape)
+        return;
+    REGION s;
+    shaped_window_region(w, &s);
+    RgnCombine(rgn, rgn, &s, RGN_AND);
+    RgnFree(&s);
+}
 
 static void subtract_siblings_above(WND *w, REGION *rgn)
 {
     for (WND *s = w->Prev; s; s = s->Prev)
         if ((s->Style & WS_VISIBLE) && !(s->ExStyle & WS_EX_TRANSPARENT))
-            RgnCombineRect(rgn, rgn, &s->WindowRect, RGN_DIFF);
+            cut_shaped_window(rgn, s);
 }
 
 static void vis_rgn(WND *w, BOOLEAN client, BOOLEAN clip_siblings, BOOLEAN clip_children, REGION *out)
@@ -593,17 +667,22 @@ static void vis_rgn(WND *w, BOOLEAN client, BOOLEAN clip_siblings, BOOLEAN clip_
         return;
     WND *top = WndTopLevel(w);
     RgnSetRect(out, client ? &w->ClientRect : &w->WindowRect);
+    keep_shaped_window(out, w);
     for (WND *c = w; c != top; c = c->Parent) {
         WND *p = c->Parent;
         RgnCombineRect(out, out, &p->ClientRect, RGN_AND);
+        if (p != top)
+            keep_shaped_window(out, p);
         if (c == w ? clip_siblings : (c->Style & WS_CLIPSIBLINGS) != 0)
             subtract_siblings_above(c, out);
     }
     RgnCombineRect(out, out, &top->WindowRect, RGN_AND);
+    if (w != top)
+        keep_shaped_window(out, top);
     if (clip_children)
         for (WND *c = w->FirstChild; c; c = c->Next)
             if ((c->Style & WS_VISIBLE) && !(c->ExStyle & WS_EX_TRANSPARENT))
-                RgnCombineRect(out, out, &c->WindowRect, RGN_DIFF);
+                cut_shaped_window(out, c);
     RgnOffset(out, -top->WindowRect.left, -top->WindowRect.top);
     /* the surface may lag behind the window when it could not grow; never draw past it. */
     RECT surface = {0, 0, top->Surface ? top->Surface->Width : 0, top->Surface ? top->Surface->Height : 0};
@@ -614,6 +693,74 @@ void WndComputeVisRgn(WND *w, BOOLEAN client, ULONG dcx_flags, REGION *out)
 {
     vis_rgn(w, client, (dcx_flags & DCX_CLIPSIBLINGS) || (w->Style & WS_CLIPSIBLINGS),
             (dcx_flags & DCX_CLIPCHILDREN) || (w->Style & WS_CLIPCHILDREN), out);
+}
+
+void WndClipUpdateLocked(DC *dc, REGION *out)
+{
+    WND *w = dc->Window;
+    if (!g_update_locked || !w || (dc->VisFlags & DCX_LOCKWINDOWUPDATE))
+        return;
+    if (w == g_update_locked || WndIsChildOf(w, g_update_locked)) {
+        RgnClear(out);
+        return;
+    }
+    /* An ancestor/sibling DC must not paint over the locked part of the same
+     * shared window surface. Keep application clipping and viewport intact. */
+    WND *top = WndTopLevel(w);
+    if (top && top == WndTopLevel(g_update_locked)) {
+        REGION locked;
+        shaped_window_region(g_update_locked, &locked);
+        RgnOffset(&locked, -top->WindowRect.left, -top->WindowRect.top);
+        RgnCombine(out, out, &locked, RGN_DIFF);
+        RgnFree(&locked);
+    }
+}
+
+static void unlock_update(void)
+{
+    WND *w = g_update_locked;
+    g_update_locked = nullptr;
+    g_update_locker = nullptr;
+    WndUpdateLockActive = FALSE;
+    WndBumpVisSerial();
+    if (w) {
+        if (!w->Header.Destroyed && !(w->Flags & WNDF_DESTROYING))
+            WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        UserDereference(&w->Header);
+    }
+}
+
+BOOL NTAPI NtUserLockWindowUpdate(HWND hwnd)
+{
+    UserEnter();
+    W32THREAD *thread = W32GetThread();
+    WND *w = hwnd ? WndLookup(hwnd) : nullptr;
+    ULONG error = 0;
+    if (hwnd && !w)
+        error = ERROR_INVALID_WINDOW_HANDLE;
+    else if (g_update_locker && g_update_locker != thread)
+        error = 1440; /* ERROR_SCREEN_ALREADY_LOCKED */
+    else if ((w != nullptr) == (g_update_locked != nullptr))
+        error = ERROR_INVALID_PARAMETER;
+    else if (w) {
+        UserReference(&w->Header);
+        g_update_locked = w;
+        g_update_locker = thread;
+        WndUpdateLockActive = TRUE;
+        WndBumpVisSerial();
+    } else {
+        unlock_update();
+    }
+    UserLeave();
+    if (error)
+        W32SetLastError(error);
+    return !error;
+}
+
+void WndUpdateLockThreadGone(W32THREAD *thread)
+{
+    if (g_update_locker == thread)
+        unlock_update();
 }
 
 /* invalidation. */
@@ -1537,7 +1684,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             REGION left;
             RgnInit(&left);
             RgnSetRect(&left, &old_screen);
-            RgnCombineRect(&left, &left, &w->WindowRect, RGN_DIFF);
+            cut_shaped_window(&left, w);
             if (!RgnIsEmpty(&left))
                 WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             RgnFree(&left);
@@ -1726,6 +1873,22 @@ void WndDisplayChanged(void)
         WND *c = WndLookup(top[i]);
         if (c)
             WndCheckMonitorDpi(c);
+    }
+}
+
+void WndMinimizeCapabilityChanged(void)
+{
+    if (!g_desktop)
+        return;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next) {
+        if (c->Flags & WNDF_DESTROYING)
+            continue;
+        MenuRefreshWindowState(c);
+        if (FrameHasCaption(c->Style, c->ExStyle)) {
+            c->Flags |= WNDF_FRAME_DIRTY;
+            if (c->Thread)
+                QueueWake(c->Thread, QS_PAINT);
+        }
     }
 }
 
@@ -2404,6 +2567,11 @@ void WndShow(WND *w, int cmd)
         MsgSend(w, WM_MOVE, 0, MAKELPARAM(c.left, c.top));
         if (!alive(w))
             goto done;
+        if (restored) {
+            WndShowOwned(w, SW_PARENTOPENING);
+            if (!alive(w))
+                goto done;
+        }
     }
     /* SW_SHOWMINNOACTIVE leaves the activation where it is, even on the window it makes an icon. */
     if (show && new_state == WS_MINIMIZE && noactivate && (cmd == SW_MINIMIZE || cmd == SW_FORCEMINIMIZE))
@@ -2472,6 +2640,7 @@ void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect)
         target = w->FullscreenRect;
     }
     MenuRefreshWindowState(w);
+    WndBumpVisSerial();
     WndSetPos(w, nullptr, target.left, target.top, target.right - target.left, target.bottom - target.top,
               SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 done:
@@ -2640,7 +2809,9 @@ void WndSetFocus(WND *w)
     if (w) {
         UserReference(&w->Header);
         WND *top = WndTopLevel(w);
-        if (top != InputForeground && top->Thread == t)
+        if (top != InputForeground && top->Thread == t && WndIsVisible(top) &&
+            (!InputForeground || InputForeground->Thread == t ||
+             (InputForeground->Thread && InputForeground->Thread->Process == t->Process)))
             WndActivate(top, FALSE);
         if (!alive(w)) {
             UserDereference(&w->Header);
@@ -2798,6 +2969,11 @@ static void release_boost(WND *w)
 static void free_window(WND *w)
 {
     ScreenHeldGone(w);
+    if (w->OwnDC) {
+        DC *dc = w->OwnDC;
+        w->OwnDC = nullptr;
+        PaintReleaseDC(dc);
+    }
     GdiWindowDestroyed(w);
     TimerRemoveWindow(w);
     HotkeyRemoveWindow(w);
@@ -2812,6 +2988,8 @@ static void free_window(WND *w)
             InputSetCapture(t, nullptr, 0);
         if (t->MouseWindow == h)
             t->MouseWindow = nullptr;
+        if (t->UpdatingTop == w)
+            t->UpdatingTop = nullptr;
     }
     if (InputForeground == w)
         InputSetForeground(nullptr);
@@ -2843,6 +3021,7 @@ static void free_window(WND *w)
     if (w->Surface) {
         PaintRetireSurface(w->Surface);
         w->Surface = nullptr;
+        WndBumpVisSerial();
     }
     unlink_window(w);
     for (WND *c = g_desktop ? g_desktop->FirstChild : nullptr; c; c = c->Next)
@@ -2892,6 +3071,8 @@ static void destroy_tree(WND *w)
 {
     *WndEdit(w, Flags) |= WNDF_DESTROYING;
     UserReference(&w->Header);
+    if (g_update_locked == w)
+        unlock_update();
     ClipboardDisown(w);
     MsgSend(w, WM_DESTROY, 0, 0);
     WND *c;
@@ -3296,7 +3477,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     if (message_only)
         ex_style |= 0x80000000u; /* private marker: message only window, never visible. */
     if (!(style & WS_CHILD)) {
-        style |= WS_CLIPSIBLINGS;
+        if(cls->Fnid!=MIME_FNID_MENU) style |= WS_CLIPSIBLINGS;
         if (!(style & WS_POPUP))
             style |= WS_CAPTION;
     }
@@ -3367,7 +3548,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     }
 
     HWND after = (style & WS_CHILD) ? HWND_BOTTOM : HWND_TOP;
-    link_window(parent, w, after);
+    w->Parent = parent;
     RECT rect = {x, y, x + cx, y + cy};
     parent_to_screen(parent, w->Awareness, &rect);
     *WndEdit(w, WindowRect) = rect;
@@ -3386,10 +3567,6 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         int placed[4] = {x, y, cx, cy};
         if (!cbt_create(w, param, parent_h, placed, name, hook_class, &after) || !alive(w))
             goto fail;
-        if (after != ((style & WS_CHILD) ? HWND_BOTTOM : HWND_TOP)) {
-            unlink_window(w);
-            link_window(parent, w, after);
-        }
         x = placed[0], y = placed[1], cx = W32Max(placed[2], 0), cy = W32Max(placed[3], 0);
         rect = (RECT){x, y, x + cx, y + cy};
         parent_to_screen(parent, w->Awareness, &rect);
@@ -3422,6 +3599,10 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         W32Free(cs);
         goto fail;
     }
+    /* Link into the sibling/child tree only after WM_NCCREATE succeeds (matching Windows), so parent layout during
+     * WM_NCCREATE (e.g. CSplitterWnd::OnNcCreate removing WS_EX_CLIENTEDGE) does not resize a half-created child. */
+    if (!w->Prev && !w->Next && (!w->Parent || w->Parent->FirstChild != w))
+        link_window(w->Parent ? w->Parent : parent, w, after);
 
     /*
      * the window may have been placed again while it handled WM_NCCREATE, the client area follows where it is now.
@@ -4083,6 +4264,7 @@ HWND NTAPI NtUserSetParent(HWND hwnd, HWND parent_h)
         RECT nr = r;
         parent_to_screen(p, w->Awareness, &nr);
         offset_tree(w, nr.left - w->WindowRect.left, nr.top - w->WindowRect.top);
+        WndBumpVisSerial();
         if (visible)
             WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         /* the window takes the monitor of its new parent, and tells its program when the dpi is not the same. */
@@ -4232,6 +4414,7 @@ static LONG_PTR set_long(WND *w, int index, LONG_PTR value, BOOL ansi, SIZE_T si
             LayerStyleChanged(w);
             border_taken(w);
         }
+        WndBumpVisSerial();
         if (alive(w))
             MsgSendKernel(w, WM_STYLECHANGED, (WPARAM)index, (LPARAM)&ss, MIME_LPARAM_IN, sizeof(ss));
         if (alive(w) && WndIsTopLevel(w))
@@ -5532,16 +5715,24 @@ ULONG_PTR NTAPI NtUserCallHwndParam(HWND hwnd, ULONG_PTR param, ULONG routine)
         goto out;
     }
     switch (routine) {
+    case MIME_HWNDPARAM_GETWINDOWPROC:
+        r = CallProcShown(w->Class, w->Proc, w->Ansi, param != 0);
+        break;
+    case MIME_HWNDPARAM_GETCLASSPROC:
+        r = CallProcShown(w->Class, ClassProc(w->Class, W32GetProcess()), w->Class->Ansi, param != 0);
+        break;
     case MIME_HWNDPARAM_GETWINDOWLONG: {
         BOOLEAN ok;
         r = (ULONG_PTR)get_long(w, (int)param, FALSE, &ok);
         break;
     }
+    case MIME_HWNDPARAM_GETCLASSDWORD:
     case MIME_HWNDPARAM_GETCLASSLONG: {
         WND_CLASS *c = w->Class;
         if (!c)
             break;
-        switch ((int)param) {
+        int index = (int)param;
+        switch (index) {
         case GCLP_WNDPROC:
             r = (ULONG_PTR)ClassProc(c, W32GetProcess());
             break;
@@ -5572,10 +5763,12 @@ ULONG_PTR NTAPI NtUserCallHwndParam(HWND hwnd, ULONG_PTR param, ULONG routine)
         case GCW_ATOM:
             r = c->Atom;
             break;
-        default:
-            if ((int)param >= 0 && c->Extra && (int)param + (int)sizeof(LONG_PTR) <= c->ClassExtra)
-                memcpy(&r, c->Extra + param, sizeof(LONG_PTR));
+        default: {
+            SIZE_T width = routine == MIME_HWNDPARAM_GETCLASSDWORD ? sizeof(DWORD) : sizeof(ULONG_PTR);
+            if (index >= 0 && c->Extra && (SIZE_T)index + width <= (SIZE_T)c->ClassExtra)
+                memcpy(&r, c->Extra + index, width);
             break;
+        }
         }
         break;
     }

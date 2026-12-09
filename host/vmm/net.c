@@ -37,6 +37,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NET_SLOTS 4096
@@ -44,6 +45,8 @@
 #define NET_RING 8192
 #define NET_MAX_POLL 1024
 #define NET_MAX_ANSWERS 64
+#define NET_NEG_CACHE 32
+#define NET_NEG_TTL_NS (60LL * 1000000000LL)
 
 /* Windows socket constants used by the guest. */
 #define WIN_AF_INET 2
@@ -81,6 +84,7 @@ typedef struct NetResolve {
     struct NetResolve *next;
     uint32_t id;
     int family;
+    uint64_t neg_gen;
     bool done;
     int32_t error;
     uint32_t count;
@@ -1028,6 +1032,10 @@ static uint16_t readiness(NetSocket *s, short revents, int32_t *error)
             r |= MIME_NET_HUP;
         }
     }
+#ifndef __APPLE__
+    if (s->stream && !s->listening && (revents & (POLLRDHUP | POLLHUP)) && !(r & MIME_NET_ERROR))
+        r |= MIME_NET_RDHUP;
+#endif
     return r;
 }
 
@@ -1121,12 +1129,21 @@ static uint64_t net_poll(MimeVm *vm, uint64_t pa, uint64_t count, bool arm, uint
 #ifdef __APPLE__
     struct kevent changes[2 * NET_MAX_POLL];
     int nchanges = 0;
+#else
+    uint16_t arm_events[NET_MAX_POLL];
+    if (arm && count)
+        memset(arm_events, 0, count * sizeof(arm_events[0]));
 #endif
     for (uint64_t i = 0; i < count; i++) {
         MimeNetPoll *e = &entries[i];
-        int32_t error = 0;
-        e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
-        e->error = error;
+        if (socks[i] && socks[i]->polled_at != i) {
+            e->revents = entries[socks[i]->polled_at].revents;
+            e->error = entries[socks[i]->polled_at].error;
+        } else {
+            int32_t error = 0;
+            e->revents = socks[i] ? readiness(socks[i], fds[i].revents, &error) : MIME_NET_INVALID;
+            e->error = error;
+        }
         bool read_done = e->revents & (MIME_NET_READ | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
         bool write_done = e->revents & (MIME_NET_WRITE | MIME_NET_ERROR | MIME_NET_INVALID);
         bool hup_done = e->revents & (MIME_NET_RDHUP | MIME_NET_HUP | MIME_NET_ERROR | MIME_NET_INVALID);
@@ -1238,6 +1255,56 @@ static bool localhost(const char *name)
     return (n == 9 && !strncasecmp(name, "localhost", 9)) || (n > 10 && !strncasecmp(name + n - 10, ".localhost", 10));
 }
 
+static int64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static bool neg_cache_hit(const char *name, int family)
+{
+    int64_t now = mono_ns();
+    for (uint32_t i = 0; i < NET_NEG_CACHE; i++) {
+        const NetNegEntry *e = &g_neg_cache[i];
+        if (!e->expires_ns || e->expires_ns <= now)
+            continue;
+        if ((e->family == AF_UNSPEC || e->family == family) && !strcasecmp(e->name, name))
+            return true;
+    }
+    return false;
+}
+
+static void neg_cache_store(const char *name, int family)
+{
+    int64_t expires = mono_ns() + NET_NEG_TTL_NS;
+    for (uint32_t i = 0; i < NET_NEG_CACHE; i++) {
+        NetNegEntry *e = &g_neg_cache[i];
+        if (e->expires_ns && e->family == family && !strcasecmp(e->name, name)) {
+            e->expires_ns = expires;
+            return;
+        }
+    }
+    NetNegEntry *slot = &g_neg_cache[g_neg_next++ % NET_NEG_CACHE];
+    strlcpy(slot->name, name, sizeof(slot->name));
+    slot->family = family;
+    slot->expires_ns = expires;
+}
+
+static void neg_cache_drop(const char *name)
+{
+    for (uint32_t i = 0; i < NET_NEG_CACHE; i++) {
+        if (g_neg_cache[i].expires_ns && !strcasecmp(g_neg_cache[i].name, name))
+            g_neg_cache[i].expires_ns = 0;
+    }
+}
+
+static void neg_cache_clear(void)
+{
+    memset(g_neg_cache, 0, sizeof(g_neg_cache));
+    g_neg_gen++;
+}
+
 static void *resolve_thread(void *arg)
 {
     NetResolve *r = arg;
@@ -1252,6 +1319,8 @@ static void *resolve_thread(void *arg)
     pthread_mutex_lock(&g_table_lock);
     if (e) {
         r->error = resolve_error(e);
+        if (e == EAI_NONAME && !offline && !g_offline && r->neg_gen == g_neg_gen)
+            neg_cache_store(r->name, r->family);
     } else {
         for (struct addrinfo *ai = list; ai && r->count < NET_MAX_ANSWERS; ai = ai->ai_next) {
             if (ai->ai_family != AF_INET && ai->ai_family != AF_INET6)
@@ -1266,6 +1335,8 @@ static void *resolve_thread(void *arg)
         }
         if (!r->count)
             r->error = 11004;
+        else
+            neg_cache_drop(r->name);
         freeaddrinfo(list);
     }
     r->done = true;
@@ -1286,6 +1357,12 @@ static uint64_t net_resolve(MimeVm *vm, uint64_t pa, uint64_t len, uint64_t fami
         return MIME_HC_STATUS_INVALID;
     if (!ensure_started(vm))
         return fail(value, 10050);
+    int fam = family == WIN_AF_INET ? AF_INET : family == WIN_AF_INET6 ? AF_INET6 : AF_UNSPEC;
+    char key[sizeof(((NetResolve *)0)->name)];
+    memcpy(key, name, len);
+    key[len] = 0;
+    if (!g_offline && neg_cache_hit(key, fam))
+        return fail(value, 11001);
     NetResolve *r = calloc(1, sizeof(*r));
     if (!r)
         return fail(value, 10055);

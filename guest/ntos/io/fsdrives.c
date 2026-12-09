@@ -2,6 +2,7 @@
 
 static PDEVICE_OBJECT g_devices[26];
 static BOOLEAN g_linked[26];
+static BOOLEAN g_other_linked[26][2];
 static KEVENT g_wake;
 
 static void link_name(ULONG letter, PWCHAR out)

@@ -690,8 +690,8 @@ static void build_page(TD_STATE *td)
         }
     if (td->DefaultButton >= 0) {
         HWND b = td->Buttons[td->DefaultButton].Hwnd;
-        if (!td->Buttons[td->DefaultButton].CommandLink)
-            SendMessageW(b, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+        SendMessageW(b, BM_SETSTYLE, td->Buttons[td->DefaultButton].CommandLink ? BS_DEFCOMMANDLINK : BS_DEFPUSHBUTTON,
+                     TRUE);
         SendMessageW(td->Hwnd, DM_SETDEFID, (WPARAM)(ID_BUTTON_FIRST + td->DefaultButton), 0);
     }
     text = keep(td, resolve_string(td, c->pszVerificationText));
@@ -811,6 +811,24 @@ static void paint(TD_STATE *td, HDC dc)
 
 /* ------------------------------------------------------------------ dialog procedure */
 
+static void apply_default_button(TD_STATE *td)
+{
+    if (!td || !td->Hwnd)
+        return;
+    if (td->Expando)
+        SendMessageW(td->Expando, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+    for (int k = 0; k < td->ButtonCount; k++) {
+        BOOL def = k == td->DefaultButton;
+        UINT style = td->Buttons[k].CommandLink ? (def ? BS_DEFCOMMANDLINK : BS_COMMANDLINK)
+                                                : (def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+        SendMessageW(td->Buttons[k].Hwnd, BM_SETSTYLE, style, TRUE);
+    }
+    if (td->DefaultButton >= 0 && td->DefaultButton < td->ButtonCount) {
+        SendMessageW(td->Hwnd, DM_SETDEFID, (WPARAM)(ID_BUTTON_FIRST + td->DefaultButton), 0);
+        SendMessageW(td->Hwnd, WM_NEXTDLGCTL, (WPARAM)td->Buttons[td->DefaultButton].Hwnd, TRUE);
+    }
+}
+
 static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     TD_STATE *td = (TD_STATE *)GetWindowLongPtrW(hwnd, DWLP_USER);
@@ -833,8 +851,7 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         ShowWindow(hwnd, SW_SHOW);
         if (!(td->Config.dwFlags & TDF_NO_SET_FOREGROUND))
             SetForegroundWindow(hwnd);
-        if (td->DefaultButton >= 0)
-            SetFocus(td->Buttons[td->DefaultButton].Hwnd);
+        apply_default_button(td);
         check(td, notify(td, TDN_CREATED, 0, 0));
         return FALSE;
     }
@@ -888,6 +905,17 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             return TRUE;
         }
         break;
+    case WM_KEYDOWN:
+        if (td && wparam == VK_RETURN && td->DefaultButton >= 0 && td->DefaultButton < td->ButtonCount &&
+            IsWindowEnabled(td->Buttons[td->DefaultButton].Hwnd)) {
+            click_button(td, td->Buttons[td->DefaultButton].Id);
+            return TRUE;
+        }
+        if (td && wparam == VK_ESCAPE && td->CancelAllowed) {
+            PostMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
+            return TRUE;
+        }
+        break;
     case WM_CLOSE:
         if (td && td->CancelAllowed)
             PostMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
@@ -933,6 +961,7 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             td->Config = *next;
             build_page(td);
             size_dialog(td, FALSE);
+            apply_default_button(td);
             check(td, notify(td, TDN_NAVIGATED, 0, 0));
         }
         return TRUE;

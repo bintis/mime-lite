@@ -28,6 +28,7 @@ static struct {
     typeof(CertAddEncodedCertificateToStore) *AddEncoded;
     typeof(CertDuplicateCertificateContext) *Duplicate;
     typeof(CertFreeCertificateContext) *FreeContext;
+    typeof(CertGetCertificateContextProperty) *GetProperty;
     typeof(CertGetCertificateChain) *GetChain;
     typeof(CertFreeCertificateChain) *FreeChain;
     typeof(CertVerifyCertificateChainPolicy) *VerifyPolicy;
@@ -46,6 +47,7 @@ static BOOL WINAPI load_crypt32(INIT_ONCE *once, void *parameter, void **context
     crypt32.AddEncoded = (void *)GetProcAddress(module, "CertAddEncodedCertificateToStore");
     crypt32.Duplicate = (void *)GetProcAddress(module, "CertDuplicateCertificateContext");
     crypt32.FreeContext = (void *)GetProcAddress(module, "CertFreeCertificateContext");
+    crypt32.GetProperty = (void *)GetProcAddress(module, "CertGetCertificateContextProperty");
     crypt32.GetChain = (void *)GetProcAddress(module, "CertGetCertificateChain");
     crypt32.FreeChain = (void *)GetProcAddress(module, "CertFreeCertificateChain");
     crypt32.VerifyPolicy = (void *)GetProcAddress(module, "CertVerifyCertificateChainPolicy");
@@ -454,7 +456,14 @@ bool SchSignWithCertificate(PCCERT_CONTEXT cert, unsigned scheme, const MimeHash
     ULONG_PTR key = 0;
     DWORD spec = 0;
     BOOL release = FALSE;
-    if (!signing.Acquire(cert, CRYPT_ACQUIRE_SILENT_ | CRYPT_ACQUIRE_PREFER_NCRYPT_, nullptr, &key, &spec, &release)) {
+    DWORD flags = CRYPT_ACQUIRE_SILENT_ | CRYPT_ACQUIRE_PREFER_NCRYPT_;
+    DWORD property_size = 0;
+    if (have_crypt32() && crypt32.GetProperty &&
+        (crypt32.GetProperty(cert, CERT_NCRYPT_KEY_HANDLE_PROP_ID, nullptr, &property_size) ||
+         crypt32.GetProperty(cert, CERT_KEY_CONTEXT_PROP_ID, nullptr, &property_size) ||
+         crypt32.GetProperty(cert, CERT_KEY_PROV_HANDLE_PROP_ID, nullptr, &property_size)))
+        flags |= CRYPT_ACQUIRE_CACHE_FLAG;
+    if (!signing.Acquire(cert, flags, nullptr, &key, &spec, &release)) {
         return false;
     }
     bool pss = (scheme & 0xFF00) == 0x0800;

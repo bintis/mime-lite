@@ -33,35 +33,31 @@ static HRESULT create_device(UINT version, IUnknown *rendering_device, REFIID ii
 
 DCOMPAPI HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **out)
 {
-    if (!out || !iid)
+    if (!out)
         return E_INVALIDARG;
-    if (!IsEqualGUID(iid, &IID_IDCompositionDevice)) {
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
+    *out = nullptr;
+    if (!iid)
+        return E_INVALIDARG;
     return create_device(0, (IUnknown *)dxgi_device, iid, out);
 }
 
 DCOMPAPI HRESULT WINAPI DCompositionCreateDevice2(IUnknown *rendering_device, REFIID iid, void **out)
 {
-    if (!out || !iid)
+    if (!out)
         return E_INVALIDARG;
-    if (!IsEqualGUID(iid, &IID_IDCompositionDevice) && !IsEqualGUID(iid, &IID_IDCompositionDesktopDevice)) {
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
+    *out = nullptr;
+    if (!iid)
+        return E_INVALIDARG;
     return create_device(1, rendering_device, iid, out);
 }
 
 DCOMPAPI HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid, void **out)
 {
-    if (!out || !iid)
+    if (!out)
         return E_INVALIDARG;
-    if (!IsEqualGUID(iid, &IID_IDCompositionDevice) && !IsEqualGUID(iid, &IID_IDCompositionDevice4) &&
-        !IsEqualGUID(iid, &IID_IDCompositionDesktopDevice)) {
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
+    *out = nullptr;
+    if (!iid)
+        return E_INVALIDARG;
     return create_device(2, rendering_device, iid, out);
 }
 

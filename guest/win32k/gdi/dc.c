@@ -75,6 +75,9 @@ void DcResetState(DC *dc)
     RgnClear(&s->MetaRgn);
     s->HasMeta = FALSE;
     s->MiterLimit = 10.0f;
+    select_unref(s->ColorSpace);
+    s->ColorSpace = nullptr;
+    s->IcmMode = 0;
 }
 
 /* SetColorSpace: the stock one is held as none. */
@@ -403,6 +406,7 @@ DC *DcCreate(ULONG flags)
     dc->Flags = flags;
     dc->Awareness = (UCHAR)DpiCurrentAwareness();
     dc->Dpi = DpiScaleOf(dc->Awareness);
+    InitializeListHead(&dc->WindowDcLinks);
     RgnInit(&dc->VisRgn);
     RgnInit(&dc->State.ClipRgn);
     RgnInit(&dc->State.MetaRgn);
@@ -451,6 +455,7 @@ static void free_saved(DC *dc)
         select_unref(&sv->State.Brush->Header);
         select_unref(&sv->State.Pen->Header);
         select_unref(&sv->State.Font->Header);
+        select_unref(sv->State.ColorSpace);
         RgnFree(&sv->State.ClipRgn);
         RgnFree(&sv->State.MetaRgn);
         W32Free(sv);
@@ -458,8 +463,24 @@ static void free_saved(DC *dc)
     dc->SaveLevel = 0;
 }
 
+void DcSetWindow(DC *dc, WND *w)
+{
+    if (dc->Window == w)
+        return;
+    if (dc->Window) {
+        RemoveEntryList(&dc->WindowDcLinks);
+        InitializeListHead(&dc->WindowDcLinks);
+    }
+    dc->Window = w;
+    if (w)
+        InsertTailList(&w->WindowDcs, &dc->WindowDcLinks);
+}
+
 void DcFree(DC *dc)
 {
+    if (dc->Window && dc->Window->OwnDC == dc)
+        dc->Window->OwnDC = nullptr;
+    DcSetWindow(dc, nullptr);
     free_saved(dc);
     select_unref(&dc->State.Brush->Header);
     select_unref(&dc->State.Pen->Header);
@@ -1304,6 +1325,9 @@ BOOL NTAPI NtGdiGetDCPoint(HDC hdc, UINT index, POINT *point)
             break;
         case MIME_DCPT_ASPECTFILTER:
             break;
+        case MIME_DCPT_BRUSHORG:
+            p = dc->State.BrushOrigin;
+            break;
         case MIME_DCPT_DCORG:
             /* the surface is a top level window's: 0x40 asks for the place of the origin on the screen. */
             if (dc->Window) {
@@ -1402,6 +1426,21 @@ BOOL NTAPI NtGdiSetWindowOrgEx(HDC hdc, int x, int y, LPPOINT old)
     UserLeave();
     if (dc && old)
         MimeCopyToUser(old, &prev, sizeof(prev));
+    return dc != nullptr;
+}
+
+BOOL NTAPI NtGdiSetBrushOrg(HDC hdc, int x, int y, LPPOINT old)
+{
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    POINT prev = {0, 0};
+    if (dc) {
+        prev = dc->State.BrushOrigin;
+        dc->State.BrushOrigin = (POINT){x, y};
+    }
+    UserLeave();
+    if (dc && old && !NT_SUCCESS(MimeCopyToUser(old, &prev, sizeof(prev))))
+        return FALSE;
     return dc != nullptr;
 }
 
@@ -1606,6 +1645,7 @@ int NTAPI NtGdiSaveDC(HDC hdc)
             select_ref(&sv->State.Brush->Header);
             select_ref(&sv->State.Pen->Header);
             select_ref(&sv->State.Font->Header);
+        select_ref(sv->State.ColorSpace);
             sv->Next = dc->Saved;
             dc->Saved = sv;
             level = ++dc->SaveLevel;
@@ -1631,6 +1671,7 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
                     select_unref(&dc->State.Brush->Header);
                     select_unref(&dc->State.Pen->Header);
                     select_unref(&dc->State.Font->Header);
+        select_unref(dc->State.ColorSpace);
                     RgnFree(&dc->State.ClipRgn);
                     RgnFree(&dc->State.MetaRgn);
                     REGION saved_clip, saved_meta;
@@ -1649,6 +1690,7 @@ BOOL NTAPI NtGdiRestoreDC(HDC hdc, int saved)
                     select_unref(&sv->State.Brush->Header);
                     select_unref(&sv->State.Pen->Header);
                     select_unref(&sv->State.Font->Header);
+        select_unref(sv->State.ColorSpace);
                     RgnFree(&sv->State.ClipRgn);
                     RgnFree(&sv->State.MetaRgn);
                 }

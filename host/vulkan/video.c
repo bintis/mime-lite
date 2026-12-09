@@ -694,6 +694,21 @@ VideoPicture *video_current(MvkConnection *c, VideoSession *s, uint32_t index, c
                 break;
             }
         }
+        if (p->slot < 0) {
+            for (uint32_t i = 0; i < VIDEO_MAX_INDEX; i++) {
+                if (i != index && s->pictures[i].valid && !s->pictures[i].active && s->pictures[i].slot >= 0) {
+                    release_picture(s, &s->pictures[i]);
+                    break;
+                }
+            }
+            for (uint32_t i = 0; i < s->max_dpb_slots; i++) {
+                if (!(s->slots_used & (1u << i))) {
+                    s->slots_used |= 1u << i;
+                    p->slot = (int)i;
+                    break;
+                }
+            }
+        }
         if (p->slot < 0)
             return nullptr;
     }
@@ -918,6 +933,33 @@ static void layout_barriers(MvkConnection *c, VkCommandBuffer cmd, VideoFrame *f
     c->fn.vkCmdPipelineBarrier2(cmd, &dep);
 }
 
+static void finish_skipped_decode(MvkConnection *c, const MvkVideoDecodeInfo *in)
+{
+    VkSemaphore signal_sem = (VkSemaphore)mvk_lookup(c, in->signal_semaphore);
+    if (!signal_sem || !c->device)
+        return;
+    VkSemaphore wait_sem = (VkSemaphore)mvk_lookup(c, in->wait_semaphore);
+    VkQueue q = (c->video && c->video->queue) ? c->video->queue
+                                              : (c->queue_count ? c->queues[0].queue : VK_NULL_HANDLE);
+    if (q && c->fn.vkQueueSubmit2) {
+        VkSemaphoreSubmitInfo w = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, wait_sem,
+                                   in->wait_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        VkSemaphoreSubmitInfo s = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, nullptr, signal_sem,
+                                   in->signal_value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, nullptr, 0,
+                             wait_sem ? 1u : 0u, wait_sem ? &w : nullptr, 0, nullptr, 1u, &s};
+        pthread_mutex_lock(&c->queue_lock);
+        VkResult r = c->fn.vkQueueSubmit2(q, 1, &sub, VK_NULL_HANDLE);
+        pthread_mutex_unlock(&c->queue_lock);
+        if (r == VK_SUCCESS)
+            return;
+    }
+    if (c->fn.vkSignalSemaphore) {
+        VkSemaphoreSignalInfo sig = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, signal_sem, in->signal_value};
+        c->fn.vkSignalSemaphore(c->device, &sig);
+    }
+}
+
 void mvk_video_decode(MvkCall *call)
 {
     MvkConnection *c = call->conn;
@@ -947,12 +989,16 @@ void mvk_video_decode(MvkCall *call)
     VideoSession *s = v ? find_session(v, in.session) : nullptr;
     if (d->error || !s || !in.params || !in.bitstream || !in.bitstream_size) {
         mime_warn("video: a decode of a session that does not exist or without its buffers");
+        if (!d->error)
+            finish_skipped_decode(c, &in);
         return;
     }
     /* the frame is large: one per call, on the connection's thread. */
     VideoFrame *f = calloc(1, sizeof(*f));
-    if (!f)
+    if (!f) {
+        finish_skipped_decode(c, &in);
         return;
+    }
     bool ok = s->codec == MVK_VIDEO_CODEC_H264   ? video_h264_prepare(c, s, &in, image, layer, f)
               : s->codec == MVK_VIDEO_CODEC_H265 ? video_h265_prepare(c, s, &in, image, layer, f)
               : s->codec == MVK_VIDEO_CODEC_VP9  ? video_vp9_prepare(c, s, &in, image, layer, f)
@@ -961,6 +1007,7 @@ void mvk_video_decode(MvkCall *call)
     if (!job) {
         mime_warn("video: a picture was not decoded");
         free(f);
+        finish_skipped_decode(c, &in);
         return;
     }
     /* the bitstream, zeroed up to the alignment of its range. */

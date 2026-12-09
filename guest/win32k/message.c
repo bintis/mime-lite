@@ -326,10 +326,14 @@ static LRESULT send_to_thread(W32THREAD *target, WND *w, UINT msg, WPARAM wparam
         }
         BOOLEAN serve = self && !block;
         PVOID objects[2] = {&sm->Done, serve ? (PVOID)&self->Event : (PVOID)&sm->Done};
+        if (self)
+            self->Sending = sm;
         ULONG depth = UserLeaveAll();
         NTSTATUS status = KeWaitForMultipleObjects(serve ? 2 : 1, objects, WaitAny, UserRequest, UserMode, FALSE, pt,
                                                    nullptr);
         UserReenter(depth);
+        if (self)
+            self->Sending = nullptr;
         if (status == STATUS_THREAD_IS_TERMINATING && !sm->Completed)
             break;
     }
@@ -496,8 +500,18 @@ static TIMER *find_timer(W32THREAD *t, HWND hwnd, UINT_PTR id, BOOLEAN system)
 UINT_PTR TimerSet(W32THREAD *t, HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC proc, BOOLEAN system)
 {
     WND *w = hwnd ? WndLookup(hwnd) : nullptr;
-    if ((hwnd && (!w || w->Thread != t)) || !t)
+    if (!t || (hwnd && (!w || !w->Thread || w->Thread->Destroying || (w->Flags & WNDF_DESTROYING)))) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
+    }
+    if (w) {
+        if (w->Thread->Process != t->Process) {
+            W32SetLastError(ERROR_ACCESS_DENIED);
+            return 0;
+        }
+        /* Window timers belong to the window's queue, even when another thread of this process sets them. */
+        t = w->Thread;
+    }
     if (elapse < USER_TIMER_MINIMUM)
         elapse = USER_TIMER_MINIMUM;
     if (elapse > USER_TIMER_MAXIMUM)
@@ -529,6 +543,15 @@ UINT_PTR TimerSet(W32THREAD *t, HWND hwnd, UINT_PTR id, UINT elapse, TIMERPROC p
 
 BOOLEAN TimerKill(W32THREAD *t, HWND hwnd, UINT_PTR id, BOOLEAN system)
 {
+    WND *w = hwnd ? WndLookup(hwnd) : nullptr;
+    if (!t || (hwnd && (!w || !w->Thread))) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (w && w->Thread->Process != t->Process) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     TIMER *tm = find_timer(t, hwnd, id, system);
     if (tm) {
         g_timer_serial++;
@@ -667,6 +690,7 @@ BOOLEAN TimerGetMessage(W32THREAD *t, HWND hwnd, UINT min, UINT max, BOOLEAN rem
         if (remove) {
             g_timer_serial++;
             tm->Due = now + tm->Elapse;
+            t->TimerDueValid = FALSE;
             /* rotate so timers with equal periods take turns. */
             RemoveEntryList(&tm->Links);
             InsertTailList(&g_timers, &tm->Links);
@@ -828,6 +852,7 @@ scan_posted:
                                  : type <= MIME_INPUT_MOUSE_WHEEL ? IMDT_MOUSE
                                                                   : IMDT_UNAVAILABLE;
                 t->InputOrigin = t->InputDevice ? (UCHAR)qm->Origin : IMO_UNAVAILABLE;
+                if(t->InputDevice==IMDT_MOUSE && (t->Process->MouseInPointer&4))InputMousePointer(t,out);
                 t->ExtraInfo = qm->ExtraInfo;
                 if (t->InputDevice == IMDT_MOUSE && (t->Process->MouseInPointer & 4))
                     InputMousePointer(t, out);
@@ -984,6 +1009,8 @@ BOOL NTAPI NtUserGetMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max)
     }
     CursorStartReading();
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     MSG m;
     memset(&m, 0, sizeof(m));
@@ -1014,6 +1041,8 @@ BOOL NTAPI NtUserPeekMessage(MSG *user_msg, HWND hwnd, UINT min, UINT max, UINT 
     }
     CursorStartReading();
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     MSG m;
     memset(&m, 0, sizeof(m));
@@ -1038,6 +1067,8 @@ BOOL NTAPI NtUserWaitMessage(void)
 {
     CursorStartReading();
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     if (t) {
         t->LastRead = W32TickCount();
@@ -1148,6 +1179,8 @@ DWORD NTAPI NtUserMsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *user_ha
     resolve_standard_handles(handles, count);
     CursorStartReading();
     UserEnter();
+    if (ScreenHeldCount)
+        ScreenHeldExpire();
     W32THREAD *t = W32GetThread();
     LONG64 deadline = timeout == WAIT_FOREVER ? -1 : (LONG64)now_ms() + timeout;
     DWORD result = WAIT_FAILED_VALUE;
@@ -2007,6 +2040,7 @@ static void fill_client(WND *w, HDC hdc, HBRUSH hbrush)
         DcLogicalToSurface(dc, &rr, &b);
         RECT sr = {l, t, rr, b};
         DrawBrushRect(dc, &clip, &sr, brush, PATCOPY);
+        dc->Flags |= DC_DREW;
     }
     RgnFree(&clip);
 }
@@ -2210,6 +2244,10 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         POINT pt = {(SHORT)LOWORD(lparam), (SHORT)HIWORD(lparam)};
         return FrameHitTest(w, pt);
     }
+
+    case WM_SYNCPAINT:
+        PaintSync(w);
+        return 0;
 
     case WM_NCPAINT:
         FramePaint(w);
@@ -2515,7 +2553,8 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_APPCOMMAND:
     case WM_HELP:
         if ((w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop())
-            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (WPARAM)WndHandle(w) : wparam, lparam);
+            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (wparam ? wparam : (WPARAM)WndHandle(w)) : wparam,
+                           lparam);
         return 0;
     }
     return 0;

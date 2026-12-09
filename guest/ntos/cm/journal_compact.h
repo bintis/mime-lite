@@ -40,6 +40,8 @@ typedef struct CmCompact {
     uint32_t key_count, key_capacity;
     uint32_t *table; /* open addressing over keys by hash, key number + 1 */
     uint32_t table_size;
+    uint32_t last_path_bytes, last_key;
+    uint8_t last_path[CM_JOURNAL_MAX_PATH];
     bool failed;
     bool unknown; /* an unknown operation was seen: nothing is compacted */
 } CmCompact;
@@ -141,14 +143,14 @@ static inline uint32_t cm_compact_key(CmCompact *c, uint64_t hash, uint32_t pare
     }
     uint32_t id = c->key_count++;
     c->keys[id] = (CmCompactKey){hash, parent, 0};
-    if ((uint64_t)c->key_count * 2 > c->table_size && !cm_compact_grow_table(c)) {
-        c->failed = true;
-        return 0;
+    if ((uint64_t)c->key_count * 2 > c->table_size) {
+        if (!cm_compact_grow_table(c)) {
+            c->failed = true;
+            return 0;
+        }
+        /* growing the table also inserts the new key. */
+        return id;
     }
-    /* the table may have grown: find the free slot again. */
-    at = (uint32_t)(hash >> 32) & (c->table_size - 1);
-    while (c->table[at])
-        at = (at + 1) & (c->table_size - 1);
     c->table[at] = id + 1;
     return id;
 }
@@ -174,18 +176,24 @@ static inline void cm_compact_note(CmCompact *c, uint64_t offset, const CmJourna
         c->records = records;
         c->record_capacity = capacity;
     }
-    /* every path prefix ending at a backslash is a key, and so is the whole path. */
-    uint64_t hash = CM_COMPACT_FNV_OFFSET;
-    uint32_t parent = 0;
-    for (uint32_t i = 0; i + 1 < r->path_bytes; i += 2) {
-        uint32_t unit = payload[i] | (uint32_t)payload[i + 1] << 8;
-        if (unit == '\\' && i)
-            parent = cm_compact_key(c, hash, parent);
-        hash = cm_compact_hash_unit(hash, cm_compact_fold(unit));
+    uint32_t key = c->last_key;
+    if (r->path_bytes != c->last_path_bytes || __builtin_memcmp(c->last_path, payload, r->path_bytes)) {
+        /* every path prefix ending at a backslash is a key, and so is the whole path. */
+        uint64_t hash = CM_COMPACT_FNV_OFFSET;
+        uint32_t parent = 0;
+        for (uint32_t i = 0; i + 1 < r->path_bytes; i += 2) {
+            uint32_t unit = payload[i] | (uint32_t)payload[i + 1] << 8;
+            if (unit == '\\' && i)
+                parent = cm_compact_key(c, hash, parent);
+            hash = cm_compact_hash_unit(hash, cm_compact_fold(unit));
+        }
+        key = cm_compact_key(c, hash, parent);
+        if (c->failed)
+            return;
+        __builtin_memcpy(c->last_path, payload, r->path_bytes);
+        c->last_path_bytes = r->path_bytes;
+        c->last_key = key;
     }
-    uint32_t key = cm_compact_key(c, hash, parent);
-    if (c->failed)
-        return;
     CmCompactRecord *e = &c->records[c->record_count++];
     e->offset = (uint32_t)offset;
     e->size = cm_journal_size(r);

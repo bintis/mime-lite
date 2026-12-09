@@ -201,6 +201,7 @@ WINOLEAPI HRESULT WINAPI MkParseDisplayName(IBindCtx *context, LPCOLESTR name, U
 #define MSHCTX_NOSHAREDMEM 1
 #define MSHCTX_DIFFERENTMACHINE 2
 #define MSHCTX_INPROC 3
+#define MSHCTX_CROSSCTX 4
 #endif
 WINOLEAPI HRESULT WINAPI CoMarshalInterface(IStream *stream, REFIID iid, IUnknown *object, DWORD destination, void *context, DWORD flags); WINOLEAPI HRESULT WINAPI CoUnmarshalInterface(IStream *stream, REFIID iid, void **object);
 WINOLEAPI HRESULT WINAPI CoReleaseMarshalData(IStream *stream); WINOLEAPI HRESULT WINAPI CoGetMarshalSizeMax(ULONG *size, REFIID iid, IUnknown *object, DWORD destination, void *context, DWORD flags);

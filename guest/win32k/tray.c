@@ -35,6 +35,9 @@ typedef struct TRAY {
     UINT Id;
     UINT Callback;
     UINT Version;
+    BOOLEAN HasAnchor;
+    POINT Anchor; /* last host click on this icon, in guest screen pixels. */
+    ULONG AnchorGeneration;
 } TRAY;
 
 static TRAY g_tray[TRAY_MAX];
@@ -301,6 +304,15 @@ ULONG NTAPI NtUserMimeTray(ULONG op, PUCHAR user_request, ULONG size)
         remove_icon(t);
         result = 1;
         break;
+    case MIME_TRAYOP_GET_RECT:
+        if (t && t->HasAnchor && t->AnchorGeneration == MonitorGeneration()) {
+            /* SNI supplies a point, not the icon's exact bounds. Centre a small logical icon there. */
+            POINT pt = t->Anchor;
+            DpiPixelConvert(&pt, DPI_PHYSICAL, DpiCurrentAwareness());
+            RECT rect = {pt.x - 8, pt.y - 8, pt.x + 8, pt.y + 8};
+            result = NT_SUCCESS(MimeCopyToUser(user_request, &rect, sizeof(rect)));
+        }
+        break;
     case MIME_TRAYOP_MENU:
         result = TrayMenuOffer(p, (HMENU)(ULONG_PTR)r.Menu);
         break;
@@ -366,13 +378,36 @@ void TrayHostEvent(const MimeInputEvent *ev)
     TRAY *t = find_host(ev->pad);
     if (!t)
         return;
+    if ((ev->flags == MIME_TRAY_EVENT_CONTEXT || ev->flags == MIME_TRAY_EVENT_ACTIVATE ||
+         ev->flags == MIME_TRAY_EVENT_SECONDARY) && ev->ch) {
+        t->Anchor = (POINT){ev->x, ev->y};
+        t->AnchorGeneration = MonitorGeneration();
+        t->HasAnchor = TRUE;
+        /* The pointer was on the host panel, not over any guest surface. Legacy callbacks use GetCursorPos. */
+        InputCursorPos = t->Anchor;
+        InputCursorByProgram = FALSE;
+    }
     int32_t x, y;
-    corner(&x, &y);
+    if (t->HasAnchor && t->AnchorGeneration == MonitorGeneration()) {
+        POINT pt = t->Anchor;
+        WND *w = WndLookup(t->Window);
+        if (w)
+            DpiPixelConvert(&pt, DPI_PHYSICAL, w->Awareness);
+        x = pt.x;
+        y = pt.y;
+    } else {
+        corner(&x, &y);
+    }
     switch (ev->flags) {
     case MIME_TRAY_EVENT_ACTIVATE:
         click(t, NIN_SELECT, 0, WM_LBUTTONDOWN, WM_LBUTTONUP, x, y);
         break;
     case MIME_TRAY_EVENT_CONTEXT:
+        g_menu.State = 4; /* direct SNI click; learn whether this window uses TrackPopupMenu. */
+        g_menu.HostId = t->HostId;
+        g_menu.Process = t->Process;
+        g_menu.Window = t->Window;
+        g_menu.Deadline = now_ms() + MENU_ASK_MS;
         click(t, 0, WM_CONTEXTMENU, WM_RBUTTONDOWN, WM_RBUTTONUP, x, y);
         break;
     case MIME_TRAY_EVENT_SECONDARY:

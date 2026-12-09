@@ -1,0 +1,40 @@
+Batch 9C GR contract tests (2026-12-05)
+
+All runs must use disposable isolated profiles; never run these registry/root-store
+fixtures in a user's daily profile. The tests may install and remove test roots,
+write per-user zone policies, and invoke private plaintext file EFS operations.
+
+Four added probes, each x64/x86:
+- batch9c-http-contract: STA/MTA agile delegates, progress/cancel/refcounts,
+  POST echo, cookie round-trip, redirect, gzip, TryGetString, retained-operation
+  handle counts. Start batch9c-http-server.py EVIDENCE_DIRECTORY on 127.0.0.1:18449.
+- batch9c-header-contract: request/content routing, single/multiple values,
+  map mutation/snapshot/GetMany, one typed media value family. This is not a
+  complete typed-value family or Windows hash-enumeration-order proof.
+- batch9c-cert-contract: exact CNG algorithm, Certificate/KeyUsages/SAN,
+  independent DER extension vector, chain, offline revocation and exact root
+  issuer match, WinINet chain pointer ABI, server validation accept/reject.
+  Generate cert.der and leaf2.der via batch9c-contract-fixtures.py OUTPUT.
+  Also copy server.der belonging to the existing loopback TLS server on 18443.
+- batch9c-zone-efs-contract: five zone resources and cookie-policy round-trip,
+  invalid/short outputs, plaintext-only EFS return codes and dispatch slot.
+  It does not prove WinINet obeys zone policy or decrypts actual EFS ciphertext.
+
+run.py now includes the four older external probes accidentally omitted from the
+previous 316-binary build: registry-backup, font-instance, etw, tdh (each x64/x86).
+The current set is 332 programs. Test names, not counts alone, establish coverage.
+Before executing the suite, copy the preserved variable*.ttf fixture family and
+both tdh-fixture-{x64,x86}.dll files beside the PEs, plus TLS/client cert fixtures.
+Missing fixtures are harness errors, never product passes. Preserve failing logs
+and retry only in a new variant directory.
+
+Internet-defaults requires an independent profile seeded by the Batch 8 binary,
+then a normal shutdown and candidate boot of that same profile. The seed contains
+a deliberate proxy setting and must not share the HTTP profile. The original 9C
+matrix remains clean 16/16 + seed 2/2, explicitly split across environments.
+
+Known unsupported/incomplete boundaries remain in the item TSV: non-agile STA
+marshalling, HTTP/2 framing, full typed-header families/order, complete cache/proxy,
+controlled DHCP lifecycle, real EFS, cross-signed issuer priority, session-ticket
+refresh, and full Vault service/policy/schema contracts. These tests do not close
+those gaps or establish that Batch 9 or 9C is complete.

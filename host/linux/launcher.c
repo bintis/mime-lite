@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define MAX_TRACKED 512
 #define MAX_PROCESSES 128
@@ -17,8 +18,9 @@
 typedef struct Tracked {
     bool used;
     uint32_t id, pid;
-    char aumid[160];  /* its own. */
-    char app_id[200]; /* what the compositor was told. */
+    char aumid[160];       /* its own. */
+    char fallback_id[160]; /* executable-derived identity when no explicit AUMID exists. */
+    char app_id[200];      /* what the compositor was told. */
     bool progress_visible, indeterminate;
     uint32_t progress; /* tenths of a percent. */
     uint32_t count;
@@ -30,6 +32,7 @@ typedef struct Process {
     bool used;
     uint32_t pid;
     char aumid[160];
+    char fallback_id[160];
 } Process;
 
 typedef struct Sent {
@@ -96,11 +99,46 @@ static Process *find_process(uint32_t pid, bool create)
     return nullptr;
 }
 
+/* derives a per-executable fallback AUMID ("exe.<name>") so unrelated programs do not collapse onto "mime". */
+static void image_fallback_id(const uint16_t *image, uint32_t chars, char *out, size_t size)
+{
+    if (!image || !chars || chars > 512 || size < 6) {
+        if (size)
+            out[0] = 0;
+        return;
+    }
+    char path[512 * 3 + 1];
+    mime_utf16_to_utf8(path, sizeof(path), image, chars);
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '\\' || *p == '/')
+            base = p + 1;
+    size_t len = strlen(base);
+    if (len > 4 && !strcasecmp(base + len - 4, ".exe"))
+        len -= 4;
+    if (!len) {
+        out[0] = 0;
+        return;
+    }
+    size_t n = (size_t)snprintf(out, size, "exe.");
+    for (size_t i = 0; i < len && n + 1 < size; i++) {
+        unsigned char c = (unsigned char)base[i];
+        if (c >= 'A' && c <= 'Z')
+            c += 32;
+        out[n++] = isalnum(c) || c == '.' || c == '_' || c == '-' ? (char)c : '-';
+    }
+    out[n] = 0;
+}
+
 /* updates the compositor when the window's application ID changes; lock held. */
 static void refresh_app_id(Tracked *w, char *changed, size_t size)
 {
     Process *p = w->pid ? find_process(w->pid, false) : nullptr;
-    const char *aumid = w->aumid[0] ? w->aumid : p ? p->aumid : "";
+    const char *aumid = w->aumid[0]                  ? w->aumid
+                      : (p && p->aumid[0])           ? p->aumid
+                      : w->fallback_id[0]            ? w->fallback_id
+                      : (p && p->fallback_id[0])     ? p->fallback_id
+                                                     : "";
     char id[200];
     mime_app_id_for(aumid, id, sizeof(id));
     if (strcmp(id, w->app_id)) {
@@ -110,16 +148,23 @@ static void refresh_app_id(Tracked *w, char *changed, size_t size)
 }
 
 /* publishes the program ID when the window acquires one. */
-void mime_launcher_window_seen(uint32_t id, uint32_t pid)
+void mime_launcher_window_seen(uint32_t id, uint32_t pid, const uint16_t *image, uint32_t chars)
 {
+    char fallback[160] = "";
+    image_fallback_id(image, chars, fallback, sizeof(fallback));
     char changed[200] = "";
     pthread_mutex_lock(&g_lock);
     Tracked *w = find_window(id, true);
     if (w) {
-        bool first = !w->pid;
         w->pid = pid;
-        if (first)
-            refresh_app_id(w, changed, sizeof(changed));
+        if (fallback[0] && !w->fallback_id[0])
+            mime_strlcpy(w->fallback_id, fallback, sizeof(w->fallback_id));
+        if (pid && fallback[0]) {
+            Process *p = find_process(pid, true);
+            if (p && !p->fallback_id[0])
+                mime_strlcpy(p->fallback_id, fallback, sizeof(p->fallback_id));
+        }
+        refresh_app_id(w, changed, sizeof(changed));
     }
     pthread_mutex_unlock(&g_lock);
     if (changed[0] && strcmp(changed, "mime"))

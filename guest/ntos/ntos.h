@@ -929,6 +929,23 @@ ULONG KiProcessorSmtBits(void); /* the low bits of the apic id that number the t
 ULONG KiKernelVaShadowFlags(void);
 void KiSpeculationControlFlags(ULONG flags[2]);
 
+/* a cache of a core as the processor describes it. Type is a PROCESSOR_CACHE_TYPE, Shared a cache of the package. */
+typedef struct KI_CACHE {
+    UCHAR Level, Associativity;
+    USHORT LineSize;
+    ULONG Size;
+    ULONG Type;
+    BOOLEAN Shared;
+    UCHAR ShareBits; /* the low bits of the apic id that number the processors sharing it; 0 with Shared is everyone. */
+} KI_CACHE;
+ULONG KiQueryCaches(KI_CACHE *caches, ULONG room);
+BOOLEAN KiQueryProcessorControl(ULONG klass, ULONG out[8], PULONG size);
+ULONG KiProcessorSmtBits(void); /* the low bits of the apic id that number the threads of a core. */
+
+NTSTATUS ExQueryLogicalProcessors(PVOID info, ULONG length, PULONG returned);
+NTSTATUS ExQueryLogicalProcessorsEx(ULONG relationship, PVOID info, ULONG length, PULONG returned);
+NTSTATUS ExQueryCpuSets(PVOID info, ULONG length, PULONG returned);
+
 /* user memory access with recovery from faults. */
 /* a copy made while another is under way, by the fault the other took, gives the other its recovery back. */
 #define KI_TRY_USER(buf)                                                                                               \
@@ -1176,6 +1193,7 @@ void MmMappedFileWritten(ULONG volume, ULONG64 file_id, ULONG64 offset, const vo
 BOOLEAN IoFileIdentity(PFILE_OBJECT file, PULONG volume, PULONG64 file_id);
 
 ULONG64 MiSectionPage(PSECTION s, ULONG index);
+NTSTATUS MiExtendSectionForView(PSECTION s, ULONG64 needed_size);
 /* what the first touch of a view page maps. shared says the page belongs to the section. */
 BOOLEAN MiSectionFaultPage(PMMVAD vad, ULONG_PTR page, ULONG protect, ULONG64 *pa, BOOLEAN *shared);
 /* the page a view would map without building or copying anything, or 0. */
@@ -1343,6 +1361,7 @@ struct _KTRAP_FRAME;
 void KiRestoreHeldBreakpoint(PKTHREAD thread, struct _KTRAP_FRAME *frame);
 BOOLEAN KiServiceSingleStep(PKTHREAD thread, PKTRAP_FRAME frame, PEXCEPTION_RECORD record);
 NTSTATUS MiQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION info);
+NTSTATUS MiReadUserMemory(void *dest, const void *source, SIZE_T length);
 BOOLEAN MmAccessFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute, KPROCESSOR_MODE mode);
 NTSTATUS MiCreateImageSection(PFILE_OBJECT file, PSECTION *out);
 /* a dll whose base is drawn below 4 GiB like a 32-bit one, which windows gives the known dlls named with a leading _. */

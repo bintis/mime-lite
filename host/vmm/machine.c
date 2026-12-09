@@ -2,6 +2,7 @@
 #include "vmm.h"
 #include "input_queue.h"
 
+#include "../firmware.h"
 #include "../gpu/gpu.h"
 #include "../identity.h"
 #include "../locale.h"

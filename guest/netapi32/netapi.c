@@ -570,3 +570,157 @@ NETAPI NET_API_STATUS WINAPI NetValidatePasswordPolicyFree(LPVOID *output)
     *output = nullptr;
     return NERR_Success;
 }
+
+static BOOL dav_append(WCHAR *out, DWORD cap, DWORD *pos, LPCWSTR s, DWORD n)
+{
+    for (DWORD i = 0; i < n; i++) {
+        if (out && *pos < cap)
+            out[*pos] = s[i];
+        (*pos)++;
+    }
+    return TRUE;
+}
+
+static BOOL dav_eq_ni(LPCWSTR a, LPCWSTR b, DWORD n)
+{
+    for (DWORD i = 0; i < n; i++) {
+        WCHAR ca = a[i], cb = b[i];
+        if (ca >= L'A' && ca <= L'Z')
+            ca += 32;
+        if (cb >= L'A' && cb <= L'Z')
+            cb += 32;
+        if (ca != cb)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+NETAPI DWORD WINAPI DavGetHTTPFromUNCPath(LPCWSTR unc, LPWSTR http, LPDWORD size)
+{
+    if (!unc || !size)
+        return ERROR_INVALID_PARAMETER;
+    if (unc[0] != L'\\' || unc[1] != L'\\' || !unc[2] || unc[2] == L'\\')
+        return ERROR_INVALID_PARAMETER;
+    LPCWSTR p = unc + 2;
+    LPCWSTR slash = p;
+    while (*slash && *slash != L'\\')
+        slash++;
+    /* split server[@SSL][@port] */
+    LPCWSTR host_end = slash;
+    BOOL ssl = FALSE;
+    LPCWSTR port = nullptr;
+    DWORD port_len = 0;
+    BOOL has_at = FALSE;
+    for (LPCWSTR q = p; q < slash; q++) {
+        if (*q == L'@') {
+            if (!has_at)
+                host_end = q;
+            has_at = TRUE;
+            LPCWSTR tok = q + 1;
+            LPCWSTR tok_end = tok;
+            while (tok_end < slash && *tok_end != L'@')
+                tok_end++;
+            DWORD tlen = (DWORD)(tok_end - tok);
+            if (tlen == 3 && dav_eq_ni(tok, L"ssl", 3)) {
+                ssl = TRUE;
+            } else if (tlen > 0) {
+                BOOL digits = TRUE;
+                for (DWORD i = 0; i < tlen; i++)
+                    if (tok[i] < L'0' || tok[i] > L'9')
+                        digits = FALSE;
+                if (digits) {
+                    port = tok;
+                    port_len = tlen;
+                }
+            }
+            q = tok_end - 1;
+        }
+    }
+    if (host_end == p)
+        return ERROR_INVALID_PARAMETER;
+    LPCWSTR rest = *slash ? slash + 1 : slash;
+    BOOL is_dav_root = FALSE;
+    if (dav_eq_ni(rest, L"davwwwroot", 10) && (rest[10] == 0 || rest[10] == L'\\')) {
+        is_dav_root = TRUE;
+        rest += 10;
+        if (*rest == L'\\')
+            rest++;
+    }
+    if (!has_at && !is_dav_root)
+        return ERROR_INVALID_PARAMETER;
+
+    DWORD cap = http ? *size : 0;
+    DWORD pos = 0;
+    LPCWSTR scheme = ssl ? L"https://" : L"http://";
+    dav_append(http, cap, &pos, scheme, ssl ? 8 : 7);
+    dav_append(http, cap, &pos, p, (DWORD)(host_end - p));
+    if (port_len) {
+        dav_append(http, cap, &pos, L":", 1);
+        dav_append(http, cap, &pos, port, port_len);
+    }
+    if (*rest) {
+        dav_append(http, cap, &pos, L"/", 1);
+        for (LPCWSTR r = rest; *r; r++) {
+            WCHAR ch = (*r == L'\\') ? L'/' : *r;
+            dav_append(http, cap, &pos, &ch, 1);
+        }
+    }
+    WCHAR nul = 0;
+    dav_append(http, cap, &pos, &nul, 1);
+    if (!http || *size < pos) {
+        *size = pos;
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    *size = pos;
+    return ERROR_SUCCESS;
+}
+
+NETAPI DWORD WINAPI DavGetUNCFromHTTPPath(LPCWSTR url, LPWSTR unc, LPDWORD size)
+{
+    if (!url || !size)
+        return ERROR_INVALID_PARAMETER;
+    BOOL ssl = FALSE;
+    LPCWSTR p = url;
+    if (dav_eq_ni(p, L"https://", 8)) {
+        ssl = TRUE;
+        p += 8;
+    } else if (dav_eq_ni(p, L"http://", 7)) {
+        p += 7;
+    } else {
+        return ERROR_INVALID_PARAMETER;
+    }
+    LPCWSTR slash = p;
+    while (*slash && *slash != L'/')
+        slash++;
+    LPCWSTR colon = nullptr;
+    for (LPCWSTR q = p; q < slash; q++)
+        if (*q == L':')
+            colon = q;
+    LPCWSTR host_end = colon ? colon : slash;
+    if (host_end == p)
+        return ERROR_INVALID_PARAMETER;
+
+    DWORD cap = unc ? *size : 0;
+    DWORD pos = 0;
+    dav_append(unc, cap, &pos, L"\\\\", 2);
+    dav_append(unc, cap, &pos, p, (DWORD)(host_end - p));
+    if (ssl)
+        dav_append(unc, cap, &pos, L"@SSL", 4);
+    if (colon && colon + 1 < slash) {
+        dav_append(unc, cap, &pos, L"@", 1);
+        dav_append(unc, cap, &pos, colon + 1, (DWORD)(slash - (colon + 1)));
+    }
+    dav_append(unc, cap, &pos, L"\\DavWWWRoot", 11);
+    for (LPCWSTR r = slash; *r; r++) {
+        WCHAR ch = (*r == L'/') ? L'\\' : *r;
+        dav_append(unc, cap, &pos, &ch, 1);
+    }
+    WCHAR nul = 0;
+    dav_append(unc, cap, &pos, &nul, 1);
+    if (!unc || *size < pos) {
+        *size = pos;
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    *size = pos;
+    return ERROR_SUCCESS;
+}

@@ -101,8 +101,8 @@ bool video_h264_prepare(MvkConnection *c, VideoSession *s, const MvkVideoDecodeI
         mime_warn("video: an h.264 picture without short slices or with slice groups is not decoded");
         return false;
     }
-    if (p.field_pic_flag || !p.frame_mbs_only_flag) {
-        mime_warn("video: interlaced h.264 pictures are not decoded");
+    if (p.field_pic_flag || (!p.frame_mbs_only_flag && ((p.height_in_mbs_minus1 & 1u) == 0))) {
+        mime_warn("video: interlaced field h.264 pictures are not decoded");
         return false;
     }
     uint8_t keep[16];
@@ -139,7 +139,8 @@ bool video_h264_prepare(MvkConnection *c, VideoSession *s, const MvkVideoDecodeI
     sps->log2_max_pic_order_cnt_lsb_minus4 = p.log2_max_pic_order_cnt_lsb_minus4;
     sps->max_num_ref_frames = p.num_ref_frames;
     sps->pic_width_in_mbs_minus1 = p.width_in_mbs_minus1;
-    sps->pic_height_in_map_units_minus1 = p.height_in_mbs_minus1;
+    sps->pic_height_in_map_units_minus1 =
+        p.frame_mbs_only_flag ? p.height_in_mbs_minus1 : (uint16_t)(((p.height_in_mbs_minus1 + 1u) >> 1) - 1u);
     StdVideoH264PictureParameterSet *pps = &key.pps;
     pps->flags.transform_8x8_mode_flag = p.transform_8x8_mode_flag;
     pps->flags.redundant_pic_cnt_present_flag = p.redundant_pic_cnt_present_flag;

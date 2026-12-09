@@ -208,8 +208,12 @@ typedef struct SMB_BUILDER {
 
 static void smb_put(SMB_BUILDER *b, const void *data, ULONG len)
 {
-    if (b->Size + len > b->Capacity)
+    if (b->Failed)
         return;
+    if (len > b->Capacity - b->Size) {
+        b->Failed = 1;
+        return;
+    }
     memcpy(b->Buffer + b->Size, data, len);
     b->Size += len;
 }
@@ -249,7 +253,7 @@ static void smb_begin(SMB_BUILDER *b, UCHAR type, USHORT handle)
  */
 static UCHAR smb_string(SMB_BUILDER *b, const char *text)
 {
-    if (!text || !text[0])
+    if (b->Failed || !text || !text[0])
         return 0;
     ULONG len = (ULONG)strlen(text) + 1;
     if (b->StringsLen + len <= sizeof(b->Strings)) {
@@ -288,7 +292,7 @@ static void smb_uuid(SMB_BUILDER *b, const UCHAR uuid[16])
     smb_put(b, wire, sizeof(wire));
 }
 
-/* includes the RawSmbiosData header, returns the size. */
+/* Build the table without the RawSmbiosData header; 0 means overflow. */
 static ULONG smb_build(PUCHAR buffer, ULONG capacity)
 {
     SMB_BUILDER b = {buffer, 0, capacity};
@@ -442,7 +446,7 @@ static ULONG smb_build(PUCHAR buffer, ULONG capacity)
     /* the end of the table. */
     smb_begin(&b, 127, 0x0005);
     smb_end(&b);
-    return b.Size;
+    return b.Failed ? 0 : b.Size;
 }
 #endif
 
@@ -556,6 +560,7 @@ static NTSTATUS firmware_refused(NTSTATUS status, ULONG header_size, PULONG retu
 static NTSTATUS query_acpi_tables(PVOID info, ULONG length, ULONG header_size, SYSTEM_FIRMWARE_TABLE_INFORMATION *header,
                                   PULONG returned)
 {
+    ULONG count = KiFirmwareAcpiCount();
     if (header->Action == SystemFirmwareTable_Enumerate) {
         ULONG count = KiFirmwareAcpiCount();
         ULONG need = header_size + count * sizeof(ULONG);
@@ -740,6 +745,31 @@ static ULONG process_thread_count(PEPROCESS p)
     return n;
 }
 
+#define VM_FILL_MAX 2048
+
+static ULONG64 processor_idle_time(PKPRCB prcb, ULONG64 now)
+{
+    ULONG64 busy = prcb->KernelTime + prcb->UserTime;
+    PKTHREAD running = prcb->CurrentThread;
+    ULONG64 since = prcb->TickTime;
+    if (running && running != prcb->IdleThread && now > since)
+        busy += now - since;
+    return now > busy ? now - busy : 0;
+}
+
+/* the cycles of a time in 100 ns, at the rate the processor counts, as the cycle time classes give them. */
+static ULONG64 time_cycles(ULONG64 time)
+{
+    ULONG64 hz = KiProcessorMhz() ? (ULONG64)KiProcessorMhz() * 1000000 : 3000000000ull;
+    return time / 10000000 * hz + time % 10000000 * hz / 10000000;
+}
+
+/* the memory counters of the processes listed, which the address spaces give outside the dispatcher lock. */
+typedef struct VM_FILL {
+    SYSTEM_PROCESS_INFORMATION *Info;
+    PEPROCESS Process;
+} VM_FILL;
+
 /*
  * fills a kernel buffer under the dispatcher lock, which guards the process and
  * thread lists. returns the size needed, which may exceed capacity; nothing is
@@ -872,6 +902,13 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
                 info->ImageName.Length = (USHORT)(chars * sizeof(WCHAR));
                 info->ImageName.MaximumLength = (USHORT)(((chars + 1) * sizeof(WCHAR) + 7) & ~7u);
                 info->ImageName.Buffer = (PWSTR)(user_base + (at - buffer));
+            }
+            info->KernelTime.QuadPart = (LONGLONG)kernel;
+            info->UserTime.QuadPart = (LONGLONG)user;
+            info->CycleTime = time_cycles(run);
+            if (vm && vm_count < VM_FILL_MAX) {
+                ObReferenceObject(p);
+                vm[vm_count++] = (VM_FILL){info, p};
             }
             info->KernelTime.QuadPart = (LONGLONG)kernel;
             info->UserTime.QuadPart = (LONGLONG)user;
@@ -2381,6 +2418,16 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
     if ((ULONG)klass >= 0xd8 && (ULONG)klass <= 0xf7)
         return query_late_class((ULONG)klass, info, length, returned);
     switch ((ULONG)klass) {
+    case 192: /* flush instructions */
+    case 196: /* kernel VA shadow */
+    case 201: { /* speculation control */
+        ULONG out[8], size;
+        if (!KiQueryProcessorControl((ULONG)klass, out, &size))
+            return STATUS_NOT_SUPPORTED;
+        return copy_info(info, out, size, length, returned);
+    }
+    case 73: /* SystemLogicalProcessorInformation */
+        return ExQueryLogicalProcessors(info, length, returned);
     case SystemHandleInformation:
         return query_handles(FALSE, info, length, returned);
     case SystemExtendedHandleInformation:
@@ -2655,6 +2702,8 @@ static NTSTATUS query_system_information(SYSTEM_INFORMATION_CLASS klass, PVOID i
         return query_processor_power(info, length, returned);
     case 88: /* SystemProcessIdInformation */
         return query_process_id(info, length, returned);
+    case 102: /* SystemDynamicTimeZoneInformation */
+        return ExQueryDynamicTimeZoneInformation(info, length, returned);
     case 103: { /* SystemCodeIntegrityInformation */
         /* like ci.dll: the caller sets the length, the options are code integrity on, no test or debug signing. measured on windows. */
         ULONG ci[2];
@@ -3238,7 +3287,7 @@ NTSTATUS NTAPI NtQueryDefaultLocale(BOOLEAN user, LCID *locale)
 
 NTSTATUS NTAPI NtQueryDefaultUILanguage(LANGID *lang)
 {
-    LANGID l = 0x0409;
+    LANGID l = (LANGID)((HalBootInfo->locale_lcid ? HalBootInfo->locale_lcid : 0x0409) & 0xFFFF);
     return KiCopyToUser(lang, &l, sizeof(l));
 }
 
@@ -3566,4 +3615,42 @@ NTSTATUS NTAPI NtSetDebugFilterState(ULONG component, ULONG level, BOOLEAN state
     if (KeGetPreviousMode() == UserMode && !SeThreadHasPrivilege(SE_DEBUG_PRIVILEGE))
         return STATUS_ACCESS_DENIED;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS klass, PVOID input, ULONG input_length,
+                                          PVOID info, ULONG length, PULONG returned)
+{
+    if (klass == 107) {
+        ULONG relationship;
+        if (!input || input_length != sizeof(relationship))
+            return STATUS_INVALID_PARAMETER;
+        NTSTATUS status = KiCopyFromUser(&relationship, input, sizeof(relationship));
+        return NT_SUCCESS(status) ? ExQueryLogicalProcessorsEx(relationship, info, length, returned) : status;
+    }
+    if (klass == 73) {
+        USHORT group;
+        if (!input || input_length != sizeof(group))
+            return STATUS_INVALID_PARAMETER;
+        NTSTATUS status = KiCopyFromUser(&group, input, sizeof(group));
+        if (!NT_SUCCESS(status))
+            return status;
+        return group ? STATUS_INVALID_PARAMETER : ExQueryLogicalProcessors(info, length, returned);
+    }
+    if (klass == 175) {
+        HANDLE process;
+        if (!input || input_length != sizeof(process))
+            return STATUS_INVALID_PARAMETER;
+        NTSTATUS status = KiCopyFromUser(&process, input, sizeof(process));
+        if (!NT_SUCCESS(status))
+            return status;
+        if (process) {
+            PEPROCESS object;
+            status = PsReferenceProcessHandle(process, PROCESS_QUERY_LIMITED_INFORMATION, &object);
+            if (!NT_SUCCESS(status))
+                return status;
+            ObDereferenceObject(object);
+        }
+        return ExQueryCpuSets(info, length, returned);
+    }
+    return STATUS_INVALID_INFO_CLASS;
 }

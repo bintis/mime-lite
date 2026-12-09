@@ -2584,9 +2584,11 @@ static void STDMETHODCALLTYPE execute_command_list(ID3D11DeviceContext4 *iface, 
         c->cmd = nullptr;
     }
     list->last_serial = serial;
-    for (UINT i = 0; i < list->resource_count; i++)
+    for (UINT i = 0; i < list->resource_count; i++) {
         if (list->resources[i]->last_use < serial)
             list->resources[i]->last_use = serial;
+        D3dResourceMarkWritten(list->resources[i]);
+    }
     if (!restore)
         clear_state(c);
 }
