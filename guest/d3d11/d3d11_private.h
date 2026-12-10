@@ -829,6 +829,7 @@ struct D3dDevice {
     SRWLOCK cbv_lock;
     struct D3dCbvEntry *cbv;
     UINT cbv_count, cbv_capacity;
+    ULONGLONG cbv_evicted;
 
     /* the reason GetDeviceRemovedReason gives once the gpu lost the device, and the events that hear of it. */
     volatile HRESULT removed;

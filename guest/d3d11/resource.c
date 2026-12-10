@@ -201,6 +201,9 @@ UINT D3dBufferCbv(D3dResource *r, UINT offset, UINT size)
     UINT whole = D3D_MIN(r->buf.size, D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16);
     if (r->buf.cb_chunk && !offset && D3D_MIN(size, whole) == whole)
         return r->buf.cb_cbv;
+    /* a window of a constant buffer ring slice uses the ring's own descriptor at that step. */
+    if (r->buf.cb_chunk && !(offset % 256))
+        return __atomic_load_n(&r->buf.cb_cbv, __ATOMIC_ACQUIRE) + offset / 256;
     if (offset || D3D_MIN(size, whole) != whole)
         return D3dCbvIndex(r->child.device, r->buf.buffer, r->buf.offset + offset, size);
     /* the usual whole-range binding has its own descriptor, carried along by renames. */

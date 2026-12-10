@@ -10,6 +10,8 @@ typedef struct D3dCbvEntry {
     VkBuffer buffer;
     VkDeviceSize offset, size;
     UINT index;
+    /* GetTickCount of the last bind. */
+    UINT used;
 } D3dCbvEntry;
 
 UINT D3dHeapAlloc(D3dDevice *device, UINT kind)
@@ -333,11 +335,65 @@ static UINT64 cbv_hash(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size)
     return ((UINT64)(UINT_PTR)buffer * 0x9E3779B97F4A7C15ull) ^ (offset * 0xC2B2AE3D27D4EB4Full) ^ size;
 }
 
+/* a range unbound this long gives its descriptor back when the heap runs low, looked for at most this often. */
+#define CBV_IDLE_MS 2000
+#define CBV_EVICT_MS 1000
+
+/*
+ * ranges come and go with buffer renames and ring offsets, so the cache would fill the heap over a long session and
+ * later binds would read zeros. when the heap runs low, ranges idle for a while go back; the indices are reused
+ * once what is recorded now has run.
+ */
+static void cbv_evict(D3dDevice *device)
+{
+    D3dHeap *heap = &device->heap;
+    UINT kind = D3D_HEAP_UNIFORM_BUFFER;
+    UINT room = heap->capacity[kind] - heap->next[kind] + heap->freed[kind].count;
+    if (room >= heap->capacity[kind] / 16)
+        return;
+    ULONGLONG tick = GetTickCount64();
+    if (tick - __atomic_load_n(&device->cbv_evicted, __ATOMIC_RELAXED) < CBV_EVICT_MS)
+        return;
+    AcquireSRWLockExclusive(&device->cbv_lock);
+    if (tick - device->cbv_evicted < CBV_EVICT_MS || !device->cbv_capacity) {
+        ReleaseSRWLockExclusive(&device->cbv_lock);
+        return;
+    }
+    device->cbv_evicted = tick;
+    D3dCbvEntry *table = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, device->cbv_capacity * sizeof(*table));
+    if (!table) {
+        ReleaseSRWLockExclusive(&device->cbv_lock);
+        return;
+    }
+    UINT now = (UINT)tick, mask = device->cbv_capacity - 1, kept = 0, dropped = 0;
+    for (UINT i = 0; i < device->cbv_capacity; i++) {
+        D3dCbvEntry *e = &device->cbv[i];
+        if (!e->buffer)
+            continue;
+        if (now - __atomic_load_n(&e->used, __ATOMIC_RELAXED) >= CBV_IDLE_MS) {
+            D3dHeapFree(device, kind, e->index);
+            dropped++;
+            continue;
+        }
+        UINT j = (UINT)(cbv_hash(e->buffer, e->offset, e->size) >> 32) & mask;
+        while (table[j].buffer)
+            j = (j + 1) & mask;
+        table[j] = *e;
+        kept++;
+    }
+    HeapFree(GetProcessHeap(), 0, device->cbv);
+    device->cbv = table;
+    device->cbv_count = kept;
+    ReleaseSRWLockExclusive(&device->cbv_lock);
+    D3dLog("d3d11: constant buffer descriptors: %u idle given back, %u kept", dropped, kept);
+}
+
 /* cached per range, made the first time it is bound. */
 UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size)
 {
     size = D3D_MIN(size, D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16);
     UINT64 hash = cbv_hash(buffer, offset, size);
+    UINT now = (UINT)GetTickCount64();
     AcquireSRWLockShared(&device->cbv_lock);
     if (device->cbv_capacity) {
         UINT mask = device->cbv_capacity - 1;
@@ -347,6 +403,8 @@ UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDevi
                 break;
             if (e->buffer == buffer && e->offset == offset && e->size == size) {
                 UINT index = e->index;
+                if (__atomic_load_n(&e->used, __ATOMIC_RELAXED) != now)
+                    __atomic_store_n(&e->used, now, __ATOMIC_RELAXED);
                 ReleaseSRWLockShared(&device->cbv_lock);
                 return index;
             }
@@ -354,6 +412,7 @@ UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDevi
     }
     ReleaseSRWLockShared(&device->cbv_lock);
 
+    cbv_evict(device);
     UINT index = D3dHeapAlloc(device, D3D_HEAP_UNIFORM_BUFFER);
     if (!index)
         return 0;
@@ -384,7 +443,7 @@ UINT D3dCbvIndex(D3dDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDevi
                                           device->cbv[i].size == size))
             i = (i + 1) & mask;
         if (!device->cbv[i].buffer) {
-            device->cbv[i] = (D3dCbvEntry){buffer, offset, size, index};
+            device->cbv[i] = (D3dCbvEntry){buffer, offset, size, index, now};
             device->cbv_count++;
         } else {
             /* another thread made it first. */
