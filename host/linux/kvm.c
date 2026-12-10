@@ -44,6 +44,7 @@
 #define KVM_EXIT_TRIPLE_FAULT 18
 #endif
 #define IRQ_GSI 24 /* past the routes KVM keeps for a userspace ioapic, which mime has none of. */
+#define MIME_HALT_POLL_NS 20000
 #define MSR_IA32_TSC 0x10
 
 #define CR0_PE (1ull << 0)
@@ -1100,6 +1101,17 @@ bool mime_vm_create(MimeVm *vm, const MimePaths *paths, uint64_t ram_size)
     }
     struct kvm_enable_cap triple = {.cap = KVM_CAP_X86_TRIPLE_FAULT_EVENT};
     int triple_event = ioctl(vm->vm_fd, KVM_ENABLE_CAP, &triple) == 0;
+#ifdef KVM_CAP_HALT_POLL
+    /*
+     * the guest idle loop already spins before its hlt, so the host poll after that exit only repeats the wait. a
+     * short host poll keeps the quick wakeups and returns the rest of the time to the host: measured in a game, 20 us
+     * against the default 200 us gave the same or higher fps with about 70 points less vcpu load, and 0 gave hitches.
+     */
+    if (ioctl(vm->vm_fd, KVM_CHECK_EXTENSION, KVM_CAP_HALT_POLL) > 0) {
+        struct kvm_enable_cap halt_poll = {.cap = KVM_CAP_HALT_POLL, .args = {MIME_HALT_POLL_NS}};
+        ioctl(vm->vm_fd, KVM_ENABLE_CAP, &halt_poll);
+    }
+#endif
 #ifdef KVM_X86_SET_MSR_FILTER
     /*
      * No paravirtual hypervisor is advertised in CPUID, so Hyper-V (0x40000000..0x400001ff) and KVM
