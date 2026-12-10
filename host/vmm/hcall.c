@@ -356,12 +356,21 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
     case MIME_HC_FS_APPEND:
     case MIME_HC_GENUINE_OPEN:
     case MIME_HC_FS_DRIVES:
-    case MIME_HC_FS_WARM:
     case MIME_HC_FS_WINDOW_LOST:
     case MIME_HC_FS_WATCH:
     case MIME_HC_FS_UNWATCH:
     case MIME_HC_FS_CHANGES:
     case MIME_HC_FS_RING_SETUP:
+        status = mime_fs_hcall(vm, nr, regs);
+        value = regs[1];
+        break;
+    case MIME_HC_FS_WARM:
+#ifdef __linux__
+        if (regs[2]) {
+            status = mime_window_fill(vcpu, regs[1], regs[2]);
+            break;
+        }
+#endif
         status = mime_fs_hcall(vm, nr, regs);
         value = regs[1];
         break;

@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 bool mime_kvm_prefault(MimeVm *vm, uint64_t gpa, uint64_t size);
+bool mime_kvm_prefault_vcpu(MimeVcpu *vcpu, uint64_t gpa, uint64_t size);
 bool mime_kvm_set_slot(MimeVm *vm, uint32_t slot, uint64_t ipa, uint64_t size, void *host, bool readonly);
 
 /* ------------------------------------------------------------------ files the host shortens. */
@@ -478,6 +479,30 @@ void mime_window_warm(MimeVm *vm, uint64_t ipa)
         pthread_cond_signal(&g_warm_cond);
     }
     pthread_mutex_unlock(&g_warm_lock);
+}
+
+/*
+ * a read copies from the window one first-touched page per exit, 3 to 4 microseconds each, and a page the host
+ * has not cached costs a synchronous file read per readahead window. starting the reads of the whole range at
+ * once and mapping it in one ioctl on the reading processor takes the exits away from the copy.
+ */
+uint64_t mime_window_fill(MimeVcpu *vcpu, uint64_t ipa, uint64_t size)
+{
+    MimeVm *vm = vcpu->vm;
+    pthread_mutex_lock(WINDOW_LOCK_OF(vm));
+    MimeFileWindow *w = find_window_containing(vm, ipa, nullptr);
+    uint64_t end = 0;
+    if (w)
+        end = size > w->ipa + w->size - ipa ? w->ipa + w->size : ipa + size;
+    pthread_mutex_unlock(WINDOW_LOCK_OF(vm));
+    if (!w)
+        return MIME_HC_STATUS_INVALID;
+    uint64_t begin = MIME_ALIGN_DOWN(ipa, WINDOW_PAGE);
+    end = MIME_ALIGN_UP(end, WINDOW_PAGE);
+    /* the guest's open reference keeps the window; a racing unmap leaves empty memory that the ioctl refuses. */
+    (void)madvise(vm->window_host + (begin - MIME_WINDOW_BASE), end - begin, MADV_WILLNEED);
+    mime_kvm_prefault_vcpu(vcpu, begin, end - begin);
+    return MIME_HC_STATUS_OK;
 }
 
 /* KVM maps windows at creation, so window faults need no lazy fill. */

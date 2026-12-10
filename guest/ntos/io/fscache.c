@@ -20,6 +20,7 @@
 #define CACHE_DRIVE_IDLE (2ull * 10000000) /* a window on a host drive is closed after two seconds. */
 #define CACHE_SMALL_READ 0x10000 /* smaller reads of an unmapped file go to the host directly... */
 #define CACHE_SMALL_READS 32     /* ... until the file has been read this often, then it is mapped. */
+#define CACHE_FILL_READ 0x40000  /* a read this big has the host map its pages first instead of one exit per page. */
 
 struct _MIMEFS_CACHE {
     struct _MIMEFS_CACHE *Next;
@@ -264,6 +265,8 @@ BOOLEAN FsCacheRead(MIMEFS_CACHE *c, ULONG64 host_handle, ULONG64 offset, PUCHAR
         return TRUE;
     if (length > c->Size - offset)
         length = (ULONG)(c->Size - offset);
+    if (length >= CACHE_FILL_READ && !__atomic_load_n(&c->Warmed, __ATOMIC_RELAXED))
+        HalHypercallUnlocked(MIME_HC_FS_WARM, window + offset, length, 0, 0, 0, 0, nullptr);
     /*
      * the caller's open reference keeps the window mapped while it copies. the host reads the file as the window is
      * touched, which nobody waits for when the bytes go to pool memory.

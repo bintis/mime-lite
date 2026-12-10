@@ -404,6 +404,7 @@ void mime_window_unmap_all(MimeVm *vm);
 #ifdef __linux__
 bool mime_window_init(MimeVm *vm);
 void mime_window_warm(MimeVm *vm, uint64_t ipa);
+uint64_t mime_window_fill(MimeVcpu *vcpu, uint64_t ipa, uint64_t size);
 /* reports pages lost to host file changes before releasing them. */
 uint64_t mime_window_lost(MimeVm *vm, uint64_t pa);
 /* the fatal signal handler, for a bus error on a window: the page is replaced by zeros and true is returned. */

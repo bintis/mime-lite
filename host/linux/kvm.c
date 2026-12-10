@@ -1842,6 +1842,19 @@ static void *prefault_worker_main(void *arg)
     return nullptr;
 }
 
+/* maps a range on the calling vCPU, which is outside KVM_RUN while it serves an exit: no wait for the shared prefault vCPU. */
+bool mime_kvm_prefault_vcpu(MimeVcpu *vcpu, uint64_t gpa, uint64_t size)
+{
+    struct kvm_pre_fault_memory range = {.gpa = gpa, .size = size};
+    while (range.size) {
+        if (vcpu->vm->stopping)
+            return false;
+        if (ioctl(vcpu->fd, KVM_PRE_FAULT_MEMORY, &range) != 0 && errno != EINTR && errno != EAGAIN)
+            return false;
+    }
+    return true;
+}
+
 void mime_kvm_prefault_open(MimeVm *vm)
 {
     if (ioctl(vm->vm_fd, KVM_CHECK_EXTENSION, KVM_CAP_PRE_FAULT_MEMORY) <= 0)
