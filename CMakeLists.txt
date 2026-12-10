@@ -2383,6 +2383,7 @@ else()
         "ext-background-effect-v1:staging/ext-background-effect/ext-background-effect-v1.xml"
         "linux-drm-syncobj-v1:staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml"
         "tearing-control-v1:staging/tearing-control/tearing-control-v1.xml"
+        "content-type-v1:staging/content-type/content-type-v1.xml"
         "text-input-unstable-v3:unstable/text-input/text-input-unstable-v3.xml"
         "pointer-constraints-unstable-v1:unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
         "relative-pointer-unstable-v1:unstable/relative-pointer/relative-pointer-unstable-v1.xml"

@@ -20,6 +20,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "content-type-v1.h"
 #include "cursor-shape-v1.h"
 #include "ext-background-effect-v1.h"
 #include "fractional-scale-v1.h"
@@ -113,6 +114,7 @@ struct MimeWlWindow {
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *fractional;
     struct ext_background_effect_surface_v1 *effect;
+    struct wp_content_type_v1 *content;
     MimeWlWindow *parent;
     int x, y;
     int width, height;         /* in surface coordinates. */
@@ -208,6 +210,7 @@ static struct {
     uint32_t dmabuf_pending_count, dmabuf_pending_cap;
     struct wp_linux_drm_syncobj_manager_v1 *syncobj;
     struct wp_tearing_control_manager_v1 *tearing;
+    struct wp_content_type_manager_v1 *content_types;
     int gdi_fd;
     void *gdi_base;
     size_t gdi_size;
@@ -1317,6 +1320,13 @@ MimeWlWindow *mime_wl_window_create(MimeWlKind kind, MimeWlWindow *parent, int x
         /* a buffer of whole pixels alone. */
         w->scale = ceil(w->scale);
     }
+    /* windows programs draw game frames, video and desktop ui alike; game is the content type the compositor
+     * promotes for direct scanout and variable refresh, and the cost of a wrong guess is only a hint. */
+    if (kind == MIME_WL_TOPLEVEL && g.content_types) {
+        w->content = wp_content_type_manager_v1_get_surface_content_type(g.content_types, w->surface);
+        if (w->content)
+            wp_content_type_v1_set_content_type(w->content, WP_CONTENT_TYPE_V1_TYPE_GAME);
+    }
     if (kind == MIME_WL_TOOLTIP) {
         struct wl_region *empty = wl_compositor_create_region(g.compositor);
         wl_surface_set_input_region(w->surface, empty);
@@ -1720,6 +1730,8 @@ void mime_wl_window_destroy(MimeWlWindow *w)
         wp_fractional_scale_v1_destroy(w->fractional);
     if (w->effect)
         ext_background_effect_surface_v1_destroy(w->effect);
+    if (w->content)
+        wp_content_type_v1_destroy(w->content);
     if (w->viewport)
         wp_viewport_destroy(w->viewport);
     wl_surface_destroy(w->surface);
@@ -2997,6 +3009,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         g.syncobj = wl_registry_bind(registry, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
     } else if (!strcmp(interface, wp_tearing_control_manager_v1_interface.name) && !g.tearing) {
         g.tearing = wl_registry_bind(registry, name, &wp_tearing_control_manager_v1_interface, 1);
+    } else if (!strcmp(interface, wp_content_type_manager_v1_interface.name) && !g.content_types) {
+        g.content_types = wl_registry_bind(registry, name, &wp_content_type_manager_v1_interface, 1);
     } else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
         g.xdg_outputs = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, MIME_MIN(version, 3u));
         for (Output *o = g.outputs; o; o = o->next)
