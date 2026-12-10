@@ -948,6 +948,12 @@ struct D3dContext {
     BOOL pending_barrier;
     VkPipelineStageFlags2 barrier_src_stages;
     VkAccessFlags2 barrier_src_access;
+    /*
+     * the images that clear-only renderings wrote since the last barrier, when those writes are all that the pending
+     * barrier covers. a clear-only rendering of another image skips that barrier, because the writes do not overlap.
+     */
+    VkImage clear_run[16];
+    UINT clear_run_count;
     BOOL pass_wrote_xfb;
     BOOL pass_wrote_uav;
     /* pending full-view clears on currently bound RTVs/DSV, folded into begin_rendering loadOp=CLEAR. */
@@ -1125,12 +1131,16 @@ BOOL D3dSetProtected(D3dContext *context, BOOL protect);
 VkCommandBuffer D3dContextCommands(D3dContext *context, BOOL transfer);
 void D3dContextEndRendering(D3dContext *context);
 void D3dContextFlushClears(D3dContext *context);
+/* records a clear-only rendering of the image outside any pass, see clear_run. end it with D3dContextEndClear. */
+VkCommandBuffer D3dContextBeginClear(D3dContext *context, VkImage image);
+void D3dContextEndClear(D3dContext *context, VkImage image);
 VkExtent2D D3dContextRenderArea(D3dContext *context, UINT *layers);
 static inline void D3dContextNoteWrite(D3dContext *context, VkPipelineStageFlags2 stages, VkAccessFlags2 access)
 {
     context->pending_barrier = TRUE;
     context->barrier_src_stages |= stages;
     context->barrier_src_access |= access;
+    context->clear_run_count = 0;
 }
 void D3dContextFlush(D3dContext *context);
 void D3dContextUnbindResource(D3dContext *context, D3dResource *resource);

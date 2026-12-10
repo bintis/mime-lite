@@ -606,7 +606,8 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
         if (c->dsv == view)
             bound = TRUE;
     }
-    VkCommandBuffer cmd = bound ? c->cmd->buffer : D3dContextCommands(c, TRUE);
+    VkImage image = view->resource->tex.image;
+    VkCommandBuffer cmd = bound ? c->cmd->buffer : D3dContextBeginClear(c, image);
     if (!cmd)
         return;
     if (!bound && !rects) {
@@ -646,11 +647,7 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
         }
         vk->vkCmdBeginRendering(cmd, &rendering);
         vk->vkCmdEndRendering(cmd);
-        D3dContextNoteWrite(c,
-                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-                                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        D3dContextEndClear(c, image);
         D3dContextUse(c, view->resource);
         return;
     }
@@ -697,11 +694,7 @@ static void clear_attachment(D3dContext *c, D3dView *view, const VkClearValue *v
     vk->vkCmdBeginRendering(cmd, &rendering);
     vk->vkCmdClearAttachments(cmd, 1, &attachment, count, clear_rects);
     vk->vkCmdEndRendering(cmd);
-    D3dContextNoteWrite(c,
-                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    D3dContextEndClear(c, image);
     D3dContextUse(c, view->resource);
 }
 

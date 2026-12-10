@@ -575,6 +575,38 @@ VkCommandBuffer D3dContextCommands(D3dContext *c, BOOL transfer)
     return c->cmd->buffer;
 }
 
+static BOOL in_clear_run(const D3dContext *c, VkImage image)
+{
+    for (UINT i = 0; i < c->clear_run_count; i++)
+        if (c->clear_run[i] == image)
+            return TRUE;
+    return FALSE;
+}
+
+VkCommandBuffer D3dContextBeginClear(D3dContext *c, VkImage image)
+{
+    if (c->cmd && c->pending_barrier && !c->rendering && c->clear_run_count &&
+        c->clear_run_count < ARRAYSIZE(c->clear_run) && !c->rtv_clear_mask && !c->dsv_clear_aspects &&
+        !in_clear_run(c, image)) {
+        c->cmd_ops++;
+        return c->cmd->buffer;
+    }
+    return D3dContextCommands(c, TRUE);
+}
+
+void D3dContextEndClear(D3dContext *c, VkImage image)
+{
+    UINT run = c->pending_barrier ? c->clear_run_count : 0;
+    D3dContextNoteWrite(c,
+                        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    if (run < ARRAYSIZE(c->clear_run)) {
+        c->clear_run[run] = image;
+        c->clear_run_count = run + 1;
+    }
+}
+
 static VkCommandBuffer finish_commands(D3dContext *c)
 {
     D3dDevice *device = c->child.device;

@@ -1529,6 +1529,7 @@ static HRESULT draw_stream(D3dContext *c, VideoProcessor *p, VpView *out, VpView
     copy.imageExtent = (VkExtent3D){tw, th, 1};
     device->vk.vkCmdCopyBufferToImage(cmd, buffer->buf.buffer, target->tex.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     c->pending_barrier = TRUE;
+    c->clear_run_count = 0;
     D3dContextUse(c, buffer);
     D3dContextUse(c, target);
     D3dResourceMarkWritten(target);
