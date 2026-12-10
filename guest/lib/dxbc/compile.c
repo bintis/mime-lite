@@ -1044,10 +1044,9 @@ static uint32_t pick(Compiler *c, uint32_t vec4, Kind k, uint8_t mask, const uin
 }
 
 /*
- * direct3d keeps the ieee rules for a precise instruction. without it, and when the shader allows refactoring, a
- * direct3d driver may assume that the arithmetic sees no nans or infinities and ignore the sign of zero, so x * 0 is
- * 0 and the fraction of a whole number is 0. those rules hold here for the plain arithmetic, which may still fuse a
- * multiply and an add as before.
+ * direct3d keeps the ieee rules for a precise instruction. without it, and when the shader allows refactoring, the
+ * plain arithmetic may fuse a multiply and an add and ignore the sign of zero. games still feed nans and infinities
+ * through these instructions and rely on them reaching a later guard, so the compiler keeps them.
  */
 static void decorate_precise(Compiler *c, const DxbcInstruction *ins, uint32_t id)
 {
@@ -1069,8 +1068,7 @@ static void decorate_precise(Compiler *c, const DxbcInstruction *ins, uint32_t i
     default:
         return;
     }
-    uint32_t flags = SpvFPFastMathModeNotNaNMask | SpvFPFastMathModeNotInfMask | SpvFPFastMathModeNSZMask |
-                     SpvFPFastMathModeAllowContractMask;
+    uint32_t flags = SpvFPFastMathModeNSZMask | SpvFPFastMathModeAllowContractMask;
     spv_capability(&c->b, SpvCapabilityFloatControls2);
     c->fast_math = 1;
     spv_decorate(&c->b, id, SpvDecorationFPFastMathMode, &flags, 1);
