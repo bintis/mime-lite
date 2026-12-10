@@ -3536,7 +3536,8 @@ static void pool_push(MvkJob *job)
     pthread_mutex_lock(&g_pool_lock);
     if (!g_pool_threads) {
         long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-        g_pool_threads = cpus > 4 ? (uint32_t)(cpus / 2 < 8 ? cpus / 2 : 8) : 2;
+        /* a scene load creates hundreds of shaders that its first draws wait for; leave four cpus to the guest. */
+        g_pool_threads = cpus > 6 ? (uint32_t)(cpus - 4) : 2;
         for (uint32_t i = 0; i < g_pool_threads; i++) {
             pthread_t thread;
             pthread_create(&thread, nullptr, pool_main, nullptr);

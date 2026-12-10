@@ -2164,11 +2164,13 @@ static BOOL prepare_draw(D3dContext *c)
                                            VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
                                            VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, VK_SHADER_STAGE_TASK_BIT_EXT,
                                            VK_SHADER_STAGE_MESH_BIT_EXT};
-        VkShaderEXT shaders[7] = {c->stages[D3D_VS].shader->shader,
-                                  ps_shader,
-                                  gs_shader,
-                                  c->stages[D3D_HS].shader ? c->stages[D3D_HS].shader->shader : VK_NULL_HANDLE,
-                                  c->stages[D3D_DS].shader ? c->stages[D3D_DS].shader->shader : VK_NULL_HANDLE};
+        D3dShader *vs = c->stages[D3D_VS].shader, *hs = c->stages[D3D_HS].shader, *ds = c->stages[D3D_DS].shader;
+        BOOL to_gs = gs_shader && device->has_geometry;
+        VkShaderEXT vs_shader = hs   ? D3dShaderFeeding(vs, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT)
+                                : to_gs ? D3dShaderFeeding(vs, VK_SHADER_STAGE_GEOMETRY_BIT)
+                                        : vs->shader;
+        VkShaderEXT ds_shader = !ds ? VK_NULL_HANDLE : to_gs ? D3dShaderFeeding(ds, VK_SHADER_STAGE_GEOMETRY_BIT) : ds->shader;
+        VkShaderEXT shaders[7] = {vs_shader, ps_shader, gs_shader, hs ? hs->shader : VK_NULL_HANDLE, ds_shader};
         UINT count = 2 + (device->has_geometry ? 1 : 0);
         if (device->has_tessellation) {
             if (!device->has_geometry) {

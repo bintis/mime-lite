@@ -45,6 +45,9 @@ static void shader_destroy(D3dShader *shader)
 {
     D3dDevice *device = shader->child.device;
     D3dDefer(device, device->next_serial, D3D_GARBAGE_SHADER, (UINT64)shader->shader);
+    for (UINT i = 0; i < RTL_NUMBER_OF(shader->feeds); i++)
+        if (shader->feeds[i])
+            D3dDefer(device, device->next_serial, D3D_GARBAGE_SHADER, (UINT64)shader->feeds[i]);
     for (UINT i = 0; i < RTL_NUMBER_OF(shader->so_variants); i++)
         if (shader->so_variants[i] && shader->so_variants[i] != shader->shader)
             D3dDefer(device, device->next_serial, D3D_GARBAGE_SHADER, (UINT64)shader->so_variants[i]);
@@ -103,17 +106,17 @@ static const VkShaderStageFlagBits VK_STAGES[D3D_STAGES] = {
     VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_FRAGMENT_BIT,             VK_SHADER_STAGE_COMPUTE_BIT,
 };
 
-static VkShaderStageFlags next_stages(D3dDevice *device, D3dStage stage)
+/*
+ * the stage drawn after a shader. the driver compiles one program per next stage, so a vertex or domain shader is
+ * made for the fragment stage only and gets the others on the first draw that needs them.
+ */
+static VkShaderStageFlags next_stages(D3dStage stage)
 {
-    VkShaderStageFlags gs = device->has_geometry ? VK_SHADER_STAGE_GEOMETRY_BIT : 0;
     switch (stage) {
-    case D3D_VS:
-        return (device->has_tessellation ? VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT : 0) | gs |
-               VK_SHADER_STAGE_FRAGMENT_BIT;
     case D3D_HS:
         return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+    case D3D_VS:
     case D3D_DS:
-        return gs | VK_SHADER_STAGE_FRAGMENT_BIT;
     case D3D_GS:
         return VK_SHADER_STAGE_FRAGMENT_BIT;
     default:
@@ -195,12 +198,12 @@ static BOOL check_stream_output(const void *bytecode, SIZE_T length, const D3D11
     return ok;
 }
 
-static VkShaderEXT make_shader(D3dDevice *device, D3dStage stage, const DxbcShaderInfo *info)
+static VkShaderEXT make_shader(D3dDevice *device, D3dStage stage, const DxbcShaderInfo *info, VkShaderStageFlags next)
 {
     VkDescriptorSetLayout sets[2] = {device->heap_layout, device->table_layout};
     VkShaderCreateInfoEXT create = {VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT};
     create.stage = VK_STAGES[stage];
-    create.nextStage = next_stages(device, stage);
+    create.nextStage = next;
     create.codeType = VK_SHADER_CODE_TYPE_SPIRV_EXT;
     create.codeSize = info->spirv_words * 4;
     create.pCode = info->spirv;
@@ -246,7 +249,7 @@ VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive)
     DxbcShaderInfo info;
     VkShaderEXT variant = VK_NULL_HANDLE;
     if (!dxbc_compile(gs, length, &options, &info, &g_d3d_allocator))
-        variant = make_shader(shader->child.device, D3D_GS, &info);
+        variant = make_shader(shader->child.device, D3D_GS, &info, next_stages(D3D_GS));
     dxbc_free(&info, &g_d3d_allocator);
     g_d3d_allocator.free(nullptr, gs);
     if (!variant)
@@ -255,6 +258,28 @@ VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive)
     LONG64 value, old;
     memcpy(&value, &variant, sizeof(value));
     old = InterlockedCompareExchange64((LONG64 *)&shader->so_variants[primitive], value, 0);
+    if (old) {
+        D3dDefer(shader->child.device, 0, D3D_GARBAGE_SHADER, (UINT64)value);
+        memcpy(&variant, &old, sizeof(variant));
+    }
+    return variant;
+}
+
+/* the vertex or domain shader for a draw whose next stage is tessellation control or geometry. */
+VkShaderEXT D3dShaderFeeding(D3dShader *shader, VkShaderStageFlagBits next)
+{
+    UINT slot = next == VK_SHADER_STAGE_GEOMETRY_BIT;
+    if (!shader->info.spirv)
+        return shader->shader;
+    if (shader->feeds[slot])
+        return shader->feeds[slot];
+    VkShaderEXT variant = make_shader(shader->child.device, shader->stage, &shader->info, next);
+    if (!variant)
+        return shader->shader;
+    /* if two threads raced, keep the first variant. */
+    LONG64 value, old;
+    memcpy(&value, &variant, sizeof(value));
+    old = InterlockedCompareExchange64((LONG64 *)&shader->feeds[slot], value, 0);
     if (old) {
         D3dDefer(shader->child.device, 0, D3D_GARBAGE_SHADER, (UINT64)value);
         memcpy(&variant, &old, sizeof(variant));
@@ -276,7 +301,7 @@ VkShaderEXT D3dShaderDual(D3dShader *shader)
     DxbcShaderInfo info;
     VkShaderEXT variant = VK_NULL_HANDLE;
     if (!dxbc_compile(shader->dual_source, shader->dual_source_length, &options, &info, &g_d3d_allocator))
-        variant = make_shader(shader->child.device, D3D_PS, &info);
+        variant = make_shader(shader->child.device, D3D_PS, &info, next_stages(D3D_PS));
     dxbc_free(&info, &g_d3d_allocator);
     if (!variant)
         return shader->shader;
@@ -385,7 +410,7 @@ HRESULT D3dCreateShader(D3dDevice *device, D3dStage stage, const void *bytecode,
         free_shader(shader);
         return S_FALSE;
     }
-    shader->shader = make_shader(device, stage, &shader->info);
+    shader->shader = make_shader(device, stage, &shader->info, next_stages(stage));
     if (!shader->shader) {
         free_shader(shader);
         return E_INVALIDARG;
@@ -397,9 +422,13 @@ HRESULT D3dCreateShader(D3dDevice *device, D3dStage stage, const void *bytecode,
             memcpy(shader->dual_source, bytecode, length);
             shader->dual_source_length = length;
         }
-    /* the driver has the spir-v now, the rest of the info is still needed. */
-    g_d3d_allocator.free(nullptr, shader->info.spirv);
-    shader->info.spirv = nullptr;
+    /* the driver has the spir-v now, the rest of the info is still needed. a shader that can feed another stage keeps it. */
+    BOOL feeds = (stage == D3D_VS && (device->has_tessellation || device->has_geometry)) ||
+                 (stage == D3D_DS && device->has_geometry);
+    if (!feeds) {
+        g_d3d_allocator.free(nullptr, shader->info.spirv);
+        shader->info.spirv = nullptr;
+    }
     shader->iface.vs.lpVtbl = &shader_vtbl;
     shader->stage = stage;
     D3dChildInit(&shader->child, device);

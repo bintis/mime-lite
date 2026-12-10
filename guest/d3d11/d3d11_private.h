@@ -578,6 +578,8 @@ typedef struct D3dShader {
     UINT so_count;
     UINT so_strides[D3D11_SO_BUFFER_SLOT_COUNT];
     VkShaderEXT so_variants[8];
+    /* a vertex or domain shader keeps its spir-v for the variants that feed tessellation control [0] or geometry [1]. */
+    VkShaderEXT feeds[2];
     /*
      * a pixel shader with a second output keeps its source: blending with that output takes it at location 0 and
      * index 1 in vulkan, which is another shader, compiled on the first draw that blends so.
@@ -589,6 +591,7 @@ typedef struct D3dShader {
 } D3dShader;
 
 VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive);
+VkShaderEXT D3dShaderFeeding(D3dShader *shader, VkShaderStageFlagBits next);
 VkShaderEXT D3dShaderDual(D3dShader *shader);
 
 /* per stage table of the heap indices the shader reads, laid out as dxbc.h says. */
