@@ -91,6 +91,19 @@ void W32SetLastError(ULONG error)
         MimeCopyToUser(teb + 0x2000 + 0x34, &error, sizeof(error));
 }
 
+/*
+ * a pointer a mime service writes back to its caller. the stubs of mime_x86.S pass a 32-bit program's pointer as it is,
+ * so its variable has 4 bytes, and the memory the kernel maps for it is below its allocation limit.
+ */
+NTSTATUS W32CopyPointerToUser(PVOID *user, PVOID value)
+{
+    if (PsGetProcessWow64Process(PsGetCurrentProcess())) {
+        ULONG narrow = (ULONG)(ULONG_PTR)value;
+        return MimeCopyToUser(user, &narrow, sizeof(narrow));
+    }
+    return MimeCopyToUser(user, &value, sizeof(value));
+}
+
 DWORD W32TickCount(void)
 {
     return NtGetTickCount();

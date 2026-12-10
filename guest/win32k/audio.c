@@ -85,7 +85,7 @@ NTSTATUS NTAPI NtGdiMimeAudioCreate(PVOID *base, PULONG index)
     UserLeave();
     if (!NT_SUCCESS(status))
         return status;
-    if (!NT_SUCCESS(MimeCopyToUser(base, &user, sizeof(user))) || !NT_SUCCESS(MimeCopyToUser(index, &i, sizeof(i))))
+    if (!NT_SUCCESS(W32CopyPointerToUser(base, user)) || !NT_SUCCESS(MimeCopyToUser(index, &i, sizeof(i))))
         return STATUS_ACCESS_VIOLATION;
     return STATUS_SUCCESS;
 }

@@ -109,7 +109,7 @@ NTSTATUS NTAPI NtGdiMimeGpuOpen(PVOID *base, PULONG size)
     if (!NT_SUCCESS(status))
         return status;
     ULONG bytes = MIME_GPU_CHANNEL_SIZE;
-    if (!NT_SUCCESS(MimeCopyToUser(base, &user, sizeof(user))) || !NT_SUCCESS(MimeCopyToUser(size, &bytes, sizeof(bytes))))
+    if (!NT_SUCCESS(W32CopyPointerToUser(base, user)) || !NT_SUCCESS(MimeCopyToUser(size, &bytes, sizeof(bytes))))
         return STATUS_ACCESS_VIOLATION;
     return STATUS_SUCCESS;
 }
@@ -145,7 +145,7 @@ NTSTATUS NTAPI NtGdiMimeGpuAddBlock(ULONG size, PVOID *base, PULONG index)
     UserLeave();
     if (!NT_SUCCESS(status))
         return status;
-    if (!NT_SUCCESS(MimeCopyToUser(base, &user, sizeof(user))) || !NT_SUCCESS(MimeCopyToUser(index, &i, sizeof(i))))
+    if (!NT_SUCCESS(W32CopyPointerToUser(base, user)) || !NT_SUCCESS(MimeCopyToUser(index, &i, sizeof(i))))
         return STATUS_ACCESS_VIOLATION;
     return STATUS_SUCCESS;
 }
@@ -234,6 +234,17 @@ BOOL NTAPI NtGdiMimeGpuGetSurface(HDC hdc, MIME_GPU_SURFACE *user_surface)
     if (!w) {
         W32SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
+    }
+    /* a 32-bit program's MIME_GPU_SURFACE has a 4-byte window handle and no padding at its end. */
+    if (PsGetProcessWow64Process(PsGetCurrentProcess())) {
+        struct {
+            ULONG Window, HostWindow;
+            LONG X, Y;
+            ULONG Width, Height, Order;
+            RECT Visible;
+            ULONG Stamp;
+        } narrow = {(ULONG)(ULONG_PTR)s.Window, s.HostWindow, s.X, s.Y, s.Width, s.Height, s.Order, s.Visible, s.Stamp};
+        return NT_SUCCESS(MimeCopyToUser(user_surface, &narrow, sizeof(narrow)));
     }
     return NT_SUCCESS(MimeCopyToUser(user_surface, &s, sizeof(s)));
 }

@@ -116,7 +116,7 @@ NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base)
     UserLeave();
     if (!NT_SUCCESS(status))
         return status;
-    return MimeCopyToUser(base, &user, sizeof(user));
+    return W32CopyPointerToUser(base, user);
 }
 
 /*
@@ -177,7 +177,7 @@ NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa, ULONG att
     UserLeave();
     if (!NT_SUCCESS(status))
         return status;
-    if (!NT_SUCCESS(MimeCopyToUser(base, &user, sizeof(user))) || !NT_SUCCESS(MimeCopyToUser(pa, &phys, sizeof(phys))))
+    if (!NT_SUCCESS(W32CopyPointerToUser(base, user)) || !NT_SUCCESS(MimeCopyToUser(pa, &phys, sizeof(phys))))
         return STATUS_ACCESS_VIOLATION;
     return STATUS_SUCCESS;
 }

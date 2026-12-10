@@ -4,8 +4,9 @@
  * them, so each caller links the stub itself, as guest/win32u/mime_x64.S does for 64-bit callers.
  *
  * on an x64 machine the stub calls the 64-bit service itself: it enters the 64-bit code segment with a far call, makes
- * the system call with the arguments widened, and comes back with a far return. none of these services takes a
- * structure whose layout depends on the caller's pointers. a service may call back into user mode, a window message for
+ * the system call with the arguments widened, and comes back with a far return. a service that writes a pointer or a
+ * structure with one back to a 32-bit caller writes it in the caller's layout, see W32CopyPointerToUser and
+ * NtGdiMimeGpuGetSurface in win32k. a service may call back into user mode, a window message for
  * one: the callback is dispatched on the stack the call was made on, and wow64 resumes 32-bit code below the stack
  * pointer of its cpu context. so the stub does as wow64cpu does, which keeps the 64-bit stack in r14 and the context in
  * r13 while 32-bit code runs: it writes the 32-bit stack pointer into the context and makes the call on the 64-bit
@@ -712,6 +713,149 @@
     .p2align 2
 "__imp__NtGdiMimeVkWait@12":
     .long "_NtGdiMimeVkWait@12"
+
+/* the 32-bit win32u 26300 still exports these, as a fast fail with no system call: mime's own multiplexed requests. */
+    .section .text$NtUserCallHwndParam, "xr", one_only, "_NtUserCallHwndParam@12"
+    .code32
+    .globl "_NtUserCallHwndParam@12"
+    .p2align 4
+"_NtUserCallHwndParam@12":
+    cmpw $9, NATIVE_ARCHITECTURE
+    jne 3f
+    pushl %ebp
+    movl %esp, %ebp
+    subl $0x20, %esp
+    andl $-16, %esp
+    lcall $0x33, $1f
+    movl %ebp, %esp
+    popl %ebp
+    ret $12
+3:  movl $MIME_SVC_NtUserCallHwndParam, %eax
+    movl __imp__Wow64Transition, %edx
+    calll *(%edx)
+    ret $12
+    .code64
+    /* the arguments are read off the 32-bit stack, and the call is made on the 64-bit one. */
+1:  movl %esp, %esp
+    movl %ebp, %ebp
+    movl %esp, CPU_ESP(%r13)
+    xchgq %rsp, %r14
+    subq $0x30, %rsp
+    movl 0x8(%rbp), %eax
+    movq %rax, %r10
+    movl 0xc(%rbp), %eax
+    movq %rax, %rdx
+    movl 0x10(%rbp), %eax
+    movq %rax, %r8
+    movl $MIME_SVC_NtUserCallHwndParam, %eax
+    testb $1, SYSTEM_CALL
+    jne 2f
+    syscall
+4:  addq $0x30, %rsp
+    xchgq %rsp, %r14
+    lretl
+2:  int $0x2E
+    jmp 4b
+    .code32
+    .section .rdata$NtUserCallHwndParam, "dr", one_only, "__imp__NtUserCallHwndParam@12"
+    .globl "__imp__NtUserCallHwndParam@12"
+    .p2align 2
+"__imp__NtUserCallHwndParam@12":
+    .long "_NtUserCallHwndParam@12"
+
+    .section .text$NtUserCallOneParam, "xr", one_only, "_NtUserCallOneParam@8"
+    .code32
+    .globl "_NtUserCallOneParam@8"
+    .p2align 4
+"_NtUserCallOneParam@8":
+    cmpw $9, NATIVE_ARCHITECTURE
+    jne 3f
+    pushl %ebp
+    movl %esp, %ebp
+    subl $0x20, %esp
+    andl $-16, %esp
+    lcall $0x33, $1f
+    movl %ebp, %esp
+    popl %ebp
+    ret $8
+3:  movl $MIME_SVC_NtUserCallOneParam, %eax
+    movl __imp__Wow64Transition, %edx
+    calll *(%edx)
+    ret $8
+    .code64
+    /* the arguments are read off the 32-bit stack, and the call is made on the 64-bit one. */
+1:  movl %esp, %esp
+    movl %ebp, %ebp
+    movl %esp, CPU_ESP(%r13)
+    xchgq %rsp, %r14
+    subq $0x30, %rsp
+    movl 0x8(%rbp), %eax
+    movq %rax, %r10
+    movl 0xc(%rbp), %eax
+    movq %rax, %rdx
+    movl $MIME_SVC_NtUserCallOneParam, %eax
+    testb $1, SYSTEM_CALL
+    jne 2f
+    syscall
+4:  addq $0x30, %rsp
+    xchgq %rsp, %r14
+    lretl
+2:  int $0x2E
+    jmp 4b
+    .code32
+    .section .rdata$NtUserCallOneParam, "dr", one_only, "__imp__NtUserCallOneParam@8"
+    .globl "__imp__NtUserCallOneParam@8"
+    .p2align 2
+"__imp__NtUserCallOneParam@8":
+    .long "_NtUserCallOneParam@8"
+
+    .section .text$NtUserCallTwoParam, "xr", one_only, "_NtUserCallTwoParam@12"
+    .code32
+    .globl "_NtUserCallTwoParam@12"
+    .p2align 4
+"_NtUserCallTwoParam@12":
+    cmpw $9, NATIVE_ARCHITECTURE
+    jne 3f
+    pushl %ebp
+    movl %esp, %ebp
+    subl $0x20, %esp
+    andl $-16, %esp
+    lcall $0x33, $1f
+    movl %ebp, %esp
+    popl %ebp
+    ret $12
+3:  movl $MIME_SVC_NtUserCallTwoParam, %eax
+    movl __imp__Wow64Transition, %edx
+    calll *(%edx)
+    ret $12
+    .code64
+    /* the arguments are read off the 32-bit stack, and the call is made on the 64-bit one. */
+1:  movl %esp, %esp
+    movl %ebp, %ebp
+    movl %esp, CPU_ESP(%r13)
+    xchgq %rsp, %r14
+    subq $0x30, %rsp
+    movl 0x8(%rbp), %eax
+    movq %rax, %r10
+    movl 0xc(%rbp), %eax
+    movq %rax, %rdx
+    movl 0x10(%rbp), %eax
+    movq %rax, %r8
+    movl $MIME_SVC_NtUserCallTwoParam, %eax
+    testb $1, SYSTEM_CALL
+    jne 2f
+    syscall
+4:  addq $0x30, %rsp
+    xchgq %rsp, %r14
+    lretl
+2:  int $0x2E
+    jmp 4b
+    .code32
+    .section .rdata$NtUserCallTwoParam, "dr", one_only, "__imp__NtUserCallTwoParam@12"
+    .globl "__imp__NtUserCallTwoParam@12"
+    .p2align 2
+"__imp__NtUserCallTwoParam@12":
+    .long "_NtUserCallTwoParam@12"
 
     .section .text$NtUserMimeCallMenu, "xr", one_only, "_NtUserMimeCallMenu@12"
     .code32
