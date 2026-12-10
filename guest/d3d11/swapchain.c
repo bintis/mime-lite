@@ -271,17 +271,29 @@ static UINT format_list(VkFormat format, VkFormat out[2])
     return 1;
 }
 
+static BOOL flip_model(const D3dSwapChain *sc)
+{
+    return sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD || sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+}
+
+/* a sequential swap effect keeps the presented frame in the back buffer. */
+static BOOL sequential_model(const D3dSwapChain *sc)
+{
+    return sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || sc->desc.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL;
+}
+
 static BOOL is_direct_flip(D3dSwapChain *sc)
 {
     if (!sc->surface)
         return FALSE;
     /*
-     * Both FLIP_DISCARD and FLIP_SEQUENTIAL run zero-copy direct-flip: FLIP_SEQUENTIAL lazily preserves the
-     * previous frame only if a draw/partial-clear/copy touches the backbuffer before a full Clear/Copy/Discard.
+     * All swap effects run zero-copy direct-flip, the bitblt ones too: the window shows the back buffer image
+     * stretched by the host instead of a blit. The sequential effects lazily preserve the previous frame only if a
+     * draw/partial-clear/copy touches the backbuffer before a full Clear/Copy/Discard. A bitblt swap chain of one
+     * buffer still gets at least three images.
      */
-    BOOL flip_ok = sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD ||
-                   sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    if (!flip_ok || sc->desc.SampleDesc.Count > 1 || sc->desc.BufferCount < 2 || sc->desc.BufferCount > MAX_IMAGES)
+    if (sc->desc.SampleDesc.Count > 1 || (flip_model(sc) && sc->desc.BufferCount < 2) ||
+        sc->desc.BufferCount > MAX_IMAGES)
         return FALSE;
     const D3dFormat *f = D3dGetFormat(sc->desc.Format);
     if (f->vk == VK_FORMAT_UNDEFINED)
@@ -521,6 +533,8 @@ static VkResult recreate_direct_swapchain(D3dSwapChain *sc, VkPresentModeKHR mod
         return r;
     if (sc->back && sc->back->swapchain_direct)
         D3dResourceSetSwapchainImages(sc->back, sc->images, sc->image_count, index);
+    if (sc->back && !flip_model(sc))
+        D3dContextRefreshResource(sc->device->immediate, sc->back);
     return VK_SUCCESS;
 }
 
@@ -621,8 +635,9 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
         if (made != VK_SUCCESS)
             return present_failed(sc, made);
     }
-    /* Per DXGI flip-model specification, unbind the back buffer from pipeline slots on Present so views refresh. */
-    if (sc->back)
+    /* Per DXGI flip-model specification, unbind the back buffer from pipeline slots on Present so views refresh.
+       A bitblt program keeps its bindings, and they are refreshed after the next image is acquired. */
+    if (sc->back && flip_model(sc))
         D3dContextUnbindResource(c, sc->back);
     UINT present_idx = sc->current_image;
     VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
@@ -685,7 +700,9 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
         if (r != VK_SUCCESS)
             return present_failed(sc, r);
         D3dResourceSetSwapchainImage(sc->back, next_idx);
-        if (sc->desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && next_idx != present_idx) {
+        if (!flip_model(sc))
+            D3dContextRefreshResource(c, sc->back);
+        if (sequential_model(sc) && next_idx != present_idx) {
             sc->prev_image_idx = (INT)present_idx;
             sc->preserve_pending = TRUE;
         } else {

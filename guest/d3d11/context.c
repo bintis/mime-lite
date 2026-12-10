@@ -1186,6 +1186,26 @@ void D3dContextUnbindResource(D3dContext *c, D3dResource *r)
     }
 }
 
+/* the views of r now name another image: bindings stay, and the next pass and descriptor tables take the new one. */
+void D3dContextRefreshResource(D3dContext *c, D3dResource *r)
+{
+    D3D_SYNC(c);
+    if (!r)
+        return;
+    for (UINT s = 0; s < D3D_STAGES; s++) {
+        for (UINT i = 0; i < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; i++)
+            if (c->stages[s].srv[i] && c->stages[s].srv[i]->resource == r)
+                c->stages[s].table_valid = FALSE;
+        for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; i++)
+            if (c->stages[s].uav[i] && c->stages[s].uav[i]->resource == r)
+                c->stages[s].table_valid = FALSE;
+    }
+    for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; i++)
+        if (c->om_uav[i] && c->om_uav[i]->resource == r)
+            c->stages[D3D_PS].table_valid = FALSE;
+    c->targets_dirty = TRUE;
+}
+
 static void set_om_uavs(D3dContext *c, UINT start, UINT count, ID3D11UnorderedAccessView *const *views,
                         const UINT *initial_counts)
 {

@@ -1144,6 +1144,7 @@ static inline void D3dContextNoteWrite(D3dContext *context, VkPipelineStageFlags
 }
 void D3dContextFlush(D3dContext *context);
 void D3dContextUnbindResource(D3dContext *context, D3dResource *resource);
+void D3dContextRefreshResource(D3dContext *context, D3dResource *resource);
 UINT64 D3dContextSubmit(D3dContext *context, const VkSemaphoreSubmitInfo *wait, const VkSemaphoreSubmitInfo *signal);
 void D3dContextUseList(D3dContext *context, D3dResource *resource);
 /* marks the resource used by the recording: a serial on the immediate context. */
