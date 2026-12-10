@@ -3969,6 +3969,7 @@ static void watch_semaphores(MvkCall *call)
     if (d->error || !c->device || !c->fn.vkWaitSemaphores || !start_watcher(c))
         return;
     pthread_mutex_lock(&c->watch_lock);
+    bool added = false;
     for (uint32_t i = 0; i < n && !d->error; i++) {
         VkSemaphore semaphore = (VkSemaphore)mvk_get_handle(d, 0);
         uint64_t value = mvk_get_u64(d);
@@ -3978,8 +3979,11 @@ static void watch_semaphores(MvkCall *call)
         if (known)
             continue;
         add_watch(c, semaphore, value, -1, mirror_slot_of(c, semaphore), 0);
+        added = true;
     }
-    wake_watcher(c);
+    /* a known watch is already in the watcher's wait set, or in the list it rebuilds that set from. */
+    if (added)
+        wake_watcher(c);
     pthread_mutex_unlock(&c->watch_lock);
 }
 
