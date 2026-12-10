@@ -299,12 +299,16 @@ struct DcTarget {
     BOOL topmost;
     DcVisual *root_pending, *root_committed;
     DcOutput output;
+    /* the swap chain whose images the window shows in place of the output, or that is asked to show them. */
+    IMimeDXGICompositionSource *direct;
     BOOL needs_compose;
     DcTarget *next_in_device;
     DcTarget *next_global;
 };
 
 HRESULT DcCreateTarget(DcDevice *device, HWND hwnd, BOOL topmost, IDCompositionTarget **out);
+BOOL DcTargetShared(const DcTarget *target);
+void DcTargetDropDirect(DcTarget *target);
 
 /* ------------------------------------------------------------------ content */
 

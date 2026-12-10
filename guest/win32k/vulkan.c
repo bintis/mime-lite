@@ -52,7 +52,7 @@ static NTSTATUS alloc_block(VK_BLOCK *b, SIZE_T size)
     if (!b->Kernel)
         return STATUS_NO_MEMORY;
     b->Pa = (ULONG64)MmGetPhysicalAddress(b->Kernel).QuadPart;
-    NTSTATUS status = MmCreatePhysicalSection(b->Pa, size, &b->Section);
+    NTSTATUS status = MmCreatePhysicalSection(b->Pa, size, 0, &b->Section);
     if (NT_SUCCESS(status))
         status = MmMapSharedSectionUser(b->Section, PsGetCurrentProcess(), &b->User, TRUE);
     if (!NT_SUCCESS(status))
@@ -119,8 +119,11 @@ NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base)
     return MimeCopyToUser(base, &user, sizeof(user));
 }
 
-/* shared process memory for mapped buffers or command streams, or a host-backed SLOT_VK aperture mapping. */
-NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa)
+/*
+ * shared process memory for mapped buffers or command streams, or a host-backed SLOT_VK aperture mapping. an aperture
+ * mapping takes SEC_WRITECOMBINE for memory the host cpu does not cache, such as video memory behind the bar.
+ */
+NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa, ULONG attributes)
 {
     ULONG64 req_pa = 0;
     if (!NT_SUCCESS(MimeCopyFromUser(&req_pa, pa, sizeof(req_pa))))
@@ -130,7 +133,8 @@ NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa)
     if (req_pa >= MIME_VK_BASE && req_pa < MIME_VK_BASE + MIME_VK_SIZE)
         is_aperture = TRUE;
 #endif
-    if (size < 0x1000 || size > (is_aperture ? (SIZE_T)(4ull << 30) : (SIZE_T)(256u << 20)))
+    if (size < 0x1000 || size > (is_aperture ? (SIZE_T)(4ull << 30) : (SIZE_T)(256u << 20)) ||
+        (attributes & ~(is_aperture ? SEC_WRITECOMBINE : 0)))
         return STATUS_INVALID_PARAMETER;
     size = (size + 0xFFFF) & ~(SIZE_T)0xFFFF;
 #ifdef MIME_VK_BASE
@@ -146,7 +150,7 @@ NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa)
             memset(b, 0, sizeof(*b));
             b->Size = size;
             b->Pa = req_pa;
-            status = MmCreatePhysicalSection(b->Pa, size, &b->Section);
+            status = MmCreatePhysicalSection(b->Pa, size, attributes, &b->Section);
             if (NT_SUCCESS(status))
                 status = MmMapSharedSectionUser(b->Section, PsGetCurrentProcess(), &b->User, TRUE);
             if (!NT_SUCCESS(status))

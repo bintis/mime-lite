@@ -2692,9 +2692,9 @@ static NTSTATUS control(AFD_SOCKET *s, ULONG code, PVOID input, ULONG in_len, PV
         } else {
             MIME_AFD_ADDRESS addr = *a;
             ULONG host_sock = s->Host;
-            unlock();
+            sock_unlock(s);
             e = AfdHostBind(host_sock, &addr);
-            lock();
+            sock_lock(s);
             if (!e && !s->Closed) {
                 s->Addr = addr;
                 s->Bound = TRUE;

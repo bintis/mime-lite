@@ -375,7 +375,7 @@ static NTSTATUS open_stream(CAMERA_FILE *f, CAMERA *c, const MimeCameraOpen *req
     f->Size = size;
     f->Pa = (ULONG64)MmGetPhysicalAddress(block).QuadPart;
     f->Event = event;
-    status = MmCreatePhysicalSection(f->Pa, size, &f->Section);
+    status = MmCreatePhysicalSection(f->Pa, size, 0, &f->Section);
     if (NT_SUCCESS(status))
         status = MmMapSharedSectionUser(f->Section, PsGetCurrentProcess(), &f->User, TRUE);
     if (NT_SUCCESS(status)) {

@@ -1034,21 +1034,26 @@ static uint32_t probe_importable_types(MvkConnection *c, VkPhysicalDevice physic
     if (has_dmabuf) {
         VkPhysicalDeviceMemoryProperties mem_props = {};
         c->fn.vkGetPhysicalDeviceMemoryProperties(physical, &mem_props);
-        uint32_t cached_bits = 0, coherent_bits = 0;
+        uint32_t cached_bits = 0, coherent_bits = 0, local_bits = 0;
         for (uint32_t i = 0; i < mem_props.memoryTypeCount && i < 31; i++) {
             VkMemoryPropertyFlags f = mem_props.memoryTypes[i].propertyFlags;
-            if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+            bool coherent = (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                            (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            /* video memory the cpu reaches through a resizable bar: the guest maps it write combined. */
+            if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+                if (coherent)
+                    local_bits |= 1u << i;
                 continue;
+            }
             if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                       VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
                 (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                  VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
                 cached_bits |= 1u << i;
-            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+            if (coherent)
                 coherent_bits |= 1u << i;
         }
-        uint32_t cand = cached_bits ? cached_bits : coherent_bits;
+        uint32_t cand = (cached_bits ? cached_bits : coherent_bits) | local_bits;
         if (cand) {
             float priority = 1.0f;
             VkDeviceQueueCreateInfo queue = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, 0, 1, &priority};
@@ -1173,7 +1178,7 @@ static pthread_mutex_t g_importable_lock = PTHREAD_MUTEX_INITIALIZER;
  * lines and only append to the file.
  */
 #define IMPORT_CACHE_NAME "vulkan-import-cache"
-#define IMPORT_CACHE_HEADER "mime vulkan import cache 2"
+#define IMPORT_CACHE_HEADER "mime vulkan import cache 3"
 
 static void import_cache_path(char *out, size_t size)
 {

@@ -1679,11 +1679,6 @@ void entry(void)
     if (thread)
         CloseHandle(thread);
     ShutdownInit();
-    TriggerStart();
-    DpapiStart();
-    SamStart();
-    LsaPolicyStart();
-    SspiRpcStart();
 
     SvcCreateSessionReadyEvent();
     RpcStart();

@@ -205,6 +205,8 @@ ULONG64 MiSectionSwPte(ULONG protect)
 /* the rom and read-only windows are read-only to the guest, so writable views of their pages copy on write. */
 ULONG64 MiSectionPteAttrs(PSECTION s, ULONG protect, ULONG64 pa, BOOLEAN shared)
 {
+    if (s->Flags & SEC_WRITECOMBINE)
+        protect |= PAGE_WRITECOMBINE;
     ULONG64 attrs = MiProtectToPte(protect, TRUE) | (shared ? MM_PTE_SW_SHARED : 0);
     /* writes to a file's writable window or an explicit physical section (e.g. SLOT_VK) go straight through. */
     if (!MiGetPfn(pa) && (protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) &&
@@ -1983,14 +1985,16 @@ NTSTATUS NTAPI MmCreateReservedSection(SIZE_T size, SIZE_T committed, PVOID *ker
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI MmCreatePhysicalSection(ULONG64 pa, SIZE_T size, PVOID *section)
+NTSTATUS NTAPI MmCreatePhysicalSection(ULONG64 pa, SIZE_T size, ULONG attributes, PVOID *section)
 {
+    if (attributes & ~SEC_WRITECOMBINE)
+        return STATUS_INVALID_PARAMETER;
     PSECTION s;
     NTSTATUS status = ObCreateObject(MmSectionType, nullptr, KernelMode, sizeof(SECTION), (PVOID *)&s);
     if (!NT_SUCCESS(status))
         return status;
     memset(s, 0, sizeof(*s));
-    s->Flags = SEC_COMMIT | MI_SECTION_PHYSICAL;
+    s->Flags = SEC_COMMIT | MI_SECTION_PHYSICAL | attributes;
     s->Protect = PAGE_READWRITE;
     s->Size = size;
     s->PageCount = (ULONG)BYTES_TO_PAGES(size);

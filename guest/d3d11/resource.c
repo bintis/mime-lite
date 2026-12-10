@@ -75,6 +75,10 @@ static void destroy(D3dResource *r)
         D3dShareDestroy(r);
         HeapFree(GetProcessHeap(), 0, r->tex.kept);
         HeapFree(GetProcessHeap(), 0, r->tex.sub_offset);
+        if (r->store) {
+            r->store->last_use = D3D_MAX(r->store->last_use, r->last_use);
+            D3dResourceRelease(r->store);
+        }
     }
     D3dChildRelease(&r->child);
     HeapFree(GetProcessHeap(), 0, r);

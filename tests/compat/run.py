@@ -249,6 +249,7 @@ CASES = {
     "threadpool-timer-ex": ["kernel32", "ntdll", "ole32", "oleaut32"],
     "spi-menu-latency": ["kernel32", "user32", "gdi32", "ole32", "d3d11", "d2d1"],
     "viewport-grow-hold": ["kernel32", "user32", "gdi32", "d3d11", "win32u"],
+    "dcomp-direct-flip": ["kernel32", "user32", "gdi32", "d3d11", "dcomp"],
     "gdi-cad-drawing": ["kernel32", "gdi32"],
     "printer-reset-dc": ["kernel32", "gdi32"],
     "pagesetup-custom-template": ["kernel32", "user32", "comdlg32"],

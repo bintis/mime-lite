@@ -465,8 +465,11 @@ typedef NTSTATUS(NTAPI *CSR_SERVER_CONNECT)(PVOID data, ULONG length); NTKERNELA
 /* the procedures ntdll hands to user32, as RtlRetrieveNtUserPfn tells them: 24 ansi, 24 unicode and 18 workers. */
 #define MIME_NTUSER_PFN_COUNT 66
 NTKERNELAPI NTSTATUS NTAPI PsQueryNtUserPfn(ULONG64 *procedures); NTKERNELAPI void NTAPI PsQuerySubsystemIds(PHANDLE process, PHANDLE thread);
-/* a section over physical pages the caller owns and frees once the section is gone. */
-NTKERNELAPI NTSTATUS NTAPI MmCreatePhysicalSection(ULONG64 pa, SIZE_T size, PVOID *section);
+/*
+ * a section over physical pages the caller owns and frees once the section is gone. attributes takes
+ * SEC_WRITECOMBINE, which maps its views write combined.
+ */
+NTKERNELAPI NTSTATUS NTAPI MmCreatePhysicalSection(ULONG64 pa, SIZE_T size, ULONG attributes, PVOID *section);
 /* the window manager's part of a shutdown: what it is told and what it answers for a process. */
 typedef struct _MX_SHUTDOWN_CONTEXT {
     ULONG Flags;         /* EWX_* of the request */

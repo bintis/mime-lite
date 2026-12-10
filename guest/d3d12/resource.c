@@ -24,12 +24,15 @@ static int pick_type(D12Device *device, D12MemoryKind kind, UINT allowed)
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0},
     };
     for (UINT w = 0; w < 3 && wanted[kind][w]; w++)
-        for (UINT i = 0; i < device->memory.memoryTypeCount; i++) {
-            VkMemoryPropertyFlags flags = device->memory.memoryTypes[i].propertyFlags;
-            /* upload memory is better kept out of video memory the cpu cannot see. */
-            if ((allowed & (1u << i)) && (flags & wanted[kind][w]) == wanted[kind][w])
-                return (int)i;
-        }
+        for (UINT local = 0; local < 2; local++)
+            for (UINT i = 0; i < device->memory.memoryTypeCount; i++) {
+                VkMemoryPropertyFlags flags = device->memory.memoryTypes[i].propertyFlags;
+                /* mapped heaps stay in system memory when they can: video memory has no room for big upload heaps. */
+                if (kind != D12_MEMORY_DEVICE && !local && (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+                    continue;
+                if ((allowed & (1u << i)) && (flags & wanted[kind][w]) == wanted[kind][w])
+                    return (int)i;
+            }
     if (kind == D12_MEMORY_DEVICE)
         for (UINT i = 0; i < device->memory.memoryTypeCount; i++)
             if (allowed & (1u << i))

@@ -304,6 +304,7 @@ static HRESULT acquire_vulkan_device(D3dDevice *device, IDXGIAdapter *adapter, c
     COPY(has_tessellation);
     COPY(has_null_descriptor);
     COPY(inf_nan_widths);
+    COPY(has_float_controls2);
     COPY(has_video);
     COPY(has_unified_layouts);
     COPY(has_vrs);

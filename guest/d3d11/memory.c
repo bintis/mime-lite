@@ -62,9 +62,12 @@ static VkBufferUsageFlags buffer_usage(D3dDevice *device)
 
 static int pick_type(D3dDevice *device, D3dMemoryKind kind, UINT allowed)
 {
+    /* upload memory goes to video memory the cpu reaches through a resizable bar, as DXVK and windows' drivers do. */
     static const VkMemoryPropertyFlags wanted[D3D_MEMORY_KINDS][3] = {
         [D3D_MEMORY_DEVICE] = {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, 0},
-        [D3D_MEMORY_UPLOAD] = {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, 0},
+        [D3D_MEMORY_UPLOAD] = {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0},
         [D3D_MEMORY_READBACK] = {VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                                      VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0},
@@ -97,6 +100,18 @@ static int system_type(D3dDevice *device, UINT allowed)
                 (pass || !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)))
                 return (int)i;
         }
+    return -1;
+}
+
+/* upload memory that video memory has no room for comes from system memory the cpu maps. */
+static int system_upload_type(D3dDevice *device, UINT allowed)
+{
+    const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (UINT i = 0; i < device->memory.memoryTypeCount; i++) {
+        VkMemoryPropertyFlags flags = device->memory.memoryTypes[i].propertyFlags;
+        if ((allowed & (1u << i)) && !(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (flags & wanted) == wanted)
+            return (int)i;
+    }
     return -1;
 }
 
@@ -352,6 +367,9 @@ HRESULT D3dAllocBuffer(D3dDevice *device, D3dMemoryKind kind, VkDeviceSize size,
     int other;
     if (FAILED(hr) && kind == D3D_MEMORY_DEVICE && (other = system_type(device, device->buffer_bits)) >= 0 &&
         (UINT)other != type)
+        hr = allocate(device, kind, FALSE, (UINT)other, D3D_ALIGN(size, align), align, out);
+    else if (FAILED(hr) && kind == D3D_MEMORY_UPLOAD && (other = system_upload_type(device, device->buffer_bits)) >= 0 &&
+             (UINT)other != type)
         hr = allocate(device, kind, FALSE, (UINT)other, D3D_ALIGN(size, align), align, out);
     return hr;
 }

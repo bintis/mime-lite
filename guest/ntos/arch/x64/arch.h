@@ -230,6 +230,8 @@ extern ULONG64 KiXsaveMask;
 #define MM_PTE_ACCESSED (1ull << 5)
 #define MM_PTE_DIRTY (1ull << 6)
 #define MM_PTE_LARGE (1ull << 7)
+/* the pat bit of a last level entry: with pcd and pwt clear it picks pat entry 4, write combining. */
+#define MM_PTE_WRITE_COMBINE (1ull << 7)
 #define MM_PTE_GLOBAL (1ull << 8)
 #define MM_PTE_SW_COW (1ull << 9)
 #define MM_PTE_SW_SHARED (1ull << 10) /* section page, never freed through the pte. */

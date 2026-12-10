@@ -277,7 +277,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryA
     uint64_t vk_ipa = d ? mvk_get_u64(d) : 0;
     mvk_call_done(d);
     if (r == VK_SUCCESS && m->aperture) {
-        m->base = vk_ipa ? mvk_aperture_map((SIZE_T)span, vk_ipa) : nullptr;
+        /* memory the host cpu does not cache, video memory behind the bar above all, is written combined. */
+        m->base = vk_ipa ? mvk_aperture_map((SIZE_T)span, vk_ipa, !(flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+                         : nullptr;
         if (!m->base) {
             MvkEncoder *fe = mvk_call_begin(MVK_OP_FREE_MEMORY);
             mvk_put_u64(fe, id);

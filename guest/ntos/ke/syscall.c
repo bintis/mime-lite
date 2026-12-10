@@ -696,20 +696,12 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
     case FAST_WAIT_MANY:
     case FAST_REMOVE:
     case FAST_PARK:
-        status = KiWaitObjects(count, waits, wait_type, kind == FAST_PARK ? WrAlertByThreadId : UserRequest, UserMode,
-                               alertable, timeout, count > THREAD_WAIT_OBJECTS ? blocks : nullptr);
-        if (kind == FAST_PARK && status == STATUS_WAIT_0) {
-            status = STATUS_ALERTED;
-        } else if (kind == FAST_REMOVE && status == STATUS_SUCCESS) {
+        /* Record only the fast services that can wait; do not instrument unsuccessful fast-path probes. */
+        thread->SystemCallNumber = (USHORT)number;
+        thread->FirstArgument = a0;
+        if (kind == FAST_REMOVE) {
             ULONG64 values[4];
-            /* a packet cancelled after the wait leaves none: the thread waits again, to the same deadline. */
-            if (timeout && timeout->QuadPart < 0) {
-                time.QuadPart = (LONGLONG)(KeBootFiletime + KiQueryInterruptTime()) - timeout->QuadPart;
-                timeout = &time;
-            }
-            while (status == STATUS_SUCCESS && !IopRemoveCompletionPacket(objects[0], values))
-                status = KiWaitObjects(count, waits, wait_type, UserRequest, UserMode, alertable, timeout,
-                                       count > THREAD_WAIT_OBJECTS ? blocks : nullptr);
+            status = fast_remove_completion(objects[0], timeout, values);
             if (status == STATUS_SUCCESS) {
                 outputs[0] = (FAST_OUTPUT){(PVOID)a1, values[0], sizeof(ULONG64)};
                 outputs[1] = (FAST_OUTPUT){(PVOID)a2, values[1], sizeof(ULONG64)};

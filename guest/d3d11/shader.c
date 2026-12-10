@@ -242,6 +242,7 @@ VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive)
         return shader->shader;
     DxbcCompileOptions options = so_options(shader);
     options.inf_nan_widths = shader->child.device->inf_nan_widths;
+    options.fast_math = shader->child.device->has_float_controls2;
     DxbcShaderInfo info;
     VkShaderEXT variant = VK_NULL_HANDLE;
     if (!dxbc_compile(gs, length, &options, &info, &g_d3d_allocator))
@@ -270,6 +271,7 @@ VkShaderEXT D3dShaderDual(D3dShader *shader)
         return shader->dual;
     DxbcCompileOptions options = {};
     options.inf_nan_widths = shader->child.device->inf_nan_widths;
+    options.fast_math = shader->child.device->has_float_controls2;
     options.dual_source = 1;
     DxbcShaderInfo info;
     VkShaderEXT variant = VK_NULL_HANDLE;
@@ -356,6 +358,7 @@ HRESULT D3dCreateShader(D3dDevice *device, D3dStage stage, const void *bytecode,
         options = so_options(shader);
     }
     options.inf_nan_widths = device->inf_nan_widths;
+    options.fast_math = device->has_float_controls2;
     const void *code = bytecode;
     SIZE_T code_length = length;
     void *passthrough = nullptr;

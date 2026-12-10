@@ -423,7 +423,7 @@ W32KAPI NTSTATUS NTAPI NtGdiMimeGpuWait(ULONG64 fence, ULONG timeout_ms); W32KAP
 #define MIME_AUDIO_INPUTS 5
 W32KAPI NTSTATUS NTAPI NtGdiMimeAudioCreate(PVOID *base, PULONG index); W32KAPI NTSTATUS NTAPI NtGdiMimeAudioControl(ULONG index, ULONG op);
 /* the process's vulkan connection and its shared memory blocks, see mime/mvk_wire.h. */
-W32KAPI NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base); W32KAPI NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa); W32KAPI NTSTATUS NTAPI NtGdiMimeVkFree(PVOID base); W32KAPI NTSTATUS NTAPI NtGdiMimeVkKick(void);
+W32KAPI NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base); W32KAPI NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa, ULONG attributes); W32KAPI NTSTATUS NTAPI NtGdiMimeVkFree(PVOID base); W32KAPI NTSTATUS NTAPI NtGdiMimeVkKick(void);
 W32KAPI NTSTATUS NTAPI NtGdiMimeVkWait(ULONG64 serial, ULONG timeout_ms);
 /* shared direct3d resources and fences, see mime/gfxshare.h. */
 W32KAPI NTSTATUS NTAPI NtGdiMimeGfxShare(ULONG op, PVOID arguments);

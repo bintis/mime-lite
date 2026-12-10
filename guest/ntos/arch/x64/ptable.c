@@ -318,6 +318,8 @@ ULONG64 MiProtectToPte(ULONG protect, BOOLEAN user)
         pte |= MM_PTE_SW_COW;
     if (protect & PAGE_NOCACHE)
         pte |= MM_PTE_PCD | MM_PTE_PWT;
+    else if (protect & PAGE_WRITECOMBINE)
+        pte |= MM_PTE_WRITE_COMBINE;
     /* the page and its data stay, but user mode cannot reach them. */
     if (user && (base == PAGE_NOACCESS || (protect & PAGE_GUARD))) {
         pte &= ~MM_PTE_USER;

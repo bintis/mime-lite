@@ -772,9 +772,15 @@ static const struct ID3D12DescriptorHeapVtbl g_heap_vtbl = {
 
 static int memory_type(D12Device *device, UINT allowed, VkMemoryPropertyFlags wanted)
 {
-    for (UINT i = 0; i < device->memory.memoryTypeCount; i++)
-        if ((allowed & (1u << i)) && (device->memory.memoryTypes[i].propertyFlags & wanted) == wanted)
-            return (int)i;
+    /* mapped descriptors stay in system memory when they can, where the cpu reads them back at full speed. */
+    for (UINT local = 0; local < 2; local++)
+        for (UINT i = 0; i < device->memory.memoryTypeCount; i++) {
+            VkMemoryPropertyFlags flags = device->memory.memoryTypes[i].propertyFlags;
+            if (!local && (wanted & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+                continue;
+            if ((allowed & (1u << i)) && (flags & wanted) == wanted)
+                return (int)i;
+        }
     return -1;
 }
 

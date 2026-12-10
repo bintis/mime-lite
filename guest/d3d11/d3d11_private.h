@@ -232,7 +232,7 @@ typedef struct D3dAllocation {
 
 typedef enum D3dMemoryKind {
     D3D_MEMORY_DEVICE,   /* gpu memory, not mapped. */
-    D3D_MEMORY_UPLOAD,   /* guest ram the cpu writes and the gpu reads. */
+    D3D_MEMORY_UPLOAD,   /* mapped memory the cpu writes and the gpu reads, video memory behind the bar if any. */
     D3D_MEMORY_READBACK, /* guest ram the gpu writes and the cpu reads, cached. */
     D3D_MEMORY_KINDS
 } D3dMemoryKind;
@@ -380,6 +380,8 @@ struct D3dResource {
     /* direct-flip swapchain backing: WSI images rotated into tex.image on each Present. */
     BOOL swapchain_direct;
     D3dSwapChain *direct_sc;
+    /* the texture a composition back buffer draws into while no window shows its images directly; owned. */
+    D3dResource *store;
     UINT swapchain_count;
     UINT swapchain_index;
     UINT swapchain_generation;
@@ -706,6 +708,7 @@ struct D3dDevice {
     BOOL has_logic_op, has_depth_bounds, has_geometry, has_tessellation;
     BOOL has_null_descriptor;
     UINT inf_nan_widths;
+    BOOL has_float_controls2;
     BOOL has_video, has_unified_layouts;
     volatile BOOL has_shared_resources;
     volatile LONG has_deferred_contexts;

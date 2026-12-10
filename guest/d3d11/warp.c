@@ -789,8 +789,14 @@ static void STDMETHODCALLTYPE source_remove_listener(IMimeDXGICompositionSource 
     LeaveCriticalSection(&sc->device->lock);
 }
 
+/* the cpu composes software frames, so no window shows them directly. */
+static HRESULT STDMETHODCALLTYPE source_attach(IMimeDXGICompositionSource *iface, HWND window) { return E_NOTIMPL; }
+
+static void STDMETHODCALLTYPE source_detach(IMimeDXGICompositionSource *iface, HWND window) {}
+
 static const IMimeDXGICompositionSourceVtbl source_vtbl = {
-    source_query, source_add_ref, source_release, source_get_frame, source_add_listener, source_remove_listener,
+    source_query,        source_add_ref,         source_release, source_get_frame,
+    source_add_listener, source_remove_listener, source_attach,  source_detach,
 };
 
 /* ------------------------------------------------------------------ the device */

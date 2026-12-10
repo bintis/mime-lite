@@ -196,6 +196,16 @@ void DcOutputRelease(DcOutput *output)
     memset(output, 0, sizeof(*output));
 }
 
+/* the window goes back to the output for its next compose. */
+void DcTargetDropDirect(DcTarget *t)
+{
+    if (!t->direct)
+        return;
+    t->direct->lpVtbl->Detach(t->direct, t->hwnd);
+    t->direct->lpVtbl->Release(t->direct);
+    t->direct = nullptr;
+}
+
 /*
  * how many times 80 nits the white of standard content is on the monitor of a window, while that monitor shows high
  * dynamic range.
@@ -217,7 +227,8 @@ static BOOL hdr_white(HWND hwnd, float *white)
 
 /*
  * the swap chain matches the client area and is remade when the window resizes. it holds scRGB when the tree shows
- * floats on a monitor of high dynamic range, as the dwm composes there, and sRGB otherwise.
+ * floats on a monitor of high dynamic range, as the dwm composes there, and sRGB otherwise. it is made for the
+ * presents without vsync that DcCompose does, so its first present keeps it and the host shows that frame.
  */
 static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL wide)
 {
@@ -231,7 +242,8 @@ static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL
         o->staging = nullptr;
         o->back = nullptr;
         if (o->swapchain &&
-            FAILED(o->swapchain->lpVtbl->ResizeBuffers((IDXGISwapChain1 *)o->swapchain, 0, width, height, format, 0))) {
+            FAILED(o->swapchain->lpVtbl->ResizeBuffers((IDXGISwapChain1 *)o->swapchain, 0, width, height, format,
+                                                       DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))) {
             release((IUnknown *)o->swapchain);
             o->swapchain = nullptr;
         }
@@ -249,6 +261,7 @@ static BOOL ensure_output(DcTarget *t, DcGpu *gpu, UINT width, UINT height, BOOL
         desc.BufferCount = 2;
         desc.Scaling = DXGI_SCALING_STRETCH;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         /* the tree has per-pixel alpha and the window shows what is behind it, so the host must too. */
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         if (FAILED(gpu->factory->lpVtbl->CreateSwapChainForHwnd(gpu->factory, (IUnknown *)gpu->device, t->hwnd, &desc,
@@ -299,6 +312,8 @@ typedef struct DcDraw {
     BOOL linear;
     BOOL scrgb;
     int blend;
+    /* the swap chain the draw shows unchanged over the whole window, which the window can show itself. */
+    IMimeDXGICompositionSource *flip;
     float constants[CB_REGISTERS * 4];
 } DcDraw;
 
@@ -364,6 +379,28 @@ static void color_multiply(float out[20], const float a[20], const float b[20])
 static BOOL is_affine(const float m[16])
 {
     return m[2] == 0.0f && m[3] == 0.0f && m[6] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] == 1.0f;
+}
+
+static BOOL is_identity(const float m[16])
+{
+    for (int i = 0; i < 16; i++)
+        if (m[i] != (i % 5 ? 0.0f : 1.0f))
+            return FALSE;
+    return TRUE;
+}
+
+/* whether a clip keeps all of a rectangle at the origin of the visual's space. */
+static BOOL clip_covers(const DcClipState *clip, float width, float height)
+{
+    for (int i = 0; i < 8; i++)
+        if (clip->radii[i] != 0.0f)
+            return FALSE;
+    if (clip->m[1] != 0.0f || clip->m[2] != 0.0f)
+        return FALSE;
+    float x0 = clip->m[4], x1 = clip->m[0] * width + clip->m[4];
+    float y0 = clip->m[5], y1 = clip->m[3] * height + clip->m[5];
+    return x0 >= clip->rect[0] && x1 >= clip->rect[0] && x0 <= clip->rect[2] && x1 <= clip->rect[2] &&
+           y0 >= clip->rect[1] && y1 >= clip->rect[1] && y0 <= clip->rect[3] && y1 <= clip->rect[3];
 }
 
 static DcDraw *add_draw(DcBuild *c)
@@ -535,6 +572,15 @@ static void draw_content(DcBuild *c, const DcVisualState *s, const DcWalk *walk,
     d->blend = w->composite == DCOMPOSITION_COMPOSITE_MODE_DESTINATION_INVERT ? BLEND_INVERT
                : w->composite == DCOMPOSITION_COMPOSITE_MODE_MIN_BLEND        ? BLEND_MIN
                                                                               : BLEND_OVER;
+    /* a frame of a swap chain, pixel for pixel on the whole window and as it is. */
+    BOOL plain = !solid && !layout->on && content->kind == DCC_SWAPCHAIN && content->source && !frame.has_matrix &&
+                 !frame.source.left && !frame.source.top && frame.source.right == (LONG)frame.width &&
+                 frame.source.bottom == (LONG)frame.height && frame.width == c->width && frame.height == c->height &&
+                 is_identity(w->matrix) && w->opacity == 1.0f && !w->has_color && d->blend == BLEND_OVER &&
+                 frame.alpha != DXGI_ALPHA_MODE_STRAIGHT && !frame.scrgb;
+    for (UINT i = 0; i < w->clip_count && plain; i++)
+        plain = clip_covers(&w->clips[i], width, height);
+    d->flip = plain ? content->source : nullptr;
 }
 
 static void walk(DcBuild *c, const DcVisual *visual, const DcWalk *parent, UINT depth)
@@ -859,16 +905,22 @@ static ID3D11Device *own_device(DcDevice *d)
     return d->own_d3d;
 }
 
+static BOOL uses_source(const DcVisual *visual, IUnknown *source, UINT depth);
+
 HRESULT DcCompose(DcTarget *t)
 {
     DcDevice *d = t->base.device;
     t->needs_compose = FALSE;
     RECT client;
-    if (!IsWindow(t->hwnd) || !GetClientRect(t->hwnd, &client))
+    if (!IsWindow(t->hwnd) || !GetClientRect(t->hwnd, &client)) {
+        DcTargetDropDirect(t);
         return S_FALSE;
+    }
     UINT width = client.right - client.left, height = client.bottom - client.top;
-    if (!width || !height)
+    if (!width || !height) {
+        DcTargetDropDirect(t);
         return S_FALSE;
+    }
     /* a device made without one draws with the device of its content, the last one when there is none. */
     ID3D11Device *d3d = d->d3d;
     if (!d3d && t->root_committed)
@@ -906,6 +958,32 @@ HRESULT DcCompose(DcTarget *t)
         if (c.draws)
             HeapFree(GetProcessHeap(), 0, c.draws);
         return E_OUTOFMEMORY;
+    }
+    /* a window that shows one swap chain as it is shows its images, once it presented to the window. */
+    IMimeDXGICompositionSource *flip = c.draw_count == 1 ? c.draws[0].flip : nullptr;
+    for (DcTarget *other = d->targets; other && flip; other = other->next_in_device)
+        if (other != t && other->root_committed && uses_source(other->root_committed, (IUnknown *)flip, 0))
+            flip = nullptr;
+    if (flip && DcTargetShared(t))
+        flip = nullptr;
+    if (t->direct && t->direct != flip)
+        DcTargetDropDirect(t);
+    if (flip) {
+        HRESULT attached = flip->lpVtbl->Attach(flip, t->hwnd);
+        if (FAILED(attached)) {
+            DcTargetDropDirect(t);
+        } else {
+            if (!t->direct) {
+                flip->lpVtbl->AddRef(flip);
+                t->direct = flip;
+            }
+            if (attached == S_OK) {
+                DcOutputRelease(&t->output);
+                if (c.draws)
+                    HeapFree(GetProcessHeap(), 0, c.draws);
+                return S_OK;
+            }
+        }
     }
     /* floats are scRGB and the rest sRGB: each goes to the space of the swap chain, which cuts scRGB at white. */
     BOOL wide = FALSE;

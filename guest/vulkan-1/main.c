@@ -8,7 +8,7 @@
 #include <stdarg.h>
 
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkOpen(PVOID *base);
-NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa);
+NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkAlloc(SIZE_T size, PVOID *base, PULONG64 pa, ULONG attributes);
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkFree(PVOID base);
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkKick(void);
 NTSYSCALLAPI NTSTATUS NTAPI NtGdiMimeVkWait(ULONG64 serial, ULONG timeout_ms);
@@ -128,16 +128,17 @@ void *mvk_block_alloc(SIZE_T size, ULONG64 *pa)
 {
     PVOID base = nullptr;
     *pa = 0;
-    if (!mvk_connect() || !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, pa)))
+    if (!mvk_connect() || !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, pa, 0)))
         return nullptr;
     return base;
 }
 
-void *mvk_aperture_map(SIZE_T size, ULONG64 vk_ipa)
+void *mvk_aperture_map(SIZE_T size, ULONG64 vk_ipa, BOOL write_combine)
 {
     PVOID base = nullptr;
     ULONG64 pa = vk_ipa;
-    if (!vk_ipa || !mvk_connect() || !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, &pa)))
+    if (!vk_ipa || !mvk_connect() ||
+        !NT_SUCCESS(NtGdiMimeVkAlloc(size, &base, &pa, write_combine ? SEC_WRITECOMBINE : 0)))
         return nullptr;
     return base;
 }

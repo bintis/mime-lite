@@ -116,7 +116,7 @@ static inline void mvk_spin(unsigned round)
 }
 
 void *mvk_block_alloc(SIZE_T size, ULONG64 *pa);
-void *mvk_aperture_map(SIZE_T size, ULONG64 vk_ipa);
+void *mvk_aperture_map(SIZE_T size, ULONG64 vk_ipa, BOOL write_combine);
 void mvk_block_free(void *base);
 void mvk_block_free_after(void *base, uint64_t serial);
 void mvk_log(const char *fmt, ...);

@@ -8,6 +8,14 @@
  * draws into the windows it composes, and notifies it. the sync interval paces the caller to display blanks like
  * the compositor would: a frame shows at the first blank after it was presented once the previous frame has had
  * its intervals, and Present waits when more frames than the latency allows are still to show.
+ *
+ * a window that shows nothing but the frame, unscaled and as it is, can attach to a composition swap chain. the back
+ * buffer then is the images of a vulkan swap chain on that window, Present shows them with no copy and dcomp.dll draws
+ * nothing. detaching copies the image shown last to the frame, and the next Present goes back to the store, the
+ * texture the back buffer is while no window is attached.
+ *
+ * with MIME_PRESENT_UNCAPPED set in the environment of the program, every Present runs as sync interval 0 and
+ * composition presents do not wait for display blanks, so the frame rate shows how fast the program draws.
  */
 #include "d3d11_private.h"
 #include <mime/vblank.h>
@@ -18,6 +26,17 @@
 
 #define MAX_LISTENERS 4
 #define SHOWN_FRAMES 32
+
+static BOOL present_uncapped(void)
+{
+    static LONG state = 0;
+    LONG s = InterlockedCompareExchange(&state, 0, 0);
+    if (!s) {
+        s = GetEnvironmentVariableW(L"MIME_PRESENT_UNCAPPED", nullptr, 0) > 0 ? 1 : -1;
+        InterlockedExchange(&state, s);
+    }
+    return s > 0;
+}
 
 typedef struct D3dSwapChain {
     IDXGISwapChain4 iface;
@@ -57,6 +76,7 @@ typedef struct D3dSwapChain {
     UINT acquire_count;
     VkImage images[MAX_IMAGES];
     BOOL image_presented[MAX_IMAGES];
+    UINT shown_image; /* the image presented last. */
     VkSemaphore present[MAX_IMAGES];
     VkSemaphore acquire[SEMAPHORES];
     UINT64 acquire_serial[SEMAPHORES];
@@ -92,6 +112,11 @@ typedef struct D3dSwapChain {
     UINT64 last_blank;
     UINT last_interval;
     UINT present_duration;
+    /* the window dcomp.dll wants attached, the window the vulkan swap chain is on, and whether it showed a frame. */
+    HWND wanted, attached;
+    BOOL showing;
+    /* a window could not take the images; ResizeBuffers allows a new try. */
+    BOOL refused;
 } D3dSwapChain;
 
 static D3dSwapChain *impl(IDXGISwapChain4 *iface) { return CONTAINING_RECORD(iface, D3dSwapChain, iface); }
@@ -215,11 +240,15 @@ static void send_metadata(D3dSwapChain *sc)
  * a swap chain of the bitblt model copies into the redirection surface of its window on windows, which the dwm composes
  * by its alpha when the window extended its frame or asked for blur behind, as gdi's pixels. the image then goes
  * premultiplied over what win32k composes under the window.
+ * dcomp.dll draws a composition swap chain by its alpha unless the alpha is to be ignored, and so does a window that
+ * shows its images.
  */
 static BOOL composed_by_alpha(const D3dSwapChain *sc)
 {
     if (sc->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         return TRUE;
+    if (sc->composition)
+        return sc->desc.AlphaMode != DXGI_ALPHA_MODE_IGNORE;
     if (sc->desc.SwapEffect != DXGI_SWAP_EFFECT_DISCARD && sc->desc.SwapEffect != DXGI_SWAP_EFFECT_SEQUENTIAL)
         return FALSE;
     HWND top = GetAncestor(sc->window, GA_ROOT);
@@ -244,7 +273,7 @@ static UINT format_list(VkFormat format, VkFormat out[2])
 
 static BOOL is_direct_flip(D3dSwapChain *sc)
 {
-    if (sc->composition || !sc->surface)
+    if (!sc->surface)
         return FALSE;
     /*
      * Both FLIP_DISCARD and FLIP_SEQUENTIAL run zero-copy direct-flip: FLIP_SEQUENTIAL lazily preserves the
@@ -259,6 +288,46 @@ static BOOL is_direct_flip(D3dSwapChain *sc)
         return FALSE;
     VkColorSpaceKHR space;
     return choose_format(sc, &space) == f->vk;
+}
+
+/* copies a whole image of the swap chain's size on the immediate context; both images stay in their layouts. */
+static void copy_image(D3dContext *c, VkImage src, VkImageLayout src_layout, VkImage dst, VkImageLayout dst_layout,
+                       VkExtent2D extent)
+{
+    VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
+    if (!cmd)
+        return;
+    D3dVk *vk = &c->child.device->vk;
+    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageMemoryBarrier2 pre[2] = {
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+         VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, src_layout,
+         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, src, range},
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+         VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, dst_layout,
+         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, dst, range},
+    };
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 0, nullptr, 2, pre};
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    VkImageCopy region = {
+        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .extent = {extent.width, extent.height, 1},
+    };
+    vk->vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                       &region);
+    VkImageMemoryBarrier2 post[2] = {
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+         VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+         src_layout, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, src, range},
+        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+         VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+         VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dst_layout,
+         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, dst, range},
+    };
+    dep.pImageMemoryBarriers = post;
+    vk->vkCmdPipelineBarrier2(cmd, &dep);
+    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 /*
@@ -278,44 +347,8 @@ void D3dSwapChainTouchBack(D3dContext *c, D3dResource *res, BOOL full_overwrite)
     if (full_overwrite || !sc->swapchain || sc->prev_image_idx < 0 || (UINT)sc->prev_image_idx >= sc->image_count ||
         (UINT)sc->prev_image_idx == sc->current_image)
         return;
-    VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
-    if (!cmd)
-        return;
-    D3dVk *vk = &c->child.device->vk;
-    VkImage src = sc->images[sc->prev_image_idx];
-    VkImage dst = sc->images[sc->current_image];
-    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    VkImageMemoryBarrier2 pre[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-         VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
-         VK_QUEUE_FAMILY_IGNORED, src, range},
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-         VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
-         VK_QUEUE_FAMILY_IGNORED, dst, range},
-    };
-    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 0, nullptr, 2, pre};
-    vk->vkCmdPipelineBarrier2(cmd, &dep);
-    VkImageCopy region = {
-        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .extent = {sc->extent.width, sc->extent.height, 1},
-    };
-    vk->vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                       &region);
-    VkImageMemoryBarrier2 post[2] = {
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, src, range},
-        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-         VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-         VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, dst, range},
-    };
-    dep.pImageMemoryBarriers = post;
-    vk->vkCmdPipelineBarrier2(cmd, &dep);
-    D3dContextNoteWrite(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    copy_image(c, sc->images[sc->prev_image_idx], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, sc->images[sc->current_image],
+               VK_IMAGE_LAYOUT_GENERAL, sc->extent);
 }
 
 /* VK_NOT_READY when the window has no area to show anything in. */
@@ -525,6 +558,22 @@ static HRESULT create_back_buffer(D3dSwapChain *sc)
     if (sc->desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS)
         desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
 
+    /* a composition back buffer starts as the store, and Attach puts swap chain images under the same texture. */
+    if (sc->composition) {
+        D3dResource *store;
+        HRESULT hr = D3dCreateTexture(sc->device, D3D11_RESOURCE_DIMENSION_TEXTURE2D, &desc, nullptr, &store);
+        if (FAILED(hr))
+            return hr;
+        hr = D3dCreateSwapchainTexture(sc->device, &desc, &store->tex.image, 1, 0, &sc->back);
+        if (FAILED(hr)) {
+            D3dResourceRelease(store);
+            return hr;
+        }
+        sc->back->store = store;
+        sc->back->direct_sc = sc;
+        return S_OK;
+    }
+
     sc->direct_flip = is_direct_flip(sc);
     if (sc->direct_flip) {
         VkPresentModeKHR mode =
@@ -613,6 +662,7 @@ static HRESULT present_direct(D3dSwapChain *sc, VkPresentModeKHR mode)
     if (presented == VK_ERROR_DEVICE_LOST)
         return D3dCheckResult(device, presented);
     sc->image_presented[present_idx] = TRUE;
+    sc->shown_image = present_idx;
 
     /* keep the gpu at most the latency's worth of frames behind. */
     UINT latency = sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT ? sc->max_latency
@@ -842,12 +892,80 @@ static HRESULT create_front(D3dSwapChain *sc)
 static UINT64 schedule(D3dSwapChain *sc, const MIME_VBLANK *vblank, UINT interval, UINT64 now)
 {
     UINT64 slot = MimeVblankIndex(vblank, now) + 1;
-    if (sc->present_count) {
+    if (sc->present_count && !present_uncapped()) {
         UINT64 held = sc->last_blank + D3D_MAX(sc->last_interval, 1);
         if (held > slot)
             slot = held;
     }
     return slot;
+}
+
+/* the back buffer goes back to the store, with the frame drawn into the image if keep is set. */
+static void leave_window(D3dSwapChain *sc, BOOL keep)
+{
+    D3dDevice *device = sc->device;
+    D3dResource *store = sc->back->store;
+    if (keep)
+        D3dCtxCopyResource(device->immediate, store->iface, sc->back->iface);
+    destroy_swapchain(sc);
+    D3dResourceSetSwapchainImages(sc->back, &store->tex.image, 1, 0);
+    if (sc->surface)
+        device->vk.vkDestroySurfaceKHR(device->vk.instance, sc->surface, nullptr);
+    sc->surface = VK_NULL_HANDLE;
+    sc->direct_flip = FALSE;
+    sc->attached = nullptr;
+    sc->showing = FALSE;
+}
+
+/* the back buffer becomes the images of a vulkan swap chain on the wanted window, the first one holding the frame. */
+static void enter_window(D3dSwapChain *sc)
+{
+    D3dDevice *device = sc->device;
+    D3dVk *vk = &device->vk;
+    VkWin32SurfaceCreateInfoKHR info = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+    info.hinstance = GetModuleHandleW(nullptr);
+    info.hwnd = sc->wanted;
+    if (vk->vkCreateWin32SurfaceKHR(vk->instance, &info, nullptr, &sc->surface) != VK_SUCCESS) {
+        sc->surface = VK_NULL_HANDLE;
+        sc->refused = TRUE;
+        sc->wanted = nullptr;
+        return;
+    }
+    sc->attached = sc->wanted;
+    sc->direct_flip = is_direct_flip(sc);
+    VkResult r = sc->direct_flip ? recreate_direct_swapchain(sc, VK_PRESENT_MODE_IMMEDIATE_KHR)
+                                 : VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if (r != VK_SUCCESS) {
+        leave_window(sc, FALSE);
+        sc->refused = TRUE;
+        sc->wanted = nullptr;
+        return;
+    }
+    D3dResource *store = sc->back->store;
+    copy_image(device->immediate, store->tex.image, VK_IMAGE_LAYOUT_GENERAL, sc->images[sc->current_image],
+               VK_IMAGE_LAYOUT_GENERAL, sc->extent);
+    D3dContextUse(device->immediate, store);
+    sc->prev_image_idx = -1;
+    sc->preserve_pending = FALSE;
+}
+
+/* the frame becomes the image shown last, for dcomp.dll to draw; the next Present leaves the window. */
+static void detach(D3dSwapChain *sc)
+{
+    D3dContext *c = sc->device->immediate;
+    D3dResource *front = sc->front;
+    sc->wanted = nullptr;
+    if (sc->showing && front && sc->swapchain && sc->shown_image < sc->image_count &&
+        sc->image_presented[sc->shown_image] && sc->shown_image != sc->current_image &&
+        front->tex.width == sc->extent.width && front->tex.height == sc->extent.height) {
+        copy_image(c, sc->images[sc->shown_image], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, front->tex.image,
+                   VK_IMAGE_LAYOUT_GENERAL, sc->extent);
+        D3dContextUse(c, front);
+    }
+    sc->showing = FALSE;
+    EnterCriticalSection(&sc->frame_lock);
+    sc->frame_serial++;
+    LeaveCriticalSection(&sc->frame_lock);
 }
 
 /* publishes the back buffer as the frame, paced to the display. */
@@ -902,7 +1020,7 @@ static HRESULT present_composition(D3dSwapChain *sc, UINT interval, UINT flags, 
     UINT latency = sc->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT ? sc->max_latency
                                                                                         : device->max_frame_latency;
     latency = D3D_MAX(1, D3D_MIN(latency, 15));
-    for (;;) {
+    while (!present_uncapped()) {
         UINT64 current = MimeVblankIndex(&vblank, now), oldest = 0;
         UINT ahead = 0;
         for (UINT i = 0; i < SHOWN_FRAMES; i++)
@@ -921,16 +1039,37 @@ static HRESULT present_composition(D3dSwapChain *sc, UINT interval, UINT flags, 
         now = (UINT64)counter.QuadPart;
     }
 
-    if (!sc->front || sc->front->tex.width != sc->back->tex.width || sc->front->tex.height != sc->back->tex.height) {
-        HRESULT hr = create_front(sc);
+    UINT64 slot = schedule(sc, &vblank, interval, now);
+    if (sc->attached && sc->wanted != sc->attached)
+        leave_window(sc, TRUE);
+    if (sc->wanted && !sc->attached)
+        enter_window(sc);
+    if (sc->attached) {
+        /* present_direct counts the present and releases the latency object. */
+        UINT acquired = sc->acquire_count;
+        HRESULT hr = present_direct(sc, VK_PRESENT_MODE_IMMEDIATE_KHR);
+        if (sc->acquire_count == acquired) {
+            leave_window(sc, FALSE);
+            sc->refused = TRUE;
+            sc->wanted = nullptr;
+        } else {
+            sc->showing = TRUE;
+        }
         if (FAILED(hr))
             return hr;
+    } else {
+        if (!sc->front || sc->front->tex.width != sc->back->tex.width ||
+            sc->front->tex.height != sc->back->tex.height) {
+            HRESULT hr = create_front(sc);
+            if (FAILED(hr))
+                return hr;
+        }
+        D3dCtxCopyResource(c, sc->front->iface, sc->back->iface);
+        D3dContextSubmit(c, nullptr, nullptr);
+        sc->present_count++;
+        if (sc->latency)
+            ReleaseSemaphore(sc->latency, 1, nullptr);
     }
-    D3dCtxCopyResource(c, sc->front->iface, sc->back->iface);
-    D3dContextSubmit(c, nullptr, nullptr);
-
-    UINT64 slot = schedule(sc, &vblank, interval, now);
-    sc->present_count++;
     sc->shown[sc->present_count % SHOWN_FRAMES].id = sc->present_count;
     sc->shown[sc->present_count % SHOWN_FRAMES].blank = slot;
     sc->last_blank = slot;
@@ -938,8 +1077,6 @@ static HRESULT present_composition(D3dSwapChain *sc, UINT interval, UINT flags, 
     EnterCriticalSection(&sc->frame_lock);
     sc->frame_serial++;
     LeaveCriticalSection(&sc->frame_lock);
-    if (sc->latency)
-        ReleaseSemaphore(sc->latency, 1, nullptr);
     return device->removed != S_OK ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
 }
 
@@ -1001,6 +1138,8 @@ static ULONG STDMETHODCALLTYPE sc_release(IDXGISwapChain4 *iface)
     if (sc->fullscreen_state)
         leave_fullscreen(sc);
     EnterCriticalSection(&device->immediate->lock);
+    if (sc->attached)
+        leave_window(sc, FALSE);
     destroy_swapchain(sc);
     LeaveCriticalSection(&device->immediate->lock);
     D3dVk *vk = &device->vk;
@@ -1061,6 +1200,8 @@ static HRESULT STDMETHODCALLTYPE sc_get_device(IDXGISwapChain4 *iface, REFIID ri
 
 static HRESULT present_locked(D3dSwapChain *sc, UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params)
 {
+    if (present_uncapped())
+        interval = 0;
     EnterCriticalSection(&sc->device->immediate->lock);
     HRESULT hr = sc->composition ? present_composition(sc, interval, flags, params) : present(sc, interval, flags);
     LeaveCriticalSection(&sc->device->immediate->lock);
@@ -1252,6 +1393,10 @@ static HRESULT STDMETHODCALLTYPE sc_resize_buffers(IDXGISwapChain4 *iface, UINT 
         LeaveCriticalSection(&sc->device->immediate->lock);
         return DXGI_ERROR_INVALID_CALL;
     }
+    if (sc->attached)
+        leave_window(sc, FALSE);
+    sc->wanted = nullptr;
+    sc->refused = FALSE;
     DXGI_SWAP_CHAIN_DESC1 old_desc = sc->desc;
     DXGI_COLOR_SPACE_TYPE old_space = sc->color_space;
     BOOL old_direct = sc->direct_flip;
@@ -1719,6 +1864,13 @@ static HRESULT STDMETHODCALLTYPE src_add_listener(IMimeDXGICompositionSource *if
             hr = S_OK;
         }
     LeaveCriticalSection(&sc->frame_lock);
+    /* a window shows the images only while it is the one listener. */
+    if (SUCCEEDED(hr)) {
+        EnterCriticalSection(&sc->device->immediate->lock);
+        if (sc->wanted || sc->attached)
+            detach(sc);
+        LeaveCriticalSection(&sc->device->immediate->lock);
+    }
     return hr;
 }
 
@@ -1732,8 +1884,44 @@ static void STDMETHODCALLTYPE src_remove_listener(IMimeDXGICompositionSource *if
     LeaveCriticalSection(&sc->frame_lock);
 }
 
+/* S_OK once the window shows the presented images, S_FALSE while it waits for the next Present to switch. */
+static HRESULT STDMETHODCALLTYPE src_attach(IMimeDXGICompositionSource *iface, HWND window)
+{
+    D3dSwapChain *sc = source_impl(iface);
+    if (!window)
+        return DXGI_ERROR_UNSUPPORTED;
+    UINT listeners = 0;
+    EnterCriticalSection(&sc->frame_lock);
+    for (UINT i = 0; i < MAX_LISTENERS; i++)
+        if (sc->listeners[i].function)
+            listeners++;
+    LeaveCriticalSection(&sc->frame_lock);
+    if (listeners > 1)
+        return DXGI_ERROR_UNSUPPORTED;
+    EnterCriticalSection(&sc->device->immediate->lock);
+    HRESULT hr;
+    if (sc->refused || (sc->wanted && sc->wanted != window) || (sc->attached && sc->attached != window)) {
+        hr = DXGI_ERROR_UNSUPPORTED;
+    } else {
+        sc->wanted = window;
+        hr = sc->attached == window && sc->showing ? S_OK : S_FALSE;
+    }
+    LeaveCriticalSection(&sc->device->immediate->lock);
+    return hr;
+}
+
+static void STDMETHODCALLTYPE src_detach(IMimeDXGICompositionSource *iface, HWND window)
+{
+    D3dSwapChain *sc = source_impl(iface);
+    EnterCriticalSection(&sc->device->immediate->lock);
+    if (window && (sc->wanted == window || sc->attached == window))
+        detach(sc);
+    LeaveCriticalSection(&sc->device->immediate->lock);
+}
+
 static const IMimeDXGICompositionSourceVtbl src_vtbl = {
-    src_query, src_add_ref, src_release, src_get_frame, src_add_listener, src_remove_listener,
+    src_query,        src_add_ref,         src_release, src_get_frame,
+    src_add_listener, src_remove_listener, src_attach,  src_detach,
 };
 
 /* ------------------------------------------------------------------ IDXGISwapChainMedia */

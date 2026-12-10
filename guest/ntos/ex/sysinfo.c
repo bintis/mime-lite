@@ -889,13 +889,6 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
                 ObReferenceObject(p);
                 vm[vm_count++] = (VM_FILL){info, p};
             }
-            info->KernelTime.QuadPart = (LONGLONG)kernel;
-            info->UserTime.QuadPart = (LONGLONG)user;
-            info->CycleTime = time_cycles(run);
-            if (vm && vm_count < VM_FILL_MAX) {
-                ObReferenceObject(p);
-                vm[vm_count++] = (VM_FILL){info, p};
-            }
             if (last)
                 last->NextEntryOffset = (ULONG)((PUCHAR)info - (PUCHAR)last);
             last = info;

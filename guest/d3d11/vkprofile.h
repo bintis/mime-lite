@@ -36,6 +36,8 @@ typedef struct MimeVkProfile {
     BOOL has_barycentrics, has_maintenance5, has_maintenance8, has_compute_derivatives, has_msaa_storage;
     /* float widths whose nans, infinities and signed zeros shaders can keep: 1 for 16, 2 for 32, 4 for 64 bits. */
     UINT inf_nan_widths;
+    /* per instruction float controls, for the fast math of shaders that allow refactoring. */
+    BOOL has_float_controls2;
     /* when on, shader objects want a shading rate before every draw. */
     BOOL has_vrs;
     UINT vrs_tier, vrs_tile;

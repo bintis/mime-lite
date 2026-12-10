@@ -66,6 +66,10 @@ MIME_DEFINE_GUID(IID_IMimeDXGIOutput, 0x6B0E3A52, 0x9D4C, 0x4F1B, 0xA8, 0x27, 0x
  * implemented by composition swap chains: the last presented frame, which dcomp.dll draws into the windows it
  * composes, plus a notification for new frames. the texture belongs to the device, so only a visual tree built on
  * the same device can read it.
+ *
+ * a window that shows the frame alone, unscaled and as it is, can show the presented images themselves. Attach asks
+ * for that: S_OK says the window shows them and nothing needs drawing, S_FALSE that the switch happens at the next
+ * Present. Detach makes the frame the last image shown again, for dcomp.dll to draw.
  */
 typedef struct MIME_COMPOSITION_FRAME {
     /* an ID3D11Texture2D, a reference the caller releases; NULL until the first Present. */
@@ -80,7 +84,9 @@ DXGI_MATRIX_3X2_F Matrix; } MIME_COMPOSITION_FRAME; typedef void(WINAPI *MIME_CO
     MIME_IUNKNOWN_METHODS(T)                                                                                           \
     HRESULT(STDMETHODCALLTYPE *GetFrame)(T * This, MIME_COMPOSITION_FRAME * frame);                                    \
     HRESULT(STDMETHODCALLTYPE *AddListener)(T * This, MIME_COMPOSITION_LISTENER listener, void *context);              \
-    void(STDMETHODCALLTYPE *RemoveListener)(T * This, void *context);
+    void(STDMETHODCALLTYPE *RemoveListener)(T * This, void *context);                                                  \
+    HRESULT(STDMETHODCALLTYPE *Attach)(T * This, HWND window);                                                         \
+    void(STDMETHODCALLTYPE *Detach)(T * This, HWND window);
 MIME_COM_INTERFACE(IMimeDXGICompositionSource)
 MIME_DEFINE_GUID(IID_IMimeDXGICompositionSource, 0x9C4E1D07, 0x5B2A, 0x4F83, 0xA6, 0xD1, 0x2E, 0x70, 0x38, 0xB5, 0xC9, 0x1F);
 /*

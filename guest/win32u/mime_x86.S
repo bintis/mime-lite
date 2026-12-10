@@ -485,11 +485,11 @@
 "__imp__NtGdiMimeSetExtent@20":
     .long "_NtGdiMimeSetExtent@20"
 
-    .section .text$NtGdiMimeVkAlloc, "xr", one_only, "_NtGdiMimeVkAlloc@12"
+    .section .text$NtGdiMimeVkAlloc, "xr", one_only, "_NtGdiMimeVkAlloc@16"
     .code32
-    .globl "_NtGdiMimeVkAlloc@12"
+    .globl "_NtGdiMimeVkAlloc@16"
     .p2align 4
-"_NtGdiMimeVkAlloc@12":
+"_NtGdiMimeVkAlloc@16":
     cmpw $9, NATIVE_ARCHITECTURE
     jne 3f
     pushl %ebp
@@ -499,11 +499,11 @@
     lcall $0x33, $1f
     movl %ebp, %esp
     popl %ebp
-    ret $12
+    ret $16
 3:  movl $MIME_SVC_NtGdiMimeVkAlloc, %eax
     movl __imp__Wow64Transition, %edx
     calll *(%edx)
-    ret $12
+    ret $16
     .code64
     /* the arguments are read off the 32-bit stack, and the call is made on the 64-bit one. */
 1:  movl %esp, %esp
@@ -517,6 +517,8 @@
     movq %rax, %rdx
     movl 0x10(%rbp), %eax
     movq %rax, %r8
+    movl 0x14(%rbp), %eax
+    movq %rax, %r9
     movl $MIME_SVC_NtGdiMimeVkAlloc, %eax
     testb $1, SYSTEM_CALL
     jne 2f
@@ -527,11 +529,11 @@
 2:  int $0x2E
     jmp 4b
     .code32
-    .section .rdata$NtGdiMimeVkAlloc, "dr", one_only, "__imp__NtGdiMimeVkAlloc@12"
-    .globl "__imp__NtGdiMimeVkAlloc@12"
+    .section .rdata$NtGdiMimeVkAlloc, "dr", one_only, "__imp__NtGdiMimeVkAlloc@16"
+    .globl "__imp__NtGdiMimeVkAlloc@16"
     .p2align 2
-"__imp__NtGdiMimeVkAlloc@12":
-    .long "_NtGdiMimeVkAlloc@12"
+"__imp__NtGdiMimeVkAlloc@16":
+    .long "_NtGdiMimeVkAlloc@16"
 
     .section .text$NtGdiMimeVkFree, "xr", one_only, "_NtGdiMimeVkFree@4"
     .code32
