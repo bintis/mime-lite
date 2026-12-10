@@ -76,6 +76,12 @@ struct MvkConnection {
     pthread_cond_t job_done;
     volatile uint32_t jobs_finished;
     uint32_t jobs_seen;
+    /* content digests of descriptor set layouts, part of the keys of shader binaries kept on disk; see vulkan.c. */
+    struct {
+        uint64_t handle;
+        uint8_t digest[32];
+    } *set_layouts;
+    size_t set_layout_count, set_layout_cap;
 
     /* command buffers recorded asynchronously since the last submission, newest first; see vulkan.c. */
     struct MvkRecord *records;

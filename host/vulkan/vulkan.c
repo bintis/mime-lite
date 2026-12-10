@@ -3391,6 +3391,8 @@ typedef struct MvkJob {
     uint64_t *ids;
     VkPipeline *pipelines; /* shader handles from one creation, all the same size. */
     bool libraries; /* linked pipeline libraries must survive until creation finishes. */
+    bool keyed; /* one shader whose binary is kept on disk under key. */
+    uint8_t key[32];
     VkResult result;
     volatile int done;
     int users;    /* recording waiters, updated under job_lock; the last waiter frees it. */
@@ -3411,13 +3413,65 @@ static pthread_mutex_t g_pool_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pool_work = PTHREAD_COND_INITIALIZER;
 static MvkJob *g_pool_first, *g_pool_last;
 static uint32_t g_pool_threads;
+static uint32_t g_shader_parts;
+
+/*
+ * radv compiles shader objects without its pipeline cache, so a game compiled every shader again on each start and
+ * its draws waited for them. the binary of each shader is kept on disk under a digest of everything its compilation
+ * reads; the driver rejects a binary from another driver build, which is then compiled again.
+ */
+static void shader_path(MvkJob *job, char *out, size_t size)
+{
+    char hex[65];
+    for (int i = 0; i < 32; i++)
+        snprintf(hex + i * 2, 3, "%02x", job->key[i]);
+    snprintf(out, size, "%s/shaders/%s", job->conn->vm->paths->cache, hex);
+}
+
+static VkResult create_shader_kept(MvkJob *job)
+{
+    const MvkDispatch *fn = &job->conn->fn;
+    const VkShaderCreateInfoEXT *info = job->infos;
+    VkShaderEXT *out = (VkShaderEXT *)job->pipelines;
+    char path[MIME_PATH_MAX];
+    shader_path(job, path, sizeof(path));
+    size_t size = 0;
+    void *data = mime_read_file(path, &size);
+    if (data) {
+        VkShaderCreateInfoEXT binary = *info;
+        binary.codeType = VK_SHADER_CODE_TYPE_BINARY_EXT;
+        binary.codeSize = size;
+        binary.pCode = data;
+        VkResult result = fn->vkCreateShadersEXT(job->device, 1, &binary, nullptr, out);
+        free(data);
+        if (result == VK_SUCCESS)
+            return result;
+    }
+    VkResult result = fn->vkCreateShadersEXT(job->device, 1, info, nullptr, out);
+    if (result != VK_SUCCESS || !fn->vkGetShaderBinaryDataEXT ||
+        fn->vkGetShaderBinaryDataEXT(job->device, *out, &size, nullptr) != VK_SUCCESS || !size)
+        return result;
+    if (!(data = malloc(size)))
+        return result;
+    if (fn->vkGetShaderBinaryDataEXT(job->device, *out, &size, data) == VK_SUCCESS) {
+        char dir[MIME_PATH_MAX], part[MIME_PATH_MAX + 32];
+        snprintf(dir, sizeof(dir), "%s/shaders", job->conn->vm->paths->cache);
+        snprintf(part, sizeof(part), "%s.%u", path, __atomic_add_fetch(&g_shader_parts, 1, __ATOMIC_RELAXED));
+        if (mime_mkdir_p(dir, 0700) && mime_write_file(part, data, size) && rename(part, path) != 0)
+            unlink(part);
+    }
+    free(data);
+    return result;
+}
 
 /* runs creation on a worker, or on a caller that needs the result before a worker starts. */
 static void run_job(MvkJob *job)
 {
     {
         const MvkDispatch *fn = &job->conn->fn;
-        if (job->op == MVK_OP_vkCreateShadersEXT)
+        if (job->keyed)
+            job->result = create_shader_kept(job);
+        else if (job->op == MVK_OP_vkCreateShadersEXT)
             job->result = fn->vkCreateShadersEXT(job->device, job->count, job->infos, nullptr, (VkShaderEXT *)job->pipelines);
         else if (job->op == MVK_OP_vkCreateGraphicsPipelines)
             job->result = fn->vkCreateGraphicsPipelines(job->device, job->cache, job->count, job->infos, nullptr,
@@ -3602,6 +3656,94 @@ static bool links_libraries(const void *next)
     return false;
 }
 
+/* digests a descriptor set layout's encoded creation, which follows the device id and precedes the new id. */
+static void create_set_layout(MvkCall *call)
+{
+    MvkConnection *c = call->conn;
+    const uint8_t *start = call->in.p;
+    mvk_generated_commands[MVK_OP_vkCreateDescriptorSetLayout](call);
+    const uint8_t *end = call->in.p;
+    if (call->in.error || end - start < 16)
+        return;
+    uint64_t id;
+    memcpy(&id, end - 8, sizeof(id));
+    uint64_t handle = table_get(c, id);
+    if (!handle)
+        return;
+    size_t at = 0;
+    while (at < c->set_layout_count && c->set_layouts[at].handle != handle)
+        at++;
+    if (at == c->set_layout_count) {
+        if (c->set_layout_count == c->set_layout_cap) {
+            size_t cap = c->set_layout_cap ? c->set_layout_cap * 2 : 16;
+            void *grown = realloc(c->set_layouts, cap * sizeof(*c->set_layouts));
+            if (!grown)
+                return;
+            c->set_layouts = grown;
+            c->set_layout_cap = cap;
+        }
+        c->set_layout_count++;
+    }
+    c->set_layouts[at].handle = handle;
+    MimeSha256 sha;
+    mime_sha256_init(&sha);
+    mime_sha256_update(&sha, start + 8, (size_t)(end - 8 - (start + 8)));
+    mime_sha256_final(&sha, c->set_layouts[at].digest);
+}
+
+static bool set_layout_digest(MvkConnection *c, VkDescriptorSetLayout layout, uint8_t digest[32])
+{
+    memset(digest, 0, 32);
+    if (!layout)
+        return true;
+    for (size_t i = 0; i < c->set_layout_count; i++)
+        if (c->set_layouts[i].handle == (uint64_t)layout) {
+            memcpy(digest, c->set_layouts[i].digest, 32);
+            return true;
+        }
+    return false;
+}
+
+/* keys one unlinked spir-v shader by the device and everything its creation reads. */
+static bool key_shader(MvkConnection *c, const VkShaderCreateInfoEXT *info, uint8_t key[32])
+{
+    if (info->pNext || info->codeType != VK_SHADER_CODE_TYPE_SPIRV_EXT || (info->flags & VK_SHADER_CREATE_LINK_STAGE_BIT_EXT) ||
+        !info->pCode || !info->pName || !c->fn.vkGetShaderBinaryDataEXT || !c->physical_device || !c->vm ||
+        !c->vm->paths || !c->vm->paths->cache[0])
+        return false;
+    VkPhysicalDeviceProperties props;
+    c->fn.vkGetPhysicalDeviceProperties(c->physical_device, &props);
+    MimeSha256 sha;
+    mime_sha256_init(&sha);
+    static const char tag[] = "mime shader 1";
+    mime_sha256_update(&sha, tag, sizeof(tag));
+    mime_sha256_update(&sha, props.pipelineCacheUUID, VK_UUID_SIZE);
+    uint32_t fixed[] = {props.vendorID, props.deviceID, props.driverVersion, info->flags, info->stage, info->nextStage,
+                        (uint32_t)info->codeSize, info->setLayoutCount, info->pushConstantRangeCount};
+    mime_sha256_update(&sha, fixed, sizeof(fixed));
+    mime_sha256_update(&sha, info->pCode, info->codeSize);
+    mime_sha256_update(&sha, info->pName, strlen(info->pName) + 1);
+    for (uint32_t i = 0; i < info->setLayoutCount; i++) {
+        uint8_t digest[32];
+        if (!set_layout_digest(c, info->pSetLayouts[i], digest))
+            return false;
+        mime_sha256_update(&sha, digest, sizeof(digest));
+    }
+    if (info->pushConstantRangeCount)
+        mime_sha256_update(&sha, info->pPushConstantRanges, info->pushConstantRangeCount * sizeof(VkPushConstantRange));
+    const VkSpecializationInfo *spec = info->pSpecializationInfo;
+    if (spec) {
+        uint32_t counts[] = {spec->mapEntryCount, (uint32_t)spec->dataSize};
+        mime_sha256_update(&sha, counts, sizeof(counts));
+        if (spec->mapEntryCount)
+            mime_sha256_update(&sha, spec->pMapEntries, spec->mapEntryCount * sizeof(VkSpecializationMapEntry));
+        if (spec->dataSize)
+            mime_sha256_update(&sha, spec->pData, spec->dataSize);
+    }
+    mime_sha256_final(&sha, key);
+    return true;
+}
+
 /* vkCreateGraphicsPipelines, vkCreateComputePipelines and vkCreateShadersEXT, decoded here and run by the pool. */
 static void create_pipelines_aside(MvkCall *call)
 {
@@ -3657,6 +3799,8 @@ static void create_pipelines_aside(MvkCall *call)
         job_free(job);
         return;
     }
+    if (shaders && job->count == 1)
+        job->keyed = key_shader(c, job->infos, job->key);
     /* the ids may be those of pipelines destroyed before: their lookups now wait for this creation. */
     for (uint32_t i = 0; i < job->count; i++)
         table_set(c, job->ids[i], 0);
@@ -4180,6 +4324,8 @@ static void run_call(MvkCall *call)
     if (op == MVK_OP_vkCreateGraphicsPipelines || op == MVK_OP_vkCreateComputePipelines ||
         op == MVK_OP_vkCreateShadersEXT)
         create_pipelines_aside(call);
+    else if (op == MVK_OP_vkCreateDescriptorSetLayout && mvk_generated_commands[op])
+        create_set_layout(call);
     else if (op > MVK_OP_NONE && op < MVK_OP_GENERATED_COUNT && mvk_generated_commands[op])
         mvk_generated_commands[op](call);
     else if (op >= MVK_OP_HAND && op < MVK_OP_HAND_END)
@@ -4561,6 +4707,7 @@ void mime_vk_close(uint64_t index)
         dlclose(c->library);
     free(c->watches);
     free(c->buffer_pools);
+    free(c->set_layouts);
     for (uint32_t i = 0; i < CHUNKS && c->handle_chunks; i++)
         free(c->handle_chunks[i]);
     free(c->handle_chunks);
