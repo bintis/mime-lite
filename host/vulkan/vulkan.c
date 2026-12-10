@@ -4205,16 +4205,25 @@ static void *connection_main(void *arg)
             /* drain queued calls, including final destructions, before closing. */
             if (atomic_load_explicit(&c->closing, memory_order_acquire))
                 break;
-            /* a short spin catches the next call of a busy guest without a kick, and updates pending fence mirrors. */
-            uint64_t until = mime_now_ns() + 50000;
-            while (put == get && mime_now_ns() < until) {
-                poll_mirrors(c);
+            /*
+             * a short spin catches the next call of a busy guest without a kick, and updates pending fence mirrors.
+             * a mirror poll is one ioctl per pending fence, so it runs at most every 5 us of the spin.
+             */
+            uint64_t now = mime_now_ns();
+            uint64_t until = now + 50000;
+            uint64_t next_poll = now;
+            while (put == get && now < until) {
+                if (now >= next_poll) {
+                    poll_mirrors(c);
+                    next_poll = now + 5000;
+                }
 #if defined(__x86_64__)
                 __builtin_ia32_pause();
 #else
                 __asm__ volatile("yield");
 #endif
                 put = __atomic_load_n(&h->put, __ATOMIC_ACQUIRE);
+                now = mime_now_ns();
             }
             if (put == get) {
                 poll_mirrors(c);
