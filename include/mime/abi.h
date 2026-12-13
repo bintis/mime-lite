@@ -1867,4 +1867,27 @@ typedef struct MimeNetIov {
     uint32_t pad;
 } MimeNetIov;
 
+/*
+ * whether the panel edid the host passed through belongs to a monitor the host reports at this size in millimetres.
+ * the host takes the first connected output it reads, which with several outputs can be another one, such as a dummy
+ * plug, whose size would then give the wrong raw and angular dpi and the wrong name. the basic block gives centimetres,
+ * so a centimetre either way still fits, and so does a monitor turned by a quarter. a size the host does not know keeps
+ * the edid, as before.
+ */
+static inline int MimeEdidFitsMonitor(const uint8_t *edid, uint32_t size, uint32_t width_mm, uint32_t height_mm)
+{
+    if (size < 128)
+        return 0;
+    if (!width_mm || !height_mm)
+        return 1;
+    int32_t w = edid[21] * 10, h = edid[22] * 10;
+    int32_t dw = w - (int32_t)width_mm, dh = h - (int32_t)height_mm;
+    int32_t tw = w - (int32_t)height_mm, th = h - (int32_t)width_mm;
+    dw = dw < 0 ? -dw : dw;
+    dh = dh < 0 ? -dh : dh;
+    tw = tw < 0 ? -tw : tw;
+    th = th < 0 ? -th : th;
+    return (dw <= 10 && dh <= 10) || (tw <= 10 && th <= 10);
+}
+
 #endif

@@ -213,6 +213,8 @@ CASES = {
     "drawtext-calc": ["kernel32", "user32", "gdi32"],
     "tooltip-font": ["kernel32", "user32", "gdi32", "comctl32"],
     "dpi-process-default": ["kernel32", "user32"],
+    "enum-thread-windows": ["kernel32", "user32"],
+    "dpi-info": ["kernel32", "user32", "shcore"],
     "setupapi-driver-ansi": ["kernel32", "setupapi"],
     "setupapi-create-device": ["kernel32", "shell32"],
     "smbios-layout": ["kernel32"],

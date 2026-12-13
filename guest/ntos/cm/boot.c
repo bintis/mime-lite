@@ -921,7 +921,8 @@ static ULONG host_monitors(PCWSTR parent, ULONG level)
         }
         /* the panel of the host names the monitor, when the host had one to read. */
         WCHAR name[16] = L"MS_0025", class[24] = L"MONITOR\\MS_0025", friendly[32] = L"Generic PnP Monitor";
-        if (HalBootInfo->monitor_edid_size >= 128 && HalBootInfo->monitor_edid_size <= sizeof(edid) && i == 0) {
+        if (HalBootInfo->monitor_edid_size >= 128 && HalBootInfo->monitor_edid_size <= sizeof(edid) && i == 0 &&
+            MimeEdidFitsMonitor(HalBootInfo->monitor_edid, HalBootInfo->monitor_edid_size, m->width_mm, m->height_mm)) {
             edid_len = HalBootInfo->monitor_edid_size;
             memcpy(edid, HalBootInfo->monitor_edid, edid_len);
             monitor_name(edid, name);

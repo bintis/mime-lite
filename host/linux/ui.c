@@ -425,6 +425,7 @@ typedef struct Placed {
     char name[32];
     bool hdr;
     MimeMonitorColor color;
+    uint32_t width_mm, height_mm;
 } Placed;
 
 static int compare_position(const void *a, const void *b)
@@ -515,6 +516,8 @@ static void update_display(void)
         m->width = (int32_t)lround(m->bounds.w * m->scale);
         m->height = (int32_t)lround(m->bounds.h * m->scale);
         m->refresh = (float)o->refresh;
+        m->width_mm = o->width_mm > 0 ? (uint32_t)o->width_mm : 0;
+        m->height_mm = o->height_mm > 0 ? (uint32_t)o->height_mm : 0;
         strncpy(m->name, o->name, sizeof(m->name) - 1);
         display_color(o->output, m);
     }
@@ -539,6 +542,8 @@ static void update_display(void)
         o->color = m->color;
         o->dpi = (uint32_t)lround(96.0 * m->scale);
         o->refresh_hz = m->refresh > 0 ? (uint32_t)lround(m->refresh) : 60;
+        o->width_mm = m->width_mm;
+        o->height_mm = m->height_mm;
         o->rect = (MimeRect){m->x, m->y, m->x + m->width, m->y + m->height};
         o->work = (MimeRect){m->x + (int32_t)lround((m->usable.x - m->bounds.x) * m->scale),
                              m->y + (int32_t)lround((m->usable.y - m->bounds.y) * m->scale),

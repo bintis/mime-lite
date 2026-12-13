@@ -105,6 +105,7 @@ typedef struct MimeWlOutput {
     double scale;
     double refresh;
     char name[32];
+    int width_mm, height_mm; /* the physical size the compositor reports, turned as the output is; 0 when unknown. */
 } MimeWlOutput;
 
 /* the outputs, the primary one first. */

@@ -247,12 +247,14 @@ LONG MonitorIndexOfHandle(HMONITOR monitor)
 /*
  * the size the edid of a monitor tells, as monitor_edid of ntos/cm/boot.c writes it: centimetres in the basic block,
  * 34 by 19 when the host does not know them, and millimetres in the detailed timing, which are the centimetres when
- * it does not either.
+ * it does not either. the panel edid of the host stands for the first monitor only when its size is that monitor's,
+ * as boot.c decides for the edid it writes.
  */
 void MonitorEdidSize(ULONG index, ULONG mm[2], ULONG cm[2])
 {
     const MimeBootInfo *boot = HalMimeGetBootInfo();
-    if (index == 0 && boot && boot->monitor_edid_size >= 128) {
+    if (index == 0 && boot && boot->monitor_edid_size >= 128 && index < MonitorCount() &&
+        MimeEdidFitsMonitor(boot->monitor_edid, boot->monitor_edid_size, g_mm[index][0], g_mm[index][1])) {
         const UCHAR *edid = boot->monitor_edid;
         ULONG edid_cm[2] = {edid[21], edid[22]};
         ULONG edid_mm[2] = {
@@ -501,4 +503,60 @@ BOOL NTAPI NtUserGetDpiForMonitor(HMONITOR monitor, ULONG type, UINT *user_x, UI
         return FALSE;
     }
     return TRUE;
+}
+
+/*
+ * NtGdiGetCurrentDpiInfo, the private interface gdi32 exports as GetCurrentDpiInfo: the 0x60 bytes that FillDpiInfo of
+ * win32kbase 26300 keeps in the device of a monitor, copied out. shcore reads the scale of a monitor there for
+ * GetScaleFactorForMonitor and GetScaleFactorForDevice, and dxgi and d3d9 compare it with 100 to tell a scaled monitor.
+ * a monitor that is not one fails with STATUS_INVALID_PARAMETER, and one whose scale is 0 with STATUS_UNSUCCESSFUL,
+ * which gdi32 turns into ERROR_INVALID_HANDLE and ERROR_INVALID_PARAMETER. FillDpiInfo is given the system dpi, from which
+ * both scales are the percent rounded as (dpi * 100 + 48) / 96; mime gives each monitor's own, as its other per monitor
+ * answers. the raw dpi is cut from the millimetres of the edid as in NtUserGetDpiForMonitor, and the angular one taken
+ * from it by 20000 over 26880 as FillDpiInfo does. the fields win32kbase fills from the graphics kernel alone stay 0.
+ */
+typedef struct MIME_DPI_INFO {
+    ULONG Reserved0[2];  /* 0x00 */
+    ULONG Scale;         /* 0x08: the scale of the monitor in percent, never 0 on success. */
+    ULONG Recommended;   /* 0x0c: the scale windows recommends for it. */
+    ULONG Reserved1[2];  /* 0x10 */
+    ULONG Millimetres[2]; /* 0x18: the size the edid tells. */
+    ULONG Pixels[2];     /* 0x20: the size of its mode. */
+    ULONG RawDpi[2];     /* 0x28 */
+    ULONG RawDpiUsed[2]; /* 0x30: the raw dpi or an override of the registry, which mime does not have. */
+    ULONG AngularDpi[2]; /* 0x38 */
+    ULONG Fixed;         /* 0x40: 200 whatever the monitor, as FillDpiInfo writes it. */
+    ULONG Reserved2[7];  /* 0x44 */
+} MIME_DPI_INFO;
+_Static_assert(sizeof(MIME_DPI_INFO) == 0x60, "the size gdi32, shcore, dxgi and d3d9 clear and pass");
+
+NTSTATUS NTAPI NtGdiGetCurrentDpiInfo(HMONITOR monitor, PVOID user_info)
+{
+    UserEnter();
+    LONG index = MonitorIndexOfHandle(monitor);
+    MIME_MONITOR_INFO m;
+    ULONG mm[2], cm[2];
+    BOOLEAN found = index >= 0 && MonitorGet((ULONG)index, &m);
+    if (found)
+        MonitorEdidSize((ULONG)index, mm, cm);
+    UserLeave();
+    if (!found)
+        return STATUS_INVALID_PARAMETER;
+    MIME_DPI_INFO info = {};
+    UINT dpi = m.Dpi ? m.Dpi : 96;
+    info.Scale = info.Recommended = (dpi * 100 + 48) / 96;
+    info.Pixels[0] = (ULONG)(m.Rect.right - m.Rect.left);
+    info.Pixels[1] = (ULONG)(m.Rect.bottom - m.Rect.top);
+    for (ULONG i = 0; i < 2; i++) {
+        info.Millimetres[i] = mm[i];
+        info.RawDpi[i] = mm[i] ? info.Pixels[i] * 254 / (mm[i] * 10) : 0;
+        info.RawDpiUsed[i] = info.RawDpi[i];
+        info.AngularDpi[i] = info.RawDpi[i] * 20000 / 26880;
+    }
+    info.Fixed = 200;
+    if (!info.Scale)
+        return STATUS_UNSUCCESSFUL;
+    if (!NT_SUCCESS(MimeCopyToUser(user_info, &info, sizeof(info))))
+        return STATUS_ACCESS_VIOLATION;
+    return STATUS_SUCCESS;
 }

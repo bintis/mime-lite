@@ -4477,7 +4477,9 @@ HWND NTAPI NtUserFindWindowEx(HWND parent_h, HWND after_h, PUNICODE_STRING user_
 /*
  * NtUserBuildHwndList and InternalBuildHwndList of win32kfull 26300: with no window the top level windows, else with
  * children asked the windows under it depth first, and without them the window itself and the siblings after it. a
- * thread or a desktop given starts from the window of the desktop. the flag that leaves out immersive windows has none
+ * thread or a desktop given starts, whatever window is given, from the first child of the window of the desktop, so
+ * EnumThreadWindows and EnumDesktopWindows walk the top level windows, those of the thread alone for the first: win32kfull
+ * takes the spwndChild of the desktop's window from the thread's desktop. the flag that leaves out immersive windows has none
  * to leave out in mime. the list is the z order from the top, hidden, disabled and owned windows included, message
  * windows left out. one entry past the windows closes it and is counted: user32 refuses a count of one and walks all
  * but the last.
@@ -4500,7 +4502,7 @@ NTSTATUS NTAPI NtUserBuildHwndList(HDESK desktop, HWND parent_h, BOOL children, 
         return STATUS_INVALID_PARAMETER;
     }
     if (thread || desktop)
-        root = WndDesktop();
+        root = nullptr;
     WND *c;
     BOOLEAN recurse = FALSE;
     if (!root) {

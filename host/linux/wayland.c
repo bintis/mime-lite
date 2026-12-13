@@ -96,6 +96,7 @@ typedef struct Output {
     struct wl_output *output;
     struct zxdg_output_v1 *xdg;
     int x, y, mode_w, mode_h, refresh, scale, transform;
+    int width_mm, height_mm; /* of the panel before its transform, 0 when the compositor does not know. */
     bool logical;
     int lx, ly, lw, lh;
     int work_w, work_h;
@@ -390,6 +391,10 @@ static void output_geometry(void *data, struct wl_output *output, int32_t x, int
     o->x = x;
     o->y = y;
     o->transform = transform;
+    /* a projector or a virtual output reports 0, and some report a few millimetres for an unknown size. */
+    bool known = pw > 10 && ph > 10;
+    o->width_mm = known ? pw : 0;
+    o->height_mm = known ? ph : 0;
 }
 
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width, int32_t height,
@@ -514,7 +519,9 @@ static void output_info(const Output *o, MimeWlOutput *out)
     bool turned = o->transform & 1;
     int mode_w = turned ? o->mode_h : o->mode_w, mode_h = turned ? o->mode_w : o->mode_h;
     int scale = o->scale > 0 ? o->scale : 1;
-    *out = (MimeWlOutput){.id = o->id, .output = o->output, .refresh = o->refresh / 1000.0};
+    *out = (MimeWlOutput){.id = o->id, .output = o->output, .refresh = o->refresh / 1000.0,
+                          .width_mm = turned ? o->height_mm : o->width_mm,
+                          .height_mm = turned ? o->width_mm : o->height_mm};
     mime_strlcpy(out->name, o->name, sizeof(out->name));
     if (o->logical) {
         out->x = o->lx;
